@@ -327,6 +327,8 @@ pub enum StreamPayload<'a> {
     /// Queued messages that are no longer pending — consumed into the follow-up
     /// turn, or dropped because the turn was cancelled.
     PendingCleared { ids: Vec<String> },
+    /// Queued messages a stopped or failed turn left behind: kept as chips with Send now / Discard.
+    PendingHeld { items: Vec<PendingHeldItem> },
     /// A send that arrived while this chat's turn was still running was held
     /// back as a queued follow-up instead (see [`run_send_entry`]). The chip
     /// the composer shows for it comes from this event, since the composer
@@ -667,6 +669,23 @@ pub async fn cancel_chat(
     }
 
     crate::questions::cancel_chats(&targets);
+    // Stop means stop: what was queued behind the turn is not sent. It is held
+    // *now*, not when the turn finishes unwinding (0.18), as chips the user can
+    // send or discard, so it is not lost. A message typed after pressing Stop
+    // still goes out: the window releases the composer immediately, and
+    // anything sent before the backend has caught up is queued behind the
+    // dying turn and delivered once it ends. Held before the turn is told to stop, or a turn that
+    // unwinds first would take the queue and send it as its follow-up.
+    for id in &targets {
+        let kept = crate::commands::pending::take_all(id);
+        if !kept.is_empty() {
+            let _ = app.emit(
+                "stream",
+                serde_json::json!({ "chatId": id, "event": held_event(&kept) }),
+            );
+            crate::commands::pending::hold(id, kept);
+        }
+    }
     {
         let map = active_streams.read().await;
         for id in &targets {
@@ -675,21 +694,6 @@ pub async fn cancel_chat(
             }
             // A Claude Code or Codex process parked on the bridge ends too (0.23.2).
             crate::llm::cli::drop_runs(id);
-        }
-    }
-    // Stop means stop, including whatever was queued behind the turn — so the
-    // queue is dropped *now*, not when the turn finishes unwinding (0.18). That
-    // is what lets a message typed after pressing Stop survive: the window
-    // releases the composer immediately, and anything sent before the backend
-    // has caught up is queued behind the dying turn and delivered once it ends.
-    for id in &targets {
-        let dropped = crate::commands::pending::take_all(id);
-        if !dropped.is_empty() {
-            let ids: Vec<String> = dropped.into_iter().map(|p| p.id).collect();
-            let _ = app.emit(
-                "stream",
-                serde_json::json!({ "chatId": id, "event": StreamPayload::PendingCleared { ids } }),
-            );
         }
     }
     // Deny every pending tool approval for the cancelled chats — the primary
@@ -1367,8 +1371,11 @@ pub async fn run_send_entry(
 
         // Held for this one turn: what it costs is the guest's (`share::charge`).
         let guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
+        FAILED_TURNS.lock().unwrap().remove(chat_id);
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
         drop(guest_turn);
+        // A provider error is reported on the stream and the turn still returns Ok, so `result` alone misses it.
+        let failed = FAILED_TURNS.lock().unwrap().remove(chat_id) || result.is_err();
 
         let stopped = cancel.load(Ordering::SeqCst);
         end_turn(ctx, sink, chat_id, stopped).await;
@@ -1383,26 +1390,43 @@ pub async fn run_send_entry(
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
         }
 
-        // A failed turn still leaves the user's queued message theirs to send;
-        // a *cancelled* one does not — stop means stop, including whatever they
-        // lined up behind it.
         let queued = crate::commands::pending::take_all(chat_id);
         if queued.is_empty() {
             return result;
         }
-        let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
-        sink.emit(chat_id, StreamPayload::PendingCleared { ids });
-        // Not "was this turn cancelled": `cancel_chat` empties the queue at the
-        // moment of the stop, so anything here was sent *after* it and is the
-        // user's next message, not part of what they stopped.
-        if result.is_err() {
+        // A failed turn must not swallow what was lined up behind it, and
+        // retrying on its own could fail the same way: hold it as chips with
+        // Send now / Discard. (`cancel_chat` holds a stop's queue at the moment
+        // of the stop, so what is here after a stop was sent after it.)
+        if failed {
+            sink.emit(chat_id, held_event(&queued));
+            crate::commands::pending::hold(chat_id, queued);
             return result;
         }
+        let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
+        sink.emit(chat_id, StreamPayload::PendingCleared { ids });
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
         parts = crate::commands::pending::as_parts(&queued);
         ov = TurnOverride::default();
     }
+}
+
+/// Chats whose running turn's main loop ended in an error (reported on the stream, not returned).
+static FAILED_TURNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+fn note_failed(chat_id: &str) {
+    FAILED_TURNS.lock().unwrap().insert(chat_id.to_string());
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingHeldItem {
+    id: String,
+    text: String,
+}
+
+fn held_event(queued: &[crate::commands::pending::Pending]) -> StreamPayload<'static> {
+    StreamPayload::PendingHeld { items: queued.iter().map(|p| PendingHeldItem { id: p.id.clone(), text: p.text.clone() }).collect() }
 }
 
 /// Whether a send into a running turn waits as a follow-up (the host's own messages do; a guest's does not).
@@ -2147,6 +2171,7 @@ async fn run_turn_inner(
     // No perspective zones → ordinary single-zone turn.
     if persp_ids.is_empty() {
         if let Err(e) = run_agentic_loop(ctx, sink, chat_id, ov, cancel).await {
+            note_failed(chat_id);
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
         }
         return;
@@ -2168,6 +2193,7 @@ async fn run_turn_inner(
             // `carry`: the turn's tools check locks as whoever started it.
             handles.push(tokio::spawn(crate::chat_lock::carry(async move {
                 if let Err(e) = run_agentic_loop(&ctx, &sink, &chat_id, &ov, cancel).await {
+                    note_failed(&chat_id);
                     sink.emit(&chat_id, StreamPayload::Error { message: e.to_string() });
                 }
             })));
@@ -2195,6 +2221,7 @@ async fn run_turn_inner(
         // Sequential: primary first, then one perspective at a time (gentler on
         // local model VRAM). Each still only sees prior rounds.
         if let Err(e) = run_agentic_loop(ctx, sink, chat_id, ov, cancel.clone()).await {
+            note_failed(chat_id);
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
         }
         for zone_id in persp_ids {

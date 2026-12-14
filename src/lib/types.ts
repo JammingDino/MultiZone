@@ -1082,6 +1082,7 @@ export type StreamEvent =
   | { type: "steer_delivered"; id: string; message: Message }
   | { type: "pending_cleared"; ids: string[] }
   | { type: "pending_queued"; id: string; text: string }
+  | { type: "pending_held"; items: { id: string; text: string }[] }
   | { type: "cancelled" }
   /**
    * The provider was busy and the request is being retried after a wait.
@@ -1233,6 +1234,8 @@ export interface PendingMessage {
   id: string;
   text: string;
   mode: PendingMode;
+  /** Left behind by a stopped or failed turn: offered as Send now / Discard, not sent on its own. */
+  held?: boolean;
 }
 
 export interface StreamEnvelope {

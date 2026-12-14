@@ -563,6 +563,20 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     }
   }
 
+  // Send now on a chip a stopped or failed turn left behind: take it out of the
+  // backend's held queue, then send it as an ordinary message.
+  async function sendHeld(id: string, body: string) {
+    await cancelPending(chatId, id);
+    try {
+      const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
+      await api.sendMessage(chatId, [{ type: "text", text: body }, ...skills]);
+      refreshChats();
+    } catch (e) {
+      reportError("Couldn't send the message")(e);
+      setText((cur) => (cur.trim() ? cur : body));
+    }
+  }
+
   async function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
     // A pasted path goes in as text, as it always did, and is also offered as
     // a grant once the desktop confirms it exists.
@@ -623,20 +637,28 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               <div
                 key={q.id}
                 className="flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-2.5 py-1 text-xs text-[var(--color-accent)]"
+                data-held={q.held ? "true" : undefined}
                 title={
-                  q.mode === "steer"
+                  q.held
+                    ? `Not sent: the turn was stopped or failed.\n\n${q.text}`
+                    : q.mode === "steer"
                     ? `Waiting to reach the model at its next step:\n\n${q.text}`
                     : `Will be sent when this turn finishes:\n\n${q.text}`
                 }
               >
                 {q.mode === "steer" ? <CornerDownRight size={11} /> : <Clock size={11} />}
                 <span className="max-w-[280px] truncate">{q.text}</span>
+                {q.held && (
+                  <button onClick={() => sendHeld(q.id, q.text)} className="shrink-0 font-medium underline hover:text-[var(--color-text)]">
+                    Send now
+                  </button>
+                )}
                 <button
                   onClick={() => cancelPending(chatId, q.id)}
                   className="shrink-0 hover:text-[var(--color-text)]"
-                  title="Take this back"
+                  title={q.held ? "Discard" : "Take this back"}
                 >
-                  <X size={11} />
+                  {q.held ? "Discard" : <X size={11} />}
                 </button>
               </div>
             ))}
