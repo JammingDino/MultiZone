@@ -7,7 +7,7 @@ import { useApp } from "@/store/app";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -40,7 +40,7 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3 } from "@/lib/graph";
-import { DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, type Tap } from "@/lib/boardFeel";
+import { inkPressure, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -92,7 +92,7 @@ const SHAPE_TOOLS = ["radius", "diameter", "mpath", "marea", "wire", "polyline",
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
-type Edit = { i: number; kind: "text" | "note" | "label" | "math"; x: number; y: number; w: number; h: number; s: string };
+type Edit = { i: number; kind: "text" | "note" | "label" | "math"; x: number; y: number; w: number; h: number; s: string; /** a new text box's width, dragged out with the text tool */ fw?: number };
 const NOTE_BG = "#ffe58a"; // the original's note yellow
 /** A sticky note's pastels, the original's eight: yellow, green, blue, pink, orange, purple, grey, teal. */
 const NOTE_COLOURS = [NOTE_BG, "#c7f0d8", "#cfe3ff", "#ffd6e7", "#ffd9b3", "#e2d9ff", "#e8eaee", "#c8f0f0"];
@@ -995,7 +995,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [a, b] = [...pointers.current.values()];
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
   };
-  const addPoint = (s: Stroke, e: { clientX: number; clientY: number; pressure: number }, pen: boolean) => {
+  const addPoint = (s: Stroke, e: { clientX: number; clientY: number; pressure: number }, kind: string) => {
     let p = at(e);
     const ss = stencilSnap.current, st = stencil.current;
     if (ss && st) { // begun on the stencil's edge: along it (round the protractor's curve, with the angle read out)
@@ -1010,7 +1010,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       [x, y] = [ed[0] + t * dx, ed[1] + t * dy];
     }
     // A line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters), more the slower the pen goes, as the original does.
-    const r = raw.current, n = r.length, z = view.current.z, pr = !s.e && pen && prefs.current.boardPressure !== false ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5;
+    const r = raw.current, n = r.length, z = view.current.z, pr = !s.e && prefs.current.boardPressure !== false ? inkPressure(kind, e.pressure, (q) => pressureCurve(q, metaRef.current.pressure)) : 0.5 // the original's: a pen without pressure 0.35, a finger 0.6;
     // A sample nearer the last than half a screen pixel, or than the nib can show, only takes the harder press.
     if (n >= 3 && Math.hypot(x - r[n - 3], y - r[n - 2]) < Math.max(0.55 / z, s.w * 0.065)) { r[n - 1] = Math.max(r[n - 1], pr); return; }
     r.push(x, y, pr);
@@ -1124,7 +1124,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (ed.s.trim()) {
       if (ed.kind === "math") item = old?.t === "math" ? { ...old, s: ed.s } : { t: "math", x: ed.x, y: ed.y, s: ed.s, c: colour, size: 24 };
-      else if (ed.kind === "text") item = old?.t === "text" ? { ...old, s: ed.s } : { t: "text", x: ed.x, y: ed.y, s: ed.s, c: colour, size: textSize, ...(textFont ? { font: textFont } : {}), ...(textAl ? { al: textAl } : {}) };
+      else if (ed.kind === "text") item = old?.t === "text" ? { ...old, s: ed.s } : { t: "text", x: ed.x, y: ed.y, s: ed.s, c: colour, size: textSize, ...(textFont ? { font: textFont } : {}), ...(textAl ? { al: textAl } : {}), ...(ed.fw ? { w: ed.fw } : {}) };
       else {
         if (ctx) ctx.font = `${NOTE_FONT}px sans-serif`;
         const lines = ctx ? wrap(ctx, ed.s, ed.w - 2 * NOTE_PAD).length : 1;
@@ -1359,7 +1359,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     size: () => [canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0],
     stroke: () => newStroke(tool === "highlighter"),
     touchWrites: () => metaRef.current.touch !== "pan",
-    pressure: (e) => (e.pointerType === "pen" && tool !== "highlighter" && prefs.current.boardPressure !== false ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5),
+    pressure: (e) => (tool !== "highlighter" && prefs.current.boardPressure !== false ? inkPressure(e.pointerType, e.pressure, (q) => pressureCurve(q, metaRef.current.pressure)) : 0.5),
     add: (s, px) => { s.p = settle(s.p, undefined, relaxPx(prefs.current.boardSmoothing ?? 0.5) * px); commit([...strokes.current, s]); },
     redraw: () => redraw(),
   };
@@ -1863,7 +1863,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const sb = unionBox(chosen()), z = view.current.z, th = sb && turnHandleAt(sb, z, coarseNow());
       if (sb && ((bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]) || cornerAt(sb, bx, by, handlePx(e.pointerType) / z) >= 0 || (th && Math.hypot(bx - th[0], by - th[1]) <= turnPx(e.pointerType) / z))) tl = "select";
     }
-    if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) { gesture.current = "pan"; setGrabbing(true); } // Workings' way: a finger pans, a pen draws
+    // With one finger set to pan, a finger on the selection still takes it, as the original's: with select, on a handle or a chosen item; with another tool, anywhere the block above carried it.
+    let grab = e.button === 0 && tl === "select" && tool !== "select" && tool !== "lasso";
+    if (!grab && e.button === 0 && (tl === "select" || tl === "lasso") && e.pointerType === "touch" && sel.current.length) {
+      const sb = unionBox(chosen()), z = view.current.z, th = sb && turnHandleAt(sb, z, coarseNow());
+      grab = !!sb && (cornerAt(sb, bx, by, handlePx("touch") / z) >= 0 || (!!th && Math.hypot(bx - th[0], by - th[1]) <= turnPx("touch") / z) || sel.current.includes(pickAt(bx, by)));
+    }
+    if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan" && !grab)) { gesture.current = "pan"; setGrabbing(true); } // Workings' way: a finger pans, a pen draws
     else if (tl === "select" && cropRef.current && sel.current.length === 1 && (() => {
       const [x0, y0, x1, y1] = bounds(strokes.current[sel.current[0]]), r = 16 / view.current.z, inY = by >= y0 - r && by <= y1 + r, inX = bx >= x0 - r && bx <= x1 + r;
       const side = inY && Math.abs(bx - x0) <= r ? 0 : inX && Math.abs(by - y0) <= r ? 1 : inY && Math.abs(bx - x1) <= r ? 2 : inX && Math.abs(by - y1) <= r ? 3 : -1;
@@ -2018,7 +2024,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (Math.hypot(bx - (a[0] + t * dx), by - (a[1] + t * dy)) <= r) edge.current = [a[0], a[1], b[0], b[1]];
         }
       }
-      addPoint(draft.current, e, pen);
+      addPoint(draft.current, e, e.pointerType);
       holdAt.current = at(e);
       if (!hl) startHold();
       redraw();
@@ -2154,9 +2160,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const [f, t] = constrainDrag(drag.current.from as [number, number], sp(tool, board(p)), !BOX_TOOLS.includes(tool), e.shiftKey || tool === "circle", e.altKey || tool === "circle");
       shapeDraft.current = makeDraft.current(t, f);
       redraw();
-    } else if (gesture.current === "place" && tool === "note") { // the note's box as it is dragged
-      const [fx, fy] = drag.current.from, [tx, ty] = board(p);
-      shapeDraft.current = Math.abs(tx - fx) >= 24 && Math.abs(ty - fy) >= 24 ? { t: "shape", k: "rect", c: "#9ca3af", w: 1 / view.current.z, x1: fx, y1: fy, x2: tx, y2: ty } : null;
+    } else if (gesture.current === "place" && (tool === "note" || tool === "text")) { // the note's box, or the text's width, as it is dragged
+      const [fx, fy] = drag.current.from, [tx, ty] = board(p), top = fy - textSize * 0.68;
+      shapeDraft.current = tool === "note"
+        ? (Math.abs(tx - fx) >= 24 && Math.abs(ty - fy) >= 24 ? { t: "shape", k: "rect", c: "#9ca3af", w: 1 / view.current.z, x1: fx, y1: fy, x2: tx, y2: ty } : null)
+        : Math.abs(tx - fx) > 12 ? { t: "shape", k: "rect", c: "#9ca3af", w: 1 / view.current.z, x1: fx, y1: top, x2: tx, y2: top + textSize * 1.25 } : null;
       redraw();
     } else if (gesture.current === "marquee" && marquee.current) {
       marquee.current.pts.push(board(p));
@@ -2165,7 +2173,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (snap.current) return; // snapped: the shape stays as it is until the pen lifts
       const pen = e.pointerType === "pen";
       // A pen reports far more points than frames; keep them all for a smooth line.
-      for (const c of e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]) addPoint(draft.current, c, pen);
+      for (const c of e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]) addPoint(draft.current, c, e.pointerType);
       if (Math.hypot(p.x - holdAt.current.x, p.y - holdAt.current.y) > HOLD_SLOP) { holdAt.current = p; if (!draft.current.e) startHold(); }
       redraw();
     }
@@ -2284,6 +2292,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         const [fx, fy] = drag.current.from, [tx, ty] = board(at(e)), big = Math.abs(tx - fx) >= 24 && Math.abs(ty - fy) >= 24;
         editIdx.current = -1;
         if (tool === "note") setEdit(big ? { i: -1, kind: "note", x: Math.min(fx, tx), y: Math.min(fy, ty), w: Math.abs(tx - fx), h: Math.abs(ty - fy), s: "" } : { i: -1, kind: "note", x: fx - 95, y: fy - 95, w: 190, h: 190, s: "" });
+        else if (tool === "text" && Math.abs(tx - fx) > 12) setEdit({ i: -1, kind: "text", x: Math.min(fx, tx), y: fy - textSize * 0.68, w: 160, h: 120, s: "", fw: Math.abs(tx - fx) }); // dragged: the words wrap to that width, as the original's
         else setEdit({ i: -1, kind: tool === "math" ? "math" : "text", x: fx, y: tool === "math" ? fy : fy - textSize * 0.68, w: 160, h: 120, s: "" });
         if (tool !== "math") setTool("select");
       }
@@ -3099,8 +3108,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
             : edit.kind === "note"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
             : (() => { // the text's own size, font and alignment (a new one: the panel's)
-                const t = strokes.current[edit.i] as { t?: string; size?: number; font?: string; al?: string } | undefined, own = t?.t === "text" ? t : undefined, fs = own?.size ?? textSize, al = own ? own.al : textAl;
-                return { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, minWidth: 120 * view.current.z, height: Math.max(1, edit.s.split("\n").length) * fs * 1.25 * view.current.z, fontSize: fs * view.current.z, lineHeight: 1.25, fontFamily: (own ? own.font : textFont) === "hand" ? HAND_FONT : undefined, textAlign: al === "c" ? "center" : al === "r" ? "right" : "left", color: colour === "ink" ? "var(--color-text)" : colour } as const;
+                const t = strokes.current[edit.i] as { t?: string; size?: number; font?: string; al?: string; w?: number } | undefined, own = t?.t === "text" ? t : undefined, fs = own?.size ?? textSize, al = own ? own.al : textAl, fw = own ? own.w : edit.fw;
+                const rows = fw ? wrapText(edit.s, fw, (q) => q.length * fs * 0.6).length : edit.s.split("\n").length; // a set width wraps the words, as on the board
+                return { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, ...(fw ? { width: fw * view.current.z } : { minWidth: 120 * view.current.z }), height: Math.max(1, rows) * fs * 1.25 * view.current.z, fontSize: fs * view.current.z, lineHeight: 1.25, fontFamily: (own ? own.font : textFont) === "hand" ? HAND_FONT : undefined, textAlign: al === "c" ? "center" : al === "r" ? "right" : "left", color: colour === "ink" ? "var(--color-text)" : colour } as const;
               })()}
         />
       )}

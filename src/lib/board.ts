@@ -59,6 +59,19 @@ export function touches(s: BoardStroke, x: number, y: number, r: number): boolea
 export type Box = [number, number, number, number]; // x0, y0, x1, y1
 
 /** shortcut: a text box is sized by 0.6 em a letter and 1.25 em a line, not measured; measure with the canvas if the selection box looks off. */
+/** The lines of `s` wrapped to `width`, words kept whole, measured by `measure`. */
+export function wrapText(s: string, width: number, measure: (t: string) => number): string[] {
+  const out: string[] = [];
+  for (const para of s.split("\n")) {
+    let line = "";
+    for (const word of para.split(/(?<= )/)) {
+      if (line && measure(line + word) > width) { out.push(line.trimEnd()); line = word; } else line += word;
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
 export const textSize = (s: string, size: number): [number, number] => {
   const lines = s.split("\n");
   return [Math.max(1, ...lines.map((l) => l.length)) * size * 0.6, lines.length * size * 1.25];
@@ -127,6 +140,7 @@ export function bounds(it: BoardItem): Box {
     case "text": {
       const tex = inlineTex(it);
       if (tex) { const [w, h] = mathSizes.get(mathKey(tex)) ?? textSize(it.s.replace(/\$/g, ""), it.size); return [it.x, it.y, it.x + w, it.y + h]; }
+      if (it.w && !it.calc) return [it.x, it.y, it.x + it.w, it.y + wrapText(it.s, it.w, (t) => t.length * it.size * 0.6).length * it.size * 1.25]; // a set width: the words wrap to it (shortcut: an estimate of the letters' width, as textSize)
       const [w, h] = textSize(it.s, it.size);
       return [it.x, it.y, it.x + w + (it.calc ? it.size * 9 : 0), it.y + h]; // room for the answers
     }
@@ -331,7 +345,8 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
       const [cx, cy, ex, ey] = [X((it.x1 + it.x2) / 2), Y((it.y1 + it.y2) / 2), ((it.x2 - it.x1) / 2) * fx, ((it.y2 - it.y1) / 2) * fy];
       return { ...it, x1: cx - ex, y1: cy - ey, x2: cx + ex, y2: cy + ey };
     }
-    case "text": case "math": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
+    case "text": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m, ...(it.w ? { w: it.w * Math.abs(sx) } : {}) };
+    case "math": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
     case "dim": return { ...it, off: it.off * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "ruler": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "angle": return { ...it, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
@@ -387,7 +402,7 @@ export function cleanItems(v: unknown): BoardItem[] {
     switch (i.t) {
       case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
       case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num) && (i.pts === undefined || (Array.isArray(i.pts) && i.pts.length % 2 === 0 && i.pts.every(num))) && (i.cv === undefined || (Array.isArray(i.cv) && i.cv.length === 2 && i.cv.every(num)));
-      case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c);
+      case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c) && (i.w === undefined || (num(i.w) && i.w > 0));
       case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
       case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
       case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);

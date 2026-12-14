@@ -40,3 +40,16 @@ export function settleTurn(a: number, shift: boolean): number {
 
 /** A move with Shift keeps to the axis it is mostly along. */
 export const axisLock = (dx: number, dy: number): [number, number] => (Math.abs(dx) > Math.abs(dy) ? [dx, 0] : [0, dy]);
+
+/**
+ * The pressure kept for a sample, as the original's pressureOf (js/app.js:2391): a pen's own, or 0.35 when it reports
+ * none; a finger's own when it has one (not 0 or the browser's stand-in 0.5), else 0.6; a mouse 0.55. Our widths are
+ * set so the mouse's 0.55 draws at 0.5 here (widthAt is 1x at 0.5), so the other two are put on that scale too:
+ * 0.35 -> 0.307 and 0.6 -> 0.546 draw the original's width for the same pen size.
+ */
+export const PEN_NONE = 0.307, FINGER = 0.546;
+export function inkPressure(kind: string, p: number, curve: (p: number) => number): number {
+  if (kind === "pen") return p > 0 ? curve(p) : PEN_NONE;
+  if (kind === "touch") return p > 0 && p !== 0.5 ? p : FINGER;
+  return 0.5;
+}

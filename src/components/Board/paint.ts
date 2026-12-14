@@ -1,4 +1,4 @@
-import { PX, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
@@ -169,17 +169,7 @@ export const NOTE_LINE = 20;
 export const NOTE_INK = "#1f2937"; // a note's colour is a pastel in both themes, so its text is always dark
 
 /** `s` broken into lines no wider than `width`, at the context's current font. */
-export function wrap(ctx: CanvasRenderingContext2D, s: string, width: number): string[] {
-  const out: string[] = [];
-  for (const para of s.split("\n")) {
-    let line = "";
-    for (const word of para.split(/(?<= )/)) {
-      if (line && ctx.measureText(line + word).width > width) { out.push(line.trimEnd()); line = word; } else line += word;
-    }
-    out.push(line.trimEnd());
-  }
-  return out;
-}
+export const wrap = (ctx: CanvasRenderingContext2D, s: string, width: number): string[] => wrapText(s, width, (t) => ctx.measureText(t).width);
 
 /** shortcut: pictures are decoded once and kept for the life of the page; a board of many large photos would want eviction. */
 const images = new Map<string, HTMLImageElement>();
@@ -249,7 +239,7 @@ function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
   ctx.font = `${it.size}px ${it.font === "hand" ? HAND_FONT : "sans-serif"}`;
   ctx.textBaseline = "top";
   if (!it.calc) {
-    const lines = it.s.split("\n"), ws = it.al ? lines.map((l) => ctx.measureText(l).width) : [], wide = Math.max(0, ...ws);
+    const lines = it.w ? wrap(ctx, it.s, it.w) : it.s.split("\n"), ws = it.al ? lines.map((l) => ctx.measureText(l).width) : [], wide = it.w ?? Math.max(0, ...ws); // a set width: wrapped to it, aligned in it
     lines.forEach((l, i) => ctx.fillText(l, it.x + (it.al ? (wide - ws[i]) / (it.al === "c" ? 2 : 1) : 0), it.y + i * it.size * 1.25));
     return;
   }
