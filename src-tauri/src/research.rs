@@ -653,6 +653,8 @@ fn solo_brief(run: &ResearchRun, required: bool) -> String {
         "4. Stop as soon as your notes answer the question, or when the budget runs out, and write \
          the answer."
     };
+    // A required run must spend its whole budget, so only a free one is told to skip what it knows.
+    let known = if required { "" } else { " Search for what you don't already know or can't be sure of; a sub-question you can answer well from memory needs no search." };
     let size = if required { " The run requires all of it, so ask for what the question deserves." } else { "" };
     if run.auto_budget {
         return format!(
@@ -663,12 +665,13 @@ fn solo_brief(run: &ResearchRun, required: bool) -> String {
              searches and a page or two; comparing options or surveying a field needs more. You can't raise it later.{size}\n\
              2. For each sub-question, smart_search, then smart_fetch the one or two most promising pages. \
              A page already read is never read again. Search snippets are leads, not sources: read a page \
-             before you rely on it.\n\
+             before you rely on it.{known}\n\
              3. After each page, research_note what it establishes, with its page number.\n\
              {stop} Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
              list of the pages you read is added under your answer for you, so do not write one.",
             s = run.max_searches,
             f = run.max_fetches,
+            known = known,
         );
     }
     format!(
@@ -677,12 +680,13 @@ fn solo_brief(run: &ResearchRun, required: bool) -> String {
          1. Call research_note with the sub_questions the answer depends on.\n\
          2. For each, smart_search, then smart_fetch the one or two most promising pages. Each page \
          you read is one of your {f}; a page already read is never read again. Search snippets are \
-         leads, not sources: read a page before you rely on it.\n\
+         leads, not sources: read a page before you rely on it.{known}\n\
          3. After each page, research_note what it establishes, with its page number.\n\
          {stop} Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
          list of the pages you read is added under your answer for you, so do not write one.",
         s = run.max_searches,
         f = run.max_fetches,
+        known = known,
     )
 }
 
@@ -1314,6 +1318,15 @@ mod tests {
         assert_eq!(gate(&run_at(20, 20, 10, 10), 0, 0, None, false), Gate::Accept);
         let stopped = ResearchRun { stop_reason: Some("budget".into()), ..run_at(2, 20, 5, 10) };
         assert_eq!(gate(&stopped, 0, 0, None, false), Gate::Accept);
+    }
+
+    #[test]
+    fn a_free_run_is_told_not_to_search_what_it_knows_but_a_required_one_is_not() {
+        let run = run_at(0, 20, 0, 10);
+        assert!(solo_brief(&run, false).contains("answer well from memory"));
+        assert!(!solo_brief(&run, true).contains("from memory"));
+        let auto = ResearchRun { auto_budget: true, ..run };
+        assert!(solo_brief(&auto, false).contains("answer well from memory"));
     }
 
     #[test]
