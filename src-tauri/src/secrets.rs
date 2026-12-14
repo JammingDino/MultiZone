@@ -1,0 +1,529 @@
+//! Named secrets for tool runs (docs/designs/secrets.md).
+//!
+//! The user saves `GITHUB_TOKEN = ghp_…`; the model only ever reads and writes
+//! `<secret:GITHUB_TOKEN>`. [`prepare`] fills the value into a tool call's
+//! arguments just before it runs (only for the tools in [`substitutes`], only a
+//! name the zone allows, never in a guest's turn), and [`Loaded::redact`] turns
+//! every stored value back into its placeholder in what the tool returned,
+//! before the model, the window, history, events or exports see it.
+//!
+//! Values live in `secret_store` (the keychain on macOS); only the names sit in
+//! the `settings` table. With no secrets saved every function here is a no-op.
+
+use crate::error::{AppError, AppResult};
+use base64::Engine;
+use serde_json::Value;
+use sqlx::SqlitePool;
+use std::sync::{Arc, LazyLock, RwLock};
+
+/// `settings` row holding the names, a JSON array. Never the values.
+const NAMES_KEY: &str = "user_secrets";
+/// Shorter values would redact ordinary words out of every result.
+pub const MIN_LEN: usize = 4;
+const MAX_LEN: usize = 8192;
+
+fn store_key(name: &str) -> String {
+    format!("user_secret:{name}")
+}
+
+fn placeholder(name: &str) -> String {
+    format!("<secret:{name}>")
+}
+
+static PLACEHOLDER: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"<secret:([A-Za-z0-9_]+)>").unwrap());
+
+/// Upper-case letters, digits and `_`, starting with a letter, up to 64.
+pub fn normalise_name(raw: &str) -> AppResult<String> {
+    let n = raw.trim().to_uppercase();
+    let ok = n.len() <= 64
+        && n.starts_with(|c: char| c.is_ascii_uppercase())
+        && n.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if ok {
+        Ok(n)
+    } else {
+        Err(AppError::Invalid(format!(
+            "\"{}\" can't be a secret name: use letters, digits and _, starting with a letter (like GITHUB_TOKEN)",
+            raw.trim()
+        )))
+    }
+}
+
+fn check_value(v: &str) -> AppResult<String> {
+    // A pasted value often carries the line break after it.
+    let v = v.trim_end_matches(['\n', '\r']);
+    if v.chars().count() < MIN_LEN {
+        return Err(AppError::Invalid(format!("a secret's value needs at least {MIN_LEN} characters, or it can't be hidden from results")));
+    }
+    if v.len() > MAX_LEN {
+        return Err(AppError::Invalid("a secret's value can be at most 8 KB".into()));
+    }
+    Ok(v.to_string())
+}
+
+pub async fn names(db: &SqlitePool) -> Vec<String> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1").bind(NAMES_KEY).fetch_optional(db).await.ok().flatten();
+    raw.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default()
+}
+
+async fn save_names(db: &SqlitePool, names: &[String]) -> AppResult<()> {
+    sqlx::query("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(NAMES_KEY)
+        .bind(serde_json::to_string(names).unwrap_or_default())
+        .execute(db)
+        .await?;
+    invalidate();
+    Ok(())
+}
+
+/// Save a new secret, or a new value for one that exists. → the names.
+pub async fn add(db: &SqlitePool, name: &str, value: &str) -> AppResult<Vec<String>> {
+    let name = normalise_name(name)?;
+    let value = check_value(value)?;
+    crate::secret_store::set(db, &store_key(&name), &value).await?;
+    let mut all = names(db).await;
+    if !all.contains(&name) {
+        all.push(name);
+        all.sort();
+    }
+    save_names(db, &all).await?;
+    Ok(all)
+}
+
+/// Rename and/or give a new value. A rename follows into every zone's allow list.
+pub async fn update(db: &SqlitePool, name: &str, rename: Option<&str>, value: Option<&str>) -> AppResult<Vec<String>> {
+    let name = normalise_name(name)?;
+    let mut all = names(db).await;
+    if !all.contains(&name) {
+        return Err(AppError::NotFound(format!("no secret named {name}")));
+    }
+    if let Some(v) = value {
+        crate::secret_store::set(db, &store_key(&name), &check_value(v)?).await?;
+        invalidate();
+    }
+    if let Some(to) = rename {
+        let to = normalise_name(to)?;
+        if to != name {
+            if all.contains(&to) {
+                return Err(AppError::Invalid(format!("there is already a secret named {to}")));
+            }
+            let v = crate::secret_store::get(db, &store_key(&name)).await?.unwrap_or_default();
+            crate::secret_store::set(db, &store_key(&to), &v).await?;
+            crate::secret_store::delete(db, &store_key(&name)).await?;
+            all.retain(|n| n != &name);
+            all.push(to.clone());
+            all.sort();
+            save_names(db, &all).await?;
+            rewrite_zone_lists(db, &name, Some(&to)).await?;
+        }
+    }
+    Ok(all)
+}
+
+pub async fn remove(db: &SqlitePool, name: &str) -> AppResult<Vec<String>> {
+    let name = normalise_name(name)?;
+    crate::secret_store::delete(db, &store_key(&name)).await?;
+    let mut all = names(db).await;
+    all.retain(|n| n != &name);
+    save_names(db, &all).await?;
+    // Else a later secret of the same name would inherit the old one's zones.
+    rewrite_zone_lists(db, &name, None).await?;
+    Ok(all)
+}
+
+async fn rewrite_zone_lists(db: &SqlitePool, from: &str, to: Option<&str>) -> AppResult<()> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, tool_config FROM zones WHERE tool_config LIKE ?1")
+        .bind(format!("%\"{from}\"%"))
+        .fetch_all(db)
+        .await?;
+    for (id, tc) in rows {
+        let Ok(mut v) = serde_json::from_str::<Value>(&tc) else { continue };
+        let Some(list) = v.get_mut("secrets").and_then(Value::as_array_mut) else { continue };
+        let before = list.len();
+        list.retain(|n| n.as_str() != Some(from));
+        if list.len() == before {
+            continue;
+        }
+        if let Some(t) = to {
+            list.push(Value::from(t));
+        }
+        sqlx::query("UPDATE zones SET tool_config = ?1 WHERE id = ?2").bind(v.to_string()).bind(id).execute(db).await?;
+    }
+    Ok(())
+}
+
+/// The names a zone may have filled in: its tool config's `secrets` array.
+pub fn allowed(zone_config: &Value) -> Vec<String> {
+    zone_config
+        .get("secrets")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_uppercase)).collect())
+        .unwrap_or_default()
+}
+
+/// The prompt line naming the secrets this zone may use; None when there are none.
+pub async fn prompt_line(db: &SqlitePool, tool_config: &str) -> Option<String> {
+    let zone: Value = serde_json::from_str(tool_config).unwrap_or(Value::Null);
+    let ok = allowed(&zone);
+    let usable: Vec<String> = names(db).await.into_iter().filter(|n| ok.contains(n)).collect();
+    if usable.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Saved secrets you can use: {}. Write `<secret:NAME>` where the value belongs in a shell command or its env, \
+         code you run, an http_request header or body, a terminal, or an MCP tool's arguments; it is filled in when \
+         the tool runs. You never see the values: results show `<secret:NAME>` instead. Don't ask the user for them, \
+         and don't try to print, encode or send them anywhere they weren't meant for.",
+        usable.iter().map(|n| placeholder(n)).collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// Tools whose arguments get values. Others keep a placeholder as plain text,
+/// so writing docs that mention `<secret:X>` stays literal.
+pub fn substitutes(tool: &str) -> bool {
+    crate::mcp::is_mcp_tool(tool)
+        || matches!(tool, "bash" | "wsl_exec" | "execute_code" | "http_request" | "terminal_start" | "terminal_write")
+}
+
+// ─── Loaded values and redaction ──────────────────────────────────────────
+
+#[derive(Default)]
+pub struct Loaded {
+    values: Vec<(String, String)>,
+    /// (text to hide, its placeholder), longest first so a value inside another's encoding goes last.
+    variants: Vec<(String, String)>,
+}
+
+static CACHE: RwLock<Option<Arc<Loaded>>> = RwLock::new(None);
+
+fn invalidate() {
+    if let Ok(mut c) = CACHE.write() {
+        *c = None;
+    }
+}
+
+/// encodeURIComponent's set: everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ).
+const URI: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-').remove(b'_').remove(b'.').remove(b'!').remove(b'~').remove(b'*').remove(b'\'').remove(b'(').remove(b')');
+
+impl Loaded {
+    pub fn from_values(values: Vec<(String, String)>) -> Self {
+        let mut variants: Vec<(String, String)> = Vec::new();
+        for (name, v) in &values {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(v);
+            let forms = [
+                v.clone(),
+                // Results are JSON: a value with a quote or backslash appears escaped.
+                serde_json::to_string(v).unwrap_or_default().trim_matches('"').to_string(),
+                b64.clone(),
+                b64.trim_end_matches('=').to_string(),
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v),
+                percent_encoding::utf8_percent_encode(v, URI).to_string(),
+            ];
+            for f in forms {
+                if f.chars().count() >= MIN_LEN && !variants.iter().any(|(x, _)| x == &f) {
+                    variants.push((f, placeholder(name)));
+                }
+            }
+        }
+        variants.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        Loaded { values, variants }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    pub fn redact(&self, s: &str) -> String {
+        let mut out = s.to_string();
+        for (v, ph) in &self.variants {
+            if out.contains(v.as_str()) {
+                out = out.replace(v.as_str(), ph);
+            }
+        }
+        out
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        self.values.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    /// The longest tail of `s` that could be the start of a hidden value.
+    fn held_tail(&self, s: &str) -> usize {
+        let max = self.variants.first().map_or(0, |(v, _)| v.len());
+        let mut best = 0;
+        for (i, _) in s.char_indices().rev() {
+            let tail = &s[i..];
+            if tail.len() >= max {
+                break;
+            }
+            if self.variants.iter().any(|(v, _)| v.starts_with(tail)) {
+                best = tail.len();
+            }
+        }
+        best
+    }
+}
+
+/// Every saved value, cached until one changes.
+pub async fn loaded(db: &SqlitePool) -> Arc<Loaded> {
+    if !cfg!(test) {
+        if let Some(l) = CACHE.read().ok().and_then(|c| c.clone()) {
+            return l;
+        }
+    }
+    let mut values = Vec::new();
+    for n in names(db).await {
+        if let Ok(Some(v)) = crate::secret_store::get(db, &store_key(&n)).await {
+            values.push((n, v));
+        }
+    }
+    let l = Arc::new(Loaded::from_values(values));
+    if let Ok(mut c) = CACHE.write() {
+        *c = Some(l.clone());
+    }
+    l
+}
+
+/// Redacts output that arrives in pieces: a value split across two pieces is
+/// still caught, because a tail that could begin one is held for the next.
+pub struct Stream {
+    set: Arc<Loaded>,
+    held: String,
+}
+
+impl Stream {
+    pub fn new(set: Arc<Loaded>) -> Self {
+        Stream { set, held: String::new() }
+    }
+
+    pub fn push(&mut self, chunk: &str) -> String {
+        if self.set.is_empty() {
+            return chunk.to_string();
+        }
+        let joined = std::mem::take(&mut self.held) + chunk;
+        let mut out = self.set.redact(&joined);
+        let keep = self.set.held_tail(&out);
+        self.held = out.split_off(out.len() - keep);
+        out
+    }
+
+    /// The end of the output: whatever was held goes out.
+    pub fn finish(&mut self) -> String {
+        std::mem::take(&mut self.held)
+    }
+}
+
+tokio::task_local! {
+    /// The values a running tool call must keep out of what it writes: set by
+    /// the turn around `tools::dispatch`, read where output is cut or parked.
+    static ACTIVE: Arc<Loaded>;
+}
+
+pub async fn scope<F: std::future::Future>(set: Arc<Loaded>, f: F) -> F::Output {
+    ACTIVE.scope(set, f).await
+}
+
+/// `s` redacted with the running call's values; unchanged outside a tool call.
+pub fn redact_active(s: &str) -> String {
+    ACTIVE.try_with(|l| l.redact(s)).unwrap_or_else(|_| s.to_string())
+}
+
+/// The running call's values, for output read on another task.
+pub fn active() -> Option<Arc<Loaded>> {
+    ACTIVE.try_with(|l| l.clone()).ok()
+}
+
+// ─── Substitution ─────────────────────────────────────────────────────────
+
+/// The arguments to run `tool` with: placeholders filled in where allowed.
+/// Err is the refusal to return instead of running (nothing ran).
+pub fn prepare(set: &Loaded, tool: &str, arguments: &str, allowed: &[String], guest: bool) -> Result<String, String> {
+    if !arguments.contains("<secret:") || !substitutes(tool) {
+        return Ok(arguments.to_string());
+    }
+    let Ok(mut args) = serde_json::from_str::<Value>(arguments) else { return Ok(arguments.to_string()) };
+    let mut wanted: Vec<String> = Vec::new();
+    collect(&args, &mut wanted);
+    if wanted.is_empty() {
+        return Ok(arguments.to_string());
+    }
+    let refuse = |msg: String| Err(serde_json::json!({ "error": msg, "error_kind": "denied" }).to_string());
+    if guest {
+        return refuse("Saved secrets are never filled in for a guest's message in a shared chat, so this didn't run. Do it without the secret, or ask the host.".into());
+    }
+    for n in &wanted {
+        if set.value(n).is_none() {
+            let have: Vec<&str> = set.values.iter().map(|(n, _)| n.as_str()).filter(|n| allowed.iter().any(|a| a == n)).collect();
+            return refuse(format!(
+                "There is no saved secret named {n}, so this didn't run. {}",
+                if have.is_empty() { "This zone has none to use.".to_string() } else { format!("This zone can use: {}.", have.join(", ")) }
+            ));
+        }
+        if !allowed.iter().any(|a| a == n) {
+            return refuse(format!(
+                "This zone isn't allowed to use the secret {n}, so this didn't run. The user can allow it in the zone's settings, under Secrets."
+            ));
+        }
+    }
+    fill(&mut args, set);
+    Ok(args.to_string())
+}
+
+fn collect(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => {
+            for c in PLACEHOLDER.captures_iter(s) {
+                let n = c[1].to_uppercase();
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| collect(x, out)),
+        Value::Object(o) => o.values().for_each(|x| collect(x, out)),
+        _ => {}
+    }
+}
+
+fn fill(v: &mut Value, set: &Loaded) {
+    match v {
+        Value::String(s) => {
+            if s.contains("<secret:") {
+                *s = PLACEHOLDER
+                    .replace_all(s, |c: &regex::Captures| set.value(&c[1].to_uppercase()).unwrap_or(&c[0]).to_string())
+                    .into_owned();
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| fill(x, set)),
+        Value::Object(o) => o.values_mut().for_each(|x| fill(x, set)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn set() -> Loaded {
+        Loaded::from_values(vec![("DEMO".into(), "hunter2-xyz".into()), ("QUOTE".into(), "a\"b\\c-long".into())])
+    }
+    fn allow() -> Vec<String> {
+        vec!["DEMO".into(), "QUOTE".into()]
+    }
+
+    #[test]
+    fn fills_shell_env_http_and_mcp_arguments() {
+        let s = set();
+        let bash = prepare(&s, "bash", &json!({"command": "echo <secret:DEMO>", "env": {"TOKEN": "<secret:demo>"}}).to_string(), &allow(), false).unwrap();
+        let v: Value = serde_json::from_str(&bash).unwrap();
+        assert_eq!(v["command"], "echo hunter2-xyz");
+        assert_eq!(v["env"]["TOKEN"], "hunter2-xyz");
+        let http = prepare(&s, "http_request", &json!({"url": "https://x", "headers": {"Authorization": "Bearer <secret:QUOTE>"}}).to_string(), &allow(), false).unwrap();
+        let v: Value = serde_json::from_str(&http).unwrap();
+        assert_eq!(v["headers"]["Authorization"], "Bearer a\"b\\c-long", "a quote in the value survives JSON");
+        let mcp = prepare(&s, "mcp__db__query", &json!({"dsn": ["pg://u:<secret:DEMO>@h"]}).to_string(), &allow(), false).unwrap();
+        assert!(mcp.contains("pg://u:hunter2-xyz@h"));
+    }
+
+    #[test]
+    fn other_tools_keep_the_placeholder_as_text() {
+        let a = json!({"path": "README.md", "content": "set <secret:DEMO>"}).to_string();
+        assert_eq!(prepare(&set(), "write", &a, &allow(), false).unwrap(), a);
+    }
+
+    #[test]
+    fn a_zone_without_access_a_missing_name_and_a_guest_are_refused() {
+        let a = json!({"command": "echo <secret:DEMO>"}).to_string();
+        let e = prepare(&set(), "bash", &a, &[], false).unwrap_err();
+        assert!(e.contains("isn't allowed to use the secret DEMO") && e.contains("didn't run"), "{e}");
+        let e = prepare(&set(), "bash", &json!({"command": "<secret:NOPE>"}).to_string(), &allow(), false).unwrap_err();
+        assert!(e.contains("no saved secret named NOPE"), "{e}");
+        let e = prepare(&set(), "bash", &a, &allow(), true).unwrap_err();
+        assert!(e.contains("guest"), "{e}");
+        assert!(!e.contains("hunter2"));
+    }
+
+    #[test]
+    fn redacts_the_value_and_its_cheap_encodings() {
+        let s = set();
+        let b64 = base64::engine::general_purpose::STANDARD.encode("hunter2-xyz");
+        let out = s.redact(&format!("a hunter2-xyz b {b64} c hunter2-xyz"));
+        assert_eq!(out, "a <secret:DEMO> b <secret:DEMO> c <secret:DEMO>");
+        // As it appears inside a JSON result.
+        let json = json!({"stdout": "a\"b\\c-long"}).to_string();
+        assert_eq!(s.redact(&json), r#"{"stdout":"<secret:QUOTE>"}"#);
+        assert_eq!(s.redact("x=a%22b%5Cc-long"), "x=<secret:QUOTE>");
+        assert_eq!(Loaded::default().redact("hunter2-xyz"), "hunter2-xyz", "no secrets: unchanged");
+    }
+
+    #[test]
+    fn a_value_split_across_chunks_is_still_redacted() {
+        let mut st = Stream::new(Arc::new(set()));
+        let mut seen = String::new();
+        for chunk in ["out: hun", "ter", "2-x", "yz done\nhunter", "2-xyz"] {
+            seen += &st.push(chunk);
+        }
+        seen += &st.finish();
+        assert_eq!(seen, "out: <secret:DEMO> done\n<secret:DEMO>");
+        let mut st = Stream::new(Arc::new(set()));
+        assert_eq!(st.push("hun"), "", "a possible start is held");
+        assert_eq!(st.push("gry"), "hungry", "and let go once it can't be one");
+    }
+
+    #[tokio::test]
+    async fn a_bash_run_gets_the_value_and_its_result_shows_the_placeholder() {
+        let s = Arc::new(set());
+        let args = prepare(&s, "bash", &json!({"command": "echo \"[$T] <secret:DEMO>\"", "env": {"T": "<secret:DEMO>"}}).to_string(), &allow(), false).unwrap();
+        let args: Value = serde_json::from_str(&args).unwrap();
+        // Outside a call's scope nothing is hidden: the command really got the value, twice.
+        let raw = crate::tools::shell::run(&args, &json!({}), None, None).await.unwrap();
+        assert!(raw.contains("[hunter2-xyz] hunter2-xyz"), "{raw}");
+        assert!(s.redact(&raw).contains("[<secret:DEMO>] <secret:DEMO>"));
+        // Inside it (as the turn runs it), the result is already clean.
+        let out = scope(s.clone(), crate::tools::shell::run(&args, &json!({}), None, None)).await.unwrap();
+        assert!(out.contains("[<secret:DEMO>] <secret:DEMO>") && !out.contains("hunter2"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn output_cut_to_its_tail_hides_a_value_split_by_the_cut() {
+        let s = Arc::new(set());
+        // The cut keeps the last MAX_RETURN_CHARS characters: put the value across it.
+        let tail = "x".repeat(crate::tools::shell::MAX_RETURN_CHARS - 5);
+        let text = format!("{}hunter2-xyz{tail}", "a".repeat(100));
+        let (kept, file) = scope(s, async { crate::tools::shell::spill(&text, "secret-test") }).await;
+        assert!(!kept.contains("2-xyz") && !kept.contains("hunter"), "no half value at the edge");
+        let parked = std::fs::read_to_string(file.expect("parked")).unwrap();
+        assert!(parked.contains("<secret:DEMO>") && !parked.contains("hunter2"), "the parked file is redacted too");
+    }
+
+    #[test]
+    fn names_follow_the_rules() {
+        assert_eq!(normalise_name(" github_token ").unwrap(), "GITHUB_TOKEN");
+        assert!(normalise_name("1ABC").is_err());
+        assert!(normalise_name("A-B").is_err());
+        assert!(check_value("abc").is_err());
+        assert_eq!(check_value("abcd\n").unwrap(), "abcd");
+    }
+
+    #[tokio::test]
+    async fn add_rename_delete_keep_values_out_of_the_database_rows_and_follow_zones() {
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        add(&db, "demo", "s3cret-value").await.unwrap();
+        let settings: String = sqlx::query_scalar("SELECT group_concat(value) FROM settings").fetch_one(&db).await.unwrap();
+        assert!(!settings.contains("s3cret-value"), "settings hold names only");
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"secrets\":[\"DEMO\"]}', 0, 0)").execute(&db).await.unwrap();
+        update(&db, "DEMO", Some("renamed"), None).await.unwrap();
+        assert_eq!(names(&db).await, vec!["RENAMED".to_string()]);
+        assert_eq!(loaded(&db).await.value("RENAMED"), Some("s3cret-value"));
+        let tc: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = 'z'").fetch_one(&db).await.unwrap();
+        assert!(tc.contains("RENAMED") && !tc.contains("\"DEMO\""), "{tc}");
+        remove(&db, "RENAMED").await.unwrap();
+        let tc: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = 'z'").fetch_one(&db).await.unwrap();
+        assert!(!tc.contains("RENAMED"), "a deleted secret leaves every zone's list");
+        assert!(names(&db).await.is_empty());
+        assert!(loaded(&db).await.is_empty());
+    }
+}

@@ -62,6 +62,11 @@ pub fn definition() -> Tool {
                         "enum": ["auto", "cmd", "powershell", "bash"],
                         "description": "Shell to use. 'auto' picks PowerShell on Windows and bash/sh on Unix."
                     },
+                    "env": {
+                        "type": "object",
+                        "description": "Extra environment variables for this command, e.g. {\"GITHUB_TOKEN\": \"<secret:GITHUB_TOKEN>\"}.",
+                        "additionalProperties": { "type": "string" }
+                    },
                     "timeout": {
                         "type": "integer",
                         "description": "Seconds before the command is stopped. Raise it for a long build or test suite: one that hangs (a test that loops) runs until its timeout. Run the tests for the code you changed before a whole suite. Output printed before a timeout is still returned."
@@ -83,6 +88,8 @@ pub fn spill_dir() -> std::path::PathBuf {
 /// Keep the tail of a long output and park the whole thing on disk. Returns
 /// what to send and, when cut, where the rest is.
 pub(crate) fn spill(text: &str, tag: &str) -> (String, Option<String>) {
+    // Before the cut and the file: a value split by the cut, or parked on disk, stays hidden.
+    let text = &crate::secrets::redact_active(text);
     let n = text.chars().count();
     if n <= MAX_RETURN_CHARS {
         return (text.to_string(), None);
@@ -201,6 +208,9 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
 
         if let Some(dir) = &workdir {
             cmd.current_dir(dir);
+        }
+        if let Some(env) = args.get("env").and_then(Value::as_object) {
+            cmd.envs(env.iter().filter_map(|(k, v)| v.as_str().map(|v| (k, v))));
         }
         // Its own process group, so a timeout or Stop ends what the shell
         // started too, not only the shell (see `Group`).

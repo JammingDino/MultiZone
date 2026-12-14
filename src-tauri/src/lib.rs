@@ -58,6 +58,7 @@ mod schedule;
 mod triggers;
 mod google;
 mod secret_store;
+mod secrets;
 mod goals;
 mod limit_resume;
 mod provider_queue;
@@ -563,6 +564,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::triggers::google_status,
         commands::triggers::google_connect,
         commands::triggers::google_disconnect,
+        commands::secrets::list_secrets,
+        commands::secrets::add_secret,
+        commands::secrets::update_secret,
+        commands::secrets::delete_secret,
         commands::projects::setup_new_project,
         commands::projects::draw_project_icon,
         commands::projects::list_generated_icons,

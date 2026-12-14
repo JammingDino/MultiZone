@@ -4263,6 +4263,17 @@ async fn run_participant_turn_inner(
                 None => tc.function.arguments.clone(),
             };
 
+            // Saved secrets (docs/designs/secrets.md): the call runs with the values
+            // filled in, or is refused in plain words. History, the approval card and
+            // events keep the placeholders the model wrote.
+            let secrets = crate::secrets::loaded(&ctx.db).await;
+            let exec_arguments = crate::secrets::prepare(
+                &secrets,
+                &tc.function.name,
+                &call_arguments,
+                &crate::secrets::allowed(&zone_config),
+                crate::remote::share::is_guest_turn(chat_id),
+            );
             let result = if approved {
                 sink.emit_for(
                     chat_id,
@@ -4300,12 +4311,15 @@ async fn run_participant_turn_inner(
                 } else if tc.function.name == crate::tools::lead::NAME {
                     // Served here: it reads the turn's messages and counts against the turn's cap.
                     lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults).await
+                } else if let Err(refusal) = &exec_arguments {
+                    // A secret this call may not have: refused in plain words, nothing ran.
+                    refusal.clone()
                 } else {
                 // A panicking tool fails as that call, not the turn: unwinding past
                 // here would skip the turn's ending and leave the chat "running" for good.
-                let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(tools::dispatch(
+                let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
                     &tc.function.name,
-                    &call_arguments,
+                    exec_arguments.as_deref().unwrap_or(&call_arguments),
                     &zone_config,
                     &ctx.db,
                     chat_id,
@@ -4315,7 +4329,7 @@ async fn run_participant_turn_inner(
                     ctx,
                     sink,
                     Some(zone.id.as_str()),
-                )));
+                ))));
                 // Stop ends a running tool too (0.23.2): dropping it kills a
                 // shell's process rather than waiting out its timeout. The call
                 // is answered as stopped, with what a shell had printed (0.23.3),
@@ -4363,6 +4377,9 @@ async fn run_participant_turn_inner(
                 .to_string()
             };
 
+            // The one place a result is cleaned: every saved value (and its cheap
+            // encodings) back to `<secret:NAME>` before the model, window or history.
+            let result = if secrets.is_empty() { result } else { secrets.redact(&result) };
             // A repaired call says so in its result, where the user reading the
             // tool card and the model reading the result both see it.
             let result = match repaired_calls.get(&tc.id) {

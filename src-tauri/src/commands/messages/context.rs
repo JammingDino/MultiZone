@@ -52,6 +52,8 @@ pub enum SnippetKind {
     Trust,
     /// A compete run is open: hand the fix to the candidates, then pick (0.23.3).
     Compete,
+    /// The saved secrets this zone may use, by name only (docs/designs/secrets.md).
+    Secrets,
 }
 
 impl SnippetKind {
@@ -77,6 +79,7 @@ impl SnippetKind {
             Self::PlanOffer => "Planning available",
             Self::Trust => "Trust and refusals",
             Self::Compete => "Compete run",
+            Self::Secrets => "Secrets (names only)",
         }
     }
 
@@ -369,6 +372,12 @@ pub async fn build_system_snippets(
         // What read text may do and what a refusal means (0.18.1). As stable
         // as the loop preamble, so it sits beside it.
         snippets.push((SnippetKind::Trust, trust_block(has("subchat") && !agents_held)));
+        // Names only, and never in a guest's turn, where they would not be filled in.
+        if !crate::remote::share::is_guest_turn(chat_id) {
+            if let Some(line) = crate::secrets::prompt_line(db, &zone.tool_config).await {
+                snippets.push((SnippetKind::Secrets, line));
+            }
+        }
     }
 
     // Rolling context (0.18): standing instructions, stable for as long as the

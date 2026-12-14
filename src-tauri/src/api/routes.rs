@@ -127,6 +127,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
+    r("GET", "/api/secrets", "Saved secrets for tool runs (docs/designs/secrets.md): their names, never values → [\"GITHUB_TOKEN\", …]. A zone may use those named in its toolConfig `secrets` array (none by default); the model writes `<secret:NAME>` in bash (command or env), execute_code, http_request, terminal_start/terminal_write and MCP tool arguments, the value is filled in when the call runs, and every value (and its base64, URL- and JSON-escaped forms) is shown as `<secret:NAME>` in results. A guest's turn never gets values"),
+    r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 4 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table)"),
+    r("PATCH", "/api/secrets/:name", "Rename and/or replace a secret: {rename?, value?} → the names. A rename follows into every zone's `secrets` list"),
+    r("DELETE", "/api/secrets/:name", "Forget a secret (and take it off every zone's list) → the names"),
 
     // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
     r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
@@ -610,6 +614,10 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
+    ("secrets::list_secrets", Route("GET /api/secrets")),
+    ("secrets::add_secret", Route("POST /api/secrets")),
+    ("secrets::update_secret", Route("PATCH /api/secrets/:name")),
+    ("secrets::delete_secret", Route("DELETE /api/secrets/:name")),
     ("share::get_chat_share", Route("GET /api/chats/:id/share")),
     ("share::start_chat_share", Route("POST /api/chats/:id/share")),
     ("share::update_chat_share", Route("PATCH /api/chats/:id/share")),
@@ -4955,6 +4963,24 @@ pub async fn google_connect(State(st): State<ApiState>, Json(body): Json<Value>)
 pub async fn google_disconnect(State(st): State<ApiState>) -> ApiResult<StatusCode> {
     commands::triggers::google_disconnect(app_state(&st)).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn list_secrets(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::names(&app_state(&st).db).await).into_response())
+}
+
+pub async fn add_secret(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let name = body["name"].as_str().ok_or_else(|| invalid("'name' is required".into()))?;
+    let value = body["value"].as_str().ok_or_else(|| invalid("'value' is required".into()))?;
+    Ok(Json(crate::secrets::add(&app_state(&st).db, name, value).await?).into_response())
+}
+
+pub async fn update_secret(State(st): State<ApiState>, Path(name): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::update(&app_state(&st).db, &name, body["rename"].as_str(), body["value"].as_str()).await?).into_response())
+}
+
+pub async fn delete_secret(State(st): State<ApiState>, Path(name): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::remove(&app_state(&st).db, &name).await?).into_response())
 }
 
 /// `POST /api/hooks/:id?token=…` — no bearer token: the hook's own token is

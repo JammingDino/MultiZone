@@ -434,6 +434,11 @@ impl GuestTurn {
     }
 }
 
+/// Whether the chat's running turn answers a guest (docs/LIVE_SHARING.md).
+pub fn is_guest_turn(chat_id: &str) -> bool {
+    GUEST_TURNS.lock().map_or(true, |m| m.contains_key(chat_id))
+}
+
 impl Drop for GuestTurn {
     fn drop(&mut self) {
         if let Ok(mut m) = GUEST_TURNS.lock() {

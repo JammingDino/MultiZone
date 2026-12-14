@@ -400,6 +400,7 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
             if !err.trim().is_empty() {
                 text.push_str(&err);
             }
+            let mut text = crate::secrets::redact_active(&text);
             if text.len() > MAX_OUTPUT_CHARS {
                 text.truncate(MAX_OUTPUT_CHARS);
                 text.push_str("\n[output truncated]\n");
