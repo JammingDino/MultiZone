@@ -50,3 +50,22 @@ Not verified: whet's stars; hermes details; hashline per-model table (only the a
 ## MultiZone's own research run (part B): not run
 
 The provider at http://100.67.198.76:8000 did not answer: `GET /v1/models` timed out after 10 s and a ping got 100% loss. This Mac mini has only the LAN address 192.168.1.3 and no Tailscale interface, so the Tailscale peer is unreachable from here. The debug binary exists (`src-tauri/target/debug/multizone`, built 14 Dec 05:30), so the run can be retried once the host is reachable. I did not start `wres` or any process, and I did not try other models (the free local oMLX model is off limits for this task). No MultiZone bugs or friction were observed because nothing was run. Usage at start: 36% of the week, below the linear line (about 49%).
+
+## MultiZone's own run (part B, second attempt): blocked, no answer produced
+
+Setup that worked: `mzh fresh wres` from the main worktree's debug build (MultiZone 0.23.8), bound to 127.0.0.1, `MULTIZONE_SECRETS=db`, `MULTIZONE_TAILSCALE` pointing at a script that exits 1, extraction turned off (`brain.extract=false`) before adding the provider. Provider `http://192.168.1.3:8000/v1`, key `ollama`, model `mlx-community--Qwen4-35B-A3B-oQ4e-mtp` (GET /v1/models answered at once, and a direct chat completion answered in under a second). A zone with `smart_search`, `smart_fetch`, `date_time` was created.
+
+What happened: `POST /api/chats/:id/research` returned 201 and the run went `queued` to `running` within 3 s, then sat at 0 searches / 0 pages. After 17 minutes the chat held only the user message: no assistant message, no tool call, and no outbound connection from the app to port 8000 (checked with `lsof`). A second run with a headless Chromium page open on the UI behaved the same for 10 more minutes. I stopped both.
+
+Isolation: a plain `POST /api/chats/:id/messages?wait=true` ("reply pong") on the same zone also never completed in 60 s, with debug logging on (`RUST_LOG=multizone_lib=debug`) and nothing logged about the turn. The same plain message through `mzh mock` (the mock provider on 127.0.0.1, zone Brainstormer) also hung for 40 s. So the fault is not Deep Research, the model server, or the 192.168 address: on this fresh profile and this binary, no turn starts at all through the API. I did not find the cause without editing or building, which the task forbids.
+
+Not done: timing, link spot-check (5 links), comparison with the table above. There is no answer to judge.
+
+Bugs and friction to look at (all from this run):
+1. On a fresh profile, `POST /chats/:id/messages` and `POST /chats/:id/research` accept the request and then the turn never produces an assistant message, a tool call, an error or a log line. `start_research` and `start_compete` spawn the turn with `let _ = run_send_entry(...)` (src-tauri/src/api/mod.rs around lines 1440 and 1470), so a failed turn start is swallowed; the research run stays `running` forever. At minimum the run should go to `stopped`/`failed` with the error.
+2. `GET /api/zones` is empty on a fresh profile until a page loads (starter zones are seeded by the page), so an API-only first run has to create its own zone. Creating a zone with an unknown tool group returns a helpful error that lists the valid groups (good), but `web` is a natural guess and is not one.
+3. A fresh profile sets `defaultDirectory` to `/Users/ai/Downloads`, a folder the rules for this task say to avoid; research does not use it, but a first run points at it.
+4. `mzh mock <name> <port>` wires the mock to the instance's first zone; on a fresh profile that was a starter zone that appeared only after my page-less API calls, so it was easy to wire the wrong zone.
+5. Probably unrelated to the hang but worth a check: the chat the first run used still showed one `running` research run after `POST /research/:id/stop`; the stop returned the run but its status did not change within a minute, because no turn was there to notice the closed budget.
+
+Cleanup: `mzh stop wres` (app and mock), the headless Chromium and the poll scripts were all stopped. Scratch files are in /private/tmp/wres (setup.mjs, run.mjs, rt.mjs, rt2.mjs). Week usage went from 36% to 37%.
