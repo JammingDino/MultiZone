@@ -83,6 +83,23 @@ fn same_host(host: &str, name: &str) -> bool {
     !name.is_empty() && h == name.trim_end_matches('.').to_ascii_lowercase()
 }
 
+/// Who is calling, for the pairing card and the device list: through `tailscale
+/// serve` every request comes from this computer, and the tailnet device is the
+/// first `X-Forwarded-For`. Read only from a loopback peer on the tailnet name,
+/// which only tailscaled (or this computer itself) can be.
+pub fn caller(peer: Option<std::net::IpAddr>, headers: &axum::http::HeaderMap) -> Option<String> {
+    let host = headers.get(axum::http::header::HOST).and_then(|h| h.to_str().ok());
+    caller_on(peer, headers, is_host(host))
+}
+
+fn caller_on(peer: Option<std::net::IpAddr>, headers: &axum::http::HeaderMap, tailnet: bool) -> Option<String> {
+    let forwarded = || headers.get("x-forwarded-for")?.to_str().ok()?.split(',').next()?.trim().parse::<std::net::IpAddr>().ok();
+    match peer {
+        Some(p) if p.is_loopback() && tailnet => Some(forwarded().unwrap_or(p).to_string()),
+        p => p.map(|p| p.to_string()),
+    }
+}
+
 // ─── What `tailscale serve status --json` says about 443 ─────────────────────
 
 #[derive(Debug, PartialEq)]
@@ -343,6 +360,21 @@ mod tests {
         }
         assert!(!same_host("", ""));
         assert!(!is_host(Some("mac.tail1.ts.net")), "nothing is a host while off");
+    }
+
+    #[test]
+    fn the_caller_behind_tailscale_serve_is_the_forwarded_one_and_only_there() {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("x-forwarded-for", "100.101.102.103, 10.0.0.1".parse().unwrap());
+        let lo = Some("127.0.0.1".parse().unwrap());
+        let lan = Some("192.168.1.20".parse().unwrap());
+        assert_eq!(caller_on(lo, &h, true).as_deref(), Some("100.101.102.103"));
+        assert_eq!(caller_on(lo, &h, false).as_deref(), Some("127.0.0.1"), "not the tailnet name: a header proves nothing");
+        assert_eq!(caller_on(lan, &h, true).as_deref(), Some("192.168.1.20"), "a LAN peer can't claim another address");
+        assert_eq!(caller_on(lo, &axum::http::HeaderMap::new(), true).as_deref(), Some("127.0.0.1"));
+        h.insert("x-forwarded-for", "not an ip".parse().unwrap());
+        assert_eq!(caller_on(lo, &h, true).as_deref(), Some("127.0.0.1"));
+        assert_eq!(caller_on(None, &h, true), None);
     }
 
     #[test]

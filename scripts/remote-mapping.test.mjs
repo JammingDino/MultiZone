@@ -237,6 +237,9 @@ test("an address is accepted in the forms a person types it", () => {
   assert.equal(normalizeBaseUrl("192.168.1.5:9000"), "http://192.168.1.5:9000");
   assert.equal(normalizeBaseUrl(" http://192.168.1.5:8765/ "), "http://192.168.1.5:8765");
   assert.throws(() => normalizeBaseUrl("   "), /address/);
+  // The web app over Tailscale HTTPS: 443, not the API's port.
+  assert.equal(normalizeBaseUrl("https://mac.tail1.ts.net"), "https://mac.tail1.ts.net");
+  assert.equal(normalizeBaseUrl("https://mac.tail1.ts.net/"), "https://mac.tail1.ts.net");
 });
 
 test("a pairing link carries the desktop and the code", () => {

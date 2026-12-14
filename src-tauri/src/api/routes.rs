@@ -4239,12 +4239,13 @@ pub async fn answer_question(Path(id): Path<String>, Json(body): Json<Value>) ->
 pub async fn pair(
     State(st): State<ApiState>,
     connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let code = required(&body, "code")?;
     let name = s(&body, "name").unwrap_or_default();
     let platform = s(&body, "platform").unwrap_or_default();
-    let address = connect.map(|ci| ci.0.ip().to_string());
+    let address = crate::remote::tailnet::caller(connect.map(|ci| ci.0.ip()), &headers);
 
     let grant = crate::remote::pairing::redeem(
         &st.db,
@@ -4280,9 +4281,10 @@ pub async fn pair(
 pub async fn pair_request(
     State(st): State<ApiState>,
     connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    let address = connect.map(|ci| ci.0.ip().to_string()).unwrap_or_else(|| "unknown".into());
+    let address = crate::remote::tailnet::caller(connect.map(|ci| ci.0.ip()), &headers).unwrap_or_else(|| "unknown".into());
     let requester = crate::remote::pairing::Requester {
         name: crate::remote::pairing::clean_display_name(&s(&body, "name").unwrap_or_default()),
         platform: s(&body, "platform").unwrap_or_else(|| "other".into()),
