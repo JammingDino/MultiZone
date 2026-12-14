@@ -197,7 +197,8 @@ pub fn run() {
         let log_dir = std::env::temp_dir();
         install_panic_hook(log_dir.join("multizone_crash.txt"));
         let appender = tracing_appender::rolling::never(&log_dir, "multizone.log");
-        let (writer, guard) = tracing_appender::non_blocking(appender);
+        // The default queue is 128,000 lines, allocated up front: 4 MB resident for a log that writes a few lines a minute.
+        let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default().buffered_lines_limit(2048).finish(appender);
         tracing_subscriber::fmt()
             .with_ansi(false)
             .with_writer(writer)
