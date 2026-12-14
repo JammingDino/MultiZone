@@ -141,7 +141,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   if ((!errors || errors.length === 0) && !interrupted && !limit && !unsent) return null;
   // The live error, or (after a reload, or coming back to the phone) the outage the run stopped on.
   const outageDown = interrupted?.reason === "outage" && interrupted.error && classifyUnreachable(interrupted.error)?.kind === "model";
-  const modelDown = (errors ?? []).some((e) => e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model") || !!outageDown;
+  const modelDown = (errors ?? []).some((e) => !e.kind && classifyUnreachable(e.message)?.kind === "model") || !!outageDown;
 
   return (
     <div className="flex flex-col gap-2">
@@ -150,7 +150,14 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
         <ModelDownCard chatId={chatId} message={interrupted!.error!} onDismiss={() => useApp.getState().dismissInterrupted(chatId)} />
       )}
       {(errors ?? []).map((e, i) =>
-        e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model" ? (
+        e.kind === "notice" ? (
+          <div key={i} className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+            <span className="min-w-0 flex-1">{e.message}.</span>
+            <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}>
+              <X size={12} />
+            </button>
+          </div>
+        ) : e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model" ? (
           <ModelDownCard key={i} chatId={chatId} message={e.message} onDismiss={() => dismiss(chatId)} />
         ) : e.kind === "runaway" ? (
           <RunawayCard

@@ -1093,6 +1093,8 @@ export type StreamEvent =
   | { type: "queued"; provider: string | null }
   /** Loop detection stopped the run (0.14.1); one tool-free step still follows. */
   | { type: "runaway"; kind: "repeat" | "stuck_error" | "oscillation" | "handoff"; label: string }
+  /** A one-line aside (0.23.8): the working folder couldn't be read in time (macOS may be asking). */
+  | { type: "notice"; text: string }
   /**
    * The session spend limit stopped the run (0.14.3). A hard stop: no further
    * request is made, in this chat or any other in the session, until the limit

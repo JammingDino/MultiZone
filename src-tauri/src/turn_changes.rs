@@ -316,7 +316,7 @@ struct Turn {
     /// `None` until the first tool that can write takes the baseline: a turn with no such tool never walks the
     /// folder. Locked while that scan runs, so the tool waits for it.
     tracker: Arc<tokio::sync::Mutex<Option<Tracker>>>,
-    dirs: Vec<PathBuf>,
+    dirs: Vec<String>,
     message_id: Mutex<Option<String>>,
     /// When the turn began: a file-tool write from before it isn't what its diff saw.
     started: std::time::Instant,
@@ -349,8 +349,11 @@ fn usable_roots(dirs: Vec<String>) -> Vec<PathBuf> {
 
 /// Start tracking a turn. Nothing is scanned yet: [`before_tool`] takes the baseline just before the first tool
 /// that can write, so a turn that only reads or answers costs no walk, here or in [`finish`].
+///
+/// Touches no disk: the folders are checked in the scan, off the runtime, since
+/// a guarded folder's first stat can sit on a macOS permission prompt.
 pub fn begin(turn_id: &str, dirs: Vec<String>) {
-    let roots = usable_roots(dirs);
+    let roots = dirs;
     if roots.is_empty() {
         return;
     }
@@ -379,7 +382,7 @@ pub async fn before_tool(turn_id: &str) {
     let dirs = t.dirs.clone();
     let scanned = tokio::task::spawn_blocking(move || {
         let started = Instant::now();
-        let roots: Vec<Root> = dirs.iter().map(|d| root_for(d)).collect();
+        let roots: Vec<Root> = usable_roots(dirs).iter().map(|d| root_for(d)).collect();
         let states: Vec<State> = roots.iter().map(scan).collect();
         (roots, states, started.elapsed())
     })

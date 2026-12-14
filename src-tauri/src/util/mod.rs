@@ -1,5 +1,6 @@
 pub mod atomic;
 pub mod children;
+pub mod folder_read;
 pub mod program;
 
 /// A named test profile from `MULTIZONE_PROFILE` (letters, digits, `-` and `_`,

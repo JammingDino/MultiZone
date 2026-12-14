@@ -112,8 +112,15 @@ pub async fn path_context(state: State<'_, AppState>, path: String) -> AppResult
 /// beside a project — but the reader decides what to open.
 #[tauri::command]
 pub async fn list_dir(path: String) -> AppResult<Vec<DirEntry>> {
-    off_runtime(move || list_dir_now(path)).await
+    // Bounded: a guarded folder (Downloads) can sit on a macOS prompt. The panel retries.
+    let dir = PathBuf::from(&path);
+    crate::util::folder_read::read(&dir, move || list_dir_now(path))
+        .await
+        .unwrap_or_else(|| Err(AppError::Other(format!("{WAITING} {}", dir.display()))))
 }
+
+/// The start of `list_dir`'s error while a folder can't be read yet; the Files panel matches it.
+pub const WAITING: &str = "Waiting for macOS permission to read";
 
 fn list_dir_now(path: String) -> AppResult<Vec<DirEntry>> {
     let dir = Path::new(&path);

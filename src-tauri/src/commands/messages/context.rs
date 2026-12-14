@@ -343,9 +343,11 @@ pub async fn build_system_snippets(
     // to be possible without moving the file.
     if !zone_tool_ids.is_empty() && project_instructions_enabled(db).await {
         if let Ok(Some(dir)) = resolve_working_dir(db, chat_id).await {
-            let dir = dir.trim().to_string();
-            if !dir.is_empty() {
-                if let Some(block) = crate::instructions::block(std::path::Path::new(&dir)) {
+            let dir = std::path::PathBuf::from(dir.trim());
+            if !dir.as_os_str().is_empty() {
+                // Off the runtime and bounded: a guarded folder's AGENTS.md can sit on a macOS prompt.
+                let d = dir.clone();
+                if let Some(Some(block)) = crate::util::folder_read::read(&dir, move || crate::instructions::block(&d)).await {
                     snippets.push((SnippetKind::ProjectInstructions, block));
                 }
             }
@@ -2166,6 +2168,47 @@ mod section_tests {
     /// The dry run builds the request the turn would send: the system message
     /// is the joined sections, the tools are the zone's, the body is the wire
     /// JSON — and no key is in it.
+    /// A working folder whose AGENTS.md can't be opened (a FIFO blocks open()
+    /// until a writer appears, as a macOS-guarded folder blocks until its prompt
+    /// is answered) must not hold up the request (0.23.8).
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_blocking_working_folder_does_not_hold_up_the_request() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO providers (id, name, base_url, api_key, default_model, created_at) VALUES ('p1', 'L', 'http://127.0.0.1:1/v1', 'k', 'm', 0)")
+            .execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO zones (id, name, provider_id, model, system_prompt, tools_enabled, tool_config, created_at, updated_at)
+             VALUES ('z1', 'Z', 'p1', 'm', 'x', '[\"read\",\"skills\"]', '{}', 0, 0)",
+        )
+        .execute(&pool).await.unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let fifo = tmp.path().join("AGENTS.md");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        std::fs::write(tmp.path().join("lib.rs"), "pub fn f() {}").unwrap();
+        sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = 'c1'")
+            .bind(tmp.path().to_string_lossy().as_ref())
+            .execute(&pool).await.unwrap();
+
+        let t = std::time::Instant::now();
+        let fr = first_request(&pool, Some("c1"), Some("z1"), None).await.unwrap();
+        assert!(t.elapsed() < std::time::Duration::from_secs(3), "took {:?}", t.elapsed());
+        assert!(!fr.body.contains("# Project instructions"));
+        assert!(crate::util::folder_read::stuck(tmp.path()));
+        // The next turn skips the folder at once rather than waiting again.
+        let t = std::time::Instant::now();
+        first_request(&pool, Some("c1"), Some("z1"), None).await.unwrap();
+        assert!(t.elapsed() < std::time::Duration::from_millis(500), "took {:?}", t.elapsed());
+
+        // Answer the "prompt": the stuck read finishes and the folder reads again.
+        drop(std::fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+        for _ in 0..200 {
+            if !crate::util::folder_read::stuck(tmp.path()) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!crate::util::folder_read::stuck(tmp.path()));
+    }
+
     #[tokio::test]
     async fn the_dry_run_matches_what_would_be_sent() {
         let pool = pool().await;

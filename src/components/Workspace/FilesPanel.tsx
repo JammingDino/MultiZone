@@ -255,8 +255,17 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
     return () => refreshBus.removeEventListener("refresh", on);
   }, [path, open, load]);
 
+  // A folder macOS guards (Downloads) can't be read until its prompt is answered: try again shortly.
+  const waiting = !!error?.includes("Waiting for macOS permission");
+  useEffect(() => {
+    if (!open || !waiting) return;
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [open, waiting, load]);
+
   if (!open) return null;
   const pad = { paddingLeft: `${depth * 14 + 26}px` };
+  if (waiting) return <div style={pad} className="py-0.5 text-[10px] text-[var(--color-text-muted)]">Waiting for macOS permission…</div>;
   if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone />;
   if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-[10px] text-[var(--color-danger)]" /></div>;
   if (entries === null) return <div style={pad} className="py-0.5 text-[10px] text-[var(--color-text-muted)]">…</div>;

@@ -502,13 +502,14 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
     let root = root.to_path_buf();
     let budget = token_budget;
 
-    let scanned = tokio::task::spawn_blocking(move || {
+    // Bounded: the walk is the first read of a guarded folder that a fresh chat makes.
+    let dir = root.clone();
+    let scanned = crate::util::folder_read::read(&dir, move || {
         let entries = walk(&root);
         let sig = signature(&entries);
         (entries, sig)
     })
-    .await
-    .ok()?;
+    .await?;
     let (entries, sig) = scanned;
     if entries.is_empty() {
         return None;

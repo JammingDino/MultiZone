@@ -185,7 +185,7 @@ pub async fn discover_in(db: &SqlitePool, project: Option<&Path>) -> Vec<SkillPa
         .map(|s| s.to_lowercase())
         .collect();
     let roots = roots(db).await;
-    let project = project.filter(|p| p.is_dir() && !roots.iter().any(|r| r == p)).map(Path::to_path_buf);
+    let project = project.filter(|p| !roots.iter().any(|r| r == p)).map(Path::to_path_buf);
 
     // Off the async runtime: this is real filesystem work on the path that
     // builds every system prompt.
@@ -197,25 +197,15 @@ pub async fn discover_in(db: &SqlitePool, project: Option<&Path>) -> Vec<SkillPa
     // project's skills are dropped for this turn if the scan is not back in time.
     if let Some(p) = project {
         let have = out.clone();
-        out.extend(bounded(PROJECT_SCAN_TIMEOUT, move || scan_roots(&[p], have)).await);
+        let dir = p.clone();
+        let scan = move || if p.is_dir() { scan_roots(&[p], have) } else { Vec::new() };
+        out.extend(crate::util::folder_read::read(&dir, scan).await.unwrap_or_default());
     }
     for pack in &mut out {
         pack.enabled = !disabled.contains(&pack.name.to_lowercase());
     }
     out.sort_by_key(|p| p.name.to_lowercase());
     out
-}
-
-const PROJECT_SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Run blocking `f` off the runtime; empty if it takes longer than `limit`.
-/// The stuck thread is left to finish on its own.
-async fn bounded(limit: std::time::Duration, f: impl FnOnce() -> Vec<SkillPack> + Send + 'static) -> Vec<SkillPack> {
-    let task = tokio::task::spawn_blocking(f);
-    match tokio::time::timeout(limit, task).await {
-        Ok(r) => r.unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
 }
 
 /// Packs under `roots`, skipping names already in `seen` (first root wins).
@@ -508,18 +498,6 @@ pub fn read_file(dir: &Path, rel: &str) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_blocked_scan_does_not_hold_up_the_caller() {
-        let t = std::time::Instant::now();
-        let got = bounded(std::time::Duration::from_millis(100), || {
-            std::thread::sleep(std::time::Duration::from_secs(3));
-            Vec::new()
-        })
-        .await;
-        assert!(got.is_empty());
-        assert!(t.elapsed() < std::time::Duration::from_secs(2));
-    }
 
     #[test]
     fn parses_frontmatter_and_body() {
