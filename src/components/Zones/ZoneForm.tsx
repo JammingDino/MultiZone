@@ -22,7 +22,7 @@ import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/appro
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
 import { ToggleRow } from "@/components/common/Toggle";
-import { ZoneGuestTools, ZoneSandboxFolders } from "./ZoneGuestSandbox";
+import { ZoneGuestTools, ZoneSandboxFolders, ZoneSecrets } from "./ZoneGuestSandbox";
 import { promptUsesAgents, setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
@@ -1246,6 +1246,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             <ZoneSandboxFolders toolConfig={toolConfig} setToolConfig={setToolConfig} />
           )}
           <ZoneGuestTools toolConfig={toolConfig} setToolConfig={setToolConfig} />
+          <ZoneSecrets toolConfig={toolConfig} setToolConfig={setToolConfig} />
           {/* Leader and worker, option A: `lead` in the tool config gives the zone `consult_lead`. */}
           <ToggleRow
             label="Check in with a lead"
