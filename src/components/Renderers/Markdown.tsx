@@ -193,7 +193,7 @@ export function Markdown({
   citations?: Citation[];
   /** One group of a document split across several renderers (StreamingMarkdown):
    *  the first/last-child margin reset belongs to the document, not the group. */
-  part?: boolean;
+  part?: true | "first" | "last";
   /** Extra classes on the wrapper — for markdown rendered outside the thread. */
   className?: string;
   /** Overrides the message font size. Markdown shown in a panel rather than in
@@ -235,7 +235,7 @@ export function Markdown({
 
   return (
     <div
-      className={`${part ? "markdown markdown-part" : "markdown"}${className ? ` ${className}` : ""}`}
+      className={`${part ? `markdown markdown-part${part === true ? "" : ` markdown-${part}`}` : "markdown"}${className ? ` ${className}` : ""}`}
       style={{
         fontSize: fontSize ?? "var(--font-size-message, 14px)",
         ...(reveal ? { ["--mz-tok-ms" as string]: `${reveal.ms}ms` } : {}),

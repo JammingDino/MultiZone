@@ -568,10 +568,12 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .markdown:not(.markdown-part) > *:last-child {
   margin-bottom: 0;
 }
-.markdown-stream > .markdown-part:first-child > *:first-child {
+/* First and last by class, not :first-child/:last-child: "anything inside a last child" made the browser restyle a whole
+   subtree whenever any element stopped being last, which a dialog does to the entire app (scripts/css-cost.test.mjs). */
+.markdown-stream > .markdown-part.markdown-first > *:first-child {
   margin-top: 0;
 }
-.markdown-stream > .markdown-part:last-child > *:last-child {
+.markdown-stream > .markdown-part.markdown-last > *:last-child {
   margin-bottom: 0;
 }
 
