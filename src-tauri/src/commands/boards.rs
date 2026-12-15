@@ -93,8 +93,10 @@ fn board(r: Row, with_items: bool) -> Board {
 const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1)";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
+    // Without the items: reading every board's ink and pictures to throw them away took half a second on a real library.
+    let cols = COLS.replacen(" items,", " '[]',", 1);
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT {COLS} FROM boards WHERE ?1 IS NULL OR project_id = ?1 ORDER BY updated_at DESC"
+        "SELECT {cols} FROM boards WHERE ?1 IS NULL OR project_id = ?1 ORDER BY updated_at DESC"
     ))
     .bind(project_id)
     .fetch_all(db)
