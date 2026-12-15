@@ -504,7 +504,7 @@ pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppRes
         return Err(AppError::Invalid("give at least one item, each with a `step` (its title)".into()));
     }
     let mut models = plan_models(raw);
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     // A re-plan by the lead (which doesn't know models) keeps the ones the user set on items it names again.
     let old: Vec<(String, String)> = sqlx::query_as("SELECT lower(title), model FROM goal_items WHERE goal_id = ?1 AND status = 'pending' AND model IS NOT NULL").bind(goal_id).fetch_all(&mut *tx).await?;
     // A `model` given blank on purpose (the user cleared it) is not restored.
@@ -1981,6 +1981,26 @@ mod tests {
         item("more", "b.txt", "b\\n");
         assert!(matches!(merge_item(&gdir, "more", check, limit).await.unwrap(), Merge::Merged(_)));
         assert!(!gdir.join("junk.txt").exists());
+    }
+
+    /// A plan saved while the app writes elsewhere waits for the lock; it was refused at once ("database is locked").
+    #[tokio::test]
+    async fn a_plan_is_saved_while_others_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, goal_branch, base_branch, created_at, updated_at) VALUES ('g', 't', '', '', '', '', 0, 0)").execute(&db).await.unwrap();
+        let writer = {
+            let db = db.clone();
+            tokio::spawn(async move {
+                for i in 0.. {
+                    let _ = sqlx::query("INSERT INTO settings (key, value) VALUES (?1, '1')").bind(format!("w{i}")).execute(&db).await;
+                }
+            })
+        };
+        for _ in 0..200 {
+            apply_plan(&db, "g", &[json!({ "step": "a" }), json!({ "step": "b" })]).await.unwrap();
+        }
+        writer.abort();
     }
 
     /// After a kill: a turn cut off is carried on, one that ended goes to the merge, one that never began starts over.

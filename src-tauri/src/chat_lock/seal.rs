@@ -396,7 +396,7 @@ pub async fn seal_root(db: &SqlitePool, root: &str) -> AppResult<()> {
         }
     }
 
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     pass_quotes(&mut tx, root, plain_sql, |v| s.seal_opt(v)).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
@@ -500,7 +500,7 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
     }
 
     let docs = plan_docs(db, root, false).await?;
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     pass_quotes(&mut tx, root, sealed_sql, |v| Ok(o.open_opt(v, &mut failures))).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages

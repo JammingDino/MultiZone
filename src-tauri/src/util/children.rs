@@ -88,6 +88,14 @@ fn ps(pid: u32, field: &str) -> Option<String> {
     (out.status.success() && !s.is_empty()).then_some(s)
 }
 
+/// On the way out: whatever is still running goes too, such as the command an agent was in the middle of.
+pub fn stop_all() {
+    let all = live().lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
+    all.iter().for_each(|r| {
+        reap(r);
+    });
+}
+
 #[cfg(unix)]
 fn start_time(pid: u32) -> Option<String> {
     ps(pid, "lstart=")
