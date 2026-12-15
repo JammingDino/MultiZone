@@ -588,6 +588,7 @@ export function inkBox(it: BoardItem, box?: Box): Box {
   if (!b) inked.set(it, (b = reachOf(it, box ?? bounds(it))));
   return b;
 }
+const oneLine = (s?: string) => s?.replace(/\n/g, " ") ?? ""; // a canvas draws a line break as a space
 function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
   const out: Box = [...b], by = (m: number) => { out[0] -= m; out[1] -= m; out[2] += m; out[3] += m; };
   const also = (x0: number, y0: number, x1: number, y1: number) => { out[0] = Math.min(out[0], x0); out[1] = Math.min(out[1], y0); out[2] = Math.max(out[2], x1); out[3] = Math.max(out[3], y1); };
@@ -608,13 +609,13 @@ function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
     } else { const [w, h] = wordsAt(it.s, f, it.size, it.w); also(it.x - (it.al ? Math.max(0, w - (it.w ?? w)) : 0), it.y, it.x + w, it.y + h); }
     by(it.size * 0.3); // a slanted or accented letter past its own measure
   } else if (it.t === "dim" || it.t === "ruler") { // labels step aside for each other, up to eight lines of words
-    const size = it.t === "dim" ? Math.max(10, 12 + it.w) : 12, [w] = wordsAt((it.t === "dim" && it.s) || "\u00d8 0000000.000 mm", `${size}px sans-serif`, size), g = it.t === "dim" ? dimGeometry(it) : null, r = rulerGeometry(it), l = it.t === "dim" && it.k ? dimLeader(it) : null;
+    const size = it.t === "dim" ? Math.max(10, 12 + it.w) : 12, [w] = wordsAt((it.t === "dim" && oneLine(it.s)) || "\u00d8 0000000.000 mm", `${size}px sans-serif`, size), g = it.t === "dim" ? dimGeometry(it) : null, r = rulerGeometry(it), l = it.t === "dim" && it.k ? dimLeader(it) : null;
     const [p, q] = g ? [g.p, g.q] : [r.c, r.d];
     by(16);
     if (l) also(Math.min(l.s[0], l.s[0] + l.side * (w + 3)), l.t[1] - size, Math.max(l.s[0], l.s[0] + l.side * (w + 3)), l.t[1] + size); else round((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, Math.hypot(w / 2 + 4, 4 + 9 * (size + 2)));
     if (it.t === "ruler") by(20);
   } else if (it.t === "angle") round(it.x, it.y, Math.min(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y)) * 0.4 + 18 + 32);
-  else if (it.t === "symbol") { if (it.s) { const [lx, ly] = labelAt(it, SYMBOL_LABEL), [w] = wordsAt(it.s, `${SYMBOL_LABEL}px sans-serif`, SYMBOL_LABEL), [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [x, y] = [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c]; also(x - w / 2, y - SYMBOL_LABEL, x + w / 2, y + SYMBOL_LABEL); } by(4); }
+  else if (it.t === "symbol") { if (it.s) { const [lx, ly] = labelAt(it, SYMBOL_LABEL), [w] = wordsAt(oneLine(it.s), `${SYMBOL_LABEL}px sans-serif`, SYMBOL_LABEL), [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [x, y] = [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c]; also(x - w / 2, y - SYMBOL_LABEL, x + w / 2, y + SYMBOL_LABEL); } by(4); }
   else if (it.t === "graph") { const [w, h] = wordsAt(it.fns.map((f) => `y = ${f}`).join("\n"), "600 11px sans-serif", 12); also(it.x, it.y, it.x + 12 + w, it.y + 12 + h); by(60); } // the numbers along its sides
   else by(it.t === "note" ? 10 : 4);
   return out;
@@ -622,11 +623,12 @@ function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
 
 const dotsOf = new WeakMap<BoardItem[], [number, number][]>(); // worked out once a list: every tile of the board asks
 export const dotsFor = (items: BoardItem[]) => { let d = dotsOf.get(items); if (!d) dotsOf.set(items, (d = items.some(isWire) ? junctions(items) : [])); return d; };
-/** The dots where three or more wires (and part leads) meet, in each wire's colour. */
+export const dotColour = (items: BoardItem[]) => items.find(isWire)?.c ?? "ink";
+/** The dots where three or more wires (and part leads) meet, in the first wire's colour. */
 export function paintJunctions(ctx: CanvasRenderingContext2D, items: BoardItem[], ink: string) {
   const dots = dotsFor(items);
   if (!dots.length) return;
-  ctx.fillStyle = colourOf(items.find(isWire)?.c ?? "ink", ink);
+  ctx.fillStyle = colourOf(dotColour(items), ink);
   for (const [x, y] of dots) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * Math.PI); ctx.fill(); }
 }
 

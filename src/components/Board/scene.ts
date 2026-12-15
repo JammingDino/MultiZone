@@ -1,6 +1,6 @@
 import { bounds, inlineTex, shiftOf, type Box, type Units, type View } from "@/lib/board";
 import type { BoardItem, BoardMath } from "@/lib/types";
-import { detail, dotsFor, inkBox, oldInk, paintItem, paintJunctions, paperFill, startLabels } from "./paint";
+import { detail, dotColour, dotsFor, inkBox, oldInk, paintItem, paintJunctions, paperFill, startLabels } from "./paint";
 import { BoardTiles, type Change, type Source } from "./tiles";
 
 const boxes = new WeakMap<BoardItem, Box>();
@@ -107,7 +107,7 @@ export class Scene implements Source {
       if ([...gone, ...come].some((it) => it.t === "dim" || it.t === "ruler")) for (const it of b) if (it.t === "dim" || it.t === "ruler") dirty.push(reach(it)); // each nudges the others' labels
       const d0 = dotsFor(a), d1 = dotsFor(b);
       if (d0.length || d1.length) {
-        const has = (l: [number, number][]) => new Set(l.map(String)), h0 = has(d0), h1 = has(d1);
+        const same = dotColour(a) === dotColour(b), has = (l: [number, number][]) => new Set(same ? l.map(String) : []), h0 = has(d0), h1 = has(d1);
         for (const d of [...d0.filter((x) => !h1.has(String(x))), ...d1.filter((x) => !h0.has(String(x)))]) dirty.push([d[0] - 5, d[1] - 5, d[0] + 5, d[1] + 5]);
       }
     }

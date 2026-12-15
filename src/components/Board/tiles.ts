@@ -23,7 +23,8 @@ const STEP = 1.25; // how far a zoom may stretch the tiles before a sharper set 
 const WIDE = 3; // the far set: this many views across and down, at 1 / WIDE of the sharpness, for what a fast zoom out uncovers
 const JUMP = 8; // past this the old tiles are no use even for a moment
 const EDGE = 10; // px past a change: a note's shadow is so many px at any zoom, and an edge is soft
-const KEEP = 80; // tiles kept for reuse: about 80 MB, a 4K view of them
+const KEEP = 80; // tiles kept for reuse while things move: about 80 MB, two 4K views of them
+const QUIET = 16; // and once the board is at rest
 
 type State = 0 | 1 | 2; // never painted, out of date, right
 interface Tile { c: HTMLCanvasElement; g: CanvasRenderingContext2D; st: State }
@@ -141,12 +142,12 @@ export class BoardTiles {
 
   /** Let go of tiles well out of view, so a long pan does not keep the whole board. */
   private trim(l: Level, at: Cells) {
-    const [w, h] = [at[2] - at[0] + 1, at[3] - at[1] + 1];
+    const w = Math.ceil((at[2] - at[0] + 1) / 2), h = Math.ceil((at[3] - at[1] + 1) / 2); // half a view on every side
     for (const [id, t] of l.tiles) {
       const [i, j] = id.split(",").map(Number);
       if (i >= at[0] - w && i <= at[2] + w && j >= at[1] - h && j <= at[3] + h) continue;
       l.tiles.delete(id);
-      if (spare.length < KEEP) spare.push(t);
+      if (spare.length < KEEP) spare.push(t); else t.c.width = t.c.height = 0;
     }
   }
 
@@ -219,6 +220,7 @@ export class BoardTiles {
         done = this.fill(this.wide!, [Math.floor(q[0] / c), Math.floor(q[1] / c), Math.ceil(q[2] / c) - 1, Math.ceil(q[3] / c) - 1], 3);
       }
       if (!done) this.idle = window.setTimeout(go, 12);
+      else for (const t of spare.splice(QUIET)) t.c.width = t.c.height = 0;
     };
     this.idle = window.setTimeout(go, 120);
   }

@@ -236,3 +236,18 @@ test("a board that is not shared: what an agent and the user did at the same tim
   is(mergePlain([a, a], [a, a, a], back([a, a])), [a, a, a]); // twins are counted, not folded
   is(mergePlain([a, a], [a, a], back([a])), [a]);
 });
+
+test("a drag begun while the host is being asked ends before the two boards are put together", async () => {
+  const mine = { t: "note", u: "m", x: 0, y: 0, w: 9, h: 9, s: "mine", bg: "#fff" }, theirs = { ...mine, u: "t", s: "theirs" };
+  const server = { items: [mine, theirs], pages: [], rev: 2 }, ed = { items: [mine], pages: [] };
+  let busy = false;
+  const sync = new LiveSync({
+    get: async () => { busy = true; const before = ed.items; setTimeout(() => { ed.items = before.map((i) => ({ ...i, x: 50 })); busy = false; sync.save(); }, 80); return { ...server }; },
+    put: async (items, pages, rev) => { assert.equal(rev, server.rev); Object.assign(server, { items, pages, rev: rev + 1 }); return server.rev; },
+    local: () => ed, apply: (items, pages) => Object.assign(ed, { items, pages }), idle: () => !busy,
+  });
+  sync.reset([mine], [], 1);
+  sync.pull();
+  await new Promise((ok) => setTimeout(ok, 350));
+  assert.deepEqual(server.items.map((i) => [i.s, i.x]), [["mine", 50], ["theirs", 0]]);
+});

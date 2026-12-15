@@ -3,7 +3,7 @@
 // notes and text, moves and erases items, and sees everyone's cursors. Saves merge with everyone else's
 // (src/lib/boardLive.ts); undo takes back only the guest's own edits. A guest's token works on
 // /api/guest/… only.
-import { bounds, cleanItems, fitView, hits, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
+import { bounds, cleanItems, eraseAt, fitView, hits, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
 import { LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { paintItem, paintPaper } from "@/components/Board/paint";
@@ -142,14 +142,18 @@ function renderPeople(people: Person[]) {
 }
 
 const pt = (e: PointerEvent): [number, number] => { const r = cv().getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-const topAt = (x: number, y: number) => [...pageItems()].reverse().find((it) => hits(it, x, y, 6 / view.z));
+const topAt = (x: number, y: number) => [...pageItems()].reverse().find((it) => !it.lk && hits(it, x, y, 6 / view.z)); // what the host locked stays where it is
 
 const sendCursor = throttleLast((sx: number, sy: number) => {
   const [x, y] = toBoard(view, sx, sy);
   void call("POST", "/api/guest/board/cursor", { x, y, pg: pageId(), sel }).catch(() => {});
 });
 
+let held = -1; // the pointer that began the drag: a second finger or a resting palm must not join its line
 function onDown(e: PointerEvent) {
+  if (drag && e.pointerId !== held && !e.isPrimary) return;
+  letGo(); // its lift never came
+  held = e.pointerId;
   const [sx, sy] = pt(e), [x, y] = toBoard(view, sx, sy);
   cv().setPointerCapture(e.pointerId);
   const t: Tool = e.button === 1 || e.button === 2 || !me.canEdit ? "pan" : tool;
@@ -178,6 +182,7 @@ function onDown(e: PointerEvent) {
 
 function onMove(e: PointerEvent) {
   const [sx, sy] = pt(e), [x, y] = toBoard(view, sx, sy);
+  if (drag && e.pointerId !== held) return;
   sendCursor(sx, sy);
   if (!drag) return;
   if (drag.kind === "pan") { view = { ...drag.v, x: drag.v.x + sx - drag.sx, y: drag.v.y + sy - drag.sy }; }
@@ -189,8 +194,8 @@ function onMove(e: PointerEvent) {
     items = withPage([...drag.start, { t: "shape", k, c: colour, w: 3, x1, y1, x2: x, y2: y }]);
     drag.moved = Math.hypot(x - x1, y - y1) > 4;
   } else if (drag.kind === "erase") {
-    const list = pageItems(), left = list.filter((it) => !hits(it, x, y, 8 / view.z));
-    if (left.length !== list.length) { items = withPage(left); drag.moved = true; }
+    const list = pageItems(), left = eraseAt(list, x, y, 8 / view.z);
+    if (left !== list) { items = withPage(left); drag.moved = true; }
   } else if (drag.kind === "move") {
     const [dx, dy] = [x - drag.from[0], y - drag.from[1]], ss = new Set(sel);
     items = withPage(drag.start.map((it) => (ss.has(it.u!) ? moveItem(it, dx, dy) : it)));
@@ -199,7 +204,8 @@ function onMove(e: PointerEvent) {
   redraw();
 }
 
-function onUp() {
+function onUp(e: PointerEvent) { if (e.pointerId === held) letGo(); }
+function letGo() {
   if (!drag) return;
   const d = drag;
   drag = null;
