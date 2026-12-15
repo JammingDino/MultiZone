@@ -466,6 +466,8 @@ interface AppStore {
   providers: Provider[];
   /** True once the first providers fetch has completed (gates onboarding). */
   providersLoaded: boolean;
+  /** The chat list has been read at least once. */
+  chatsLoaded: boolean;
   zones: Zone[];
   chats: Chat[];
   projects: Project[];
@@ -1467,6 +1469,7 @@ const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentS
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
+  chatsLoaded: false,
   zones: [],
   chats: [],
   projects: [],
@@ -1605,7 +1608,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const ids = new Set(chats.map((c) => c.id));
     // A deleted chat's cached state goes with it, messages included.
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
-    if (chats !== get().chats) set({ chats, ...pruneChatMaps(get(), deleted) });
+    if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).

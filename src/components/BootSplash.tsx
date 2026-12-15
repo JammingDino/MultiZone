@@ -1,9 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useApp } from "@/store/app";
 
-/** Total time the splash is on screen, fade included. Kept under a second: this
- *  is cover for a slow first frame, not a title sequence. */
+/** The longest the cover stays, whatever is still loading. */
 const HOLD_MS = 620;
 const FADE_MS = 260;
+/** A launch that is ready sooner than this never shows the mark (styles.css has the same delay): the app just appears. */
+const MARK_AFTER_MS = 200;
+
+/** The lists, the settings and the open chat are in: what the cover was hiding the arrival of. */
+const ready = (s: ReturnType<typeof useApp.getState>) =>
+  s.providersLoaded && s.appSettingsLoaded && s.chatsLoaded && (!s.activeChatId || s.messagesByChat[s.activeChatId] !== undefined);
 
 /** The "M" from the window icon. */
 const MARK = "M22 78 L22 30 L50 58 L78 30 L78 78";
@@ -34,11 +40,22 @@ const markShown = () => { shown = true; try { sessionStorage.setItem(SHOWN_KEY, 
  * it is up the rest of the app is hidden (styles.css, "Boot splash"), so what
  * shows behind the mark *is* the backdrop the app sits on, gradient, drift and
  * see-through window included, and leaving can only reveal that same background.
- * It dismisses itself, and any click, tap or keypress dismisses it immediately:
+ * It leaves as soon as there is an app to show (it used to hold every launch for
+ * 620 ms, long after that), and any click, tap or keypress dismisses it at once:
  * nobody should ever be made to watch this twice.
  */
 export function BootSplash() {
   const [state, setState] = useState<"in" | "out" | "gone">(() => (shown ? "gone" : "in"));
+
+  const appReady = useApp(ready);
+  const since = useRef(performance.now());
+  useEffect(() => {
+    if (!appReady || shown) return;
+    if (performance.now() - since.current < MARK_AFTER_MS) { markShown(); setState("gone"); return; }
+    setState("out");
+    const toGone = window.setTimeout(() => { markShown(); setState("gone"); }, FADE_MS);
+    return () => window.clearTimeout(toGone);
+  }, [appReady]);
 
   // `shown` is set when the splash leaves, not when the timers start: StrictMode
   // runs this effect, its cleanup, then the effect again, and a guard set on the
@@ -46,7 +63,7 @@ export function BootSplash() {
   // click.
   useEffect(() => {
     if (shown) return;
-    const toFade = window.setTimeout(() => setState("out"), HOLD_MS);
+    const toFade = window.setTimeout(() => setState((s) => (s === "gone" ? s : "out")), HOLD_MS);
     const toGone = window.setTimeout(() => { markShown(); setState("gone"); }, HOLD_MS + FADE_MS);
     return () => {
       window.clearTimeout(toFade);
