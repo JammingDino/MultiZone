@@ -20,6 +20,7 @@
 //             of each, --only "a step;another" for some of the steps, --prof "a step" prints where that step's time goes,
 //             --soak <minutes> goes on for that long and says what memory it left
 //   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
+//   --as      the test profile's name, and --port its port: runs by two people at once each need their own
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
 // Run it on an otherwise idle Mac; without --screen the window must stay visible, as a covered one gets no frames.
@@ -38,10 +39,10 @@ const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE =
 if (!BIN || !existsSync(BIN) || !/^[a-zA-Z0-9-]+$/.test(LABEL)) { console.error("usage: perf.mjs <release binary> [--seed small|heavy] [--runs n] [--use n] [--label letters-digits]"); process.exit(2); }
 const OUT = opt("out", join(tmpdir(), "mz-perf")), WORK = join(OUT, "work");
 mkdirSync(WORK, { recursive: true });
-const PROFILE = `pf-${SEED}`, NAME = `${LABEL}-${SEED}${SCREEN ? `-${SCREEN}-${CPU}x${PANES > 1 ? `-${PANES}panes` : ""}` : ""}${GLASS ? "-glass" : ""}${BOARD.length ? `-board-${BOARD.join("-")}` : ""}`;
+const PROFILE = opt("as", `pf-${SEED}`), NAME = `${LABEL}-${SEED}${SCREEN ? `-${SCREEN}-${CPU}x${PANES > 1 ? `-${PANES}panes` : ""}` : ""}${GLASS ? "-glass" : ""}${BOARD.length ? `-board-${BOARD.join("-")}` : ""}`;
 const LOGIN = join(OUT, "login-url"), CATCH = join(OUT, "catch-url"); writeFileSync(CATCH, `#!/bin/sh\necho "$1" > "${LOGIN}"\n`); chmodSync(CATCH, 0o755);
 const DATA = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROFILE), DB = join(DATA, "multizone.db");
-const PORT = 8797, MOCK = 8798, TOKEN = "perfperf", HERE = new URL(".", import.meta.url).pathname;
+const PORT = +opt("port", 8797), MOCK = PORT + 1, TOKEN = "perfperf", HERE = new URL(".", import.meta.url).pathname;
 const fake = join(OUT, "fake-tailscale"); writeFileSync(fake, "#!/bin/sh\nexit 0\n"); chmodSync(fake, 0o755);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sql = (q) => execFileSync("sqlite3", [DB], { input: q, maxBuffer: 1 << 28 }).toString();

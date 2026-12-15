@@ -20,6 +20,7 @@ export async function browser({ width, height, scale, cpu = 3 }) {
   const p = spawn(CHROMIUM, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, `--window-size=${width},${height}`, "--no-first-run", "--no-default-browser-check", "--hide-scrollbars=false", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
     // No 60 Hz cap: a frame starts as soon as the last one is done, so the gap between two frames is what a frame costs.
     "--disable-frame-rate-limit", "--disable-gpu-vsync", "--enable-gpu-rasterization", "about:blank"], { stdio: "ignore" });
+  process.on("exit", () => p.kill()); // a run that fails must not leave one going flat out
   const portFile = join(dir, "DevToolsActivePort");
   for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
   await sleep(100);
