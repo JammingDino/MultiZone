@@ -156,7 +156,7 @@
       const c = i % 2 ? y : x;
       await raf(); click(c); await drawn();
       const t = $$(".mz-thread").filter(shown), box = t[0]?.getBoundingClientRect();
-      if (t.length !== 1 || !a.msg(c.last) || !$$("[data-msg]", t[0]).some((e) => { const b = e.getBoundingClientRect(); return b.height > 0 && b.bottom > box.top && b.top < box.bottom; })) wrong++;
+      if (t.length !== 1 || !a.msg(c.last) || !$$("[data-msg] > *", t[0]).some((e) => { const b = e.getBoundingClientRect(); return b.height > 0 && b.bottom > box.top && b.top < box.bottom; })) wrong++;
     }
     await painted();
     gapsOut(name, stop().slice(1));
@@ -194,7 +194,7 @@
       await step(r ? "open palette" : "open palette (first)", () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })), () => $('[role="dialog"] [role="option"]')); await sleep(250);
       await step("close palette", () => a.dialog().querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), () => !a.dialog()); await sleep(200);
     }
-    for (const [i, b] of (cfg.boards ?? []).entries()) { await openStep(i ? "open board" : "open board (first)", b, () => a.board()); await sleep(700); }
+    for (const [i, b] of (cfg.boards ?? []).filter((b) => a.row(b)).entries()) { await openStep(i ? "open board" : "open board (first)", b, () => a.board()); await sleep(700); }
     if (a.search?.()) {
       const el = a.sidebarScroller(); await scroll("scroll sidebar", el, 60, 400); el.scrollTop = 0;
       for (const q of cfg.queries ?? []) {

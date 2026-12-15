@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { createContext, useContext, useMemo, useRef, useState } from "react";
 import { Copy, Check, RotateCcw, BarChart3, Pencil, GitBranch, History, Redo2, Volume2, Pause, Play, Square, TriangleAlert } from "lucide-react";
 import type { Checkpoint, RestoreReport } from "@/lib/types";
 import { useApp } from "@/store/app";
@@ -55,7 +55,25 @@ interface Props {
   edited?: boolean;
 }
 
-export function MessageActions({
+/** False while a thread draws its first frame: the bars are invisible until pointed at, and were a third of the work of opening a chat. */
+export const ActionsReady = createContext(true);
+
+export function MessageActions(props: Props) {
+  const ready = useContext(ActionsReady);
+  const readout = useApp((s) => props.variant !== "user" && !!props.messageId && !!s.statsByMessage[props.messageId]);
+  if (ready) return <ActionBar {...props} />;
+  // As tall as the bar it stands in for, so nothing below moves when that arrives.
+  return (
+    <div className="mt-1 flex text-xs" aria-hidden>
+      <span className={`flex items-center rounded px-1.5 py-1 ${CHROME_QUIET}`}>
+        <span style={{ height: ACTION_ICON }} />
+        {readout && <span>&nbsp;</span>}
+      </span>
+    </div>
+  );
+}
+
+function ActionBar({
   text,
   messageId,
   chatId,
