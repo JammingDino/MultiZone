@@ -10,6 +10,8 @@ import type { View, Box } from "@/lib/board";
 export interface Source {
   /** Paint everything in `box` (board units). The context is already clipped and scaled to `scale` pixels a unit. */
   paint(ctx: CanvasRenderingContext2D, box: Box, scale: number, quick?: boolean): void;
+  /** The same painting in short spells, for a tile not on show yet: each call paints some more and says whether that was the last; null once the board has changed, and it must be begun again. */
+  inParts?(box: Box, scale: number): (ctx: CanvasRenderingContext2D) => boolean | null;
   /** Get ready, for up to `ms`, what painting anywhere in `box` will need; true when all is. */
   ready?(box: Box, ms: number): boolean;
   /** Paint only what was just added on top (see `Change`). */
@@ -28,14 +30,20 @@ const KEEP = 80; // tiles kept for reuse while things move: about 80 MB, two 4K 
 const QUIET = 16; // and once the board is at rest
 
 type State = 0 | 1 | 2; // never painted, out of date, right
-interface Tile { c: HTMLCanvasElement; g: CanvasRenderingContext2D; st: State }
+interface Tile { c: HTMLCanvasElement; g: CanvasRenderingContext2D; st: State; /** what it will look like, half painted: laid down only when it is whole */ on?: { t: Tile; paint: (ctx: CanvasRenderingContext2D) => boolean | null } }
 interface Level { r: number; tiles: Map<string, Tile> }
 type Cells = [number, number, number, number]; // first column, first row, last column, last row
 
 let flush: CanvasRenderingContext2D | null = null;
 const spare: Tile[] = []; // shared by every open board
 let open = 0;
-const lost = new Set<() => void>(); // each open board's way to ask for a frame
+/** A tile's strokes are turned into pixels only when it is first laid down: have that done now, so it counts in the time taken. */
+function settle(t: Tile) {
+  flush ??= document.createElement("canvas").getContext("2d")!;
+  flush.drawImage(t.c, 0, 0, 1, 1, 0, 0, 1, 1);
+  flush.canvas.width = 1; // let go of the tile again
+}
+const lost = new Set<() => void>(); // each open set of tiles' way to ask for a frame
 function take(): Tile {
   const t = spare.pop();
   if (t) { t.st = 0; return t; }
@@ -45,9 +53,13 @@ function take(): Tile {
   c.addEventListener("contextrestored", () => { n.st = 0; lost.forEach((f) => f()); });
   return n;
 }
+function back(t: Tile) {
+  if (t.on) { const o = t.on.t; t.on = undefined; back(o); }
+  if (spare.length < KEEP) spare.push(t); else t.c.width = t.c.height = 0;
+}
 function give(l: Level | null) {
   if (!l) return;
-  for (const t of l.tiles.values()) { if (spare.length < KEEP) spare.push(t); else t.c.width = t.c.height = 0; }
+  l.tiles.forEach(back);
   l.tiles.clear();
 }
 
@@ -60,15 +72,16 @@ export class BoardTiles {
   private lastZ = 0;
   private turned = 0; // when the zoom last changed
   private idle = 0;
-  private src: Source;
+  src: Source;
   private again: () => void;
+  private ask = () => this.again(); // its own, though a board's sets share `again`
 
-  constructor(src: Source, again: () => void) { this.src = src; this.again = again; open++; lost.add(again); }
+  constructor(src: Source, again: () => void) { this.src = src; this.again = again; open++; lost.add(this.ask); }
 
   /** Forget every tile: the next frame paints them from nothing. */
   clear() { window.clearTimeout(this.idle); give(this.show); give(this.next); give(this.wide); this.show = this.next = this.wide = null; this.drop(); }
   /** The board has closed. */
-  free() { this.clear(); lost.delete(this.again); if (!--open) { for (const t of spare) t.c.width = t.c.height = 0; spare.length = 0; } }
+  free() { this.clear(); lost.delete(this.ask); if (!--open) { for (const t of spare) t.c.width = t.c.height = 0; spare.length = 0; } }
 
   /** The cells of level `r` that the view (device px) looks at. */
   private cells(r: number, v: View, dpr: number, W: number, H: number, ring = 0): Cells {
@@ -80,9 +93,43 @@ export class BoardTiles {
     const id = `${i},${j}`;
     let t = l.tiles.get(id);
     if (!t) l.tiles.set(id, (t = take()));
+    if (t.on) { back(t.on.t); t.on = undefined; }
     this.region(l, t, i, j, 0, 0, SIDE, SIDE);
     t.st = 2;
     return t;
+  }
+  /** Some more of a tile that is not right yet, on a canvas of its own; true when it is whole, and in its place. */
+  private more(l: Level, i: number, j: number): boolean {
+    if (!this.src.inParts) { settle(this.paintTile(l, i, j)); return true; }
+    const id = `${i},${j}`, r = l.r;
+    let t = l.tiles.get(id);
+    if (!t) l.tiles.set(id, (t = take()));
+    const begin = () => {
+      const o = t.on?.t ?? take();
+      o.g.setTransform(1, 0, 0, 1, 0, 0);
+      o.g.clearRect(0, 0, SIDE, SIDE);
+      o.st = 1; // 0 again if the graphics card is reset meanwhile
+      return (t.on = { t: o, paint: this.src.inParts!([(i * SIDE) / r, (j * SIDE) / r, ((i + 1) * SIDE) / r, ((j + 1) * SIDE) / r], r) });
+    };
+    let on = t.on ?? begin(), done: boolean | null = null;
+    for (;;) {
+      if (!on.t.st) on = begin();
+      const { g } = on.t;
+      g.save();
+      g.setTransform(r, 0, 0, r, -i * SIDE, -j * SIDE);
+      g.lineCap = g.lineJoin = "round";
+      done = on.paint(g);
+      g.restore();
+      if (done !== null) break;
+      on = begin(); // the board is not what it was when this was begun
+    }
+    settle(on.t);
+    if (!done) return false;
+    t.on = undefined;
+    on.t.st = 2;
+    l.tiles.set(id, on.t);
+    back(t);
+    return true;
   }
   private region(l: Level, t: Tile, i: number, j: number, x0: number, y0: number, x1: number, y1: number, added = false) {
     const { g } = t, r = l.r, whole = x0 <= 0 && y0 <= 0 && x1 >= SIDE && y1 >= SIDE;
@@ -131,14 +178,9 @@ export class BoardTiles {
     need.sort((a, b) => a[2] - b[2]);
     const t0 = performance.now();
     let n = 0;
-    for (const [i, j] of need) {
-      if (n && performance.now() - t0 > ms) return false;
-      // Its strokes are turned into pixels only when it is first laid down: have that done here, so it counts.
-      flush ??= document.createElement("canvas").getContext("2d")!;
-      flush.drawImage(this.paintTile(l, i, j).c, 0, 0, 1, 1, 0, 0, 1, 1);
-      flush.canvas.width = 1; // let go of the tile again
-      n++;
-    }
+    for (const [i, j] of need) do {
+      if (n++ && performance.now() - t0 > ms) return false;
+    } while (!this.more(l, i, j));
     return true;
   }
 
@@ -149,7 +191,7 @@ export class BoardTiles {
       const [i, j] = id.split(",").map(Number);
       if (i >= at[0] - w && i <= at[2] + w && j >= at[1] - h && j <= at[3] + h) continue;
       l.tiles.delete(id);
-      if (spare.length < KEEP) spare.push(t); else t.c.width = t.c.height = 0;
+      back(t);
     }
   }
 
@@ -177,6 +219,13 @@ export class BoardTiles {
     g.setTransform(r, 0, 0, r, x, y);
     g.lineCap = g.lineJoin = "round";
     this.src.paint(g, [-x / r, -y / r, (W - x) / r, (H - y) / r], r, true);
+  }
+
+  /** Paint what a view needs for up to `ms`, showing none of it; true when all of it is there. */
+  prepare(v: View, dpr: number, W: number, H: number, ms: number): boolean {
+    const r = v.z * dpr;
+    if (this.show?.r !== r) { give(this.show); this.show = { r, tiles: new Map() }; }
+    return this.fill(this.show, this.cells(r, v, dpr, W, H), ms);
   }
 
   /** One frame: `ctx` is the whole board's canvas (W by H device px), its transform left as the identity. `end`: the view a glide is on its way to. */

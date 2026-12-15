@@ -1,0 +1,140 @@
+// What happens inside a board, timed: `perf.mjs <binary> --board full,huge`. Every step is real input sent through the
+// browser (a pen at 240 reports a second with pressure, fingers, a wheel, keys), never a call into the app.
+import { SCREENS } from "./chromium.mjs";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const FINE = 1000 / 240; // ms between a pen's reports
+
+// ── The boards. The same strokes each time: a seeded generator. ──
+let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const r2 = (n) => Math.round(n * 100) / 100, r3 = (n) => Math.round(n * 1000) / 1000;
+/** A written word: 24 to 90 samples, about what a pen leaves in a quarter of a second. */
+const word = (x, y) => {
+  const p = [], n = 24 + Math.floor(rnd() * 67); let a = rnd() * 6;
+  for (let i = 0; i < n; i++) { a += 0.42 + (rnd() - 0.5) * 0.4; p.push(r3(x + (i * 62) / n + Math.cos(a) * 5), r3(y + Math.sin(a) * 9), r2(0.35 + rnd() * 0.35)); }
+  return { t: "stroke", c: ["ink", "ink", "ink", "#e5484d", "#4f6bff"][Math.floor(rnd() * 5)], w: 2.2, p };
+};
+const words = (n, across, x = 0, y = 0) => Array.from({ length: n }, (_, i) => word(x + (i % across) * 84, y + Math.floor(i / across) * 36));
+const note = (i, x, y) => ({ t: "note", id: `n${i}`, x, y, w: 190, h: 190, s: `Note ${i}: what to do about the beam`, bg: "#ffe58a", c: "ink" });
+const box = (i, x, y) => ({ t: "shape", id: `s${i}`, k: i % 2 ? "rect" : "ellipse", c: "ink", w: 3, x1: x, y1: y, x2: x + 130, y2: y + 80, s: `Box ${i}` });
+const link = (a, b) => ({ t: "shape", k: "arrow", he: "closed", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 10, a: `s${a}`, b: `s${b}` });
+export const BOARDS = {
+  empty: { items: () => [] },
+  page: { items: () => [...words(150, 12), ...Array.from({ length: 8 }, (_, i) => box(i, 1060, i * 100)), ...Array.from({ length: 6 }, (_, i) => ({ t: "text", c: "ink", x: 0, y: 500 + i * 40, size: 18, s: `Line ${i} of the working, in type` }))] },
+  full: { items: () => [...words(1500, 40), ...Array.from({ length: 24 }, (_, i) => note(i, (i % 12) * 210, 1400 + Math.floor(i / 12) * 210)), ...Array.from({ length: 30 }, (_, i) => box(i, (i % 15) * 170, 1850 + Math.floor(i / 15) * 120))] },
+  huge: { items: () => words(10000, 100) },
+  mixed: { items: () => [...Array.from({ length: 60 }, (_, i) => ({ t: "math", c: "ink", x: (i % 6) * 260, y: Math.floor(i / 6) * 90, size: 22, s: `\\int_0^{${i}} \\frac{x^2 + ${i}}{\\sqrt{1 + x}}\\,dx = y_{${i}}` })), ...Array.from({ length: 80 }, (_, i) => note(i, 1700 + (i % 10) * 210, Math.floor(i / 10) * 210)), ...Array.from({ length: 80 }, (_, i) => box(i, (i % 10) * 170, 1000 + Math.floor(i / 10) * 120)), ...Array.from({ length: 79 }, (_, i) => link(i, i + 1))] },
+  pictures: { items: () => [...Array.from({ length: 24 }, (_, i) => ({ t: "image", x: (i % 8) * 620, y: Math.floor(i / 8) * 860, w: 595, h: 842, src: "PICTURE" })), ...words(300, 40, 20, 40)] },
+  book: { pages: 40, items: () => Array.from({ length: 40 }, (_, p) => words(150, 12).map((s) => (p ? { ...s, pg: `p${p}` } : s))).flat() },
+};
+/** SQL that puts `n` fresh copies of a board in the profile: bb-<name>-1… */
+export function seedBoards(names, n, picture) {
+  const q = (s) => `'${s.replaceAll("'", "''")}'`, out = ["PRAGMA trusted_schema=ON;", "BEGIN;", "DELETE FROM boards WHERE id LIKE 'bb-%';"];
+  for (const name of names) {
+    seed = 11;
+    const b = BOARDS[name], items = q(JSON.stringify(b.items()).replaceAll("PICTURE", picture));
+    for (let i = 1; i <= n; i++) out.push(`INSERT INTO boards(id,title,items,paper,pages,created_at,updated_at) VALUES('bb-${name}-${i}','Bench ${name} ${i}',${items},'dots',${b.pages ? q(JSON.stringify(Array.from({ length: b.pages }, (_, p) => ({ id: `p${p}`, name: `Page ${p + 1}` })))) : "'[]'"},1,1);`);
+  }
+  return [...out, "COMMIT;"].join("\n");
+}
+
+// ── In the page: what each frame cost, and how long after the pen its ink was handed over. ──
+const PAGE = `(() => { if (window.__bench) return; window.__bench = { on: false, frames: [], ink: [], first: null };
+  const b = window.__bench, now = () => performance.now(), port = new MessageChannel(); let last = 0, drew = 0, from = 0, pend = [];
+  // A frame's cost: from its start to the next one's (nothing caps them). Frames in which the board drew, and any late one, count; the idle ones between don't.
+  const draws = () => { const d = window.__boardDrawMs; if (!d) return false; const had = d.length > 0; d.length = 0; return had; };
+  // Chromium drops to 60 frames a second once a frame has nothing new to show: a speck that moves keeps it going flat out.
+  const speck = document.createElement("div"); speck.style.cssText = "position:fixed;left:0;bottom:0;width:2px;height:2px;background:#888;will-change:transform;pointer-events:none"; document.body.append(speck); let k = 0;
+  /** What came in before by is on its way to the screen, if the board drew since. */
+  const look = (by) => { const d = draws(), live = b.inked; drew = drew || d || live; b.inked = false; if (!(d || live) || !pend.length) return; const t = now(), late = pend.filter((p) => p[1] > by); for (const p of pend) if (p[1] <= by) { b.ink.push(+(t - p[0]).toFixed(2)); if (b.first === 0) b.first = b.ink.at(-1); } pend = late; };
+  // A message comes after the frame is handed over; a page busy frame after frame gets to it late, so the next frame looks too.
+  const tick = () => { const t = now(); look(last); speck.style.transform = "translateX(" + (k ^= 1) + "px)"; if (b.on && last) { const g = t - last; if (drew || g > 4.17) b.frames.push(+g.toFixed(2)); } last = t; drew = false; requestAnimationFrame(tick); queueMicrotask(() => port.port2.postMessage(0)); };
+  port.port1.onmessage = () => look(Infinity);
+  requestAnimationFrame(tick);
+  // Raw reports paint the line straight away, between frames: the canvas says when.
+  const fill = CanvasRenderingContext2D.prototype.fill; CanvasRenderingContext2D.prototype.fill = function (...a) { if (this.canvas.classList.contains("pointer-events-none")) b.inked = true; return fill.apply(this, a); };
+  const take = (e) => { if (!b.on || !e.target.closest || !e.target.closest("[data-board-tab]")) return; if (e.type === "pointerdown") b.first = 0; if (e.buttons || e.type === "wheel") pend.push([e.timeStamp, now()]); };
+  for (const k of ["pointerdown", "pointerrawupdate", "wheel"]) addEventListener(k, take, { capture: true, passive: true });
+  b.start = () => { b.frames = []; b.ink = []; b.first = null; pend = []; last = 0; window.__boardDrawMs ??= []; window.__boardDrawMs.length = 0; b.on = true; };
+  b.stop = () => { b.on = false; return { frames: b.frames, ink: b.ink, first: b.first || null }; };
+})()`;
+
+/** Plays the steps on board `id` in the browser `b`; gives [{ k: "board", name, frames, ink, first }]. */
+export async function playBoard(b, { id, title, api, screen, prof, only }) {
+  const { cdp } = b, out = [], W = SCREENS[screen].width, H = SCREENS[screen].height;
+  await api("/layout/show", "POST", { tab: `board:${id}`, show: "tab" });
+  const tab = `[data-board-tab="${id}"]`;
+  for (let i = 0; i < 100 && !(await b.evaluate(`!!document.querySelector('${tab} canvas')?.width`)); i++) await sleep(100);
+  await b.evaluate(PAGE);
+  await sleep(2500);
+  const bx = await b.evaluate(`(()=>{const r=document.querySelector('${tab} canvas').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()`);
+  if (!bx) throw new Error("no board " + title);
+  const cx = Math.round(bx[0] + bx[2] / 2), cy = Math.round(bx[1] + bx[3] / 2), span = Math.min(bx[2], bx[3]) * 0.35;
+
+  // Sent at the pen's own pace and not waited for, so a busy page falls behind and the browser gathers reports up, as with a real pen.
+  let sent = [];
+  const send = (m, p) => sent.push(cdp(m, p).catch((e) => console.error("  " + e.message)));
+  const settle = async () => { await Promise.all(sent); sent = []; };
+  const pace = async (n, every, f) => { const t0 = performance.now(); for (let i = 0; i < n; i++) { const due = t0 + i * every, w = due - performance.now(); if (w > 1) await sleep(w); f(i); } };
+  const pen = (type, x, y, force = 0.5, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "pen", force: type === "mouseReleased" ? 0 : force, ...extra });
+  const hover = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, pointerType: "pen" });
+  /** The pen down along `at(0…1)` for `ms`. */
+  const stroke = async (ms, at) => {
+    const n = Math.max(2, Math.round(ms / FINE)), p0 = at(0);
+    hover(p0[0], p0[1]); pen("mousePressed", p0[0], p0[1], 0.3);
+    await pace(n, FINE, (i) => { const [x, y] = at((i + 1) / n); pen("mouseMoved", x, y, 0.35 + 0.3 * Math.sin(i / 25) ** 2); });
+    const e = at(1); pen("mouseReleased", e[0], e[1]); await settle();
+  };
+  const wheel = (x, y, dx, dy, modifiers = 0) => send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: dx, deltaY: dy, modifiers });
+  const fingers = (type, pts) => send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id, radiusX: 5, radiusY: 5 })) });
+  const key = async (k, code = k, modifiers = 0) => { const o = { key: k, code, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : undefined }; await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...o }); await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...o }); };
+  const tool = async (k) => { await b.evaluate(`document.querySelector('${tab}').focus()`); await key(k, "Key" + k.toUpperCase()); await sleep(150); };
+  const CTRL = 2, SHIFT = 8;
+  const steps = new Map();
+  const step = (name, run, ready) => steps.set(name, { run, ready });
+  const rec = async (name, run) => {
+    const here = prof === name;
+    if (here) { await cdp("Profiler.enable"); await cdp("Profiler.setSamplingInterval", { interval: 150 }); await cdp("Profiler.start"); }
+    await b.evaluate("window.__bench.start()");
+    await run(); await settle();
+    await sleep(700); // the save that follows, and the sharp set after a zoom, are felt too
+    const r = await b.evaluate("window.__bench.stop()");
+    if (here) printProfile(await cdp("Profiler.stop"), name);
+    out.push({ k: "board", name, ...r });
+  };
+  const curve = (t) => [cx - span + 2 * span * t, cy + Math.sin(t * 14) * span * 0.5];
+  const scrub = (t) => [cx - span + 2 * span * t, cy - span * 0.4 + Math.sin(t * 60) * span * 0.15];
+
+  const home = async () => { await b.evaluate(`document.querySelector('${tab}').focus()`); await key("Escape"); await key("Escape"); await key("0", "Digit0", CTRL); await sleep(700); };
+  const pick = (k) => async () => { await home(); await tool(k); };
+  step("draw a long stroke", () => stroke(3000, curve), pick("p"));
+  step("30 quick strokes", async () => { for (let i = 0; i < 30; i++) { const x = cx - span + (i % 10) * span * 0.2, y = cy - 120 + Math.floor(i / 10) * 60; await stroke(60, (t) => [x + t * 50, y + Math.sin(t * 6) * 16]); await sleep(50); } });
+  step("save while drawing", async () => { await stroke(50, (t) => [cx - 200 + t * 30, cy + 200]); await stroke(4000, curve); });
+  step("highlighter", () => stroke(2000, curve), pick("h"));
+  step("rub out", () => stroke(2000, scrub), pick("e"));
+  step("undo", async () => key("z", "KeyZ", CTRL));
+  step("redo", async () => key("y", "KeyY", CTRL));
+  step("10 undos", async () => { for (let i = 0; i < 10; i++) { await key("z", "KeyZ", CTRL); await sleep(30); } });
+  step("10 redos", async () => { for (let i = 0; i < 10; i++) { await key("y", "KeyY", CTRL); await sleep(30); } });
+  const ring = (t) => [cx + Math.cos(t * 6.4) * 260, cy + Math.sin(t * 6.4) * 180];
+  step("lasso", () => stroke(1200, ring), pick("g"));
+  step("drag a few", () => stroke(1500, (t) => [cx + t * 220, cy + Math.sin(t * 6) * 80]));
+  step("drag everything", () => stroke(1500, (t) => [cx + t * 300, cy + Math.sin(t * 6) * 90]), async () => { await home(); await key("a", "KeyA", CTRL); await sleep(400); });
+  step("pan with the wheel", () => pace(240, 8.3, (i) => wheel(cx, cy, i < 120 ? 14 : -14, i < 120 ? 9 : -9)), home);
+  step("pan with a finger and let go", async () => { for (let k = 0; k < 4; k++) { const d = k % 2 ? -1 : 1; fingers("touchStart", [[cx, cy]]); await pace(50, 8.3, (i) => fingers("touchMove", [[cx + d * i * 9, cy + d * i * 5]])); fingers("touchEnd", []); await settle(); await sleep(700); } });
+  step("pinch out and in", async () => { const at = (d) => [[cx - d, cy - d / 2], [cx + d, cy + d / 2]]; fingers("touchStart", at(300)); await pace(240, 8.3, (i) => fingers("touchMove", at(300 - 260 * Math.sin((i / 239) * Math.PI)))); fingers("touchEnd", []); }, home);
+  step("wheel zoom from far to near", async () => { for (let i = 0; i < 24; i++) { wheel(cx + 60, cy + 90, 0, i < 8 ? 120 : i < 18 ? -120 : 120, CTRL); await sleep(90); } }, home);
+  step("zoom to fit", async () => key("!", "Digit1", SHIFT), home);
+  step("pan with the wheel, zoomed out", () => pace(160, 8.3, (i) => wheel(cx, cy, i < 80 ? 14 : -14, i < 80 ? 9 : -9)));
+  step("draw, zoomed out", () => stroke(2000, curve), () => tool("p"));
+  step("drag everything, zoomed out", () => stroke(1200, (t) => [cx + t * 300, cy + Math.sin(t * 6) * 90]), async () => { await key("a", "KeyA", CTRL); await sleep(400); });
+
+  for (const [name, s] of steps) if (!only || only.split(";").includes(name)) { await s.ready?.(); await rec(name, s.run); }
+  return out;
+}
+
+function printProfile({ profile: pf }, name) {
+  const self = new Map(), id = new Map(pf.nodes.map((n) => [n.id, n]));
+  pf.samples.forEach((s, i) => { const f = id.get(s).callFrame, k = `${f.functionName || "anon"} ${f.url.split("/").pop()}:${f.lineNumber + 1}:${f.columnNumber}`; self.set(k, (self.get(k) ?? 0) + pf.timeDeltas[i] / 1000); });
+  console.log(`  where "${name}" goes, ms of its own:\n` + [...self].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => `    ${v.toFixed(1).padStart(8)}  ${k}`).join("\n"));
+}
