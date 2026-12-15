@@ -1,13 +1,13 @@
-import { bounds, inlineTex, shiftOf, widthAt, type Box, type Units, type View } from "@/lib/board";
+import { bounds, inlineTex, shiftOf, strokeBox, widthAt, type Box, type Units, type View } from "@/lib/board";
 import type { BoardItem, BoardMath, BoardStroke } from "@/lib/types";
 import { detail, dotColour, dotsFor, inkBox, oldInk, outline, paintItem, paintJunctions, paperFill, startLabels } from "./paint";
+import type { Carry } from "@/lib/boardHeld";
 import { BoardTiles, type Change, type Source } from "./tiles";
 
 const boxes = new WeakMap<BoardItem, Box>();
-/** An item's box, worked out once; a line that was only moved has the box it had, moved. Typeset maths is asked each time: its size is measured later, and once for every copy of the formula. */
+/** An item's box, worked out once. Typeset maths is asked each time: its size is measured later, and once for every copy of the formula. */
 export const itemBox = (it: BoardItem): Box => {
-  const s = shiftOf(it);
-  if (s) { const o = itemBox(s.of); return [o[0] + s.dx, o[1] + s.dy, o[2] + s.dx, o[3] + s.dy]; }
+  if (it.t === "stroke") return strokeBox(it);
   if (it.t === "math" || (it.t === "text" && inlineTex(it))) return bounds(it);
   let b = boxes.get(it);
   if (!b) boxes.set(it, (b = bounds(it)));
@@ -39,7 +39,7 @@ export const mathsIn = (items: BoardItem[]) => {
   return l;
 };
 
-export interface Look { items: BoardItem[]; ink: string; units: Units; /** the sheet's colour, for a shape filled with "paper", and the Smoothing setting, for ink from before it: tiles are painted between frames too, when another board may have set its own */ paper: string; smooth: number; /** anything else the whole picture hangs on */ key: string; /** counts sharper pages drawn since */ img: number; /** the item being typed into, drawn by its text box instead */ edit: number; /** a drag is under way: what it changes is lifted out of the tiles and drawn over them */ drag: boolean }
+export interface Look { items: BoardItem[]; ink: string; units: Units; /** the sheet's colour, for a shape filled with "paper", and the Smoothing setting, for ink from before it: tiles are painted between frames too, when another board may have set its own */ paper: string; smooth: number; /** anything else the whole picture hangs on */ key: string; /** counts sharper pages drawn since */ img: number; /** the item being typed into, drawn by its text box instead */ edit: number; /** a drag is under way: what it changes is lifted out of the tiles and drawn over them */ drag: boolean; /** many items on their way by the same amount: `items` is the list they set out from */ carry?: Carry | null }
 
 /** A board's settled items on tiles: works out what changed since the last frame, so only that is painted again. */
 export class Scene implements Source {
@@ -51,11 +51,14 @@ export class Scene implements Source {
   private lifted = new Set<number>();
   private came = new Set<string>(); // pictures in since the last frame
   private tiles: BoardTiles;
+  private over: BoardTiles | null = null; // what is carried, on tiles of its own: a frame lays them down where the hand is
+  private up: number[] = []; // which those are, in order
 
-  constructor(again: () => void) { this.tiles = new BoardTiles(this, again); }
-  free() { this.tiles.free(); this.was = null; this.lifted.clear(); }
+  constructor(private again: () => void) { this.tiles = new BoardTiles(this, again); }
+  free() { this.tiles.free(); this.down(); this.was = null; this.lifted.clear(); }
   /** Another page: nothing of the last one may show while it is painted. */
-  clear() { this.tiles.clear(); this.was = null; this.lifted.clear(); }
+  clear() { this.tiles.clear(); this.down(); this.was = null; this.lifted.clear(); }
+  private down() { this.over?.free(); this.over = null; this.up = []; }
 
   /** A picture has loaded; whether it is on this board. */
   loaded(src: string) { const on = !!this.was?.items.some((it) => it.t === "image" && it.src === src); if (on) this.came.add(src); return on; }
@@ -73,7 +76,7 @@ export class Scene implements Source {
     const seen: number[] = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      if (!this.shown(i) || !(it.t === "dim" || it.t === "ruler" || this.sees(i, box))) continue; // their labels nudge each other, so all are painted
+      if (!(this.sees(i, box) || it.t === "dim" || it.t === "ruler") || !this.shown(i)) continue; // their labels nudge each other, so all are painted
       if (it.t === "stroke" && it.e) this.item(g, i); else seen.push(i); // highlighter under the ink
     }
     for (const i of seen) this.item(g, i);
@@ -82,6 +85,18 @@ export class Scene implements Source {
     detail.scale = Infinity;
     detail.quick = false;
   }
+  /** The carried items, where they set out from. */
+  private carried: Source = {
+    paint: (g, at, scale, quick = false) => {
+      const m = SHADE / scale, box: Box = [at[0] - m, at[1] - m, at[2] + m, at[3] + m];
+      this.begin(scale);
+      detail.quick = quick;
+      for (const i of this.up) if (this.sees(i, box)) this.item(g, i);
+      detail.scale = Infinity;
+      detail.quick = false;
+    },
+    paintAdded: () => {},
+  };
   private upto = 0; // how far `ready` has come, in the items as they are
   /** The outlines a zoom or a pan from here will want: the first picture is drawn without them. */
   ready(box: Box, ms: number) {
@@ -109,6 +124,12 @@ export class Scene implements Source {
     const dirty: Box[] = [], added: Box[] = [], a = w.items, b = n.items;
     if (a[w.edit] !== b[n.edit]) for (const [l, i] of [[a, w.edit], [b, n.edit]] as const) if (l[i]) dirty.push(reach(l[i]));
     if (!n.drag && this.lifted.size) { for (const i of this.lifted) if (b[i]) dirty.push(reach(b[i])); this.lifted.clear(); }
+    if (n.carry && !this.over) {
+      this.up = [...n.carry.ids].sort((x, y) => x - y);
+      this.over = new BoardTiles(this.carried, this.again);
+      for (const i of this.up) if (!this.lifted.has(i)) { this.lifted.add(i); dirty.push(reach(b[i])); }
+    } else if (!n.carry && this.over) this.down();
+    if (this.over && (this.came.size || w.img !== n.img)) this.over.clear(); // a picture among them, or a sharper page, has come in
     if (this.came.size) { for (const it of b) if (it.t === "image" && this.came.has(it.src)) dirty.push(reach(it)); this.came.clear(); }
     if (a !== b) {
       let p = 0, q = 0;
@@ -156,6 +177,7 @@ export class Scene implements Source {
     const ch = this.change();
     this.was = look;
     this.tiles.draw(ctx, v, dpr, W, H, ch, end);
+    if (this.over && look.carry) { const { dx, dy } = look.carry, to = (w: View): View => ({ x: w.x + dx * w.z, y: w.y + dy * w.z, z: w.z }); this.over.draw(ctx, to(v), dpr, W, H, null, end && to(end)); return; }
     if (!this.lifted.size) return;
     const r = v.z * dpr, box: Box = [-v.x / v.z, -v.y / v.z, (W / dpr - v.x) / v.z, (H / dpr - v.y) / v.z];
     ctx.setTransform(r, 0, 0, r, Math.round(v.x * dpr), Math.round(v.y * dpr)); // where its tiles had it

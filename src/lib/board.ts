@@ -46,10 +46,25 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
 }
 
 const strokeBoxes = new WeakMap<BoardStroke, Box>(); // a stroke on a board never changes: an edit is a new one
+/** A stroke's box, worked out once; one that was only moved has the box it had, moved. Not to be changed: it is kept. */
+export function strokeBox(s: BoardStroke): Box {
+  const had = strokeBoxes.get(s);
+  if (had) return had;
+  const from = shiftOf(s);
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  if (from) { const o = strokeBox(from.of as BoardStroke); [x0, y0, x1, y1] = [o[0] + from.dx, o[1] + from.dy, o[2] + from.dx, o[3] + from.dy]; }
+  else for (let i = 0; i + 2 < s.p.length; i += 3) {
+    const x = s.p[i], y = s.p[i + 1], h = widthAt(s.w, s.p[i + 2]) / 2;
+    if (x - h < x0) x0 = x - h; if (x + h > x1) x1 = x + h;
+    if (y - h < y0) y0 = y - h; if (y + h > y1) y1 = y + h;
+  }
+  const b: Box = [x0, y0, x1, y1];
+  strokeBoxes.set(s, b);
+  return b;
+}
 /** Whether a circle of radius r at (x, y) touches the stroke's line or its width. */
 export function touches(s: BoardStroke, x: number, y: number, r: number): boolean {
-  let b = strokeBoxes.get(s);
-  if (!b) strokeBoxes.set(s, (b = bounds({ ...s, t: "stroke" })));
+  const b = strokeBox(s);
   if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
   const p = s.p;
   for (let i = 0; i + 2 < p.length; i += 3) {
@@ -121,15 +136,7 @@ export function inlineTex(it: BoardItem): BoardMath | null {
 /** The box an item covers, width included. */
 export function bounds(it: BoardItem): Box {
   switch (it.t) {
-    case "stroke": {
-      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (let i = 0; i + 2 < it.p.length; i += 3) {
-        const h = widthAt(it.w, it.p[i + 2]) / 2;
-        x0 = Math.min(x0, it.p[i] - h); y0 = Math.min(y0, it.p[i + 1] - h);
-        x1 = Math.max(x1, it.p[i] + h); y1 = Math.max(y1, it.p[i + 1] + h);
-      }
-      return [x0, y0, x1, y1];
-    }
+    case "stroke": return [...strokeBox(it)];
     case "shape": {
       const h = it.w / 2;
       if (it.rot) { // the turned box's corners
@@ -338,7 +345,8 @@ export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {
     case "stroke": {
       const was = shifts.get(it), of = was?.of ?? it, mx = dx + (was?.dx ?? 0), my = dy + (was?.dy ?? 0); // from where it was drawn, so many small moves don't drift
-      const to: BoardItem = { ...it, p: strokeTo((of as BoardStroke).p, (x) => x + mx, (_, y) => y + my) };
+      let p: number[] | undefined;
+      const { p: _had, ...rest } = it, to: BoardItem = { ...rest, get p() { return (p ??= strokeTo((of as BoardStroke).p, (x) => x + mx, (_, y) => y + my)); } }; // worked out when first asked for (a save, the rubber): a drag makes one of every line each time the hand moves
       shifts.set(to, { of, dx: mx, dy: my });
       return to;
     }
@@ -404,8 +412,12 @@ const inPolygon = (poly: [number, number][], x: number, y: number) => {
 };
 
 /** The items a lasso (a closed polygon) encloses: those with a point inside it. */
-export const inLasso = (items: BoardItem[], poly: [number, number][]) =>
-  poly.length < 3 ? [] : items.filter((it) => (it.t === "frame" ? samples(it).slice(0, 4).every(([x, y]) => inPolygon(poly, x, y)) : samples(it).some(([x, y]) => inPolygon(poly, x, y))));
+export const inLasso = (items: BoardItem[], poly: [number, number][]) => {
+  if (poly.length < 3) return [];
+  const [x0, y0, x1, y1] = poly.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  const near = (b: Box) => b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0;
+  return items.filter((it) => near(bounds(it)) && (it.t === "frame" ? samples(it).slice(0, 4).every(([x, y]) => inPolygon(poly, x, y)) : samples(it).some(([x, y]) => inPolygon(poly, x, y))));
+};
 
 /** The items a rectangle touches. */
 export const inBox = (items: BoardItem[], b: Box) =>
