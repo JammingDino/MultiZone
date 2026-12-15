@@ -105,7 +105,7 @@ function renderTools() {
     el.setAttribute("aria-pressed", String(on));
     for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
     el.disabled = off;
-    el.onclick = run;
+    el.onclick = () => { letGo(); run(); }; // another finger on a button: what is being dragged ends on its own page first
     bar.append(el);
   };
   const edit = me.canEdit;
@@ -370,8 +370,8 @@ function setup() {
   addEventListener("resize", redraw);
   addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement).closest("input, textarea") || !me.canEdit) return;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); step(!e.shiftKey); }
-    else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const ss = new Set(sel); sel = []; commit(withPage(pageItems().filter((i) => !ss.has(i.u!)))); }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); letGo(); step(!e.shiftKey); }
+    else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { letGo(); const ss = new Set(sel); sel = []; commit(withPage(pageItems().filter((i) => !ss.has(i.u!)))); }
   });
   $("keyForm").onsubmit = (e) => {
     e.preventDefault();
