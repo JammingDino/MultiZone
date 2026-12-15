@@ -51,7 +51,7 @@ pub struct PackSelection {
 static HOME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:/Users|/home)/[^/\s"'`]+|[A-Za-z]:\\+Users\\+[^\\\s"'`]+"#).unwrap());
 /// Strings that look like a credential on their own.
-static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}",
         r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}",
@@ -61,7 +61,7 @@ static SECRET: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 /// `?api_key=…` and friends in a URL: the value goes, the name stays.
-static QUERY: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static QUERY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)([?&](?:api[_-]?key|key|token|access[_-]?token|secret|password|auth|sig)=)[^&#\s"']+"#).unwrap()
 });
 /// A key whose value is a secret, as a JSON field or inside JSON held as text.
