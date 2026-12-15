@@ -26,7 +26,8 @@ pub async fn write_backup(db: &SqlitePool, backup_path: &Path) -> AppResult<()> 
     if let Some(parent) = backup_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(backup_path, serde_json::to_string_pretty(&map)?)?;
+    // Whole or not at all: a file cut off by a crash restores nothing.
+    crate::util::atomic::write(backup_path, serde_json::to_string_pretty(&map)?.as_bytes())?;
     Ok(())
 }
 

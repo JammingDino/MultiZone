@@ -296,6 +296,20 @@ fn resume_note(i: &Interrupted) -> String {
 
 /// Resume the chat's interrupted run (window and `POST /api/chats/:id/resume`).
 pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<()> {
+    resume_as(ctx, sink, chat_id, TurnOverride::default()).await
+}
+
+/// [`run_resume_entry`] with the caller's own override, owned and boxed as `subchat::run_turn_owned_as` is (a goal's worker after a restart).
+pub(crate) fn run_resume_owned_as(
+    ctx: EngineCtx,
+    sink: StreamSink,
+    chat_id: String,
+    ov: TurnOverride,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'static>> {
+    Box::pin(async move { resume_as(&ctx, &sink, &chat_id, ov).await })
+}
+
+async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOverride) -> AppResult<()> {
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let cancel = Arc::new(AtomicBool::new(false));
     let i = {
@@ -333,7 +347,7 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
     .await;
     // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
     crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
-    let ov = TurnOverride { note: Some(resume_note(&i)), ..Default::default() };
+    let ov = TurnOverride { note: Some(resume_note(&i)), ..ov };
     let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await;
     super::end_turn(ctx, sink, chat_id, cancel.load(std::sync::atomic::Ordering::SeqCst)).await;
     if let Err(e) = &result {

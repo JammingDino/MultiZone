@@ -778,10 +778,17 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
     git(goal_dir, &["clean", "-fdq"]).await?;
     let ahead = git(goal_dir, &["rev-list", "--count", &format!("HEAD..{branch}")]).await?;
     if ahead.trim() == "0" {
-        return Ok(Merge::NoChange);
+        // Merged already, and the app closed before the item was marked so?
+        let last = git(goal_dir, &["log", "-1", "--merges", "--fixed-strings", "--grep", &format!("goal: merge {branch}"), "--format=%H %P", "HEAD"]).await?;
+        let tip = git(goal_dir, &["rev-parse", branch]).await?;
+        return Ok(match last.split_whitespace().collect::<Vec<_>>()[..] {
+            [merge, before, merged] if merged == tip.trim() => Merge::Merged(git(goal_dir, &["diff", "--shortstat", before, merge]).await?.trim().to_string()),
+            _ => Merge::NoChange,
+        });
     }
     let stat = git(goal_dir, &["diff", "--shortstat", &format!("HEAD...{branch}")]).await.unwrap_or_default();
-    if git_id(goal_dir, &["merge", "--no-ff", "-q", "-m", &format!("goal: merge {branch}"), branch]).await.is_err() {
+    // Committed only once the check has passed: a crash during it must not leave an unchecked merge on the goal branch.
+    if git_id(goal_dir, &["merge", "--no-ff", "--no-commit", "-q", branch]).await.is_err() {
         let files = git(goal_dir, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
         let _ = git(goal_dir, &["merge", "--abort"]).await;
         return Ok(Merge::Conflict(files.split_whitespace().collect::<Vec<_>>().join(", ")));
@@ -789,10 +796,11 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
     if let Some(cmd) = test_command.map(str::trim).filter(|c| !c.is_empty()) {
         let run = crate::compete::run_tests(goal_dir, cmd, limit).await;
         if !run.passed() {
-            git(goal_dir, &["reset", "-q", "--hard", "HEAD^1"]).await?;
+            git(goal_dir, &["reset", "-q", "--hard"]).await?;
             return Ok(Merge::TestsFailed(run.tail));
         }
     }
+    git_id(goal_dir, &["commit", "-q", "--no-verify", "-m", &format!("goal: merge {branch}")]).await?;
     Ok(Merge::Merged(stat.trim().to_string()))
 }
 
@@ -1197,7 +1205,7 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         // The detail last: what the worker acts on (and where a mock's script= rides).
         it.detail.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default()
     );
-    spawn_worker_turn(app, goal, &it.id, &chat, text);
+    spawn_worker_turn(app, goal, &it.id, &chat, Some(text));
     Ok(())
 }
 
@@ -1207,14 +1215,18 @@ fn goal_turn(goal: &Goal) -> TurnOverride {
     TurnOverride { unattended: true, autonomous: true, sandbox: (!goal.sandboxed).then_some(false), ..Default::default() }
 }
 
-fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, text: String) {
+/// A worker's next turn: `text` sent to it, or None to carry on the turn a restart cut off.
+fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, text: Option<String>) {
     // A worker is a sub-agent the goal drives (no `ask_user`), sandboxed as the goal's turns are.
     let ov = TurnOverride { agent_driven: true, ..goal_turn(goal) };
     let (app, goal_id, item_id, chat) = (app.clone(), goal.id.clone(), item_id.to_string(), chat.to_string());
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
-        let turn = crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await;
+        let turn = match text {
+            Some(text) => crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await,
+            None => crate::commands::messages::resume::run_resume_owned_as(ctx, sink, chat, ov).await,
+        };
         if let Err(e) = finish_item(&app, &goal_id, &item_id, turn.err().map(|e| e.to_string())).await {
             tracing::warn!("goal {goal_id} item {item_id}: {e}");
             set_note(&state.db, &goal_id, Some(&format!("Stuck: {e}"))).await;
@@ -1285,7 +1297,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
             .execute(&db)
             .await?;
         changed(app, goal_id, None);
-        spawn_worker_turn(app, &goal, &it.id, &chat, back);
+        spawn_worker_turn(app, &goal, &it.id, &chat, Some(back));
         return Ok(());
     }
     sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
@@ -1316,7 +1328,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
         if it.attempts < MAX_ATTEMPTS {
             sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
             changed(app, &goal.id, None);
-            spawn_worker_turn(app, goal, &it.id, &chat, back);
+            spawn_worker_turn(app, goal, &it.id, &chat, Some(back));
             return Ok(());
         }
         sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
@@ -1669,21 +1681,92 @@ pub async fn set_items(app: &AppHandle, id: &str, raw: &[Value]) -> AppResult<Ve
     Ok(out)
 }
 
-/// At start: workers that were mid-item when the app closed start that item again in the same
-/// worktree, and live goals advance.
+/// At start: workers that were mid-item when the app closed carry on from where they were (their turn,
+/// or the merge after it), and live goals advance.
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
-        let _ = sqlx::query(
-            "UPDATE goal_items SET status = 'pending' WHERE status = 'working'
-               AND goal_id IN (SELECT id FROM goals WHERE status IN ('planning', 'running', 'paused'))",
-        )
-        .execute(&db)
-        .await;
-        for g in list(&db).await.unwrap_or_default().into_iter().filter(|g| matches!(g.status.as_str(), "planning" | "running")) {
-            kick(&app, &g.id);
+        for g in list(&db).await.unwrap_or_default() {
+            let all = items(&db, &g.id).await.unwrap_or_default();
+            clear_leftovers(&app, &g, &all).await;
+            if !matches!(g.status.as_str(), "planning" | "running" | "paused") {
+                continue;
+            }
+            for it in all.iter().filter(|i| i.status == "working") {
+                match left_at(&db, it).await {
+                    // Its turn was cut off: carry it on, rather than doing the item from the top again.
+                    Some(LeftAt::MidTurn(chat)) => spawn_worker_turn(&app, &g, &it.id, &chat, None),
+                    // Its turn had ended: only the merge (or the result) was left.
+                    Some(LeftAt::TurnOver(error)) => {
+                        let (app, goal, item) = (app.clone(), g.id.clone(), it.id.clone());
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = finish_item(&app, &goal, &item, error).await {
+                                tracing::warn!("goal {goal} item {item}: {e}");
+                            }
+                            kick(&app, &goal);
+                        });
+                    }
+                    // It never got going; this start wasn't an attempt.
+                    None => {
+                        let _ = sqlx::query("UPDATE goal_items SET status = 'pending', attempts = MAX(attempts - 1, 0) WHERE id = ?1").bind(&it.id).execute(&db).await;
+                    }
+                }
+            }
+            if g.status != "paused" {
+                kick(&app, &g.id);
+            }
         }
     });
+}
+
+/// Where a closed app left a working item.
+#[derive(Debug, PartialEq)]
+enum LeftAt {
+    MidTurn(String),
+    TurnOver(Option<String>),
+}
+
+async fn left_at(db: &SqlitePool, it: &GoalItem) -> Option<LeftAt> {
+    let chat = it.chat_id.clone()?;
+    let started: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND created_at >= ?2")
+        .bind(&chat)
+        .bind(it.updated_at)
+        .fetch_one(db)
+        .await
+        .ok()?;
+    if started == 0 {
+        return None;
+    }
+    Some(match crate::commands::messages::resume::interrupted_turn(db, &chat).await {
+        Some(i) if i.reason == "crash" => LeftAt::MidTurn(chat),
+        _ => LeftAt::TurnOver(crate::events::turn_error_since(db, &chat, it.updated_at).await.ok().flatten()),
+    })
+}
+
+/// Worktrees a close came between: a settled item's, and an ended goal's own.
+async fn clear_leftovers(app: &AppHandle, g: &Goal, all: &[GoalItem]) {
+    if g.general() {
+        return;
+    }
+    let mut dirs: Vec<PathBuf> = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "failed")).filter_map(|i| i.work_dir.clone().map(PathBuf::from)).collect();
+    if matches!(g.status.as_str(), "done" | "cancelled") {
+        dirs.extend(goal_root(app, &g.id).map(|r| r.join("goal")));
+    }
+    for d in dirs.iter().filter(|d| d.exists()) {
+        remove_worktree(Path::new(&g.folder), d).await;
+    }
+    let own = all.iter().filter_map(|i| i.work_dir.clone().map(PathBuf::from)).chain(goal_root(app, &g.id).map(|r| r.join("goal")));
+    for d in own.filter(|d| d.join(".git").exists()) {
+        unlock(&d).await;
+    }
+}
+
+/// A git command that died with the app leaves its lock behind, and every later commit there fails on it. These
+/// worktrees are the goal's own, and nothing the last run started is still going (`util::children`).
+async fn unlock(dir: &Path) {
+    if let Ok(p) = git(dir, &["rev-parse", "--git-path", "index.lock"]).await {
+        let _ = std::fs::remove_file(dir.join(p.trim()));
+    }
 }
 
 #[cfg(test)]
@@ -1860,6 +1943,10 @@ mod tests {
         let check = Some("grep -q ok a.txt");
         let limit = Duration::from_secs(30);
 
+        sh(&gdir, "touch $(git rev-parse --git-path index.lock) && ! git commit -q --allow-empty -m locked 2>/dev/null");
+        unlock(&gdir).await;
+        sh(&gdir, "git add -A");
+
         sh(&repo, "git branch empty goal/x");
         assert_eq!(merge_item(&gdir, "empty", check, limit).await.unwrap(), Merge::NoChange);
 
@@ -1879,10 +1966,47 @@ mod tests {
         assert_eq!(head(&gdir), before, "a failed check undoes the merge");
         assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
 
+        // The check sees the merge before the goal branch does, so a crash during it leaves the branch alone, …
+        item("slow", "c.txt", "c\\n");
+        let unmoved = format!("test -f c.txt && test \"$(git rev-parse HEAD)\" = {}", head(&gdir).trim());
+        sh(&gdir, "git merge -q --no-ff --no-commit slow"); // as a kill mid-check leaves it
+        let Merge::Merged(stat) = merge_item(&gdir, "slow", Some(&unmoved), limit).await.unwrap() else { panic!("picked up again") };
+        // … and one merged just before the close is known as merged, not as a worker that did nothing.
+        let after = head(&gdir);
+        assert_eq!(merge_item(&gdir, "slow", check, limit).await.unwrap(), Merge::Merged(stat));
+        assert_eq!(head(&gdir), after);
+
         // Junk left in the goal worktree doesn't block the next merge.
         std::fs::write(gdir.join("junk.txt"), "x").unwrap();
         item("more", "b.txt", "b\\n");
         assert!(matches!(merge_item(&gdir, "more", check, limit).await.unwrap(), Merge::Merged(_)));
         assert!(!gdir.join("junk.txt").exists());
+    }
+
+    /// After a kill: a turn cut off is carried on, one that ended goes to the merge, one that never began starts over.
+    #[tokio::test]
+    async fn a_worker_is_picked_up_where_the_close_left_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w', 't', 0, 0)").execute(&db).await.unwrap();
+        let mut it = GoalItem {
+            id: "i".into(), goal_id: "g".into(), position: 1, title: "t".into(), detail: None, status: "working".into(), branch: None, work_dir: None,
+            chat_id: None, attempts: 1, note: None, created_at: 0, updated_at: now_ts(), finished_at: None, model: None,
+        };
+        assert_eq!(left_at(&db, &it).await, None);
+        it.chat_id = Some("w".into());
+        assert_eq!(left_at(&db, &it).await, None, "no turn began");
+        let say = |id: &'static str, role: &'static str, at: i64| {
+            let db = db.clone();
+            async move { sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'w', ?2, '[]', ?3)").bind(id).bind(role).bind(at).execute(&db).await.unwrap() }
+        };
+        say("m1", "user", 1).await;
+        crate::events::record(&db, "w", Some("t1"), None, "turn_start", "", None).await;
+        assert_eq!(left_at(&db, &it).await, Some(LeftAt::MidTurn("w".into())));
+        say("m2", "assistant", 2).await;
+        crate::events::record(&db, "w", Some("t1"), None, "turn_end", "", None).await;
+        assert_eq!(left_at(&db, &it).await, Some(LeftAt::TurnOver(None)));
+        it.updated_at = now_ts() + 60_000;
+        assert_eq!(left_at(&db, &it).await, None, "sent back for a fix round that never began");
     }
 }

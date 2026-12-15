@@ -835,7 +835,16 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     );
     sqlx::query("UPDATE chats SET title = ?1 WHERE id = ?2").bind(&title).bind(&chat.id).execute(&state.db).await?;
     // The row links to its chat while it runs, not only at the end.
-    sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1) WHERE id = ?2").bind(&chat.id).bind(&run.id).execute(&state.db).await?;
+    // So does the step, which is also how a run the app closed on is charged (`close_cut_off`).
+    sqlx::query(
+        "UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1),
+            steps_log = json_set(json_insert(steps_log, ?3, json('{\"type\":\"run\",\"status\":\"running\"}')), ?3 || '.chatId', ?1) WHERE id = ?2",
+    )
+    .bind(&chat.id)
+    .bind(&run.id)
+    .bind(format!("$[{step}]"))
+    .execute(&state.db)
+    .await?;
     let _ = app.emit("chats-changed", json!({}));
     let fields: String = {
         let s = serde_json::to_string_pretty(event).unwrap_or_default();
@@ -920,15 +929,41 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
 
 // ─── The clock and the pollers ──────────────────────────────────────────────
 
+/// Runs the app closed in the middle of won't finish (one waiting on an approval still can): say so, and count
+/// what the step they were on had spent, or the day's cap never hears of it. `before` is when this app started.
+async fn close_cut_off(db: &SqlitePool, before: i64) -> AppResult<()> {
+    let rows: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status = 'running' AND fired_at < ?1")).bind(before).fetch_all(db).await?;
+    for run in rows {
+        let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
+        let mut spent = 0;
+        if let Some(step) = log.get_mut(run.step as usize) {
+            let tries = step["attempts"].as_array().cloned().unwrap_or_default();
+            spent = tries.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
+            if let Some(chat) = step["chatId"].as_str().filter(|c| !tries.iter().any(|a| a["chatId"] == *c)) {
+                spent += chat_cost_micros(db, chat).await;
+            }
+            step["status"] = json!("failed");
+            step["costMicros"] = json!(spent);
+        }
+        sqlx::query("UPDATE trigger_runs SET status = 'failed', error = 'The app closed during this run.', finished_at = ?1, steps_log = ?2, cost_micros = cost_micros + ?3 WHERE id = ?4")
+            .bind(now_ts())
+            .bind(Value::Array(log).to_string())
+            .bind(spent)
+            .bind(&run.id)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Start watching folders and polling. One task for the life of the app.
 pub fn start(app: AppHandle) {
+    let started = now_ts();
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
-        // A run the app closed in the middle of won't finish; one waiting on an approval still can.
-        let _ = sqlx::query("UPDATE trigger_runs SET status = 'failed', error = 'The app closed during this run.', finished_at = ?1 WHERE status = 'running'")
-            .bind(now_ts())
-            .execute(&db)
-            .await;
+        if let Err(e) = close_cut_off(&db, started).await {
+            tracing::warn!("closing the runs cut off by the last close: {e}");
+        }
         folder::sync(&app).await;
         loop {
             if let Err(e) = tick(&app).await {
@@ -1163,6 +1198,30 @@ mod tests {
         crate::events::record(&db, "c", Some("t1"), None, "cancelled", "You stopped the turn", None).await;
         assert!(crate::events::cancelled_since(&db, "c", 0).await.unwrap());
         assert!(!crate::events::cancelled_since(&db, "c", i64::MAX).await.unwrap());
+    }
+
+    /// Killed on step 2's second try: the first step and both tries are paid for, once.
+    #[tokio::test]
+    async fn a_run_the_app_closed_on_is_failed_and_still_charged() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for c in ["one", "try1", "try2"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(c).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES (?1, 1, 1, 100000, 0)").bind(c).execute(&db).await.unwrap();
+        }
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let log = json!([{ "type": "run", "status": "done", "chatId": "one", "costMicros": 100000 },
+            { "type": "run", "status": "retrying", "attempts": [{ "chatId": "try1", "costMicros": 100000 }], "chatId": "try2" }]);
+        for (id, at, status) in [("cut", 1, "running"), ("new", 99, "running"), ("asks", 1, "waiting")] {
+            sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, chat_id, steps_log, cost_micros) VALUES (?1, ?2, ?3, 's', '{}', ?4, 1, 'one', ?5, 100000)")
+                .bind(id).bind(&t.id).bind(at).bind(status).bind(log.to_string()).execute(&db).await.unwrap();
+        }
+        close_cut_off(&db, 50).await.unwrap();
+        close_cut_off(&db, 50).await.unwrap();
+        let row = |id: &'static str| { let db = db.clone(); async move { run_row(&db, id).await.unwrap() } };
+        let cut = row("cut").await;
+        assert_eq!((cut.status.as_str(), cut.cost_micros), ("failed", 300_000));
+        assert_eq!((row("new").await.status.as_str(), row("asks").await.status.as_str()), ("running", "waiting"), "only what the last run of the app left");
     }
 
     #[tokio::test]

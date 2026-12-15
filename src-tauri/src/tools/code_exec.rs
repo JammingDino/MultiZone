@@ -161,6 +161,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         .to_string());
     };
 
+    #[cfg(unix)]
+    crate::util::children::track(child.id());
     if let Some(mut stdin) = child.stdin.take() {
         // For PowerShell, force UTF-8 on its piped output so captured bytes
         // decode cleanly instead of arriving in the OEM code page.
