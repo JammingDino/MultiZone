@@ -14,6 +14,8 @@
 //   --panes   chats open side by side, plus a board at 4 (default 1)
 //   --runs    how many launches to time (after two unmeasured ones that warm the disk cache and set the last screen)
 //   --use     how many times to play the in-use steps (driver.js)
+//   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
+//             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
 // Run it on an otherwise idle Mac; without --screen the window must stay visible, as a covered one gets no frames.
@@ -27,7 +29,7 @@ import { breakdown, browser, perFrame, SCREENS } from "./chromium.mjs";
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
-const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SCREEN = opt("screen", ""), CPU = +opt("cpu", 3), PANES = +opt("panes", 1), PROFILE_JS = argv.includes("--profile"), LABEL = opt("label", basename(BIN ?? ""));
+const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SCREEN = opt("screen", ""), CPU = +opt("cpu", 3), PANES = +opt("panes", 1), PROFILE_JS = argv.includes("--profile"), DIST = opt("dist", ""), LABEL = opt("label", basename(BIN ?? ""));
 if (!BIN || !existsSync(BIN) || !/^[a-zA-Z0-9-]+$/.test(LABEL)) { console.error("usage: perf.mjs <release binary> [--seed small|heavy] [--runs n] [--use n] [--label letters-digits]"); process.exit(2); }
 const OUT = opt("out", join(tmpdir(), "mz-perf")), WORK = join(OUT, "work");
 mkdirSync(WORK, { recursive: true });
@@ -136,6 +138,15 @@ async function surface(cfg) {
   const got = [], b = await browser({ ...SCREENS[SCREEN], cpu: CPU });
   const js = `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: origin, token }))})}catch{};window.__MZ_PERF=${JSON.stringify({ ...cfg, sink: "console" })};\n` + readFileSync(join(HERE, "driver.js"), "utf8");
   await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: js });
+  if (DIST) {
+    const types = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", png: "image/png", json: "application/json", mjs: "text/javascript" };
+    b.on("Fetch.requestPaused", (e) => {
+      const path = new URL(e.request.url).pathname, file = join(DIST, path === "/" ? "index.html" : decodeURIComponent(path));
+      if (!existsSync(file)) return void b.cdp("Fetch.continueRequest", { requestId: e.requestId });
+      void b.cdp("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: types[file.split(".").pop()] ?? "application/octet-stream" }], body: readFileSync(file).toString("base64") });
+    });
+    await b.cdp("Fetch.enable", { patterns: [{ urlPattern: `${origin}/` }, { urlPattern: `${origin}/assets/*` }] });
+  }
   let end; b.on("Runtime.consoleAPICalled", (e) => { const t = String(e.args[0]?.value ?? ""); if (t.startsWith("[mzperf] ")) { const o = JSON.parse(decodeURIComponent(t.slice(9))); got.push(o); if (o.k === "end") end?.(); } });
   const visit = async (trace) => {
     const done = new Promise((r) => (end = r)), stop = trace ? await b.trace(PROFILE_JS) : null;
@@ -163,6 +174,14 @@ async function surface(cfg) {
   cfg.what = reload;
   let uses = [], useTrace = null;
   for (let i = 0; i < USE; i++) { got.length = 0; useTrace = await visit(i === USE - 1); uses.push([...got]); writeFileSync(join(OUT, `${NAME}-use.png`), await b.shot()); }
+  // The window dragged to the other screen and back: another size and scale at once.
+  const moves = [];
+  for (let i = 0; i < 6; i++) {
+    await b.evaluate("window.__gaps=[];(()=>{let l=performance.now();const f=()=>{const n=performance.now();__gaps.push(n-l);l=n;if(window.__gaps)requestAnimationFrame(f)};requestAnimationFrame(f)})()");
+    await sleep(100); await b.screen(SCREENS[i % 2 ? SCREEN : SCREEN === "laptop" ? "4k" : "laptop"]); await sleep(700);
+    moves.push({ k: "frames", name: "move to the other screen", gaps: [await b.evaluate("(()=>{const m=Math.max(...__gaps);window.__gaps=null;return m})()")], nodes: 0 });
+  }
+  uses.push(moves);
   await b.close(); await a.stop();
   return { starts, uses, startTrace, useTrace };
 }
