@@ -1238,11 +1238,13 @@ html.shadows .mz-chrome-cluster {
    background effect sets its own opacity inline, and it arriving mid-splash
    is exactly the assembling the splash is there to hide.
    A sibling selector, not :has(): a :has() whose subject could be any element
-   made every DOM insertion re-check the whole page, ~100ms in a long chat. */
-.mz-splash[data-state="in"] ~ * { opacity: 0 !important; }
+   made every DOM insertion re-check the whole page, ~100ms in a long chat. And a
+   class on its right, not `*`: with that, anything put in before the end of any
+   element, for as long as the app ran, restyled all of that element. */
+.mz-splash[data-state="in"] ~ .mz-behind-splash { opacity: 0 !important; }
 /* A launch that is ready within 200 ms (BootSplash's MARK_AFTER_MS) shows no mark at all. */
 .mz-splash[data-state="in"] { animation: mz-fade-in 120ms 200ms ease-out both; }
-.mz-splash[data-state="out"] ~ * { animation: mz-fade-in 260ms ease-out both; }
+.mz-splash[data-state="out"] ~ .mz-behind-splash { animation: mz-fade-in 260ms ease-out both; }
 .mz-splash[data-state="out"] { animation: mz-fade-in 260ms ease-out reverse both; }
 
 /* A soft pool of the accent behind the mark, so it reads as lit rather than

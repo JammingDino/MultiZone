@@ -12,3 +12,14 @@ test("no rule restyles a whole subtree when a first or last child changes", () =
   assert.ok(LOOSE.test(".s > .p:last-child > *:last-child {"), "the pattern still finds the rule this was written for");
   assert.ok(!LOOSE.test(".s > .p > *:last-child {"));
 });
+
+// The right-hand side of a rule is checked against every element that could match it, and checking `a ~ *` marks the
+// element's parent for good: from then on anything put in before the end of it restyles all of it. The launch screen's
+// `.mz-splash ~ *` made every message put in above a long chat restyle the chat, long after the launch screen had gone.
+const SIBLING = /[~+]\s*(?:\*|:(?!:))[^\s>+~,{]*\s*(?:,|\{)/;
+
+test("no rule is about any sibling of something", () => {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.equal(SIBLING.exec(css)?.[0], undefined);
+  assert.ok(SIBLING.test('.mz-splash[data-state="in"] ~ * {') && !SIBLING.test(".a ~ .b {"));
+});
