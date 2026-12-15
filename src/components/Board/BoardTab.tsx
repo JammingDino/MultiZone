@@ -40,7 +40,7 @@ import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } 
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
-import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem, paperFill, onImageLoaded, wrap } from "./paint";
+import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem, paperFill, printBox, onImageLoaded, wrap } from "./paint";
 import { Scene, boxOf, itemBox, mathsIn, remeasure } from "./scene";
 import { LiveInk } from "./liveInk";
 import { paintSelection, type Theme } from "./overlay";
@@ -1755,7 +1755,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const one = chosen().length === 1 ? chosen()[0] : null, items = one?.t === "frame" ? [one, ...insideFrames(strokes.current, sel.current).map((i) => strokes.current[i])] : chosen();
     const box = one?.t === "frame" ? ([one.x, one.y, one.x + one.w, one.y + one.h] as Box) : undefined;
     const png = await boardPng(items, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor), metaRef.current, box ? { box, maxSide: 2400 } : undefined);
-    const b = box ?? unionBox(items);
+    const b = box ?? printBox(items);
     return png && b ? { png, w: b[2] - b[0], h: b[3] - b[1], name: (one?.t === "frame" && one.s) || titleRef.current } : null;
   };
   const copyPicture = async () => {
@@ -1772,7 +1772,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!cv) return;
     try {
       lists.current[cur.current] = strokes.current;
-      const out = lists.current.flatMap((items) => { const b = unionBox(items); return b ? [{ items, box: [b[0] - 24, b[1] - 24, b[2] + 24, b[3] + 24] as Box }] : []; });
+      const out = lists.current.flatMap((items) => { const b = printBox(items); return b ? [{ items, box: [b[0] - 24, b[1] - 24, b[2] + 24, b[3] + 24] as Box }] : []; });
       if (!out.length) { setNote("There is nothing on the board to save."); return; }
       if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, await boardPdf(out, { paper: metaRef.current.paper, background: "#ffffff", ink: "#111827", units: metaRef.current, dpi: prefs.current.boardExportDpi }), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
     } catch (e) { setNote(`Could not save: ${plainError(e)}`); }

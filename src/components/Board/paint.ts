@@ -223,14 +223,21 @@ export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.p
 /** Past the whole-page cap, the part of a PDF page in view at this zoom's pixels (`u0, v0, u1, v1`: fractions of the page), by `pdf|page`; drawn over the page. */
 export const tiles = new Map<string, { c: HTMLCanvasElement; u0: number; v0: number; u1: number; v1: number; px: number }>();
 
-function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
-  let img = images.get(it.src);
+function imageOf(src: string) {
+  let img = images.get(src);
   if (!img) {
     img = new Image();
-    img.onload = () => watching.forEach((f) => f(it.src));
-    img.src = it.src;
-    images.set(it.src, img);
+    img.onload = () => watching.forEach((f) => f(src));
+    img.src = src;
+    images.set(src, img);
   }
+  return img;
+}
+/** Once every picture among `items` can be drawn (or can't be read at all): an export is painted once, so it has to wait for them. */
+export const picturesIn = (items: BoardItem[]) => Promise.all(items.map((it) => (it.t === "image" ? imageOf(it.src).decode().catch(() => undefined) : undefined)));
+
+function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
+  const img = imageOf(it.src);
   if (img.complete && img.naturalWidth) {
     let src: CanvasImageSource = img;
     const h = it.pdf ? hires.get(hiresKey(it)) : undefined;
@@ -619,6 +626,12 @@ function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
   else if (it.t === "graph") { const [w, h] = wordsAt(it.fns.map((f) => `y = ${f}`).join("\n"), "600 11px sans-serif", 12); also(it.x, it.y, it.x + 12 + w, it.y + 12 + h); by(60); } // the numbers along its sides
   else by(it.t === "note" ? 10 : 4);
   return out;
+}
+
+/** The box a picture of `items` has to hold: their boxes, and their words where those run past them. */
+export function printBox(items: BoardItem[]): Box | null {
+  const l = items.map((it) => { const b = bounds(it); return (it.t === "text" || it.t === "shape" || it.t === "symbol" || it.t === "dim") && it.s ? inkBox(it, b) : b; });
+  return l.length ? l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]) : null;
 }
 
 const dotsOf = new WeakMap<BoardItem[], [number, number][]>(); // worked out once a list: every tile of the board asks

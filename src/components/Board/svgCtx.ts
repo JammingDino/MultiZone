@@ -1,10 +1,10 @@
 // A board as SVG (the original's SVG export): the same painting code that draws the canvas draws into this stand-in for a
 // canvas 2D context, which writes each filled or stroked path, word and picture as an SVG element. Points are taken
 // through the current transform, so curves come out as many short lines, not as SVG arcs.
-import { inlineTex, unionBox, type Units } from "@/lib/board";
+import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { paintItem, paintJunctions, paperFill, startLabels } from "./paint";
+import { paintItem, paintJunctions, paperFill, picturesIn, printBox, startLabels } from "./paint";
 
 type M = [number, number, number, number, number, number]; // a, b, c, d, e, f as DOMMatrix
 const mul = (m: M, n: M): M => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
@@ -79,7 +79,10 @@ export class SvgCtx {
     this.moveTo(x + q, y); this.lineTo(x + w - q, y); this.arc(x + w - q, y + q, q, -Math.PI / 2, 0); this.lineTo(x + w, y + h - q); this.arc(x + w - q, y + h - q, q, 0, Math.PI / 2);
     this.lineTo(x + q, y + h); this.arc(x + q, y + h - q, q, Math.PI / 2, Math.PI); this.lineTo(x, y + q); this.arc(x + q, y + q, q, Math.PI, Math.PI * 1.5); this.closePath();
   }
-  private attrs() { return `${this.s.globalAlpha < 1 ? ` opacity="${n2(this.s.globalAlpha)}"` : ""}${this.s.clip ? ` clip-path="url(#${this.s.clip})"` : ""}`; }
+  private get faint() { return this.s.globalAlpha < 1 ? ` opacity="${n2(this.s.globalAlpha)}"` : ""; }
+  private attrs() { return `${this.faint}${this.s.clip ? ` clip-path="url(#${this.s.clip})"` : ""}`; }
+  /** An element with a transform of its own, clipped: the clip goes round it, or it would be moved by that transform as well. */
+  private clipped(el: string) { this.out.push(this.s.clip ? `<g clip-path="url(#${this.s.clip})">${el}</g>` : el); }
   fill() { if (this.d) this.out.push(`<path d="${this.d}" fill="${esc(this.s.fillStyle)}"${this.attrs()}/>`); }
   stroke() {
     if (!this.d) return;
@@ -91,10 +94,10 @@ export class SvgCtx {
   strokeRect(x: number, y: number, w: number, h: number) { const d = this.d; this.beginPath(); this.rect(x, y, w, h); this.stroke(); this.d = d; }
   clearRect() { /* an export starts empty */ }
   fillText(t: string, x: number, y: number) {
-    const [a, b, c, d, e, f] = mul(this.s.m, [1, 0, 0, 1, x, y]);
+    const up = (base: CanvasTextBaseline) => { this.measure.font = this.s.font; this.measure.textBaseline = base; return this.measure.measureText("x").fontBoundingBoxAscent; };
+    const [a, b, c, d, e, f] = mul(this.s.m, [1, 0, 0, 1, x, y + up("alphabetic") - up(this.s.textBaseline)]); // set on its letters' baseline: what "top" means differs between a canvas and SVG
     const anchor = this.s.textAlign === "center" ? "middle" : this.s.textAlign === "right" || this.s.textAlign === "end" ? "end" : "start";
-    const base = this.s.textBaseline === "top" ? "hanging" : this.s.textBaseline === "middle" ? "central" : this.s.textBaseline === "bottom" ? "text-after-edge" : "alphabetic";
-    this.out.push(`<text transform="matrix(${[a, b, c, d, e, f].map((v) => +v.toFixed(4)).join(" ")})" style="font:${esc(this.s.font)}" text-anchor="${anchor}" dominant-baseline="${base}" fill="${esc(this.s.fillStyle)}"${this.attrs()} xml:space="preserve">${esc(t)}</text>`);
+    this.clipped(`<text transform="matrix(${[a, b, c, d, e, f].map((v) => +v.toFixed(4)).join(" ")})" style="font:${esc(this.s.font)}" text-anchor="${anchor}" fill="${esc(this.s.fillStyle)}"${this.faint} xml:space="preserve">${esc(t)}</text>`);
   }
   drawImage(img: CanvasImageSource, ...v: number[]) {
     const [x, y, w, h] = v.length >= 8 ? v.slice(4, 8) : v.length >= 4 ? v : [v[0]!, v[1]!, (img as HTMLImageElement).width, (img as HTMLImageElement).height];
@@ -105,14 +108,15 @@ export class SvgCtx {
       try { if (v.length >= 8) g.drawImage(img, v[0]!, v[1]!, v[2]!, v[3]!, 0, 0, c.width, c.height); else g.drawImage(img, 0, 0, c.width, c.height); href = c.toDataURL("image/png"); } catch { return; }
     }
     const [a, b, c, d, e, f] = this.s.m;
-    this.out.push(`<image transform="matrix(${[a, b, c, d, e, f].map((q) => +q.toFixed(4)).join(" ")})" x="${n2(x!)}" y="${n2(y!)}" width="${n2(w!)}" height="${n2(h!)}" href="${esc(href)}" preserveAspectRatio="none"${this.attrs()}/>`);
+    this.clipped(`<image transform="matrix(${[a, b, c, d, e, f].map((q) => +q.toFixed(4)).join(" ")})" x="${n2(x!)}" y="${n2(y!)}" width="${n2(w!)}" height="${n2(h!)}" href="${esc(href)}" preserveAspectRatio="none"${this.faint}/>`);
   }
 }
 
 /** The items as an SVG document, `margin` round them (or exactly `box`); null when there is nothing to draw. */
 export async function boardSvg(items: BoardItem[], background: string | null, ink: string, units: Units, box?: [number, number, number, number], margin = 24): Promise<string | null> {
-  const b = box ?? unionBox(items);
+  const b = box ?? printBox(items);
   if (!b) return null;
+  await picturesIn(items);
   const m = box ? 0 : margin, [x0, y0, w, h] = [b[0] - m, b[1] - m, b[2] - b[0] + 2 * m, b[3] - b[1] + 2 * m];
   const ctx = new SvgCtx(), c = ctx as unknown as CanvasRenderingContext2D;
   paperFill.c = background ?? "";

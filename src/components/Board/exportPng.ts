@@ -1,6 +1,6 @@
-import { PX, inlineTex, unionBox, type Units } from "@/lib/board";
+import { PX, inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
-import { paintItem, paintJunctions, paintPaper, paperFill, startLabels } from "./paint";
+import { paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels } from "./paint";
 import { mathImage } from "./mathImage";
 
 const MAX_SIDE = 1600;
@@ -18,8 +18,9 @@ export const pngZoom = (w: number, h: number, maxSide: number, scale?: number) =
  * (Safari taints it), the PNG is made again with the TeX as text.
  */
 export async function boardPng(items: BoardItem[], paper: BoardPaper, background: string, ink: string, units: Units = PX, frame?: { box?: [number, number, number, number]; maxSide: number; scale?: number }): Promise<Blob | null> {
-  const b = frame?.box ?? unionBox(items);
+  const b = frame?.box ?? printBox(items);
   if (!b) return null;
+  await picturesIn(items);
   const maths = new Map<BoardItem, { img: HTMLImageElement; w: number; h: number }>();
   await Promise.all(items.map(async (it) => { const tex = it.t === "math" ? it : inlineTex(it); if (tex) { const m = await mathImage(tex, ink); if (m) maths.set(it, m); } }));
   try { return await render(items, b, paper, background, ink, units, maths, frame); } catch (e) {
