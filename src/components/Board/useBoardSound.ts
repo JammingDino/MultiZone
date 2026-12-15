@@ -2,9 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import type { RecEvent } from "@/lib/boardPages";
-
-/** Bytes of sound before a recording stops itself: the app keeps 24 MB of it, as base64 text (a third longer). About 50 minutes. */
-const SOUND_MAX = 17_500_000;
+import { recordSound } from "@/lib/boardSound";
 
 type Opts = {
   boardId: string;
@@ -62,16 +60,7 @@ export function useBoardSound(o: Opts) {
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This window cannot record sound.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
-      const r = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 48_000 }); // speech and a room; at the browser's own rate 20 minutes would fill a board
-      const chunks: Blob[] = [];
-      let size = 0;
-      r.ondataavailable = (e) => {
-        if (e.data.size) chunks.push(e.data);
-        if ((size += e.data.size) > SOUND_MAX && r.state === "recording") { full = true; stopRef.current(); } // what there is so far is kept, not refused at the end
-      };
-      r.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
+      const r = recordSound(stream, () => { full = true; stopRef.current(); }, (sound) => {
         const len = Math.max(1, rec.current?.len ?? 1);
         rec.current = null;
         const fr = new FileReader();
@@ -79,11 +68,10 @@ export function useBoardSound(o: Opts) {
           save();
           api.setBoardAudio(boardId, String(fr.result), len, source, events.current).then(() => { setMs(len); say(full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing."); }).catch((e) => say(plainError(e)));
         };
-        fr.readAsDataURL(new Blob(chunks, { type: r.mimeType || "audio/webm" }));
-      };
+        fr.readAsDataURL(sound);
+      });
       events.current = [];
       rec.current = { r, stream, len: 0 };
-      r.start(5000);
       recAt.current = performance.now();
       setMode("recording");
     } catch (e) { say(plainError(e)); }
