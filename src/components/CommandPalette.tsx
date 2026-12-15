@@ -34,6 +34,7 @@ import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import * as api from "@/lib/tauri";
+import { byId } from "@/lib/byId";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { runParams, type SavedRun } from "@/lib/types";
 import { TABS } from "@/components/Workspace/WorkspacePanel";
@@ -84,6 +85,9 @@ export function fuzzyScore(query: string, text: string): number | null {
 export function CommandPalette() {
   return createPortal(<Palette />, document.body);
 }
+
+/** Rows drawn at most. */
+const SHOWN = 60;
 
 function Palette() {
   const zoneModel = useZoneModel();
@@ -136,6 +140,8 @@ function Palette() {
     setForm(null);
   }, [open]);
 
+  // Until something is typed only the first rows are drawn, so thousands of chats aren't made into rows to open it.
+  const asked = query.trim() !== "";
   const items = useMemo<Item[]>(() => {
     if (!open) return [];
     const s = useApp.getState();
@@ -193,10 +199,9 @@ function Palette() {
     // Chats, most-recent first. Sub-agents and branches are included — they are
     // exactly the conversations that are hard to reach any other way — and named
     // by the chat they hang under so two "Research" rows are tellable apart.
-    const titleById = new Map(chats.map((c) => [c.id, c.title]));
-    for (const c of chats) {
+    for (const c of asked ? chats : chats.slice(0, SHOWN + 1)) {
       if (c.id === activeChatId) continue;
-      const parent = c.parentChatId ? titleById.get(c.parentChatId) : null;
+      const parent = byId(chats, c.parentChatId)?.title;
       const project = projects.find((p) => p.id === c.projectId)?.name;
       out.push({
         id: `chat:${c.id}`,
@@ -271,11 +276,11 @@ function Palette() {
     }
 
     return out;
-  }, [open, chats, zones, projects, skills, savedRuns, activeChatId, close]);
+  }, [open, asked, chats, zones, projects, skills, savedRuns, activeChatId, close]);
 
   const results = useMemo(() => {
     const q = query.trim();
-    if (!q) return items.slice(0, 60);
+    if (!q) return items.slice(0, SHOWN);
     return items
       .map((it) => {
         if (it.score) {
@@ -292,7 +297,7 @@ function Palette() {
       })
       .filter((r): r is { it: Item; score: number } => r !== null)
       .sort((x, y) => x.score - y.score)
-      .slice(0, 60)
+      .slice(0, SHOWN)
       .map((r) => r.it)
       // Rows are drawn under one header per run of a group, so keep each group
       // together, groups ordered by their best hit (a stable sort keeps the rank within).
