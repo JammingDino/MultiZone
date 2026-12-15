@@ -45,12 +45,15 @@ const PAGE = `(() => { if (window.__bench) return; window.__bench = { on: false,
   const draws = () => { const d = window.__boardDrawMs; if (!d) return false; const had = d.length > 0; d.length = 0; return had; };
   // Chromium drops to 60 frames a second once a frame has nothing new to show: a speck that moves keeps it going flat out.
   const speck = document.createElement("div"); speck.style.cssText = "position:fixed;left:0;bottom:0;width:2px;height:2px;background:#888;will-change:transform;pointer-events:none"; document.body.append(speck); let k = 0;
-  const tick = () => { const t = now(); speck.style.transform = "translateX(" + (k ^= 1) + "px)"; if (b.on && last) { const g = t - last; if (drew || g > 4.17) b.frames.push(+g.toFixed(2)); } last = t; drew = false; requestAnimationFrame(tick); queueMicrotask(() => port.port2.postMessage(0)); };
-  port.port1.onmessage = () => { const d = draws(), live = b.inked; drew = drew || d || live; b.inked = false; if ((d || live) && pend.length) { const t = now(); for (const p of pend) { b.ink.push(+(t - p).toFixed(2)); if (b.first === 0) b.first = +(t - p).toFixed(2); } pend = []; } };
+  /** What came in before by is on its way to the screen, if the board drew since. */
+  const look = (by) => { const d = draws(), live = b.inked; drew = drew || d || live; b.inked = false; if (!(d || live) || !pend.length) return; const t = now(), late = pend.filter((p) => p[1] > by); for (const p of pend) if (p[1] <= by) { b.ink.push(+(t - p[0]).toFixed(2)); if (b.first === 0) b.first = b.ink.at(-1); } pend = late; };
+  // A message comes after the frame is handed over; a page busy frame after frame gets to it late, so the next frame looks too.
+  const tick = () => { const t = now(); look(last); speck.style.transform = "translateX(" + (k ^= 1) + "px)"; if (b.on && last) { const g = t - last; if (drew || g > 4.17) b.frames.push(+g.toFixed(2)); } last = t; drew = false; requestAnimationFrame(tick); queueMicrotask(() => port.port2.postMessage(0)); };
+  port.port1.onmessage = () => look(Infinity);
   requestAnimationFrame(tick);
   // Raw reports paint the line straight away, between frames: the canvas says when.
   const fill = CanvasRenderingContext2D.prototype.fill; CanvasRenderingContext2D.prototype.fill = function (...a) { if (this.canvas.classList.contains("pointer-events-none")) b.inked = true; return fill.apply(this, a); };
-  const take = (e) => { if (!b.on || !e.target.closest || !e.target.closest("[data-board-tab]")) return; if (e.type === "pointerdown") b.first = 0; if (e.buttons || e.type === "wheel") pend.push(e.timeStamp); };
+  const take = (e) => { if (!b.on || !e.target.closest || !e.target.closest("[data-board-tab]")) return; if (e.type === "pointerdown") b.first = 0; if (e.buttons || e.type === "wheel") pend.push([e.timeStamp, now()]); };
   for (const k of ["pointerdown", "pointerrawupdate", "wheel"]) addEventListener(k, take, { capture: true, passive: true });
   b.start = () => { b.frames = []; b.ink = []; b.first = null; pend = []; last = 0; window.__boardDrawMs ??= []; window.__boardDrawMs.length = 0; b.on = true; };
   b.stop = () => { b.on = false; return { frames: b.frames, ink: b.ink, first: b.first || null }; };
