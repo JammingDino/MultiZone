@@ -1845,7 +1845,17 @@ pub(super) async fn apply_plan_mode(
 /// Whether this zone's MCP tools are held back behind `tool_search`. Not for a CLI zone (its MCP list is fixed at session start) or a shared chat.
 async fn on_demand_search(db: &SqlitePool, chat_id: &str, zone: &Zone, mcp: &[Tool]) -> bool {
     use crate::tools::tool_search;
-    tool_search::should_defer(tool_search::mode(&zone.tool_config), mcp, &zone.model)
+    let mode = tool_search::mode(&zone.tool_config);
+    // The window (the provider lookup the rest of the app uses; cached, but a first miss can wait on the network) only matters when the size is in the band where it decides.
+    let window = if mode == tool_search::Mode::Auto && (tool_search::FLOOR_TOKENS..=8_000).contains(&tool_search::tokens(mcp)) {
+        match resolve_zone_model(db, zone.clone()).await {
+            Ok((z, provider)) => crate::tools::compact::context_window_tokens(&reqwest::Client::new(), &provider, &z.model).await,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    tool_search::should_defer(mode, mcp, window)
         && !zone_is_cli(db, zone).await
         && !crate::remote::share::is_shared(db, chat_id).await
 }

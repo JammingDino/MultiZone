@@ -37,18 +37,17 @@ pub fn tokens(tools: &[Tool]) -> i64 {
     crate::commands::usage::estimate_tokens(serde_json::to_string(tools).map(|s| s.chars().count()).unwrap_or(0) as i64)
 }
 
+/// Below this many tokens the threshold (5% of the window) is passed only by a window under 8k: not worth asking for it.
+pub const FLOOR_TOKENS: i64 = 400;
+
 /// Whether the MCP tools go behind `tool_search`: always, or in auto when their
-/// definitions pass min(5% of the window, 8k tokens). shortcut: the window is
-/// the model-name table (the provider lookup is async and networked); an
-/// unknown model counts as 160k+, i.e. the 8k ceiling.
-pub fn should_defer(mode: Mode, mcp: &[Tool], model: &str) -> bool {
+/// definitions pass min(5% of the window, 8k tokens). `window` is the model's
+/// context from the provider lookup; unknown counts as 160k+, i.e. the 8k ceiling.
+pub fn should_defer(mode: Mode, mcp: &[Tool], window: Option<i64>) -> bool {
     match mode {
         Mode::Off => false,
         Mode::Always => !mcp.is_empty(),
-        Mode::Auto => {
-            let window = crate::llm::context_window::heuristic(model).unwrap_or(200_000);
-            tokens(mcp) > THRESHOLD_TOKENS.min(window / 20)
-        }
+        Mode::Auto => tokens(mcp) > THRESHOLD_TOKENS.min(window.unwrap_or(200_000) / 20),
     }
 }
 
@@ -127,8 +126,9 @@ fn words(s: &str) -> Vec<String> {
     s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
 }
 
-/// `select:` names, else the best matches: a word scores 3 in the name, 2 in the
-/// server's name, 1 in the description; `+word` must be in the name.
+/// `select:` names, else the best matches. Per query word: 3 for a word of the tool's name (5 for its
+/// first, the verb), 2 in the server's name, 1 in the description, times an IDF over the held tools so
+/// that words most of them share ("get", "list") count less. `+word` must be in the name.
 fn find<'a>(query: &str, held: &'a [Tool], servers: &BTreeMap<String, String>) -> Vec<&'a Tool> {
     if let Some(list) = query.trim().strip_prefix("select:") {
         let want: Vec<&str> = list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
@@ -141,20 +141,39 @@ fn find<'a>(query: &str, held: &'a [Tool], servers: &BTreeMap<String, String>) -
             None => any.extend(words(w)),
         }
     }
-    let mut scored: Vec<(i32, &Tool)> = held
+    // (name words, server words, description words) of each tool.
+    let docs: Vec<_> = held
         .iter()
-        .filter_map(|t| {
+        .map(|t| {
             let name = crate::mcp::parse_qualified(&t.function.name).map(|(s, n)| (s, words(&n))).unwrap_or_default();
             let server = servers.get(&name.0).map(|s| words(s)).unwrap_or_default();
-            let desc = words(&t.function.description);
-            if !need.iter().all(|w| name.1.contains(w)) {
-                return None;
-            }
-            let score: i32 = need.iter().chain(&any).map(|w| if name.1.contains(w) { 3 } else if server.contains(w) { 2 } else if desc.contains(w) { 1 } else { 0 }).sum();
-            (score > 0).then_some((score, t))
+            (name.1, server, words(&t.function.description))
         })
         .collect();
-    scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+    let n = docs.len() as f64;
+    let idf = |w: &String| {
+        let df = docs.iter().filter(|(a, b, c)| a.contains(w) || b.contains(w) || c.contains(w)).count() as f64;
+        (1.0 + (n - df + 0.5) / (df + 0.5)).ln()
+    };
+    let mut scored: Vec<(f64, &Tool)> = held
+        .iter()
+        .zip(&docs)
+        .filter_map(|(t, (name, server, desc))| {
+            if !need.iter().all(|w| name.contains(w)) {
+                return None;
+            }
+            let score: f64 = need
+                .iter()
+                .chain(&any)
+                .map(|w| {
+                    let weight = if name.first() == Some(w) { 5.0 } else if name.contains(w) { 3.0 } else if server.contains(w) { 2.0 } else if desc.contains(w) { 1.0 } else { 0.0 };
+                    weight * idf(w)
+                })
+                .sum();
+            (score > 0.0).then_some((score, t))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     scored.into_iter().take(MAX_RESULTS).map(|(_, t)| t).collect()
 }
 
@@ -217,11 +236,11 @@ mod tests {
         assert_eq!(mode(r#"{"mcp_tool_search":"always"}"#), Mode::Always);
         let small = vec![tool("aaaaaaaa", "echo", "Echo.", &["text"])];
         let big: Vec<Tool> = (0..80).map(|i| tool("aaaaaaaa", &format!("t{i}"), &"does a thing with many words ".repeat(20), &["a", "b"])).collect();
-        assert!(!should_defer(Mode::Auto, &small, "gpt-5"));
-        assert!(should_defer(Mode::Auto, &big, "gpt-5"));
-        assert!(should_defer(Mode::Always, &small, "gpt-5"));
-        assert!(!should_defer(Mode::Off, &big, "gpt-5"));
-        assert!(!should_defer(Mode::Always, &[], "gpt-5"));
+        assert!(!should_defer(Mode::Auto, &small, Some(200_000)));
+        assert!(should_defer(Mode::Auto, &big, Some(200_000)));
+        assert!(should_defer(Mode::Always, &small, Some(200_000)));
+        assert!(!should_defer(Mode::Off, &big, Some(200_000)));
+        assert!(!should_defer(Mode::Always, &[], Some(200_000)));
     }
 
     #[test]
@@ -238,6 +257,37 @@ mod tests {
         assert_eq!(names("github").len(), 2);
         assert_eq!(names("select:send_email,mcp__aaaaaaaa__list_issues").len(), 2);
         assert!(names("zebra").is_empty());
+    }
+
+    /// 122 tools on 5 servers, as the mock MCP server of the w2ts check made them (noun x verb, realistic descriptions).
+    fn fixture() -> (Vec<Tool>, BTreeMap<String, String>) {
+        let doms: [(&str, usize, &[&str], &[&str]); 5] = [
+            ("github", 30, &["issue", "pull request", "branch", "release", "workflow run", "repository", "commit", "label", "milestone", "review comment", "gist", "deployment"], &["create", "get", "list", "update", "close", "search", "delete"]),
+            ("calendar", 30, &["event", "calendar", "attendee", "reminder", "meeting room", "availability slot", "recurring series", "invitation"], &["create", "get", "list", "update", "cancel", "search", "export"]),
+            ("database", 24, &["table", "row", "index", "schema", "query plan", "migration", "view", "backup", "connection pool"], &["describe", "list", "insert", "update", "delete", "run", "explain"]),
+            ("crm", 24, &["contact", "company", "deal", "note", "task", "pipeline stage", "invoice", "email thread"], &["create", "get", "list", "update", "merge", "search", "archive"]),
+            ("storage", 14, &["bucket", "object", "folder", "share link", "version", "access policy", "upload session"], &["create", "get", "list", "copy", "delete", "search", "sign"]),
+        ];
+        let (mut tools, mut servers) = (Vec::new(), BTreeMap::new());
+        for (i, (d, count, nouns, verbs)) in doms.iter().enumerate() {
+            let short = format!("{:08}", i);
+            servers.insert(short.clone(), d.to_string());
+            for (n, v) in nouns.iter().flat_map(|n| verbs.iter().map(move |v| (n, v))).take(*count) {
+                let desc = format!("{} a {n} in {d}. Acts on a single {n} and returns the updated record as JSON. Use this when the user asks to {v} {n}s, and prefer a more specific tool when one exists. Requires the {d} credentials configured on the server.", v.to_uppercase().chars().next().unwrap().to_string() + &v[1..]);
+                tools.push(tool(&short, &format!("{v}_{}", n.replace(' ', "_")), &desc, &["id"]));
+            }
+        }
+        (tools, servers)
+    }
+
+    #[test]
+    fn ranking_on_a_realistic_catalogue() {
+        let (held, servers) = fixture();
+        assert_eq!(held.len(), 122);
+        let top = |q: &str, k: usize| find(q, &held, &servers).iter().take(k).map(|t| t.function.name.rsplit("__").next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(top("describe table customers", 1), ["describe_table"]);
+        assert_eq!(top("create issue", 1), ["create_issue"]);
+        assert!(top("cancel meeting", 3).contains(&"cancel_event".to_string()), "{:?}", top("cancel meeting", 3));
     }
 
     #[tokio::test]
