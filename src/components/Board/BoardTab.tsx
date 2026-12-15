@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useOptionalView } from "@danfessler/trellis-react";
 import katex from "katex";
 import { createPortal } from "react-dom";
 import { Ellipsis, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
@@ -100,6 +101,7 @@ const SAVE_MAX = 2000;
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const LASER_LIFE = 900; // the laser's trail fades over this, as the original's
+const HIDDEN_KEEP_MS = 20_000; // going back and forth between two boards stays instant
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
 type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "node" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
@@ -347,10 +349,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     el.style.transform = `translate(${Math.round(x / k)}px,${Math.round(y / k)}px)`;
     el.style.visibility = "visible";
   };
+  const asleep = useRef(false), wake = useRef(() => {}); // behind another tab for a while: no pixels are kept
   const draw = useCallback(() => {
     const cv = canvasRef.current;
     const ctx = cv?.getContext("2d");
-    if (!cv || !ctx) return;
+    if (!cv || !ctx || asleep.current) return;
     const now = performance.now();
     if (view.step(now)) redraw();
     const pct = `${Math.round(view.current.z * 100)}%`;
@@ -1042,6 +1045,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const wrap = wrapRef.current, cv = canvasRef.current;
     if (!wrap || !cv) return;
     const fit = () => {
+      if (asleep.current) return;
       setNarrow(wrap.clientWidth < 560); setMidW(wrap.clientWidth < 1000); setCompact(wrap.clientWidth < 760); // under 760 the style panel would cover the toolbar: it starts folded
       const dpr = window.devicePixelRatio || 1;
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
@@ -1052,6 +1056,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setWide(dpr < 1.4 && window.innerWidth >= 3000 && wrap.clientWidth >= 1200 && wrap.clientHeight >= 1100 ? 1.25 : 1); // a 4K screen at 100%: small pixels and a long way to the edges
       draw();
     };
+    wake.current = () => { asleep.current = false; fit(); };
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     // Moving the window to another screen, or the browser's own zoom, changes the pixel ratio without resizing the pane.
@@ -1128,6 +1133,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
       scene.current = null;
     };
   }, [draw, redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest are refs
+
+  // An open tab nobody is looking at: its pixels (up to 320 MB at 4K) go after a while, and are painted again when it is shown.
+  const inView = useOptionalView()?.visible !== false;
+  useLayoutEffect(() => {
+    if (inView) { if (asleep.current) wake.current(); return; }
+    const id = window.setTimeout(() => {
+      asleep.current = true;
+      scene.current?.clear();
+      inkLine.current?.size(0, 0);
+      if (canvasRef.current) canvasRef.current.width = canvasRef.current.height = 0;
+    }, HIDDEN_KEEP_MS);
+    return () => window.clearTimeout(id);
+  }, [inView]);
 
   const at = (e: { clientX: number; clientY: number }): Pt => {
     const r = canvasRef.current!.getBoundingClientRect();
