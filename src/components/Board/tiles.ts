@@ -1,0 +1,214 @@
+import type { View, Box } from "@/lib/board";
+
+/**
+ * What is settled on a board, kept painted in square tiles so a frame only lays tiles down: a pan paints the few that
+ * come into view, a zoom lays down the ones it has (scaled) while a sharp set for the new zoom is painted a few
+ * milliseconds a frame, and a change repaints only the part of the tiles it touched.
+ *
+ * Nothing here knows what an item is: `Source` says what is where and paints a rectangle of it.
+ */
+export interface Source {
+  /** Paint everything in `box` (board units). The context is already clipped and scaled to `scale` pixels a unit. */
+  paint(ctx: CanvasRenderingContext2D, box: Box, scale: number): void;
+  /** Paint only what was just added on top (see `Change`). */
+  paintAdded(ctx: CanvasRenderingContext2D, box: Box, scale: number): void;
+}
+/** What changed since the last frame: the boxes to paint again, or where something was only added on top. */
+export interface Change { all?: boolean; dirty: Box[]; added: Box[] }
+
+const SIDE = 512; // device px
+const STEP = 1.2; // how far a zoom may stretch the tiles before a sharper set is begun
+const WIDE = 3; // the far set: this many views across and down, at 1 / WIDE of the sharpness, for what a fast zoom out uncovers
+const JUMP = 8; // past this the old tiles are no use even for a moment
+const KEEP = 80; // tiles kept for reuse: about 80 MB, a 4K view of them
+
+type State = 0 | 1 | 2; // never painted, out of date, right
+interface Tile { c: HTMLCanvasElement; g: CanvasRenderingContext2D; st: State }
+interface Level { r: number; tiles: Map<string, Tile> }
+type Cells = [number, number, number, number]; // first column, first row, last column, last row
+
+const spare: Tile[] = []; // shared by every open board
+let open = 0;
+function take(): Tile {
+  const t = spare.pop();
+  if (t) { t.st = 0; return t; }
+  const c = document.createElement("canvas");
+  c.width = c.height = SIDE;
+  return { c, g: c.getContext("2d")!, st: 0 };
+}
+function give(l: Level | null) {
+  if (!l) return;
+  for (const t of l.tiles.values()) { if (spare.length < KEEP) spare.push(t); else t.c.width = t.c.height = 0; }
+  l.tiles.clear();
+}
+
+export class BoardTiles {
+  private show: Level | null = null;
+  private next: Level | null = null;
+  private wide: Level | null = null;
+  private wideAt: { box: Box } | null = null;
+  private lastZ = 0;
+  private idle = 0;
+  private src: Source;
+  private again: () => void;
+
+  constructor(src: Source, again: () => void) { this.src = src; this.again = again; open++; }
+
+  /** Forget every tile: the next frame paints them from nothing. */
+  clear() { window.clearTimeout(this.idle); give(this.show); give(this.next); give(this.wide); this.show = this.next = this.wide = null; }
+  /** The board has closed. */
+  free() { this.clear(); if (!--open) { for (const t of spare) t.c.width = t.c.height = 0; spare.length = 0; } }
+
+  /** The cells of level `r` that the view (device px) looks at. */
+  private cells(r: number, v: View, dpr: number, W: number, H: number, ring = 0): Cells {
+    const k = (v.z * dpr) / r, s = SIDE * k, ox = v.x * dpr, oy = v.y * dpr;
+    return [Math.floor(-ox / s) - ring, Math.floor(-oy / s) - ring, Math.ceil((W - ox) / s) - 1 + ring, Math.ceil((H - oy) / s) - 1 + ring];
+  }
+
+  private paintTile(l: Level, i: number, j: number): Tile {
+    const id = `${i},${j}`;
+    let t = l.tiles.get(id);
+    if (!t) l.tiles.set(id, (t = take()));
+    this.region(l, t, i, j, 0, 0, SIDE, SIDE);
+    t.st = 2;
+    return t;
+  }
+  private region(l: Level, t: Tile, i: number, j: number, x0: number, y0: number, x1: number, y1: number, added = false) {
+    const { g } = t, r = l.r, whole = x0 <= 0 && y0 <= 0 && x1 >= SIDE && y1 >= SIDE;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if (!added) g.clearRect(x0, y0, x1 - x0, y1 - y0);
+    g.save();
+    if (!whole) { g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip(); }
+    g.setTransform(r, 0, 0, r, -i * SIDE, -j * SIDE);
+    g.lineCap = g.lineJoin = "round";
+    const box: Box = [(i * SIDE + x0) / r, (j * SIDE + y0) / r, (i * SIDE + x1) / r, (j * SIDE + y1) / r];
+    if (added) this.src.paintAdded(g, box, r); else this.src.paint(g, box, r);
+    g.restore();
+  }
+
+  /** Bring the tiles up to date with a change; those in view at once, so nothing is ever seen half changed. */
+  private apply(ch: Change, seen: Cells | null) {
+    for (const l of [this.show, this.next, this.wide]) {
+      if (!l) continue;
+      for (const [id, t] of l.tiles) {
+        if (ch.all) { t.st = t.st && 1; continue; }
+        if (!t.st) continue;
+        const [i, j] = id.split(",").map(Number), w = SIDE / l.r, tx = i * w, ty = j * w;
+        const part = (b: Box): Box | null => {
+          const x0 = Math.max(0, Math.floor((b[0] - tx) * l.r) - 2), y0 = Math.max(0, Math.floor((b[1] - ty) * l.r) - 2), x1 = Math.min(SIDE, Math.ceil((b[2] - tx) * l.r) + 2), y1 = Math.min(SIDE, Math.ceil((b[3] - ty) * l.r) + 2);
+          return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null;
+        };
+        const hurt = ch.dirty.map(part).filter((b): b is Box => !!b);
+        const fresh = ch.added.some((b) => part(b));
+        if (!hurt.length && !fresh) continue;
+        const here = l === this.show && !!seen && i >= seen[0] && j >= seen[1] && i <= seen[2] && j <= seen[3];
+        if (!here) { t.st = 1; continue; }
+        if (t.st === 1) { this.paintTile(l, i, j); continue; }
+        if (hurt.length) { // one rectangle round all of it: they are nearly always next to each other
+          const b = hurt.reduce((a, c) => [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[2], c[2]), Math.max(a[3], c[3])]);
+          this.region(l, t, i, j, b[0], b[1], b[2], b[3]);
+          if (fresh) for (const b1 of ch.added) { const q = part(b1); if (q && (q[0] < b[0] || q[1] < b[1] || q[2] > b[2] || q[3] > b[3])) { this.paintTile(l, i, j); break; } }
+        } else this.region(l, t, i, j, 0, 0, SIDE, SIDE, true);
+      }
+    }
+  }
+
+  /** Paint the cells of `l` in `at` not right yet, nearest the middle first, until `ms` have gone; true when all are. */
+  private fill(l: Level, at: Cells, ms: number): boolean {
+    const need: [number, number, number][] = [], mx = (at[0] + at[2]) / 2, my = (at[1] + at[3]) / 2;
+    for (let j = at[1]; j <= at[3]; j++) for (let i = at[0]; i <= at[2]; i++) if (l.tiles.get(`${i},${j}`)?.st !== 2) need.push([i, j, Math.hypot(i - mx, j - my)]);
+    need.sort((a, b) => a[2] - b[2]);
+    const t0 = performance.now();
+    let n = 0;
+    for (const [i, j] of need) {
+      if (n && performance.now() - t0 > ms) return false;
+      this.paintTile(l, i, j);
+      n++;
+    }
+    return true;
+  }
+
+  /** Let go of tiles well out of view, so a long pan does not keep the whole board. */
+  private trim(l: Level, at: Cells) {
+    const [w, h] = [at[2] - at[0] + 1, at[3] - at[1] + 1];
+    for (const [id, t] of l.tiles) {
+      const [i, j] = id.split(",").map(Number);
+      if (i >= at[0] - w && i <= at[2] + w && j >= at[1] - h && j <= at[3] + h) continue;
+      l.tiles.delete(id);
+      if (spare.length < KEEP) spare.push(t);
+    }
+  }
+
+  private lay(ctx: CanvasRenderingContext2D, l: Level, v: View, dpr: number, at: Cells): Cells[] {
+    const k = (v.z * dpr) / l.r, ox = v.x * dpr, oy = v.y * dpr, bare: Cells[] = [];
+    const exact = Math.abs(k - 1) < 1e-6, X = exact ? Math.round(ox) : ox, Y = exact ? Math.round(oy) : oy;
+    ctx.imageSmoothingEnabled = !exact;
+    for (let j = at[1]; j <= at[3]; j++) for (let i = at[0]; i <= at[2]; i++) {
+      // Edges on whole pixels: two tiles share one, with no seam and no doubled ink.
+      const x0 = Math.round(i * SIDE * k + X), y0 = Math.round(j * SIDE * k + Y), x1 = Math.round((i + 1) * SIDE * k + X), y1 = Math.round((j + 1) * SIDE * k + Y);
+      const t = l.tiles.get(`${i},${j}`);
+      if (t?.st) ctx.drawImage(t.c, x0, y0, x1 - x0, y1 - y0); else bare.push([x0, y0, x1 - x0, y1 - y0]);
+    }
+    ctx.imageSmoothingEnabled = true;
+    return bare;
+  }
+
+  /** One frame: `ctx` is the whole board's canvas (W by H device px), its transform left as the identity. `end`: the view a glide is on its way to. */
+  draw(ctx: CanvasRenderingContext2D, v: View, dpr: number, W: number, H: number, ch: Change | null, end: View = v) {
+    if (!W || !H) return;
+    const r = v.z * dpr, still = this.lastZ === v.z, gliding = end.z !== v.z;
+    this.lastZ = v.z;
+    const near = (a: number) => Math.abs(a / r - 1) < 1e-6, drift = (a: number) => Math.max(a / r, r / a);
+    if (ch) this.apply(ch, this.show && this.cells(this.show.r, v, dpr, W, H));
+    let more = false;
+    if (!this.show || drift(this.show.r) > JUMP) { give(this.show); this.show = { r, tiles: new Map() }; }
+    if (near(this.show.r)) {
+      if (this.next) { give(this.next); this.next = null; }
+      const at = this.cells(this.show.r, v, dpr, W, H), first = !this.show.tiles.size;
+      more = !this.fill(this.show, at, first ? 24 : 2.5);
+      if (!more) this.trim(this.show, at);
+    } else {
+      const aim = end.z * dpr; // a glide's sharp set is painted for where it will stop, so it is ready when it gets there
+      if (this.next && (gliding ? Math.abs(this.next.r / aim - 1) > 1e-6 : drift(this.next.r) > STEP)) { give(this.next); this.next = null; }
+      if (!this.next && (still || gliding || drift(this.show.r) > STEP)) this.next = { r: aim, tiles: new Map() };
+      const ms = still ? 5 : 2.5;
+      if (this.next && (!gliding || this.fill(this.next, this.cells(aim, end, dpr, W, H), ms)) && (!gliding || drift(aim) < STEP) && this.fill(this.next, this.cells(this.next.r, v, dpr, W, H), ms)) { // all of it at once: no patchwork of sharp and soft
+        give(this.show);
+        this.show = this.next;
+        this.next = null;
+      }
+      more = !near(this.show.r);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const bare = this.lay(ctx, this.show, v, dpr, this.cells(this.show.r, v, dpr, W, H));
+    if (bare.length && this.wide && drift(this.wide.r) < 16) {
+      ctx.save();
+      ctx.beginPath();
+      for (const b of bare) ctx.rect(b[0], b[1], b[2], b[3]);
+      ctx.clip();
+      this.lay(ctx, this.wide, v, dpr, this.cells(this.wide.r, v, dpr, W, H));
+      ctx.restore();
+    }
+    if (more) this.again(); else this.rest(v, dpr, W, H);
+  }
+
+  /** In the quiet after a frame: the tiles just out of view, then the far set. Nothing to show for it, so no frame is asked for. */
+  private rest(v: View, dpr: number, W: number, H: number) {
+    window.clearTimeout(this.idle);
+    const go = () => {
+      const s = this.show;
+      if (!s) return;
+      let done = this.fill(s, this.cells(s.r, v, dpr, W, H, 1), 3);
+      if (done) {
+        const x0 = -v.x / v.z, y0 = -v.y / v.z, w = W / dpr / v.z, h = H / dpr / v.z, b = this.wideAt?.box;
+        const fits = this.wide && drifted(this.wide.r * WIDE, v.z * dpr) < 1.5 && b && x0 - w / 2 >= b[0] && y0 - h / 2 >= b[1] && x0 + w * 1.5 <= b[2] && y0 + h * 1.5 <= b[3];
+        if (!fits) { give(this.wide); this.wide = { r: (v.z * dpr) / WIDE, tiles: new Map() }; this.wideAt = { box: [x0 - w, y0 - h, x0 + 2 * w, y0 + 2 * h] }; }
+        const q = this.wideAt!.box, c = SIDE / this.wide!.r;
+        done = this.fill(this.wide!, [Math.floor(q[0] / c), Math.floor(q[1] / c), Math.ceil(q[2] / c) - 1, Math.ceil(q[3] / c) - 1], 3);
+      }
+      if (!done) this.idle = window.setTimeout(go, 12);
+    };
+    this.idle = window.setTimeout(go, 120);
+  }
+}
+const drifted = (a: number, b: number) => Math.max(a / b, b / a);

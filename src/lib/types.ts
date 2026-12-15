@@ -1478,8 +1478,19 @@ export interface AppSettings {
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
   boardPaperColor: string;
-  /** What one finger does on a new board. */
-  boardTouch: "draw" | "pan";
+  /** What one finger does on every board, at once: "auto" draws until a pen has been used on this device, then pans. */
+  boardTouch: "auto" | "draw" | "pan";
+  /** How big a board's controls and handles are: 1 to 2, or 0 to follow the board's size on screen. */
+  boardControlSize: number;
+  /** A board's panels, each folded away by its own handle: the tools on the left, the style panel on the right, the actions along the top, the zoom bar and pages along the bottom. */
+  boardToolsShown: boolean;
+  boardStyleShown: boolean;
+  boardTopShown: boolean;
+  boardBottomShown: boolean;
+  /** Every panel put away at once (Ctrl+\), whatever each one's own state. */
+  boardClear: boolean;
+  /** The line under the pen goes straight to the screen, ahead of the page; off if it flickers. */
+  boardFastInk: boolean;
   /** Pen setups: saved pens to switch between (toolbar, right-click menu, Alt+1…8), at most eight. */
   boardPens: BoardPen[];
   /** Holding a finger still on a board opens the right-click menu there. */
@@ -2159,7 +2170,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardTapUndo: true,
   boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
-  boardTouch: "draw",
+  boardTouch: "auto",
+  boardControlSize: 0,
+  boardToolsShown: true,
+  boardStyleShown: true,
+  boardTopShown: true,
+  boardBottomShown: true,
+  boardClear: false,
+  boardFastInk: true,
   boardPens: [],
   boardHoldMenu: true,
   boardHoldPen: true,

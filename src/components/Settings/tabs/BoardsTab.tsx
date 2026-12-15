@@ -14,6 +14,25 @@ export function BoardsTab() {
   return (
     <div className="flex flex-col gap-6">
       <section>
+        <h3 className="mb-1 text-sm font-medium">One finger</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">On every board, at once. Two fingers always pan and zoom, a pen always draws, and a resting palm does nothing. The same switch is in a board&apos;s zoom bar on a touch screen.</p>
+        <OptionCards
+          value={s.boardTouch}
+          onChange={(boardTouch) => set({ boardTouch })}
+          options={[["auto", "Draws, or pans once you use a pen", "Until a pen has touched a board on this device, a finger draws."], ["pan", "One finger pans", "A pen still draws."], ["draw", "One finger draws"]]}
+        />
+      </section>
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Panels</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Each folds away by the handle on its edge, on the board. Ctrl+\ (Cmd+\ on a Mac) clears them all, and brings them back.</p>
+        <ToggleRow label="Clear the board" description="No panels at all: only the board, and one small button to bring them back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
+        <ToggleRow label="Tools" description="Down the left side." checked={s.boardToolsShown} onChange={(boardToolsShown) => set({ boardToolsShown })} />
+        <ToggleRow label="Colour and style" description="On the right side. Starts folded on a phone, where it would cover the board." checked={s.boardStyleShown} onChange={(boardStyleShown) => set({ boardStyleShown })} />
+        <ToggleRow label="Actions" description="Undo, send to a chat, share, export and the rest, along the top." checked={s.boardTopShown} onChange={(boardTopShown) => set({ boardTopShown })} />
+        <ToggleRow label="Zoom and pages" description="Along the bottom." checked={s.boardBottomShown} onChange={(boardBottomShown) => set({ boardBottomShown })} />
+        <div className="mt-3"><OptionCards value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Control size: automatic", "Bigger on a large screen with small pixels, such as 4K at 100%."], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} /></div>
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Right click</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           What the right mouse button does on a board, and a pen&apos;s barrel button. The middle button always pans, and the pen&apos;s eraser end always erases.
@@ -22,7 +41,7 @@ export function BoardsTab() {
           value={s.boardRightClick}
           onChange={(boardRightClick) => set({ boardRightClick })}
           options={[
-            ["menu", "Open a menu", "As in the original: click for a menu that suits what is under it (group, delete, colour, size, pen setups), drag to draw a selection."],
+            ["menu", "Open a menu", "Click for a menu that suits what is under it, or hold, slide to an item and let go on it. Drag at once to draw a selection."],
             ["erase", "Erase", "Drag over drawing to rub it out, whatever tool is out."],
             ["pan", "Pan", "Drag to move the board."],
             ["select", "Select", "Drag a box around items."],
@@ -30,8 +49,8 @@ export function BoardsTab() {
           ]}
         />
         <div className="mt-3">
-          <ToggleRow label="Hold for the menu" description="On touch, holding a finger still on the board opens the same menu there, since a phone has no right button. A ring fills while you hold." checked={s.boardHoldMenu} onChange={(boardHoldMenu) => set({ boardHoldMenu })} />
-          <ToggleRow label="Hold the pen for the menu" description="A pen held still where it landed opens the menu too. Holding still at the end of a stroke is the shape snap, never the menu." checked={s.boardHoldPen} onChange={(boardHoldPen) => set({ boardHoldPen })} />
+          <ToggleRow label="Hold for the menu" description="Hold a finger still on the board and the same menu opens there. Slide to an item and let go to pick it, or let go at once and tap. A ring fills while you hold." checked={s.boardHoldMenu} onChange={(boardHoldMenu) => set({ boardHoldMenu })} />
+          <ToggleRow label="Hold the pen for the menu" description="A pen held still where it landed opens the menu too, and slides to an item the same way. Holding still at the end of a stroke is the shape snap, never the menu." checked={s.boardHoldPen} onChange={(boardHoldPen) => set({ boardHoldPen })} />
           <SliderRow label="Hold for" value={s.boardHoldDelay} min={200} max={1500} step={50} display={`${s.boardHoldDelay} ms`} onChange={(boardHoldDelay) => set({ boardHoldDelay })} />
           <ToggleRow label="Keep the tool" description="After drawing a shape, the tool stays in hand and nothing is selected. Off, what you drew is selected and the select tool comes out." checked={s.boardStickyTools} onChange={(boardStickyTools) => set({ boardStickyTools })} />
         </div>
@@ -81,6 +100,7 @@ export function BoardsTab() {
             display={s.boardHoldMs === 0 ? "Off" : `${s.boardHoldMs} ms`}
             onChange={(boardHoldMs) => set({ boardHoldMs })}
           />
+          <ToggleRow label="Fast ink" description="The line under the pen goes to the screen ahead of the rest of the page. Turn it off if the line flickers as you write." checked={s.boardFastInk} onChange={(boardFastInk) => set({ boardFastInk })} />
           <ToggleRow label="Scribble to erase" description="Scrubbing over drawing rubs it out." checked={s.boardScribbleErase} onChange={(boardScribbleErase) => set({ boardScribbleErase })} />
         </div>
       </section>
@@ -132,11 +152,6 @@ export function BoardsTab() {
             value={s.boardPaper}
             onChange={(boardPaper) => set({ boardPaper })}
             options={[["plain", "Plain"], ["lined", "Lined"], ["grid", "Grid"], ["dots", "Dots"]]}
-          />
-          <OptionCards
-            value={s.boardTouch}
-            onChange={(boardTouch) => set({ boardTouch })}
-            options={[["draw", "One finger draws", "Two fingers pan and zoom."], ["pan", "One finger pans", "A pen still draws."]]}
           />
         </div>
       </section>

@@ -1,6 +1,7 @@
 import { ExternalLink, LayoutDashboard } from "lucide-react";
 import type { BoardRef } from "@/lib/attachmentParts";
 import { openBoard } from "@/components/Sidebar/BoardList";
+import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 
 /** What part of a board a picture shows, in words a person would say. */
 export const boardCaption = (b: BoardRef) =>
@@ -13,6 +14,7 @@ export function BoardCard({ board, image, onOpen, align = "end" }: { board: Boar
     <button
       type="button"
       onClick={onOpen}
+      onContextMenu={(e) => openBoardMenu(e, board.id)}
       title="Click to enlarge"
       className={`group flex w-56 max-w-full flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] text-left hover:border-[var(--color-accent)] ${align === "end" ? "self-end" : ""}`}
     >

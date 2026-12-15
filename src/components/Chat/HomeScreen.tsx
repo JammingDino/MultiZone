@@ -38,6 +38,7 @@ import { useVisionDetected } from "@/lib/useVisionDetected";
 import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
 import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
+import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { openGoals } from "@/components/Goals/GoalTab";
 import { openEverything } from "@/lib/everything";
 import { useZoneModel } from "@/lib/useZoneModel";
@@ -1580,7 +1581,7 @@ function HomeBoards() {
       </button>
       {boards.length > 0 && <span className="ml-1">Recent boards</span>}
       {boards.slice(0, 3).map((b) => (
-        <button key={b.id} type="button" onClick={() => openBoard(b.id)} title={b.title}
+        <button key={b.id} type="button" onClick={() => openBoard(b.id)} onContextMenu={(e) => openBoardMenu(e, b.id)} title={b.title}
           className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-text)]">
           <PenLine size={11} className="shrink-0" />
           <span className="max-w-[140px] truncate">{b.title}</span>

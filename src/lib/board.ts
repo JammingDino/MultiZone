@@ -45,8 +45,12 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+const strokeBoxes = new WeakMap<BoardStroke, Box>(); // a stroke on a board never changes: an edit is a new one
 /** Whether a circle of radius r at (x, y) touches the stroke's line or its width. */
 export function touches(s: BoardStroke, x: number, y: number, r: number): boolean {
+  let b = strokeBoxes.get(s);
+  if (!b) strokeBoxes.set(s, (b = bounds({ ...s, t: "stroke" })));
+  if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
   const p = s.p;
   for (let i = 0; i + 2 < p.length; i += 3) {
     const j = i + 3 < p.length ? i + 3 : i; // a one-point stroke is a dot
@@ -318,10 +322,17 @@ export function eraseAt(items: BoardItem[], x: number, y: number, r: number): Bo
   return left.length === items.length ? items : left;
 }
 
+/** Strokes that are another one moved, and how far: what was worked out for the first (its outline) still fits. */
+const shifts = new WeakMap<BoardItem, { of: BoardItem; dx: number; dy: number }>();
+export const shiftOf = (it: BoardItem | BoardStroke) => shifts.get(it as BoardItem);
 /** The item moved by (dx, dy). */
 export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {
-    case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? n + dx : i % 3 === 1 ? n + dy : n)) };
+    case "stroke": {
+      const to: BoardItem = { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? n + dx : i % 3 === 1 ? n + dy : n)) }, was = shifts.get(it);
+      shifts.set(to, { of: was?.of ?? it, dx: dx + (was?.dx ?? 0), dy: dy + (was?.dy ?? 0) });
+      return to;
+    }
     case "shape": case "dim": case "ruler": return withPts({ ...it, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy }, (x, y) => [x + dx, y + dy]);
     case "angle": return { ...it, x: it.x + dx, y: it.y + dy, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
     default: return { ...it, x: it.x + dx, y: it.y + dy };

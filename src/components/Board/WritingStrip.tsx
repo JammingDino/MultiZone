@@ -74,7 +74,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
     ctx.drawImage(c.bmp, 0, 0);
     ctx.setTransform(b.mag * d, 0, 0, b.mag * d, -b.x * b.mag * d, -b.y * b.mag * d);
     ctx.lineCap = ctx.lineJoin = "round";
-    if (live.current?.s.p.length) paintItem(ctx, live.current.s, host.ink(), host.units());
+    if (live.current?.s.p.length) paintItem(ctx, { ...live.current.s }, host.ink(), host.units());
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = "#4f6bff12"; ctx.fillRect(W * 0.8, 0, W * 0.2, H); // lift here and the box moves on
   };

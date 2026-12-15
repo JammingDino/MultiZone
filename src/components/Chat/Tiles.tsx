@@ -6,6 +6,7 @@ import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntr
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
 import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
+import { askBoard, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/GoalTab";
@@ -362,6 +363,23 @@ function chatMenu(view: { id: string }): MenuEntry[] {
   ];
 }
 
+/** What a board's row offers, for the board in this tab. */
+function boardMenu(view: { id: string }): MenuEntry[] {
+  const id = boardOf(view.id);
+  const s = useApp.getState();
+  const board = s.boards.find((b) => b.id === id);
+  if (!id || !board) return boardEntries();
+  return [
+    ...boardEntries(),
+    { label: "Rename board…", run: () => askBoard(id, "rename") },
+    ...(board.joined ? [] : [{ label: "Duplicate board", run: () => void duplicateBoard(id).catch(reportError("Couldn't duplicate the board")) }]),
+    { label: "Export board…", run: () => exportBoard(id) },
+    ...(board.joined || phoneStandalone() ? [] : [{ label: "Share board…", run: () => s.openShare(`board:${id}`) }]),
+    { label: "Delete board…", run: () => askBoard(id, "delete") },
+    "separator",
+  ];
+}
+
 /** Settings as a tab, from a pane's menu: ticked while open, like the sections. */
 function settingsEntry(): MenuEntry {
   const s = useApp.getState();
@@ -460,7 +478,7 @@ const MENUS: Partial<Record<string, MenuEntry[] | ((view: { id: string }) => Men
   chat: chatMenu,
   file: fileMenu,
   section: sectionMenu,
-  board: boardEntries,
+  board: boardMenu,
   home: boardEntries,
 };
 

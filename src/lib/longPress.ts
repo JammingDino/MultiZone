@@ -3,7 +3,8 @@
  * fires `contextmenu` for a long press, so a phone reached none of them: the
  * chat, project and zone menus, the Files tree's and the app's own fallback.
  * Rather than teach each menu about touch, a held finger dispatches the same
- * `contextmenu` event a right-click does, where the finger is.
+ * `contextmenu` event a right-click does, where the finger is. A pen on Windows
+ * sends pointer events and no touches, and no `contextmenu` for a hold either.
  */
 
 export const HOLD_MS = 500;
@@ -71,6 +72,7 @@ export function installLongPress(): () => void {
   });
 
   const onStart = (e: TouchEvent) => {
+    swallowUntil = 0; // a fresh press is meant: only the held one's own click is dropped
     const t = e.target instanceof Element ? e.target : null;
     if (e.touches.length !== 1 || !t || t.closest(NATIVE)) {
       press.cancel();
@@ -93,6 +95,22 @@ export function installLongPress(): () => void {
     press.fired = false;
   };
   const cancel = () => press.cancel();
+  // A canvas (a board) times a held pen itself: there a still pen is also writing.
+  const onPenDown = (e: PointerEvent) => {
+    if (e.pointerType === "pen") swallowUntil = 0;
+    const t = e.target instanceof Element ? e.target : null;
+    if (e.pointerType !== "pen" || e.button !== 0 || !t || t.closest(`canvas, ${NATIVE}`)) return;
+    target = t;
+    press.start(e.clientX, e.clientY);
+  };
+  const onPenMove = (e: PointerEvent) => { if (e.pointerType === "pen") press.move(e.clientX, e.clientY); };
+  const onPenUp = (e: PointerEvent) => {
+    if (e.pointerType !== "pen") return;
+    press.cancel();
+    if (!press.fired) return;
+    swallowUntil = Date.now() + SWALLOW_MS;
+    press.fired = false;
+  };
   const onClick = (e: MouseEvent) => {
     if (Date.now() >= swallowUntil) return;
     swallowUntil = 0;
@@ -115,6 +133,9 @@ export function installLongPress(): () => void {
   window.addEventListener("touchmove", onMove, opts);
   window.addEventListener("touchend", onEnd, { capture: true, passive: false });
   window.addEventListener("touchcancel", cancel, opts);
+  window.addEventListener("pointerdown", onPenDown, true);
+  window.addEventListener("pointermove", onPenMove, opts);
+  window.addEventListener("pointerup", onPenUp, true);
   window.addEventListener("scroll", cancel, opts);
   window.addEventListener("click", onClick, true);
   window.addEventListener("contextmenu", onNative, true);
@@ -124,6 +145,9 @@ export function installLongPress(): () => void {
     window.removeEventListener("touchmove", onMove, opts);
     window.removeEventListener("touchend", onEnd, { capture: true });
     window.removeEventListener("touchcancel", cancel, opts);
+    window.removeEventListener("pointerdown", onPenDown, true);
+    window.removeEventListener("pointermove", onPenMove, opts);
+    window.removeEventListener("pointerup", onPenUp, true);
     window.removeEventListener("scroll", cancel, opts);
     window.removeEventListener("click", onClick, true);
     window.removeEventListener("contextmenu", onNative, true);
