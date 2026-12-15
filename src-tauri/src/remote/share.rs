@@ -1156,7 +1156,23 @@ pub async fn messages(State(st): State<ApiState>, Extension(ctx): Extension<Gues
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;
+    let mut rows = json!(rows);
+    rows.as_array_mut().into_iter().flatten().for_each(guest_message);
     Ok(Json(rows).into_response())
+}
+
+/// A chat message as a guest gets it, read or streamed: the text their page draws. The host's hidden
+/// parts (a skill's instructions, an attached file's text), tool arguments and reasoning stay here.
+fn guest_message(m: &mut Value) {
+    m["toolCalls"] = Value::Null;
+    m["reasoning"] = Value::Null;
+    if let Some(Value::Array(mut parts)) = m["content"].as_str().and_then(|c| serde_json::from_str(c).ok()) {
+        // Plain text that happens to be a JSON list is no list of parts.
+        if parts.iter().any(|p| p["type"].is_string()) {
+            parts.retain(|p| p["type"] == "text");
+            m["content"] = json!(Value::Array(parts).to_string());
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1263,12 +1279,24 @@ fn for_chat(name: &str, payload: &str, chat_id: &str, board_id: Option<&str>) ->
     match name {
         "stream" => {
             field("chatId") == Some(chat_id)
+                && field("perspectiveZoneId").is_none()
                 && v.as_ref().and_then(|v| v.pointer("/event/type")).and_then(Value::as_str).is_some_and(|t| GUEST_STREAM.contains(&t))
         }
         "share-presence" | "chat-title-updated" | "board-cursor" => field("chatId") == Some(chat_id),
         // A shared board's own saves, by anyone; never another board's.
         "boards-changed" => board_id.is_some() && field("id") == board_id,
         _ => false,
+    }
+}
+
+/// An event's payload as it goes to the guest.
+fn guest_payload(payload: String) -> String {
+    match serde_json::from_str::<Value>(&payload) {
+        Ok(mut v) if v.pointer("/event/message/content").is_some() => {
+            guest_message(&mut v["event"]["message"]);
+            v.to_string()
+        }
+        _ => payload,
     }
 }
 
@@ -1305,7 +1333,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                             break;
                         }
                         if for_chat(ev.name, &ev.payload, &ctx.chat_id, ctx.board_id.as_deref()) {
-                            yield Ok(Event::default().event(ev.name).data(ev.payload));
+                            yield Ok(Event::default().event(ev.name).data(guest_payload(ev.payload)));
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
@@ -1530,6 +1558,26 @@ mod tests {
                   P::ToolCallStart { index: 0, id: "t".into(), name: "read".into() }, P::Done, P::Cancelled, P::Error { message: "x".into() }] {
             assert!(sent(e.clone()), "{e:?}");
         }
+    }
+
+    #[test]
+    fn a_guest_gets_a_messages_text_and_not_its_hidden_parts_arguments_or_reasoning() {
+        let content = r#"[{"type":"text","text":"Hi"},{"type":"hidden_text","text":"[file .env]"},{"type":"image_url","image_url":{"url":"data:x"}}]"#;
+        let sent = json!({ "chatId": "c", "event": { "type": "assistant_saved", "message": {
+            "id": "m", "role": "assistant", "content": content, "toolCalls": "[{\"arguments\":\"cat notes\"}]", "reasoning": "thinking it over" } } });
+        let got: Value = serde_json::from_str(&guest_payload(sent.to_string())).unwrap();
+        let m = &got["event"]["message"];
+        assert_eq!(serde_json::from_str::<Value>(m["content"].as_str().unwrap()).unwrap(), json!([{ "type": "text", "text": "Hi" }]));
+        assert!(m["toolCalls"].is_null() && m["reasoning"].is_null() && m["id"] == "m", "{m}");
+        for plain in ["just text", "[1, 2]", r#"{"a":1}"#] {
+            let mut m = json!({ "content": plain });
+            guest_message(&mut m);
+            assert_eq!(m["content"], plain);
+        }
+        // The raw stream's other events go out as they are, and no zone's side answer does.
+        let token = r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#;
+        assert_eq!(guest_payload(token.into()), token);
+        assert!(!for_chat("stream", r#"{"chatId":"c","perspectiveZoneId":"z","event":{"type":"token","delta":"Hi"}}"#, "c", None));
     }
 
     #[test]
