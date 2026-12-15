@@ -5,6 +5,9 @@
 /** Turns mounted when a thread opens, and how many more each time the reader nears the top. */
 export const THREAD_PAGE = 40;
 
+/** Turns drawn in a thread's first frame, enough to fill a window this tall (a question and a short answer are about 300 px); the rest of the page follows behind them. */
+export const firstTurns = (windowHeight: number) => Math.min(THREAD_PAGE, Math.max(6, Math.ceil(windowHeight / 150)));
+
 /**
  * Index of the first mounted unit. `first` is where the window was frozen (null
  * before the messages load); new turns extend the window instead of sliding it,

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, VolumeX } from "lucide-react";
 import { useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
@@ -11,7 +11,7 @@ import { groupThread, type RenderUnit } from "@/lib/grouping";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
-import { mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
+import { firstTurns, mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
   scrollTop: c.scrollTop,
@@ -70,10 +70,14 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // frozen once the messages load, grows a page at a time as the reader nears
   // the top, and keeps their place while it does.
   const [frozenStart, setFrozenStart] = useState<number | null>(null);
-  const start = mountStart(units.length, frozenStart);
+  // What is on screen first, the page above it after: parsing 40 answers before drawing any was most of a chat switch.
+  // A transition, so a key or a click goes ahead of it.
+  const [pageMounted, setPageMounted] = useState(false);
+  useEffect(() => { if (messagesLoaded) startTransition(() => setPageMounted(true)); }, [messagesLoaded]);
+  const start = mountStart(units.length, frozenStart, pageMounted ? THREAD_PAGE : firstTurns(window.innerHeight));
   useEffect(() => {
-    if (messagesLoaded && frozenStart === null) setFrozenStart(start);
-  }, [messagesLoaded, frozenStart, start]);
+    if (messagesLoaded && pageMounted && frozenStart === null) setFrozenStart(start);
+  }, [messagesLoaded, pageMounted, frozenStart, start]);
   const unitsBefore = useRef(units.length);
   useEffect(() => {
     const before = unitsBefore.current;
@@ -93,19 +97,24 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     if (c && keepFromBottomRef.current !== null) c.scrollTop = c.scrollHeight - keepFromBottomRef.current;
     keepFromBottomRef.current = null;
   }, [start]);
+  // The rest of the first page arrives above a reader who may already have scrolled: held in place the same way.
+  useLayoutEffect(() => {
+    const c = containerRef.current, g = lastGeomRef.current;
+    if (pageMounted && c && g && !pinnedRef.current) c.scrollTop = c.scrollHeight - (g.scrollHeight - g.scrollTop);
+  }, [pageMounted]);
   // A new observer per window size: its first callback reports the current
   // state, so a page that still leaves the top in view loads the next one.
   useEffect(() => {
     const c = containerRef.current;
     const top = topRef.current;
-    if (!c || !top || start === 0) return;
+    if (!c || !top || start === 0 || !pageMounted) return;
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && showEarlier(), {
       root: c,
       rootMargin: "800px 0px 0px 0px",
     });
     io.observe(top);
     return () => io.disconnect();
-  }, [start, showEarlier]);
+  }, [start, showEarlier, pageMounted]);
 
   // In side-by-side columns mode, the thread widens so each column can grow up
   // to the normal single-chat width (max-w-3xl) — on a wide/fullscreen display
@@ -376,7 +385,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           style={columnsMode ? { maxWidth: columnsMaxWidth } : undefined}
           ref={innerRef}
         >
-          {start > 0 && (
+          {start > 0 && pageMounted && (
             <div ref={topRef} className="flex justify-center">
               <button
                 type="button"
