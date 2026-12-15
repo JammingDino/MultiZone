@@ -765,12 +765,9 @@ async fn json_errors_mw(mut req: axum::extract::Request, next: Next) -> Response
     let api = req.uri().path().starts_with("/api/");
     // An empty body reads as `{}`: a bare POST to a route whose fields are all
     // optional (restore, render) is a valid call, not a JSON parse error.
-    // (HTTP/1.1: a body announces itself by Content-Length or Transfer-Encoding.)
-    let h = req.headers();
-    let bare = match h.get(axum::http::header::CONTENT_LENGTH) {
-        Some(v) => v == "0",
-        None => !h.contains_key(axum::http::header::TRANSFER_ENCODING),
-    };
+    // Asked of the body, not the headers: app_control's in-process call has no
+    // Content-Length, so a header check emptied every body it sent.
+    let bare = axum::body::HttpBody::size_hint(req.body()).exact() == Some(0);
     if api && bare && matches!(*req.method(), axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH) {
         req.headers_mut().insert(axum::http::header::CONTENT_TYPE, "application/json".parse().unwrap());
         *req.body_mut() = axum::body::Body::from("{}");
@@ -1703,6 +1700,10 @@ mod tests {
         let (st, b) = read(app().oneshot(call("POST", "nope")).await.unwrap()).await;
         assert_eq!(st.as_u16(), 400);
         assert!(serde_json::from_slice::<serde_json::Value>(&b).unwrap()["error"].as_str().unwrap().contains("JSON"));
+        // app_control's in-process call carries a body and no Content-Length.
+        let bare_headers = Request::post("/api/x").header("content-type", "application/json").body(Body::from(r#"{"a":1}"#)).unwrap();
+        let (st, b) = read(app().oneshot(bare_headers).await.unwrap()).await;
+        assert_eq!((st.as_u16(), &b[..]), (200, &br#"{"a":1}"#[..]));
         let (st, b) = read(app().oneshot(call("GET", "")).await.unwrap()).await;
         assert_eq!((st.as_u16(), &b[..]), (405, &br#"{"error":"method not allowed"}"#[..]));
     }
