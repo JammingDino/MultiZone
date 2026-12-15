@@ -403,10 +403,8 @@ fn near_name<'a>(name: &str, tools: &'a [Tool]) -> Option<&'a Tool> {
         return None;
     }
     // `lock_user` while only `unlock_user` is loaded: the name may be a held-back tool's, not a typo,
-    // and the loop answers those itself.
-    if crate::mcp::is_mcp_tool(name) && tools.iter().any(|t| t.function.name == crate::tools::tool_search::NAME) {
-        return None;
-    }
+    // and the loop answers those itself. Judged on the candidate, as the name may be misspelt at its prefix too.
+    let held_back = tools.iter().any(|t| t.function.name == crate::tools::tool_search::NAME);
     // Short names are too close to each other (`read`, `edit`, `bash`) for a
     // typo to say which one was meant.
     let limit = match want.len() {
@@ -416,7 +414,7 @@ fn near_name<'a>(name: &str, tools: &'a [Tool]) -> Option<&'a Tool> {
     };
     let mut best: Option<(&Tool, usize)> = None;
     let mut tie = false;
-    for t in tools {
+    for t in tools.iter().filter(|t| !(held_back && crate::mcp::is_mcp_tool(&t.function.name))) {
         let d = levenshtein(&want, &squash(&t.function.name));
         if d > limit {
             continue;
@@ -873,7 +871,9 @@ mod tests {
         let mut offered = vec![named("mcp__ab12cd34__unlock_user")];
         assert_eq!(near_name("mcp__ab12cd34__unlok_user", &offered).unwrap().function.name, "mcp__ab12cd34__unlock_user", "a typo, with every tool in view");
         offered.push(named(crate::tools::tool_search::NAME));
-        assert!(near_name("mcp__ab12cd34__lock_user", &offered).is_none());
+        for n in ["mcp__ab12cd34__lock_user", "Mcp__ab12cd34__lock_user", "mcp_ab12cd34_lock_user", "functions.mcp__ab12cd34__lock_user"] {
+            assert!(near_name(n, &offered).is_none(), "{n}");
+        }
         assert_eq!(repair("mcp__ab12cd34__lock_user", "{}", &offered), Outcome::Unchanged);
         assert!(near_name("mcp__ab12cd34__Unlock-User", &offered).is_some(), "case and punctuation still are");
     }
