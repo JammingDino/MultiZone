@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+// How fast MultiZone is, measured the same way every time (docs/PERFORMANCE.md).
+//
+//   node scripts/perf/perf.mjs <release binary> [--seed small|heavy] [--runs 12] [--use 3] [--label before] [--surface 4]
+//
+// Without --surface it runs the binary in its real window on a test profile of its own (never the user's), seeded with 200 chats and 20
+// boards (small) or 10,000 chats and one of 2,000 messages (heavy), against the mock provider on 127.0.0.1.
+//   --surface <n>  the main profile: the same page in Chromium (what WebView2 is) as a Surface Studio shows it,
+//           2250x1500 at scale 2, with the CPU slowed n times; with a trace of where the main thread's time goes.
+//           The backend is not slowed, so process start, SQLite and the disk are better there than on the real thing.
+//   --runs  how many launches to time (after two unmeasured ones that warm the disk cache and set the last screen)
+//   --use   how many times to play the in-use steps (driver.js)
+// Prints median / p95 per measure and writes everything to <out>/<label>-<seed>.json (--out, default $TMPDIR/mz-perf).
+// The window must stay visible and the Mac otherwise idle: a covered window gets no frames.
+import { spawn, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { homedir, tmpdir, loadavg } from "node:os";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import { mixedAnswer, userTurn } from "../seed-content.mjs";
+import { breakdown, browser } from "./chromium.mjs";
+
+const argv = process.argv.slice(2);
+const opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
+const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SURFACE = +opt("surface", 0), LABEL = opt("label", basename(BIN ?? ""));
+if (!BIN || !existsSync(BIN) || !/^[a-zA-Z0-9-]+$/.test(LABEL)) { console.error("usage: perf.mjs <release binary> [--seed small|heavy] [--runs n] [--use n] [--label letters-digits]"); process.exit(2); }
+const OUT = opt("out", join(tmpdir(), "mz-perf")), WORK = join(OUT, "work");
+mkdirSync(WORK, { recursive: true });
+const PROFILE = `pf-${SEED}-${LABEL}`.slice(0, 32);
+const LOGIN = join(OUT, "login-url"), CATCH = join(OUT, "catch-url"); writeFileSync(CATCH, `#!/bin/sh\necho "$1" > "${LOGIN}"\n`); chmodSync(CATCH, 0o755);
+const DATA = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROFILE), DB = join(DATA, "multizone.db");
+const PORT = 8797, MOCK = 8798, TOKEN = "perfperf", HERE = new URL(".", import.meta.url).pathname;
+const fake = join(OUT, "fake-tailscale"); writeFileSync(fake, "#!/bin/sh\nexit 0\n"); chmodSync(fake, 0o755);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sql = (q) => execFileSync("sqlite3", [DB], { input: q, maxBuffer: 1 << 28 }).toString();
+const wall = () => performance.timeOrigin + performance.now();
+
+const children = new Set();
+process.on("exit", () => children.forEach((c) => { try { c.kill("SIGTERM"); } catch { /* gone */ } }));
+
+/** Start the app; resolves the lines it reports as they come through `on`. */
+function launch(cfg, on = () => {}) {
+  const env = { ...process.env, MULTIZONE_PROFILE: PROFILE, BROWSER: CATCH, MULTIZONE_SECRETS: "db", MULTIZONE_TAILSCALE: fake };
+  if (cfg) {
+    const f = join(OUT, "driver.js");
+    writeFileSync(f, `window.__MZ_PERF = ${JSON.stringify(cfg)};\n` + readFileSync(join(HERE, "driver.js"), "utf8"));
+    env.MULTIZONE_PERF_SCRIPT = f;
+  }
+  const t0 = wall();
+  const p = spawn(BIN, [], { env, stdio: ["ignore", "pipe", "pipe"] });
+  children.add(p);
+  const exited = new Promise((r) => p.on("exit", (code) => { children.delete(p); r(code); }));
+  let err = ""; p.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
+  createInterface({ input: p.stdout }).on("line", (l) => {
+    if (!l.startsWith("[mzperf] ")) return;
+    const body = l.slice(9);
+    if (body.startsWith("rust:")) { const [, name, at] = body.split(":"); on({ k: "rust", name, at: +at - t0 }); }
+    else on(JSON.parse(decodeURIComponent(body)));
+  });
+  return { p, t0, exited, err: () => err, stop: async () => { p.kill("SIGTERM"); await Promise.race([exited, sleep(8000).then(() => p.kill("SIGKILL"))]); await exited; } };
+}
+const api = async (path, method = "GET", body) => {
+  const r = await fetch(`http://127.0.0.1:${PORT}/api${path}`, { method, headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+  return r.json().catch(() => null);
+};
+const apiUp = async () => { for (let i = 0; i < 300; i++) { try { await api("/zones"); return; } catch { await sleep(100); } } throw new Error("the API never came up"); };
+
+// ── Seed ──
+const q = (s) => `'${s.replaceAll("'", "''")}'`;
+const text = (s) => q(JSON.stringify([{ type: "text", text: s }]));
+const MATHS = "\n\nThe mean is $\\bar x = \\frac{1}{n}\\sum_{i=1}^{n} x_i$, so\n\n$$\\sigma^2 = \\frac{1}{n}\\sum_{i=1}^{n}(x_i - \\bar x)^2$$\n";
+const CHATS = SEED === "heavy" ? 10000 : 200, PER = SEED === "heavy" ? 4 : 20, BIG = SEED === "heavy" ? 2000 : 0, T0 = 1790000000000;
+const title = (i) => `Perf chat ${String(i).padStart(5, "0")} ${["notes", "invoices", "refactor", "banana", "plans"][i % 5]}`;
+async function seed() {
+  const { p, stop } = launch(null);
+  for (let i = 0; i < 200 && !(existsSync(DB) && (() => { try { return sql("select count(*) from settings") !== ""; } catch { return false; } })()); i++) await sleep(200);
+  await sleep(3000); await stop();
+  void p;
+  sql(`INSERT OR IGNORE INTO settings(key,value) VALUES('app_settings','{}');
+UPDATE settings SET value=json_set(value,'$.openIn','window','$.apiEnabled',json('true'),'$.apiPort',${PORT},'$.apiToken','${TOKEN}','$.defaultDirectory',${q(WORK)},'$.onboardingSkipped',json('true'),'$.whatsNewSeenVersion',${q(JSON.parse(readFileSync(join(HERE, "../../package.json"), "utf8")).version)}) WHERE key='app_settings';`);
+  const a = launch(null); await apiUp();
+  const prov = await api("/providers", "POST", { name: "Perf mock", baseUrl: `http://127.0.0.1:${MOCK}/v1`, defaultModel: "mock-stream" });
+  const zone = await api("/zones", "POST", { name: "Perf zone", providerId: prov.id, model: "mock-stream", toolsEnabled: "[]" });
+  await sleep(1500); await a.stop();
+  const out = ["PRAGMA trusted_schema=ON;", "BEGIN;"];
+  for (let i = 1; i <= CHATS; i++) out.push(`INSERT INTO chats(id,title,zone_id,created_at,updated_at) VALUES('pc-${i}',${q(title(i))},${q(zone.id)},${T0 + i * 60000},${T0 + i * 60000});`);
+  if (BIG) out.push(`INSERT INTO chats(id,title,zone_id,created_at,updated_at) VALUES('pc-big','Perf large chat',${q(zone.id)},${T0},${T0 + (CHATS + 5) * 60000});`);
+  const msg = (chat, id, i, at) => out.push(`INSERT INTO messages(id,chat_id,role,content,created_at) VALUES('${id}','${chat}','${i % 2 ? "user" : "assistant"}',${text(i % 2 ? userTurn(i) : mixedAnswer(i) + (i % 6 === 0 ? MATHS : ""))},${at});`);
+  for (let i = 1; i <= CHATS; i++) for (let m = 1; m <= PER; m++) msg(`pc-${i}`, `pm-${i}-${m}`, SEED === "heavy" && i < CHATS - 50 ? m % 2 : (i * PER + m), T0 + i * 60000 + m);
+  for (let m = 1; m <= BIG; m++) msg("pc-big", `pm-big-${m}`, m, T0 + m);
+  for (let b = 1; b <= 20; b++) out.push(`INSERT INTO boards(id,title,items,created_at,updated_at) VALUES('pb-${b}','Perf board ${b}',${q(JSON.stringify(Array.from({ length: 30 }, (_, k) => ({ t: "note", id: `it${k}`, x: (k % 6) * 180, y: Math.floor(k / 6) * 110, w: 160, h: 80, s: `Note ${k}`, bg: "#fde68a" }))))},${T0 + b},${T0 + b});`);
+  out.push("COMMIT;");
+  sql(out.join("\n"));
+}
+
+// ── Run ──
+const recent = (n) => title(CHATS - n);
+const CFG = {
+  rep: 5,
+  wantChat: true,
+  small: [1, 2, 3, 4].map((n) => ({ title: recent(n), last: `pm-${CHATS - n}-${PER}` })),
+  large: BIG ? { title: "Perf large chat", last: `pm-big-${BIG}` } : null,
+  boards: ["Perf board 20", "Perf board 19", "Perf board 18"],
+  queries: ["quick", "lazy", "panel"],
+  stream: "mix=12 tokens=1500 delay=8 go",
+};
+const webkit = () => { try { return execFileSync("pgrep", ["-f", "WebKit.framework/Versions/A/XPCServices"]).toString().trim().split("\n"); } catch { return []; } };
+const footprint = (pid) => { try { const m = /Footprint: ([\d.]+) (KB|MB|GB)/.exec(execFileSync("footprint", ["-p", pid], { stdio: ["ignore", "pipe", "ignore"] }).toString()); return m ? +m[1] * { KB: 1 / 1024, MB: 1, GB: 1024 }[m[2]] : 0; } catch { return 0; } };
+
+async function run(cfg, after) {
+  const got = []; let end; const done = new Promise((r) => (end = r));
+  const before = new Set(webkit());
+  const a = launch(cfg, (o) => { got.push(o); if (o.k === "end") end(); });
+  const limit = cfg.what === "use" ? 600000 : 30000;
+  const how = await Promise.race([done, a.exited.then(() => "exited"), sleep(limit).then(() => "timeout")]);
+  if (how) console.error(`  run ended early: ${how}\n${a.err()}`);
+  if (after) got.push(await after(a, before));
+  await a.stop(); await sleep(600);
+  for (const s of got.filter((o) => o.k === "startup")) for (const k of Object.keys(s.at)) s.at[k] += s.origin - a.t0;
+  return got;
+}
+/** The same steps in the stand-in for the Surface: the app serves its page to a Chromium of ours. */
+async function surface(cfg) {
+  rmSync(LOGIN, { force: true });
+  const a = launch(null); await apiUp();
+  for (let i = 0; i < 100 && !existsSync(LOGIN); i++) await sleep(100);
+  await sleep(200);
+  const url = readFileSync(LOGIN, "utf8").trim(), origin = url.split("/#")[0], code = /mzlogin=([^&]+)/.exec(url)[1];
+  const { token } = await (await fetch(`${origin}/api/local/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json();
+  const got = [], b = await browser({ cpu: SURFACE });
+  const js = `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: origin, token }))})}catch{};window.__MZ_PERF=${JSON.stringify({ ...cfg, sink: "console" })};\n` + readFileSync(join(HERE, "driver.js"), "utf8");
+  await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: js });
+  let end; b.on("Runtime.consoleAPICalled", (e) => { const t = String(e.args[0]?.value ?? ""); if (t.startsWith("[mzperf] ")) { const o = JSON.parse(decodeURIComponent(t.slice(9))); got.push(o); if (o.k === "end") end?.(); } });
+  const visit = async (trace) => {
+    const done = new Promise((r) => (end = r)), stop = trace ? await b.trace() : null;
+    await b.cdp("Page.navigate", { url: origin + "/" });
+    const how = await Promise.race([done, sleep(cfg.what === "use" ? 900000 : 60000).then(() => "timeout")]);
+    if (how) console.error("  surface run ended early: " + how);
+    return stop ? stop() : null;
+  };
+  const starts = [];
+  await visit(false); // the layout is stored, the HTTP cache filled
+  await api("/layout/show", "POST", { tab: BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, show: "tab" }); await sleep(1500);
+  const reload = cfg.what; cfg.what = "startup";
+  await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: "1" }).catch(() => {});
+  const plain = js.replace(`"what":"${reload}"`, '"what":"startup"');
+  let ident = (await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: plain })).identifier;
+  got.length = 0;
+  for (let i = 0; i < RUNS; i++) { await visit(false); starts.push(got.find((o) => o.k === "startup")); got.length = 0; await sleep(400); }
+  const startTrace = await visit(true); got.length = 0;
+  writeFileSync(join(OUT, `${LABEL}-${SEED}-start.png`), await b.shot());
+  await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: ident });
+  await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: js });
+  cfg.what = reload;
+  let uses = [], useTrace = null;
+  for (let i = 0; i < USE; i++) { got.length = 0; useTrace = await visit(i === USE - 1); uses.push([...got]); writeFileSync(join(OUT, `${LABEL}-${SEED}-use.png`), await b.shot()); }
+  await b.close(); await a.stop();
+  return { starts, uses, startTrace, useTrace };
+}
+const pct = (v, p) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)] : NaN; };
+const rows = [];
+const row = (name, v, extra = "") => { if (v.length) { const r = { name, n: v.length, median: +pct(v, 50).toFixed(1), p95: +pct(v, 95).toFixed(1), worst: +Math.max(...v).toFixed(1), extra }; rows.push(r); console.log(`${name.padEnd(34)} n ${String(r.n).padStart(4)}  median ${String(r.median).padStart(7)}  p95 ${String(r.p95).padStart(7)}  worst ${String(r.worst).padStart(7)}  ${extra}`); } };
+
+function report(all) {
+  const by = (k) => [...new Set(all.filter((o) => o.k === k).map((o) => o.name))];
+  for (const n of by("step")) { const s = all.filter((o) => o.k === "step" && o.name === n); row(n, s.map((o) => o.ms), `blocked ${pct(s.map((o) => o.blocked), 50)}`); }
+  for (const n of by("keys")) { const s = all.filter((o) => o.k === "keys" && o.name === n); row(`${n}: work`, s.flatMap((o) => o.work)); row(`${n}: to paint`, s.flatMap((o) => o.paint)); }
+  for (const n of by("frames")) { const s = all.filter((o) => o.k === "frames" && o.name === n); row(`${n}: frame`, s.flatMap((o) => o.gaps), `blocked ${pct(s.map((o) => o.blocked), 50)}`); }
+  row("memory after use, MB", all.filter((o) => o.k === "memory").map((o) => o.total));
+}
+function finish() {
+  for (const f of [...raw.startup.flat(), ...raw.use.flat()].filter((o) => o?.k === "fail")) console.log(`FAILED ${f.name}: ${f.why}`);
+  writeFileSync(join(OUT, `${LABEL}-${SEED}${SURFACE ? `-surface${SURFACE}` : ""}.json`), JSON.stringify({ rows, raw }, null, 1));
+  children.forEach((c) => c.kill("SIGTERM"));
+  process.exit(0);
+}
+
+const mock = spawn("node", [join(HERE, "../mock-provider.mjs"), "--port", String(MOCK)], { stdio: "ignore" }); children.add(mock);
+if (opt("fresh") !== undefined || argv.includes("--fresh")) rmSync(DATA, { recursive: true, force: true });
+if (!existsSync(DB) || sql("select count(*) from chats where id like 'pc-%'").trim() === "0") { console.log(`seeding ${PROFILE}…`); await seed(); }
+
+const raw = { label: LABEL, seed: SEED, load: loadavg(), at: new Date().toISOString(), surface: SURFACE, startup: [], use: [] };
+if (SURFACE) {
+  sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");
+  console.log(`${LABEL} (${SEED}), 2250x1500 at 2x, CPU slowed ${SURFACE}x, load ${loadavg()[0].toFixed(1)}`);
+  const r = await surface({ ...CFG, what: "use" });
+  raw.startup = r.starts; raw.use = r.uses;
+  for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`page: ${m}`, r.starts.map((s) => s?.at[m]).filter(Number.isFinite));
+  row("page: main thread busy", r.starts.map((s) => s?.long.reduce((n, [, d]) => n + d, 0)).filter(Number.isFinite));
+  raw.startWhere = breakdown(r.startTrace); console.log("start, ms by kind: " + JSON.stringify(raw.startWhere));
+  report(r.uses.flat());
+  if (r.useTrace) {
+    raw.useWhere = {};
+    const marks = r.useTrace.filter((e) => e.cat?.includes("blink.user_timing") && e.name.startsWith("mz:"));
+    for (const n of new Set(marks.filter((m) => m.name.endsWith(":start")).map((m) => m.name.slice(3, -6)))) {
+      const s = marks.filter((m) => m.name === `mz:${n}:start`).at(-1), e = marks.filter((m) => m.name === `mz:${n}:end`).at(-1);
+      if (s && e && e.ts > s.ts) raw.useWhere[n] = breakdown(r.useTrace, s.ts, e.ts);
+    }
+    for (const [n, w] of Object.entries(raw.useWhere)) console.log(`  ${n}: ${JSON.stringify(w)}`);
+  }
+  finish();
+}
+
+// The last screen: the chat the next launch opens on. The window keeps its layout in its own storage.
+sql("UPDATE settings SET value=json_set(value,'$.openIn','window') WHERE key='app_settings';");
+{
+  const a = launch(null); await apiUp(); await sleep(2500);
+  await api("/layout/show", "POST", { tab: BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, show: "tab" });
+  await sleep(3000); await a.stop();
+}
+await run({ ...CFG, what: "startup" });
+console.log(`${LABEL} (${SEED}), load ${loadavg()[0].toFixed(1)}`);
+for (let i = 0; i < RUNS; i++) raw.startup.push(await run({ ...CFG, what: "startup" }));
+const col = (f) => raw.startup.map(f).filter(Number.isFinite);
+for (const m of ["main", "setup", "state", "shown", "setup done"]) row(`start: rust ${m}`, col((g) => g.find((o) => o.k === "rust" && o.name === m)?.at));
+row("start: page created", col((g) => { const s = g.find((o) => o.k === "startup"); return s && s.at.shell !== undefined ? s.origin - 0 : NaN; }).map((v, i) => v - raw.startup[i].t0).filter(Number.isFinite));
+for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`start: ${m}`, col((g) => g.find((o) => o.k === "startup")?.at[m]));
+
+for (let i = 0; i < USE; i++) raw.use.push(await run({ ...CFG, what: "use" }, async (a, before) => {
+  const parts = webkit().filter((p) => p && !before.has(p)).map(footprint), app = footprint(String(a.p.pid));
+  return { k: "memory", app, web: parts, total: app + parts.reduce((x, y) => x + y, 0) };
+}));
+report(raw.use.flat());
+finish();

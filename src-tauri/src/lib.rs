@@ -113,6 +113,8 @@ mod updater_token;
 mod screen_lock;
 mod sandbox;
 mod browser;
+#[cfg(desktop)]
+mod perf;
 
 #[cfg(desktop)]
 use state::AppState;
@@ -212,6 +214,7 @@ pub fn run() {
     #[cfg(debug_assertions)]
     tracing_subscriber::fmt().with_env_filter(filter()).init();
 
+    perf::mark("main");
     tracing::info!("MultiZone {} starting", env!("CARGO_PKG_VERSION"));
     // A path on the command line (0.19.3) is parked for the window to pull once
     // it is listening — see `launch`. Read before the single-instance plugin
@@ -275,6 +278,7 @@ pub fn run() {
         .plugin(quick::plugin())
         // The main window's size and place across restarts — see `window_bounds`.
         .plugin(window_bounds::plugin())
+        .plugin(perf::plugin())
         // A phone keeps its process alive while a chat is working — see `keep_alive`.
         .plugin(keep_alive::plugin())
         .plugin(share_intake::plugin())
@@ -282,6 +286,7 @@ pub fn run() {
         // — see `preview`.
         .register_uri_scheme_protocol(preview::SCHEME, |_ctx, request| preview::serve(request))
         .setup(|app| {
+            perf::mark("setup");
             let handle = app.handle().clone();
             // Paths for dropped files and folders (0.19.3), without giving up
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
@@ -316,6 +321,7 @@ pub fn run() {
                     Err(e) => return startup_failure::handle(&handle, e),
                 };
                 handle.manage(state);
+                perf::mark("state");
                 tray::sync(&handle.state::<AppState>().db).await;
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
@@ -352,6 +358,7 @@ pub fn run() {
                 } else {
                     tray::show_main(&handle);
                 }
+                perf::mark("shown");
                 // Scheduled runs (0.18). Started after the state is managed,
                 // since a firing needs the database and the engine.
                 schedule::start(handle.clone());
@@ -419,6 +426,7 @@ pub fn run() {
                 knowledge::watcher::resync().await;
                 commands::mirror::resync().await;
             });
+            perf::mark("setup done");
             Ok(())
         })
         // A window left hidden at launch (browser mode) is told so once its
