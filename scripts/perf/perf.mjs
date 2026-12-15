@@ -2,7 +2,7 @@
 // How fast MultiZone is, measured the same way every time (docs/PERFORMANCE.md).
 //
 //   node scripts/perf/perf.mjs <release binary> [--seed small|heavy] [--runs 12] [--use 3] [--label before]
-//                              [--screen 4k|laptop|4k-150] [--cpu 3] [--panes 4] [--profile]
+//                              [--screen 4k|laptop|4k-150] [--cpu 3] [--panes 4] [--glass] [--profile]
 //
 // Without --screen it runs the binary in its real window on a test profile of its own (never the user's), seeded with 200 chats and
 // 20 boards (small) or 10,000 chats and one of 2,000 messages (heavy), against the mock provider on 127.0.0.1.
@@ -16,6 +16,7 @@
 //   --use     how many times to play the in-use steps (driver.js)
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
 //             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
+//   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
 // Run it on an otherwise idle Mac; without --screen the window must stay visible, as a covered one gets no frames.
@@ -29,11 +30,11 @@ import { breakdown, browser, perFrame, SCREENS } from "./chromium.mjs";
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
-const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SCREEN = opt("screen", ""), CPU = +opt("cpu", 3), PANES = +opt("panes", 1), PROFILE_JS = argv.includes("--profile"), DIST = opt("dist", ""), LABEL = opt("label", basename(BIN ?? ""));
+const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SCREEN = opt("screen", ""), CPU = +opt("cpu", 3), PANES = +opt("panes", 1), PROFILE_JS = argv.includes("--profile"), GLASS = argv.includes("--glass"), DIST = opt("dist", ""), LABEL = opt("label", basename(BIN ?? ""));
 if (!BIN || !existsSync(BIN) || !/^[a-zA-Z0-9-]+$/.test(LABEL)) { console.error("usage: perf.mjs <release binary> [--seed small|heavy] [--runs n] [--use n] [--label letters-digits]"); process.exit(2); }
 const OUT = opt("out", join(tmpdir(), "mz-perf")), WORK = join(OUT, "work");
 mkdirSync(WORK, { recursive: true });
-const PROFILE = `pf-${SEED}`, NAME = `${LABEL}-${SEED}${SCREEN ? `-${SCREEN}-${CPU}x${PANES > 1 ? `-${PANES}panes` : ""}` : ""}`;
+const PROFILE = `pf-${SEED}`, NAME = `${LABEL}-${SEED}${SCREEN ? `-${SCREEN}-${CPU}x${PANES > 1 ? `-${PANES}panes` : ""}` : ""}${GLASS ? "-glass" : ""}`;
 const LOGIN = join(OUT, "login-url"), CATCH = join(OUT, "catch-url"); writeFileSync(CATCH, `#!/bin/sh\necho "$1" > "${LOGIN}"\n`); chmodSync(CATCH, 0o755);
 const DATA = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROFILE), DB = join(DATA, "multizone.db");
 const PORT = 8797, MOCK = 8798, TOKEN = "perfperf", HERE = new URL(".", import.meta.url).pathname;
@@ -210,6 +211,8 @@ if (!existsSync(DB) || sql("select count(*) from chats where id like 'pc-%'").tr
 
 // What the last run's streamed answers added, so every run times the same chats.
 sql("PRAGMA trusted_schema=ON; DELETE FROM messages WHERE chat_id LIKE 'pc-%' AND id NOT LIKE 'pm-%';");
+
+sql(`DELETE FROM settings WHERE key='theme'; INSERT INTO settings(key,value) VALUES('theme','${JSON.stringify(GLASS ? { glassEnabled: true, backdrop: "dusk" } : {})}');`);
 
 /** Compilers at work: a number taken beside one is not worth quoting. */
 const builders = () => { try { return execFileSync("pgrep", ["-f", "bin/rustc |bin/cargo |vite(\\.js)? build"]).toString().trim().split("\n").length; } catch { return 0; } };
