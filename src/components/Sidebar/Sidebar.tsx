@@ -34,7 +34,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     zones,
     providers,
     projects,
-    activeChatId,
     defaultZoneId,
     refreshChats,
     refreshProjects,
@@ -50,7 +49,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
       zones: s.zones,
       providers: s.providers,
       projects: s.projects,
-      activeChatId: s.activeChatId,
       defaultZoneId: s.defaultZoneId,
       refreshChats: s.refreshChats,
       refreshProjects: s.refreshProjects,
@@ -350,7 +348,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
                 <div className="pl-6">
                   <ChatList
                     chats={projectChats}
-                    activeId={activeChatId}
                     onSelect={(id) => setActiveChat(id)}
                     projectId={project.id}
                     limit={filtering ? undefined : 5}
@@ -389,7 +386,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             <SectionLabel label="Chats" />
             <ChatList
               chats={ungroupedChats}
-              activeId={activeChatId}
               onSelect={(id) => setActiveChat(id)}
               projectId={null}
               limit={filtering || !(chatLimit > 0) ? undefined : Math.floor(chatLimit)}

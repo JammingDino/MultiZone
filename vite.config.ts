@@ -3,11 +3,18 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 import path from "path";
+import { patchTrellis } from "./scripts/trellis-patch";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig(async () => ({
+  // Served as it is in dev, so the plugin below sees it there too.
+  optimizeDeps: { exclude: ["@danfessler/trellis"] },
   plugins: [
+    {
+      name: "trellis-patch",
+      transform: (code: string, id: string) => (id.split("?")[0].endsWith("/@danfessler/trellis/dist/index.js") ? { code: patchTrellis(code), map: null } : undefined),
+    },
     react(),
     tailwindcss(),
     viteStaticCopy({

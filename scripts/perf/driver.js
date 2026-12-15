@@ -14,11 +14,13 @@
   const raf = () => new Promise((r) => requestAnimationFrame(() => r(now())));
   // After the frame that holds the change has been produced: a rAF, then the first task after it.
   const painted = () => new Promise((r) => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = () => r(now()); c.port2.postMessage(0); }));
+  // The first task after the frame being made now, when asked from inside a rAF: that frame is out.
+  const drawn = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(now()); c.port2.postMessage(0); });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  // Not one in a tab behind another: those are inert but still laid out, and can't be typed in.
-  const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest("[inert]");
+  // Not one in a tab behind another: those are skipped but still laid out, and can't be typed in.
+  const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest("[inert], [data-behind]");
   const until = async (fn, ms = 20000) => { const end = now() + ms; for (;;) { const v = fn(); if (v) return v; if (now() > end) throw new Error("timed out: " + fn); await raf(); } };
 
   // Long tasks exist only in Chromium; everywhere, frames over the screen's budget count what they overran by.
@@ -33,19 +35,21 @@
   const blocked = (gaps) => Math.round(gaps.reduce((n, g) => n + Math.max(0, g - (cfg.budget ?? 17.5)), 0));
 
   /** One timed step: `act`, then frames until `done`, then the paint. */
-  async function step(name, act, done, ms) {
+  async function step(name, act, done, first = false) {
     await raf();
     const stop = frames(), t0 = now();
     performance.mark("mz:" + name + ":start");
     await act();
     const sync = now() - t0;
-    try { await until(done, ms); } catch (e) { stop(); send({ k: "fail", name, why: String(e).slice(0, 200) }); return; }
-    const t = await painted() - t0;
+    try { await until(done); } catch (e) { stop(); send({ k: "fail", name, why: String(e).slice(0, 200) }); return; }
+    // `ms` ends a frame later than the change is on screen (it always has, so older numbers compare); "first frame" is that frame itself.
+    const seen = await drawn() - t0, t = await painted() - t0;
     performance.mark("mz:" + name + ":end");
     // What still runs once it looks done (a second render, late diagrams) is felt too: the next 400 ms count as blocked.
     await sleep(400);
     const gaps = stop(), long = longTasks.filter(([s]) => s >= t0 - 1).reduce((n, [, d]) => n + d, 0);
     send({ k: "step", name, ms: +t.toFixed(1), sync: +sync.toFixed(1), blocked: blocked(gaps), long: Math.round(long) });
+    if (first) send({ k: "step", name: name + ": first frame", ms: +seen.toFixed(1), blocked: 0 });
   }
   const gapsOut = (name, gaps, extra = {}) => { performance.mark("mz:" + name + ":end"); send({ k: "frames", name, gaps: gaps.map((g) => +g.toFixed(1)), blocked: blocked(gaps), nodes: $$("*").length, ...extra }); };
   const begin = (name) => { performance.mark("mz:" + name + ":start"); return frames(); };
@@ -141,7 +145,24 @@
     p("pointerdown", 1); await sleep(80);
     return () => { p("pointerup", 0); el.click(); };
   };
-  const openStep = async (name, title, done) => step(name, await open(title), done);
+  const openStep = async (name, title, done) => step(name, await open(title), done, true);
+
+  /** Ten switches as fast as the frames go: what each costs, and that no frame was without its chat. */
+  async function flips(name, x, y, n = 10) {
+    const a = A(), click = (c) => a.row(c.title).click();
+    let wrong = 0;
+    const stop = begin(name);
+    for (let i = 0; i < n; i++) {
+      const c = i % 2 ? y : x;
+      await raf(); click(c); await drawn();
+      const t = $$(".mz-thread").filter(shown), box = t[0]?.getBoundingClientRect();
+      if (t.length !== 1 || !a.msg(c.last) || !$$("[data-msg]", t[0]).some((e) => { const b = e.getBoundingClientRect(); return b.height > 0 && b.bottom > box.top && b.top < box.bottom; })) wrong++;
+    }
+    await painted();
+    gapsOut(name, stop().slice(1));
+    await sleep(600);
+    if (wrong || !a.msg((n % 2 ? x : y).last)) send({ k: "fail", name, why: `${wrong} of ${n} frames without the chat picked` });
+  }
 
   async function use() {
     const a = A();
@@ -150,12 +171,14 @@
     const rep = cfg.rep ?? 5;
     for (const [i, c] of (cfg.small ?? []).entries()) { await openStep(i ? "open small chat" : "open small chat (first)", c.title, () => a.msg(c.last)); await sleep(350); }
     for (let r = 0; r < rep; r++) for (const c of (cfg.small ?? []).slice(0, 2)) { await openStep("back to small chat", c.title, () => a.msg(c.last)); await sleep(250); }
+    if (cfg.small?.[1]) await flips("ten quick switches, small chats", cfg.small[0], cfg.small[1]);
     if (cfg.large) {
       await openStep("open large chat (first)", cfg.large.title, () => a.msg(cfg.large.last)); await sleep(1500);
       for (let r = 0; r < rep; r++) {
         await openStep("large to small", cfg.small[0].title, () => a.msg(cfg.small[0].last)); await sleep(400);
         await openStep("back to large chat", cfg.large.title, () => a.msg(cfg.large.last)); await sleep(700);
       }
+      await flips("ten quick switches, large and small", cfg.small[0], cfg.large);
       await typing("keys, large chat open", 60); clear();
       const t = a.thread(); t.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
       await scroll("scroll large chat up", t, -80, 600);
@@ -191,6 +214,9 @@
       await sleep(600);
       const stop = begin("stream in large chat"); await sleep(5000); gapsOut("stream in large chat", stop());
       await typing("keys, large chat streaming", 80); clear();
+      if (!a.streaming()) send({ k: "fail", name: "switch while another chat streams", why: "the answer was over before the switches" });
+      for (let r = 0; r < 2 * rep; r++) { const c = cfg.small[r % 2]; await openStep("switch while another chat streams", c.title, () => a.msg(c.last)); await sleep(250); }
+      (await open(cfg.large.title))(); await sleep(600);
       const t0 = now(); while (a.streaming() && now() - t0 < 60000) await sleep(200);
     }
     send({ k: "heap", used: performance.memory?.usedJSHeapSize ?? null, nodes: $$("*").length });

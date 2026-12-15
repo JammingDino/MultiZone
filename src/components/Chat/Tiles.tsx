@@ -1,5 +1,5 @@
 import "@danfessler/trellis/style.css";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
 import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
@@ -13,6 +13,7 @@ import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
+import { useSettledChatId } from "@/lib/paneChat";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inStudyProject, useApp } from "@/store/app";
 import { useStagedEdits } from "@/components/Chat/ReviewQueue";
@@ -33,7 +34,7 @@ import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, evenPanels, fromDocument, onScreen, resizePanel, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, evenPanels, fromDocument, onScreen, resizePanel, samePanes, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
@@ -165,7 +166,6 @@ export function Tiles({ renderTab, renderBar }: {
   const shown = narrow ? withoutPanels(layout) : layout;
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
-  const activeChatId = useApp((s) => s.activeChatId);
   // The phone's drawer runs its own (WorkspacePanel).
   const [ws, setWs] = useState<WorkspaceHandle | null>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -192,7 +192,7 @@ export function Tiles({ renderTab, renderBar }: {
     // layout without the layout changing — a window widened past the phone
     // breakpoint now has panes to show.
     const drawn = fromDocument(ws.getDocument(), shown.focused);
-    if (JSON.stringify(drawn) !== JSON.stringify(shown)) ws.setDocument(toDocument(shown));
+    if (JSON.stringify(drawn) !== JSON.stringify(shown)) ws.setDocument(toDocument(shown), { animate: !samePanes(drawn, shown) });
     // A change the tiles made already has focus where the user put it.
     if (layout === fromTiles.current) return;
     // The empty group (nothing open) is not a panel Trellis has.
@@ -258,7 +258,23 @@ export function Tiles({ renderTab, renderBar }: {
     return () => { tilesDrag = null; };
   }, [change]);
 
-  const kinds = ["chat", "home", "study", "plan", "board", "goal", "file", "sidebar", "section", "settings", "everything"] as const;
+  // The same elements every time: new ones here redrew the whole of every open tab on each change to the layout.
+  const kinds = useMemo(
+    () =>
+      (["chat", "home", "study", "plan", "board", "goal", "file", "sidebar", "section", "settings", "everything"] as const).map((k) => (
+        <ViewType
+          key={k}
+          id={k}
+          title={(v) => nameOf(v.id, useApp.getState())}
+          icon={<TabIcon />}
+          menu={MENUS[k]}
+          accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} />}{k === "chat" && renderBar(v.id)}</>}
+        >
+          <Tile render={renderTab} />
+        </ViewType>
+      )),
+    [renderTab, renderBar],
+  );
   return (
     <div ref={host} className="relative min-h-0 flex-1 overflow-hidden">
       <Workspace
@@ -294,18 +310,7 @@ export function Tiles({ renderTab, renderBar }: {
           if (g) take(focusGroup(l, g.id));
         }}
       >
-        {kinds.map((k) => (
-          <ViewType
-            key={k}
-            id={k}
-            title={(v) => nameOf(v.id, useApp.getState())}
-            icon={<TabIcon />}
-            menu={MENUS[k]}
-            accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} />}{k === "chat" && renderBar(v.id)}</>}
-          >
-            <Tile render={renderTab} />
-          </ViewType>
-        ))}
+        {kinds}
         <Workspace.Empty>
           <div className="flex h-full min-h-0 flex-col">{renderTab(HOME_TAB)}</div>
         </Workspace.Empty>
@@ -644,21 +649,26 @@ function Tile({ render }: { render: (tab: string) => ReactNode }) {
   const view = useView();
   const name = useApp((s) => nameOf(view.id, s));
   useViewTitle(name);
-  const section = sectionOf(view.id);
+  return <TileBody tab={view.id} render={render} />;
+}
+
+/** On its own so that picking a tab (which changes the view) does not draw its content again. */
+const TileBody = memo(function TileBody({ tab, render }: { tab: string; render: (tab: string) => ReactNode }) {
+  const section = sectionOf(tab);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      {view.id === SIDEBAR_TAB ? <Sidebar docked />
-        : view.id === SETTINGS_TAB ? <SettingsView />
-        : view.id === EVERYTHING_TAB ? <EverythingView />
+      {tab === SIDEBAR_TAB ? <Sidebar docked />
+        : tab === SETTINGS_TAB ? <SettingsView />
+        : tab === EVERYTHING_TAB ? <EverythingView />
         : section ? <SectionView section={section} />
-        : render(view.id)}
+        : render(tab)}
     </div>
   );
-}
+});
 
 /** A workspace section as a pane of its own, about the chat in front. */
 function SectionView({ section }: { section: Section }) {
-  const chatId = useApp((s) => s.activeChatId);
+  const chatId = useSettledChatId();
   const pendingPlan = useApp((s) => (chatId ? !!s.pendingPlanByChat[chatId] : false));
   useViewBadge(section === "plan" && pendingPlan ? true : null);
   // Behind another tab Context only polls (every 5 s) and re-reads everything when shown. Terminals stays

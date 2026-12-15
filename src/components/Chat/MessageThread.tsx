@@ -150,8 +150,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const autoSpeakSetting = useApp((s) => s.appSettings.ttsAutoSpeak);
   const conversationActive = useApp((s) => s.conversationChatId === chatId);
   // Only the chat on screen speaks: an answer finishing in a tab the user has left stays quiet.
-  const onScreen = useApp((s) => s.activeChatId === chatId);
-  const autoSpeak = (autoSpeakSetting && onScreen) || conversationActive;
+  const onScreen = useApp((s) => autoSpeakSetting && s.activeChatId === chatId);
+  const autoSpeak = onScreen || conversationActive;
   const ttsConfigured = useApp((s) => !!s.appSettings.ttsProviderId && !!s.appSettings.ttsModel);
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
   const chatZone = useApp((s) => {

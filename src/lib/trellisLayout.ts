@@ -83,6 +83,16 @@ export function fromDocument(doc: LayoutDocument, focused: string): TabLayout {
   return l;
 }
 
+/**
+ * Whether two layouts have the same panes in the same places, whatever their tabs. Trellis animates every document it is
+ * handed, so picking another tab ran a pane animation with nothing to move: a quarter of a second of frames, each placing,
+ * styling and laying out every pane.
+ */
+export function samePanes(a: TabLayout, b: TabLayout): boolean {
+  const bare = (l: TabLayout) => JSON.stringify([l.root, l.floating ?? []], (k, v) => (k === "tabs" || k === "active" ? undefined : v));
+  return bare(a) === bare(b);
+}
+
 const tabsGroups = (n: TabNode): string[] => (n.kind === "group" ? [n.id] : n.children.flatMap(tabsGroups));
 
 /** The smallest share of its split a pane is resized down to from the keyboard. */
