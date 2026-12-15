@@ -360,72 +360,76 @@ pub fn run() {
                     tray::show_main(&handle);
                 }
                 perf::mark("shown");
-                // Scheduled runs (0.18). Started after the state is managed,
-                // since a firing needs the database and the engine.
-                schedule::start(handle.clone());
-                // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
-                triggers::start(handle.clone());
-                goals::start(handle.clone());
-                // Continues chats that stopped at a usage limit, at its reset (0.23.0).
-                limit_resume::start(handle.clone());
-                // Reminders from notebook to-dos (and the API), and audio left by deleted boards.
-                reminders::start(handle.clone());
-                notebook::sweep(&handle);
-                // Encrypts locked chats nobody has open (0.21), first of all
-                // any a crash left decrypted.
-                chat_lock::start_sealer(handle.clone());
-                // A SIGTERM (logout, `kill`, a service manager) ends the process
-                // without Tauri's Exit event, leaving terminals running; quit the
-                // normal way instead so they are stopped.
-                #[cfg(unix)]
-                {
-                    let h = handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        use tokio::signal::unix::{signal, SignalKind};
-                        if let Ok(mut term) = signal(SignalKind::terminate()) {
-                            term.recv().await;
-                            h.exit(0);
-                        }
-                    });
-                }
-                // Launch the HTTP API server if the user has enabled it.
-                commands::api::start_if_enabled(&handle).await;
-                // A phone on its own with a paired computer catches up (phase B).
-                sync::kick(&handle);
-                // Bring every enabled MCP server up (0.14.0). Returns as soon as
-                // the servers are read from the database — each connection runs
-                // in its own task, so npx starting three stdio servers is not in
-                // front of the first window paint.
-                commands::mcp::start_enabled(&handle).await;
-                // Start the knowledge directory watcher (live auto re-index).
-                {
-                    let st = handle.state::<AppState>();
-                    knowledge::watcher::init(st.db.clone(), st.http.clone(), handle.clone());
-                    // The second brain's index, fed by the change log. A phone asks the computer's.
-                    #[cfg(desktop)]
-                    brain::start(st.db.clone(), st.http.clone());
-                    // Markdown two-way sync watcher (0.7.2): pulls external `.md`
-                    // edits in the mirror folder back into the DB.
-                    commands::mirror::init(st.db.clone(), handle.clone());
-                    // Bring the checkpoint store back under its retention
-                    // limits (0.10.0). Detached: a store with thousands of
-                    // blobs is a few hundred milliseconds of file deletion,
-                    // which the first window paint should not wait for.
-                    let db = st.db.clone();
-                    tauri::async_runtime::spawn(async move {
-                        match checkpoints::prune_to_settings(&db).await {
-                            Ok(out) if out.removed_checkpoints > 0 => tracing::info!(
-                                "checkpoint retention: dropped {} checkpoint(s), freed {} bytes",
-                                out.removed_checkpoints,
-                                out.freed_bytes
-                            ),
-                            Ok(_) => {}
-                            Err(e) => tracing::warn!("checkpoint prune failed: {e}"),
-                        }
-                    });
-                }
-                knowledge::watcher::resync().await;
-                commands::mirror::resync().await;
+                // Nothing below is needed to draw the window, and the page cannot load while this thread is busy (its
+                // own files are served from here), so the rest starts alongside it.
+                tauri::async_runtime::spawn(async move {
+                    // Scheduled runs (0.18). Started after the state is managed,
+                    // since a firing needs the database and the engine.
+                    schedule::start(handle.clone());
+                    // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
+                    triggers::start(handle.clone());
+                    goals::start(handle.clone());
+                    // Continues chats that stopped at a usage limit, at its reset (0.23.0).
+                    limit_resume::start(handle.clone());
+                    // Reminders from notebook to-dos (and the API), and audio left by deleted boards.
+                    reminders::start(handle.clone());
+                    notebook::sweep(&handle);
+                    // Encrypts locked chats nobody has open (0.21), first of all
+                    // any a crash left decrypted.
+                    chat_lock::start_sealer(handle.clone());
+                    // A SIGTERM (logout, `kill`, a service manager) ends the process
+                    // without Tauri's Exit event, leaving terminals running; quit the
+                    // normal way instead so they are stopped.
+                    #[cfg(unix)]
+                    {
+                        let h = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            use tokio::signal::unix::{signal, SignalKind};
+                            if let Ok(mut term) = signal(SignalKind::terminate()) {
+                                term.recv().await;
+                                h.exit(0);
+                            }
+                        });
+                    }
+                    // Launch the HTTP API server if the user has enabled it.
+                    commands::api::start_if_enabled(&handle).await;
+                    // A phone on its own with a paired computer catches up (phase B).
+                    sync::kick(&handle);
+                    // Bring every enabled MCP server up (0.14.0). Returns as soon as
+                    // the servers are read from the database — each connection runs
+                    // in its own task, so npx starting three stdio servers is not in
+                    // front of the first window paint.
+                    commands::mcp::start_enabled(&handle).await;
+                    // Start the knowledge directory watcher (live auto re-index).
+                    {
+                        let st = handle.state::<AppState>();
+                        knowledge::watcher::init(st.db.clone(), st.http.clone(), handle.clone());
+                        // The second brain's index, fed by the change log. A phone asks the computer's.
+                        #[cfg(desktop)]
+                        brain::start(st.db.clone(), st.http.clone());
+                        // Markdown two-way sync watcher (0.7.2): pulls external `.md`
+                        // edits in the mirror folder back into the DB.
+                        commands::mirror::init(st.db.clone(), handle.clone());
+                        // Bring the checkpoint store back under its retention
+                        // limits (0.10.0). Detached: a store with thousands of
+                        // blobs is a few hundred milliseconds of file deletion,
+                        // which the first window paint should not wait for.
+                        let db = st.db.clone();
+                        tauri::async_runtime::spawn(async move {
+                            match checkpoints::prune_to_settings(&db).await {
+                                Ok(out) if out.removed_checkpoints > 0 => tracing::info!(
+                                    "checkpoint retention: dropped {} checkpoint(s), freed {} bytes",
+                                    out.removed_checkpoints,
+                                    out.freed_bytes
+                                ),
+                                Ok(_) => {}
+                                Err(e) => tracing::warn!("checkpoint prune failed: {e}"),
+                            }
+                        });
+                    }
+                    knowledge::watcher::resync().await;
+                    commands::mirror::resync().await;
+                });
             });
             perf::mark("setup done");
             Ok(())
