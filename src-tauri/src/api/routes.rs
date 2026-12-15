@@ -448,6 +448,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is on the page ({page?} 1-based, default the first). Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
     r("POST", "/api/boards/:id/snapshot", "A picture of a board as image/png, drawn as the board looks (maths typeset): {page?: 1-based, items?: [\"#3\", \"#7\"] (the numbers board_read prints), around?: text (frames the first item containing it), rect?: {x, y, w, h} in board units (kept to the drawing plus 200), maxPx?: 64-4096, default 1568 on the long edge}. Frame by one of items, around, rect; none frames the whole page. The window draws it, so 409 when none is open (or none answers in 30s); 400 for a frame that matches nothing or an empty page"),
     r("POST", "/api/board-snapshots/:id", "A browser tab or phone answers a board picture the backend asked it to draw (the `board-snapshot-request` event): {image?: PNG data URL, error?: string}. Not for agents; they use POST /api/boards/:id/snapshot"),
+    r("GET", "/api/speed-report", "How fast MultiZone runs on this computer, as {text}: the last launches step by step, the processor, graphics cards, disk and power, each screen's size and scaling, which graphics card draws the window, the screen's measured refresh rate, frame times and how long common actions took. ?check=1 also scrolls the open chat for two seconds to time its frames. No chat content, names or file paths, and nothing is sent anywhere. The window's half is missing, and says so, when none is on screen"),
+    r("POST", "/api/speed-report/:id", "A browser tab answers a speed report the backend asked it to add to (the `speed-report-request` event): {text}. Not for agents; they use GET /api/speed-report"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
@@ -955,6 +957,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
         "answers a request the backend made *of the window*: it hands back page text the webview rasterized, so there is nobody on the other end of it remotely",
     )),
     ("board_snapshot::resolve_board_snapshot", Route("POST /api/board-snapshots/:id")),
+    ("speed::speed_report", Route("GET /api/speed-report -> text")),
+    ("speed::resolve_speed_report", Route("POST /api/speed-report/:id")),
+    ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
     ("window::clear_window_effects", GuiOnly("the window takes its own blur off when its theme turns it off; an agent sets windowBlur and windowTransparent with PATCH /api/theme")),
@@ -3431,6 +3436,16 @@ pub async fn board_pdf(State(st): State<ApiState>, Path(id): Path<String>, Json(
 pub async fn board_snapshot_answer(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let text = |k: &str| body.get(k).and_then(Value::as_str).map(str::to_string);
     crate::board_snapshot::resolve_board_snapshot(id, text("image"), text("error")).await.map_err(|e| ApiError(crate::error::AppError::Invalid(e)))?;
+    Ok(Json(json!({})).into_response())
+}
+
+pub async fn speed_report(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let check = q.get("check").is_some_and(|v| v != "0" && v != "false");
+    Ok(Json(json!({ "text": crate::speed::speed_report(st.app.clone(), check).await? })).into_response())
+}
+
+pub async fn speed_report_answer(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    crate::speed::resolve_speed_report(id, body["text"].as_str().unwrap_or("").to_string()).await?;
     Ok(Json(json!({})).into_response())
 }
 

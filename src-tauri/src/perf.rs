@@ -31,8 +31,9 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// A point of the launch on the Rust side, as wall-clock milliseconds.
+/// A point of the launch on the Rust side, as wall-clock milliseconds. Every launch keeps them for the speed report.
 pub fn mark(name: &str) {
+    crate::speed::mark(name);
     if script_path().is_some() {
         println!("[mzperf] rust:{name}:{}", chrono::Utc::now().timestamp_micros() as f64 / 1000.0);
     }

@@ -4,6 +4,7 @@ import * as api from "@/lib/tauri";
 import { createOutbox } from "@/lib/outbox";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
+import * as speed from "@/lib/speed";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
 // Dictation goes through its own seam: the microphone is on this device, and
@@ -1626,10 +1627,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ pendingJump: null });
   },
   async setActiveChat(id, where = get().appSettings.chatClickOpens === "replace" ? "here" : "tab") {
+    const timed = !id ? "Open the new-chat screen" : get().messagesByChat[id] ? "Open a chat again" : "Open a chat";
+    speed.begin(timed);
     batchUpdates(() => {
       get().updateTabLayout((l) => navigate(l, id ? chatTab(id) : HOME_TAB, where));
       set({ activeChatId: id });
     });
+    if (!id || get().messagesByChat[id]) speed.finish(timed);
     if (id) {
       // Always refresh from the DB on entry so the view reflects persisted
       // state (e.g. primary + perspective answers) even if the in-memory cache
@@ -1641,6 +1645,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         Object.keys(get().perspectiveStreamsByChat[id] ?? {}).length > 0;
       if (!streamingHere) await get().loadMessages(id);
       else if (!get().messagesByChat[id]) await get().loadMessages(id);
+      speed.finish(timed);
       if (!get().tagsByChat[id]) await get().loadChatTags(id);
       await get().loadChatZones(id);
     }
@@ -2831,6 +2836,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   openSettings: () => {
     const s = get();
+    speed.begin("Open Settings");
     if (settingsOpensIn(s.tabLayout, s.appSettings.settingsOpenIn, phoneNow()) === "tab") s.showSettingsTab();
     else set({ settingsOpen: true });
   },
@@ -2967,7 +2973,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     get().setSidebarOpen(true);
     set((st) => ({ focusChatSearchNonce: st.focusChatSearchNonce + 1 }));
   },
-  openCommandPalette: () => set({ commandPaletteOpen: true }),
+  openCommandPalette: () => { speed.begin("Open the command palette"); set({ commandPaletteOpen: true }); speed.finish("Open the command palette"); },
   closeCommandPalette: () => set({ commandPaletteOpen: false }),
   async setDefaultZone(id) {
     set({ defaultZoneId: id });

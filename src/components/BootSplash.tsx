@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
+import { launched } from "@/lib/speed";
 
 /** The longest the cover stays, whatever is still loading. */
 const HOLD_MS = 620;
@@ -51,6 +52,7 @@ export function BootSplash() {
   const since = useRef(performance.now());
   useEffect(() => {
     if (!appReady || shown) return;
+    launched();
     if (performance.now() - since.current < MARK_AFTER_MS) { markShown(); setState("gone"); return; }
     setState("out");
     const toGone = window.setTimeout(() => { markShown(); setState("gone"); }, FADE_MS);

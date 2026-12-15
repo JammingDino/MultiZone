@@ -11,6 +11,7 @@ import { NavGroup, NavItem, NavRail } from "@/components/common/NavRail";
 import { ApiTab } from "./tabs/ApiTab";
 import { AppearanceTab } from "./tabs/AppearanceTab";
 import { AgentsTab, ApprovalsTab, ChatTab } from "./tabs/ChatTab";
+import { finish } from "@/lib/speed";
 import { DataTab } from "./tabs/DataTab";
 import { UsageTab } from "./tabs/UsageTab";
 import { KnowledgeTab } from "./tabs/KnowledgeTab";
@@ -147,6 +148,7 @@ export function SettingsView() {
 
 /** The rail and the page on screen, for the dialog and the tab alike. */
 function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch> }) {
+  useEffect(() => finish("Open Settings"), []);
   // In the store, so "edit this zone" from anywhere can land on Zones.
   const stored = useApp((s) => s.settingsTab);
   const tab: Tab = isTab(stored) ? stored : "providers";

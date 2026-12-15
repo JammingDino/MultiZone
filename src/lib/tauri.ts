@@ -1072,6 +1072,13 @@ export const resolveBoardSnapshot = (id: string, image: string | null, error: st
 export const onBoardSnapshotRequest = (handler: (req: BoardSnapshotRequest) => void): Promise<UnlistenFn> =>
   listen<BoardSnapshotRequest>("board-snapshot-request", (e) => handler(e.payload));
 
+// The speed report (lib/speed.ts).
+export const speedReport = (check: boolean) => invoke<string>("speed_report", { check });
+export const speedLaunch = (at: Record<string, number>) => invoke<void>("speed_launch", { at });
+export const resolveSpeedReport = (id: string, text: string) => invoke<void>("resolve_speed_report", { id, text });
+export const onSpeedReportRequest = (handler: (req: { id: string; check: boolean }) => void): Promise<UnlistenFn> =>
+  listen<{ id: string; check: boolean }>("speed-report-request", (e) => handler(e.payload));
+
 // Settings
 export const getSetting = (key: string) =>
   invoke<string | null>("get_setting", { key });

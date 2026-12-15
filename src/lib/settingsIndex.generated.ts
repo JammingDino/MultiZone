@@ -1583,6 +1583,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
+    "heading": "Speed report",
+    "description": "How fast MultiZone starts and draws on this computer, with its processor, graphics card and screens, as text to copy. It scrolls the open chat for two seconds to time it. It holds no chats, names or file paths, and nothing is sent anywhere.",
+    "keywords": [
+      "Measuring…",
+      "Make a speed report",
+      "Copied",
+      "Copy"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
     "heading": "Database",
     "description": "Deleted chats leave free space inside the file. Compacting (SQLite VACUUM) gives it back to the disk. It only runs while no chat is working.",
     "keywords": [

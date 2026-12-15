@@ -36,6 +36,7 @@ import { retireDefaultSkills } from "./lib/retiredSkills";
 import { resolveBaseProvider } from "./lib/baseZone";
 import * as api from "./lib/tauri";
 import { installPerfHandle, mark, markInteractive } from "./lib/perf";
+import { serveSpeedReports, watchSpeed } from "./lib/speed";
 import { useBackDismiss } from "./lib/useBackDismiss";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
@@ -128,6 +129,8 @@ export default function App() {
   useEffect(() => {
     installPerfHandle();
     mark("app mounted");
+    watchSpeed();
+    return serveSpeedReports();
   }, []);
   // "Interactive" is providers *and* settings resolved: before both, the window
   // is drawn but every control in it is still guessing.
