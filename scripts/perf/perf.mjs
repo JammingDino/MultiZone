@@ -17,7 +17,7 @@
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
 //             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
 //   --board   the steps inside a board instead (board.mjs), on these: full,huge (or empty, page, mixed, pictures, book); --use copies
-//             of each, --only "a step,another" for some of the steps, --prof "a step" prints where that step's time goes
+//             of each, --only "a step;another" for some of the steps, --prof "a step" prints where that step's time goes
 //   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).

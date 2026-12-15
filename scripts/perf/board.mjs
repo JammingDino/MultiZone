@@ -120,13 +120,13 @@ export async function playBoard(b, { id, title, api, screen, prof, only }) {
   step("pan with the wheel", () => pace(240, 8.3, (i) => wheel(cx, cy, i < 120 ? 14 : -14, i < 120 ? 9 : -9)), home);
   step("pan with a finger and let go", async () => { for (let k = 0; k < 4; k++) { const d = k % 2 ? -1 : 1; fingers("touchStart", [[cx, cy]]); await pace(50, 8.3, (i) => fingers("touchMove", [[cx + d * i * 9, cy + d * i * 5]])); fingers("touchEnd", []); await settle(); await sleep(700); } });
   step("pinch out and in", async () => { const at = (d) => [[cx - d, cy - d / 2], [cx + d, cy + d / 2]]; fingers("touchStart", at(300)); await pace(240, 8.3, (i) => fingers("touchMove", at(300 - 260 * Math.sin((i / 239) * Math.PI)))); fingers("touchEnd", []); }, home);
-  step("wheel zoom, far to near", async () => { for (let i = 0; i < 24; i++) { wheel(cx + 60, cy + 90, 0, i < 8 ? 120 : i < 18 ? -120 : 120, CTRL); await sleep(90); } }, home);
+  step("wheel zoom from far to near", async () => { for (let i = 0; i < 24; i++) { wheel(cx + 60, cy + 90, 0, i < 8 ? 120 : i < 18 ? -120 : 120, CTRL); await sleep(90); } }, home);
   step("zoom to fit", async () => key("!", "Digit1", SHIFT), home);
-  step("pan with the wheel, all of it in view", () => pace(160, 8.3, (i) => wheel(cx, cy, i < 80 ? 14 : -14, i < 80 ? 9 : -9)));
-  step("draw, all of it in view", () => stroke(2000, curve), () => tool("p"));
-  step("drag everything, all of it in view", () => stroke(1200, (t) => [cx + t * 300, cy + Math.sin(t * 6) * 90]), async () => { await key("a", "KeyA", CTRL); await sleep(400); });
+  step("pan with the wheel, zoomed out", () => pace(160, 8.3, (i) => wheel(cx, cy, i < 80 ? 14 : -14, i < 80 ? 9 : -9)));
+  step("draw, zoomed out", () => stroke(2000, curve), () => tool("p"));
+  step("drag everything, zoomed out", () => stroke(1200, (t) => [cx + t * 300, cy + Math.sin(t * 6) * 90]), async () => { await key("a", "KeyA", CTRL); await sleep(400); });
 
-  for (const [name, s] of steps) if (!only || only.split(",").includes(name)) { await s.ready?.(); await rec(name, s.run); }
+  for (const [name, s] of steps) if (!only || only.split(";").includes(name)) { await s.ready?.(); await rec(name, s.run); }
   return out;
 }
 

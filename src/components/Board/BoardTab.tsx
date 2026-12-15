@@ -9,7 +9,7 @@ import { useApp } from "@/store/app";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -1703,9 +1703,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
   /** Rub out from the last place to here (board units), along the way, so a fast rub leaves nothing between samples. */
   const rubTo = (x: number, y: number, r: number) => {
-    const last = eraseLast.current, rub = prefs.current.boardEraser === "partial" ? erasePart : eraseAt;
+    const last = eraseLast.current, way: [number, number][] = [];
     const steps = last ? Math.min(60, Math.ceil(Math.hypot(x - last[0], y - last[1]) / (r * 0.6))) : 1;
-    for (let k = 1; k <= steps; k++) strokes.current = rub(strokes.current, last ? last[0] + ((x - last[0]) * k) / steps : x, last ? last[1] + ((y - last[1]) * k) / steps : y, r);
+    for (let k = 1; k <= steps; k++) way.push(last ? [last[0] + ((x - last[0]) * k) / steps, last[1] + ((y - last[1]) * k) / steps] : [x, y]);
+    strokes.current = rubAlong(strokes.current, way, r, prefs.current.boardEraser === "partial");
     eraseLast.current = [x, y];
     redraw();
   };

@@ -337,6 +337,22 @@ export function eraseAt(items: BoardItem[], x: number, y: number, r: number): Bo
   return left.length === items.length ? items : left;
 }
 
+/** The items left after rubbing along `way`: only what the rubber came near is looked at point by point. The same array when nothing was touched. */
+export function rubAlong(items: BoardItem[], way: [number, number][], r: number, part: boolean): BoardItem[] {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of way) { x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r); }
+  let out: BoardItem[] | null = null, kept = 0; // `kept`: how many are in `out`'s stead so far
+  items.forEach((it) => {
+    const b = it.t === "stroke" ? strokeBox(it) : null; // anything else is quick to ask, and a turned box reaches further than it says
+    let left = [it];
+    if (!b || (b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0)) for (const [x, y] of way) left = part ? erasePart(left, x, y, r) : eraseAt(left, x, y, r);
+    if (!out && left.length === 1 && left[0] === it) return void kept++;
+    out ??= items.slice(0, kept);
+    out.push(...left);
+  });
+  return out ?? items;
+}
+
 /** Strokes that are another one moved, and how far: what was worked out for the first (its outline) still fits. */
 const shifts = new WeakMap<BoardItem, { of: BoardItem; dx: number; dy: number }>();
 export const shiftOf = (it: BoardItem | BoardStroke) => shifts.get(it as BoardItem);

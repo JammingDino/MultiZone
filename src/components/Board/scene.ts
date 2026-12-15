@@ -46,6 +46,7 @@ export class Scene implements Source {
   private was: Look | null = null;
   private now!: Look;
   private at = new Float64Array(0); // the items' boxes with their reach, four numbers each
+  private spare = new Float64Array(0); // the array before that, to write the next in
   private hidden = new Set<number>(); // typeset over the canvas instead
   private from = 0; // the first of the items just added on top
   private lifted = new Set<number>();
@@ -104,9 +105,11 @@ export class Scene implements Source {
     oldInk.smooth = this.now.smooth;
     for (let i = this.upto; i < items.length; i++) {
       const it = items[i];
-      if (it.t !== "stroke" || it.e || !this.sees(i, box)) continue;
-      outline((shiftOf(it)?.of ?? it) as BoardStroke);
-      if (performance.now() - t0 > ms) { this.upto = i + 1; return false; }
+      if (it.t !== "stroke") continue;
+      strokeBox(it); // what the rubber, a press and a lasso ask of every line
+      const line = !it.e && this.sees(i, box);
+      if (line) outline((shiftOf(it)?.of ?? it) as BoardStroke);
+      if ((line || i % 64 === 0) && performance.now() - t0 > ms) { this.upto = i + 1; return false; }
     }
     this.upto = 0;
     return true;
@@ -164,11 +167,14 @@ export class Scene implements Source {
   draw(ctx: CanvasRenderingContext2D, look: Look, v: View, dpr: number, W: number, H: number, end?: View) {
     this.now = look;
     if (!this.was || this.was.items !== look.items) {
-      const l = look.items, was0 = this.at, at = this.at.length >= l.length * 4 ? this.at : (this.at = new Float64Array(l.length * 6));
-      const had = at === was0 ? this.was?.items : undefined;
-      for (let i = 0; i < l.length; i++) {
+      const l = look.items, was0 = this.at, at = this.spare.length >= l.length * 4 ? this.spare : new Float64Array(l.length * 6), had = this.was?.items ?? [];
+      this.spare = was0;
+      this.at = at;
+      for (let i = 0, j = 0; i < l.length; i++) {
         const it = l[i], k = i * 4;
-        if (it.t === "stroke" && !shiftOf(it)) { if (it !== had?.[i]) strokeReach(it, at, k); }
+        // The same line as before, a few places on when some before it were rubbed out: the box it had.
+        for (let n = j; n < j + 64 && n < had.length; n++) if (had[n] === it) { j = n; break; }
+        if (it.t === "stroke" && !shiftOf(it)) { if (it === had[j]) { const o = j * 4; at[k] = was0[o]; at[k + 1] = was0[o + 1]; at[k + 2] = was0[o + 2]; at[k + 3] = was0[o + 3]; j++; } else strokeReach(it, at, k); }
         else { const b = reach(it); at[k] = b[0]; at[k + 1] = b[1]; at[k + 2] = b[2]; at[k + 3] = b[3]; }
       }
       this.hidden = new Set(mathsIn(l).filter(([i]) => l[i].t !== "note").map(([i]) => i));
