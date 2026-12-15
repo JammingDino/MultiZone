@@ -346,6 +346,7 @@ pub mod windows {
             .min_inner_size(480.0, 360.0)
             .decorations(false)
             .transparent(true)
+            .enable_clipboard_access()
             .disable_drag_drop_handler();
         if let (Some(x), Some(y)) = (n("x"), n("y")) {
             b = b.position(x, y);

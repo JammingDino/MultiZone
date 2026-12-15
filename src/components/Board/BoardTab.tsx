@@ -27,6 +27,10 @@ import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingS
 import { KNOB_R, followEdge, knobAt, paintReadout, paintSnap, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
+import { useBoardOptions } from "@/components/Sidebar/BoardOptions";
+import { phoneNow } from "@/lib/mobileLayout";
+import { MOD } from "@/lib/shortcuts";
+import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
@@ -95,7 +99,8 @@ const NOTE_BG = "#fde68a";
 /** A sticky note's pastels: yellow, green, blue, pink, orange, purple. */
 const NOTE_COLOURS = [NOTE_BG, "#bbf7d0", "#bfdbfe", "#fbcfe8", "#fed7aa", "#e9d5ff"];
 /** What Copy took, kept for the page so a paste can land on another board. */
-const clip = { items: [] as BoardItem[], n: 0 };
+const clip = { items: [] as BoardItem[], n: 0, text: "" };
+const holdItems = (items: BoardItem[]) => { Object.assign(clip, { items, n: 0, text: clipWords(items) }); void putClip(clip.text); };
 /** The look Copy style took, kept for the page like the clipboard above. */
 const looks: { held: Look | null } = { held: null };
 const IMAGE_MAX = 2400; // longest side kept of a pasted picture, in pixels
@@ -240,6 +245,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const graphBase = useRef<BoardItem[] | null>(null); // the items before a 3D graph's view was turned live; one undo step when let go
   const [measured, setMeasured] = useState<[number, number, number, number] | null>(null); // the measure tool's last reading, kept on the board until cleared
   const [exportOn, setExportOn] = useState(false);
+  const exportAsked = useBoardOptions((s) => s.exportId === boardId); // from the board's menu in a list
   const [regionPick, setRegionPick] = useState<((b: Box | null) => void) | null>(null);
   const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null);
   /** A note that goes by itself, as the original's toasts; `act` is its one button (Back after a link). */
@@ -707,6 +713,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (saveTimer.current) save();
     };
   }, [boardId, redraw, save]);
+
+  useEffect(() => { if (exportAsked && state === "ready") { setExportOn(true); useBoardOptions.setState({ exportId: null }); } }, [exportAsked, state]);
 
   const loadRef = useRef<() => Promise<unknown>>(() => Promise.resolve());
   /** Sharing started or stopped (the Share button reports it): go live, or back to plain saves. */
@@ -1203,21 +1211,48 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     setNote(sel.current.length ? "The selection is in your message." : "The board is in your message.");
   };
+  const pasteSpot = useRef<[number, number] | null>(null); // where Paste here was asked for, when only a Ctrl+V may read the clipboard
   const onPaste = (e: React.ClipboardEvent) => {
     const words = e.clipboardData.getData("text/plain");
     if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
+    const spot = pasteSpot.current ?? undefined;
+    pasteSpot.current = null;
     const f = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"))?.getAsFile();
-    if (!f) { if (!edit && !words && pasteClip()) e.preventDefault(); return; }
-    e.preventDefault();
+    if (f) { e.preventDefault(); pasteImage(f, spot); return; }
+    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return; // a field in a panel: the words are its own
+    if (words ? pasteWords(words, spot) : pasteClip(spot)) e.preventDefault();
+  };
+  const pasteImage = (f: Blob, where?: [number, number]) => {
     const r = new FileReader();
-    r.onload = () => addImage(String(r.result));
+    r.onload = () => addImage(String(r.result), where);
     r.readAsDataURL(f);
+  };
+  /** Words off the clipboard: the items copied on a board, a flowchart, or (as the original) a text item. */
+  const pasteWords = (words: string, where?: [number, number]) => {
+    if (isOurs(words, clip.text)) return pasteClip(where);
+    if (isFlowchart(words)) { void addFlowchart(words); return true; }
+    const s = wrapWords(words);
+    if (!s.trim()) return false;
+    const cv = canvasRef.current!, [x, y] = where ?? board({ x: cv.clientWidth / 2, y: cv.clientHeight / 2 });
+    commit([...strokes.current, { t: "text", c: "ink", x, y, s, size: 18 }]);
+    sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
+    return true;
+  };
+  /** Paste from the menu: what Ctrl+V would bring, at that spot. */
+  const pasteHere = async (where: [number, number]) => {
+    const got = await readClip(navigator.clipboard);
+    if (got.image) { pasteImage(got.image, where); return; }
+    if (got.text && pasteWords(got.text, where)) return;
+    // A keyboard's paste may always read it. What was copied on a board could be older than the screenshot, so it isn't pasted as if it were.
+    if (got.blocked && !phoneNow()) { pasteSpot.current = where; setNote(`The menu can't read the clipboard here. Press ${MOD}V and it goes in this spot.`); return; }
+    const pasted = pasteClip(where);
+    if (got.blocked) setNote(pasted ? "The clipboard can't be read here, so this is what you last copied on a board." : "This phone doesn't let the menu read the clipboard. Words can be pasted into a text box.");
+    else if (!pasted) setNote("The clipboard is empty.");
   };
 
   const copySelection = (cut: boolean) => {
     if (!sel.current.length) return;
-    clip.items = chosen();
-    clip.n = 0;
+    holdItems(chosen());
     if (cut) deleteSelection();
   };
   /** The copied items again, a step down and right each time, and selected. */
@@ -1567,7 +1602,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (c.locked >= 0) {
       return { title: "Locked", main: [
         { k: "title", text: "Locked in place" },
-        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { clip.items = [items[c.locked]]; clip.n = 0; setNote("Copied"); })] },
+        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { holdItems([items[c.locked]]); setNote("Copied"); })] },
       ] };
     }
     if (picked.length) {
@@ -1589,7 +1624,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (sizeable) main.push({ k: "sizes", label: "Size", pick: (i) => applyAll((all, k) => sizeTo(all, k, i)), thinner: () => applyAll((all, k) => thicken(all, k, 0.8)), thicker: () => applyAll((all, k) => thicken(all, k, 1.25)) });
       main.push(
         { k: "rows", items: [ // the original's first rows, in its order, then ours
-          A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }),
+          A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])),
           A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
           A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
           { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
@@ -1683,7 +1718,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const fr = framesOf(strokes.current).slice(0, 16);
     const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) { view.current = fitView([f], cv.clientWidth, cv.clientHeight, 24, 4); redraw(); } };
     return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}`, pic: () => frameThumb(f) })) }] }, main: [
-      { k: "tiles", items: [A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
+      { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
       { k: "tiles", items: [tl("Laser", "laser", Crosshair), tl("Lasso", "lasso", Lasso), tl("Text", "text", Type), tl("Note", "note", StickyNote)] },

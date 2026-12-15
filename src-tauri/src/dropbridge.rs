@@ -70,9 +70,10 @@ pub fn init<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::{Emitter, Manager};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2File, ICoreWebView2FileSystemHandle,
-        ICoreWebView2WebMessageReceivedEventArgs2,
+        ICoreWebView2WebMessageReceivedEventArgs2, COREWEBVIEW2_PERMISSION_KIND,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
     };
-    use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
+    use webview2_com::{take_pwstr, PermissionRequestedEventHandler, WebMessageReceivedEventHandler};
     use windows_core::{Interface, PWSTR};
 
     let Some(window) = app.get_webview_window("main") else { return };
@@ -136,6 +137,21 @@ pub fn init<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
                 let mut token = 0i64;
                 if let Err(e) = core.add_WebMessageReceived(&handler, &mut token) {
                     tracing::warn!("drop bridge not registered, folder drops will fall back: {e}");
+                }
+                // A board's "Paste here" reads the clipboard without WebView2 asking first (frames showing other
+                // sites are refused before this by the permissions policy). Windows built in Rust use
+                // `enable_clipboard_access`; this one comes from tauri.conf.json, which has no such setting.
+                let paste = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                    args.PermissionKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                    }
+                    Ok(())
+                }));
+                if let Err(e) = core.add_PermissionRequested(&paste, &mut token) {
+                    tracing::warn!("the clipboard permission will be asked for: {e}");
                 }
             }
         }

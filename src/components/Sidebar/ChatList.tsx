@@ -489,7 +489,8 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
   );
 }
 
-function ContextMenu({
+/** The sidebar's right-click menu, for chats and boards. */
+export function ContextMenu({
   x,
   y,
   onClose,
@@ -506,7 +507,7 @@ function ContextMenu({
     danger?: boolean;
     submenu?: { label: string; icon?: React.ReactNode; onClick: () => void }[];
   }[];
-  moveRef: React.RefObject<HTMLDivElement | null>;
+  moveRef?: React.RefObject<HTMLDivElement | null>;
 }) {
   // Anchored on the click point and clamped to the window (#12): a right-click
   // near the bottom of a full sidebar used to open a menu whose last entries —
