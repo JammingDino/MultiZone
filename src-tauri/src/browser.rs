@@ -1271,6 +1271,11 @@ pub const DOWNLOAD_CAP: u64 = 50 * 1024 * 1024;
 /// attachments (by file name), or a file inside the project folder (relative or
 /// absolute, symlinks resolved). Anything else is refused.
 pub fn upload_path(name: &str, attachments: &[(String, String)], project: Option<&Path>) -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    upload_path_in(name, attachments, project, home.as_deref(), ROOT.get().and_then(|r| r.parent()))
+}
+
+fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<&Path>, home: Option<&Path>, data: Option<&Path>) -> Result<PathBuf, String> {
     if let Some((_, p)) = attachments.iter().rev().find(|(n, _)| n == name) {
         let p = PathBuf::from(p);
         return if p.is_file() { Ok(p) } else { Err(format!("the attachment `{name}` is gone from disk")) };
@@ -1285,7 +1290,30 @@ pub fn upload_path(name: &str, attachments: &[(String, String)], project: Option
     if !real.starts_with(&project) || !real.is_file() {
         return Err(format!("`{name}` is outside the chat's attachments and the project folder: only those can be uploaded"));
     }
+    if let Some(why) = sensitive(&real, home, data) {
+        return Err(format!("`{name}` is {why}, so it is never uploaded, even from the project folder"));
+    }
     Ok(real)
+}
+
+/// Why a resolved path must never be uploaded (credentials, keys, the app's own data), if it must not.
+fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'static str> {
+    let home = home.and_then(|h| h.canonicalize().ok());
+    if let Some(h) = &home {
+        for d in [".ssh", ".aws", ".gnupg", ".config/gcloud", ".kube", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "Library/Keychains"] {
+            if real.starts_with(h.join(d)) {
+                return Some("a credentials location (~/.ssh, ~/.aws, keychains and the like)");
+            }
+        }
+    }
+    if data.and_then(|d| d.canonicalize().ok()).is_some_and(|d| real.starts_with(d)) {
+        return Some("inside MultiZone's own data folder");
+    }
+    let n = real.file_name()?.to_string_lossy().to_lowercase();
+    if n == ".env" || n.starts_with(".env.") || n.ends_with(".pem") || n.ends_with(".key") || n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.starts_with("id_ecdsa") || n.starts_with("id_dsa") {
+        return Some("a secrets or private-key file (.env, .pem, id_*)");
+    }
+    None
 }
 
 #[derive(Debug, Default)]
@@ -1548,6 +1576,36 @@ mod tests {
         {
             std::os::unix::fs::symlink(&secret, project.join("link.txt")).unwrap();
             assert!(upload_path("link.txt", &rows, p).is_err(), "a symlink out of the project is followed and refused");
+        }
+    }
+
+    #[test]
+    fn credentials_are_never_uploaded_even_when_the_project_is_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let data = home.join("appdata");
+        for (d, f) in [(".ssh", "config"), (".aws", "credentials"), (".gnupg", "k"), (".config/gcloud", "a.json"), (".kube", "config"),
+                       (".docker", "config.json"), ("Library/Keychains", "login.keychain"), ("appdata", "db.sqlite"), ("work", ".env"), ("work", "x.pem"), ("work", "id_ed25519")] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+            let p = home.join(d).join(f);
+            std::fs::write(&p, b"s").unwrap();
+            assert!(sensitive(&p, Some(&home), Some(&data)).is_some(), "{d}/{f}");
+        }
+        for f in [".netrc", ".npmrc", ".pypirc", ".git-credentials"] {
+            std::fs::write(home.join(f), b"s").unwrap();
+            assert!(sensitive(&home.join(f), Some(&home), Some(&data)).is_some(), "{f}");
+        }
+        std::fs::write(home.join("work/cv.txt"), b"ok").unwrap();
+        assert!(sensitive(&home.join("work/cv.txt"), Some(&home), Some(&data)).is_none());
+        // upload_path with the project = home: ordinary files pass, a symlink into ~/.ssh does not
+        let up = |n: &str| upload_path_in(n, &[], Some(&home), Some(&home), Some(&data));
+        assert!(up("work/cv.txt").is_ok());
+        let msg = up(".ssh/config").unwrap_err();
+        assert!(msg.contains("never uploaded"), "{msg}");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(home.join(".ssh/config"), home.join("work/innocent.txt")).unwrap();
+            assert!(up("work/innocent.txt").is_err());
         }
     }
 
