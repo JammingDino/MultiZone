@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, VolumeX } from "lucide-react";
 import { useApp, type StreamingState } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import type { Message } from "@/lib/types";
 import { UserMessage, BotTurnView } from "@/components/Message/Message";
 import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
-import { groupMessages } from "@/lib/grouping";
+import { groupThread, type RenderUnit } from "@/lib/grouping";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
-import { mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
+import { firstTurns, mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
   scrollTop: c.scrollTop,
@@ -55,7 +56,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const [jumpShown, setJumpShown] = useState(false);
 
   const units = useMemo(
-    () => groupMessages(messages, streaming, perspectiveStreams, zoneOrder),
+    () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
     [messages, streaming, perspectiveStreams, zoneOrder],
   );
   // Index of the most recent bot turn — regenerate is only offered there so
@@ -69,10 +70,14 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // frozen once the messages load, grows a page at a time as the reader nears
   // the top, and keeps their place while it does.
   const [frozenStart, setFrozenStart] = useState<number | null>(null);
-  const start = mountStart(units.length, frozenStart);
+  // What is on screen first, the page above it after: parsing 40 answers before drawing any was most of a chat switch.
+  // A transition, so a key or a click goes ahead of it.
+  const [pageMounted, setPageMounted] = useState(false);
+  useEffect(() => { if (messagesLoaded) startTransition(() => setPageMounted(true)); }, [messagesLoaded]);
+  const start = mountStart(units.length, frozenStart, pageMounted ? THREAD_PAGE : firstTurns(window.innerHeight));
   useEffect(() => {
-    if (messagesLoaded && frozenStart === null) setFrozenStart(start);
-  }, [messagesLoaded, frozenStart, start]);
+    if (messagesLoaded && pageMounted && frozenStart === null) setFrozenStart(start);
+  }, [messagesLoaded, pageMounted, frozenStart, start]);
   const unitsBefore = useRef(units.length);
   useEffect(() => {
     const before = unitsBefore.current;
@@ -92,19 +97,24 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     if (c && keepFromBottomRef.current !== null) c.scrollTop = c.scrollHeight - keepFromBottomRef.current;
     keepFromBottomRef.current = null;
   }, [start]);
+  // The rest of the first page arrives above a reader who may already have scrolled: held in place the same way.
+  useLayoutEffect(() => {
+    const c = containerRef.current, g = lastGeomRef.current;
+    if (pageMounted && c && g && !pinnedRef.current) c.scrollTop = c.scrollHeight - (g.scrollHeight - g.scrollTop);
+  }, [pageMounted]);
   // A new observer per window size: its first callback reports the current
   // state, so a page that still leaves the top in view loads the next one.
   useEffect(() => {
     const c = containerRef.current;
     const top = topRef.current;
-    if (!c || !top || start === 0) return;
+    if (!c || !top || start === 0 || !pageMounted) return;
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && showEarlier(), {
       root: c,
       rootMargin: "800px 0px 0px 0px",
     });
     io.observe(top);
     return () => io.disconnect();
-  }, [start, showEarlier]);
+  }, [start, showEarlier, pageMounted]);
 
   // In side-by-side columns mode, the thread widens so each column can grow up
   // to the normal single-chat width (max-w-3xl) — on a wide/fullscreen display
@@ -145,7 +155,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const ttsConfigured = useApp((s) => !!s.appSettings.ttsProviderId && !!s.appSettings.ttsModel);
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
   const chatZone = useApp((s) => {
-    const zid = s.chats.find((c) => c.id === chatId)?.zoneId ?? null;
+    const zid = byId(s.chats, chatId)?.zoneId ?? null;
     return s.zones.find((z) => z.id === zid);
   });
   const autoSpokenIdRef = useRef<string | null>(null);
@@ -189,6 +199,18 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     const g = geomOf(c);
     lastGeomRef.current = g;
     setJumpShown(showJump(pinnedRef.current, g));
+  }, []);
+
+  // Whether the turns have room to hang their avatar outside the column ("Turn gutters" in styles.css). Before the first paint:
+  // the observer reports a new element in the same frame.
+  useLayoutEffect(() => {
+    const c = containerRef.current;
+    if (!c) return;
+    const ro = new ResizeObserver(([e]) => {
+      if (e.contentRect.width > 0) c.toggleAttribute("data-wide", e.contentRect.width >= 52 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    });
+    ro.observe(c);
+    return () => ro.disconnect();
   }, []);
 
   // Follow the bottom on any change of size, not on a list of store fields:
@@ -362,9 +384,6 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
 
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
-      {/* `mz-thread` is the container-query context the assistant turns measure
-          to decide whether there is room to hang their avatar outside the
-          message column (see styles.css). */}
       <div
         className="mz-thread flex-1 overflow-y-auto px-3 pt-4 sm:px-6"
         style={{ paddingBottom: bottomInset + 16 }}
@@ -375,7 +394,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           style={columnsMode ? { maxWidth: columnsMaxWidth } : undefined}
           ref={innerRef}
         >
-          {start > 0 && (
+          {start > 0 && pageMounted && (
             <div ref={topRef} className="flex justify-center">
               <button
                 type="button"
@@ -388,33 +407,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           )}
           {units.slice(start).map((unit, j) => {
             const i = start + j;
-            // A bot turn with perspectives spans the full (widened) frame so its
-            // columns can spread; everything else stays at the normal width.
-            const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
-            const notice = unit.type === "user" ? noticeFor(unit.message) : null;
-            const node =
-              unit.type === "user" ? (
-                notice ? (
-                  <SystemNotice text={notice} />
-                ) : (
-                  <UserMessage message={unit.message} />
-                )
-              ) : (
-                <BotTurnView turn={unit} isLatest={i === lastBotIdx} />
-              );
             const key = unit.type === "user" ? unit.message.id : `bot-${i}`;
-            // Anchor for cross-chat search (0.15.0). A bot turn lists every
-            // assistant message it merged, so a hit on any of them finds the
-            // turn that rendered it.
-            const anchor =
-              unit.type === "user" ? unit.message.id : unit.messageIds.join(" ");
-            return spansFull ? (
-              <div key={key} data-msg={anchor}>{node}</div>
-            ) : (
-              <div key={key} data-msg={anchor} className={columnsMode ? "mx-auto w-full max-w-3xl" : "contents"}>
-                {node}
-              </div>
-            );
+            return <Row key={key} unit={unit} isLatest={i === lastBotIdx} columnsMode={columnsMode} />;
           })}
           {/* Each participant's live status renders inside its own response
               block (see `Message.tsx`), so in a side-by-side turn the numbers
@@ -456,6 +450,23 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     </div>
   );
 }
+
+/** One turn of the thread. Memoized: settled turns are the same objects from one token to the next (groupThread). */
+const Row = memo(function Row({ unit, isLatest, columnsMode }: { unit: RenderUnit; isLatest: boolean; columnsMode: boolean }) {
+  // A bot turn with perspectives spans the full (widened) frame so its
+  // columns can spread; everything else stays at the normal width.
+  const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
+  const notice = unit.type === "user" ? noticeFor(unit.message) : null;
+  // Anchor for cross-chat search (0.15.0). A bot turn lists every
+  // assistant message it merged, so a hit on any of them finds the
+  // turn that rendered it.
+  const anchor = unit.type === "user" ? unit.message.id : unit.messageIds.join(" ");
+  return (
+    <div data-msg={anchor} className={spansFull ? undefined : columnsMode ? "mx-auto w-full max-w-3xl" : "contents"}>
+      {unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice text={notice} /> : <UserMessage message={unit.message} />}
+    </div>
+  );
+});
 
 /**
  * The system line a turn the app sent renders as — a plan approval, today.

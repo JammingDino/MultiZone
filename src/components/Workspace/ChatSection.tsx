@@ -16,6 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { Popover } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
@@ -36,7 +37,7 @@ const EMPTY: never[] = [];
  * things that are read constantly — the context ring and the zone answering.
  */
 export function ChatSection({ chatId }: { chatId: string }) {
-  const chat = useApp((s) => s.chats.find((c) => c.id === chatId) ?? null);
+  const chat = useApp((s) => byId(s.chats, chatId) ?? null);
   const projects = useApp((s) => s.projects);
   const allTags = useApp((s) => s.tags);
   const zones = useApp((s) => s.zones);

@@ -155,7 +155,7 @@ export function IconPicker({
         zIndex={90}
         className="w-[320px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-xl"
       >
-          <div>
+          <div className={`mz-fields ${tile ? "mz-fields-zone" : "mz-fields-project"}`}>
             {tile && (
               <div className="mb-1.5 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
                 <span>{label}</span>

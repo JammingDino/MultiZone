@@ -47,6 +47,8 @@ export default defineConfig(async () => ({
         // cycle. markdown + syntax highlighting are coupled enough to share
         // the "content" chunk.
         manualChunks(id: string) {
+          // Vite's own loader goes where the first importer is put: in "content", src/boot.ts waited for all of it.
+          if (id.includes("vite/preload-helper")) return "load";
           if (!id.includes("node_modules")) return;
           // pdfjs and mermaid are not listed: both are dynamic imports now
           // (lib/pdf.ts, MermaidBlock.tsx), loaded on the first PDF or diagram.

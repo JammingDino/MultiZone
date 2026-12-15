@@ -1,0 +1,16 @@
+// The page's first script. It is small, so it runs while the app's own megabyte and a half is still being fetched and
+// parsed, and asks for what the first screen draws: the answers are there when the app starts (lib/useAppData.ts).
+import { needsPairing, readAhead } from "@/lib/remote/transport";
+import { chatOf, focusedGroup, parseLayout, TAB_LAYOUT_KEY } from "@/lib/tabLayout";
+
+if (location.hash !== "#quick" && !needsPairing()) {
+  // Argument for argument what lib/tauri.ts sends: one that differs is only asked twice.
+  for (const c of ["list_providers", "list_zones", "list_chats", "list_projects", "list_generated_icons", "list_tags", "list_skills", "list_mcp_servers", "list_interrupted_runs"]) readAhead(c);
+  for (const key of ["theme", "app_settings", "ui", "default_zone_id"]) readAhead("get_setting", { key });
+  try {
+    const layout = parseLayout(JSON.parse(localStorage.getItem(TAB_LAYOUT_KEY) ?? "null"));
+    const chatId = layout && chatOf(focusedGroup(layout).active);
+    if (chatId) for (const c of ["get_messages", "get_chat_tags", "get_chat_zones", "pending_plan", "plan_tree"]) readAhead(c, { chatId });
+  } catch { /* no layout kept: the app asks once it knows */ }
+}
+void import("./main");

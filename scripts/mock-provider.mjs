@@ -31,6 +31,7 @@
 //   tool=1         emit a tool call before the text, for the pending-args path
 //   mix=<n>        stream a synthetic answer (prose/code/table/diagram) seeded
 //                  by n, for the performance seeder rather than the drop check
+//   maths=1        with mix and delay: formulas between the parts
 //   script=[...]   an agentic turn, one step per round: a JSON list, last in
 //                  the message, of {"tool": name, "args": {...}} and
 //                  {"text": "..."} steps (a step may have both: text, then the
@@ -261,6 +262,7 @@ function optionsFromPrompt(body) {
     fail: num("fail", 0),
     tool: num("tool", 0) > 0,
     mix: num("mix", 0),
+    maths: num("maths", 0) > 0,
     // `mix=` with an explicit `delay=` streams the answer instead of sending it whole.
     paced: /\bdelay\s*=/i.test(text),
   };
@@ -271,9 +273,9 @@ function optionsFromPrompt(body) {
  * timing the renderer on real markdown (prose, code, tables, diagrams) while it
  * streams. Further seeded answers are appended until it is long enough.
  */
-export function pacedMix(seed, words) {
+export function pacedMix(seed, words, maths = false) {
   let text = mixedAnswer(seed);
-  for (let i = 1; text.split(/\s+/).length < words; i++) text += "\n\n" + mixedAnswer(seed + i);
+  for (let i = 1; text.split(/\s+/).length < words; i++) text += "\n\n" + (maths && i % 2 ? "So $\\bar x = \\frac{1}{n}\\sum_{i} x_i$ and\n\n$$\\sigma^2 = \\frac{1}{n}\\sum_{i=1}^{n}(x_i - \\bar x)^2$$\n\n" : "") + mixedAnswer(seed + i);
   return text.split(/(?<=\s)/);
 }
 
@@ -333,7 +335,7 @@ async function streamCompletion(res, opts) {
     return;
   }
 
-  const parts = opts.mix ? pacedMix(opts.mix, opts.tokens) : deltas(opts.tokens);
+  const parts = opts.mix ? pacedMix(opts.mix, opts.tokens, opts.maths) : deltas(opts.tokens);
   const halfway = Math.floor(parts.length / 2);
   let debt = 0;
 

@@ -2,6 +2,7 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useBackDismiss } from "@/lib/useBackDismiss";
@@ -136,7 +137,7 @@ export const TABS: { id: WorkspaceSection; label: string; title: string; icon: R
 /** The chat's study project, when it is in one — the Study section's subject. */
 function useStudyProject(chatId: string) {
   return useApp((s) => {
-    const pid = s.chats.find((c) => c.id === chatId)?.projectId;
+    const pid = byId(s.chats, chatId)?.projectId;
     return pid && s.projects.find((p) => p.id === pid)?.studyMode ? pid : null;
   });
 }
@@ -266,9 +267,9 @@ function PlanSection({ chatId }: { chatId: string }) {
   const [planBusy, setPlanBusy] = useState(false);
   const updateTabLayout = useApp((s) => s.updateTabLayout);
   const livePlans = (plans ?? []).filter((p) => ["approved", "executing", "paused", "stopped"].includes(p.status));
-  const planMode = useApp((s) => !!s.chats.find((c) => c.id === chatId)?.planMode);
+  const planMode = useApp((s) => !!byId(s.chats, chatId)?.planMode);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
-  const planEntry = useApp((s) => s.chats.find((c) => c.id === chatId)?.planEntry ?? null);
+  const planEntry = useApp((s) => byId(s.chats, chatId)?.planEntry ?? null);
   // What "inherit" means here: the zone's planEntry, else the project's, else Settings — the backend's order.
   const inherited = useApp((s) => {
     const c = s.chats.find((x) => x.id === chatId);

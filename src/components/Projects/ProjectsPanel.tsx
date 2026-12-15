@@ -62,14 +62,13 @@ export function ProjectsPanel() {
       }
     >
       {/* Body */}
-      <div className="flex min-h-0 flex-1">
+      <div className="mz-fields mz-fields-project flex min-h-0 flex-1">
         {tab === "projects" ? (
           <ProjectsTab projects={projects} zones={zones} onSaved={refreshProjects} onDeleted={refreshProjects} />
         ) : (
           <TagsTab tags={tags} onSaved={refreshTags} onDeleted={refreshTags} />
         )}
       </div>
-      <style>{`.input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 6px 8px; background: var(--color-panel); font-size: 13px; } .input:focus { border-color: var(--color-accent); outline: none; }`}</style>
     </Modal>
   );
 }

@@ -1,22 +1,20 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
+import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import { forgetUnsaved } from "@/lib/boardUnsaved";
 import * as api from "@/lib/tauri";
 import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
-import { FileViewer } from "@/components/Workspace/FileViewer";
 import { Tiles } from "./Tiles";
 import { MobileTiles } from "./MobileTiles";
 import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
-import { PlanTab } from "./PlanTab";
-import { BoardTab } from "@/components/Board/BoardTab";
-import { GoalTab } from "@/components/Goals/GoalTab";
-import { StudyTab } from "@/components/Study/StudyTab";
+import { part } from "@/lib/part";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
 import { PlanStrip } from "./PlanStrip";
@@ -37,15 +35,13 @@ import {
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
 import { HomeScreen } from "./HomeScreen";
-import { ProjectsPanel } from "@/components/Projects/ProjectsPanel";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
-import { ReplayView } from "@/components/Chat/ReplayView";
 import { ShareButton, ShareDialogHost } from "@/components/Chat/ShareChat";
 import { BoardOptionsHost } from "@/components/Sidebar/BoardOptions";
 import { resolveBaseModel } from "@/lib/baseZone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
-import type { FileDiff, StreamEnvelope } from "@/lib/types";
+import type { FileDiff, Message, StreamEnvelope } from "@/lib/types";
 import { canReadDropPaths, splitDrop } from "@/lib/dropPaths";
 import { grantAll, grantDroppedFolders, missedFoldersNotice } from "./GrantChip";
 import { INLINE_LIMIT_BYTES, placeLarge, referenceNote } from "@/lib/largeDrop";
@@ -53,8 +49,21 @@ import { attachmentKind } from "@/lib/attachFiles";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { foldedPanels, phoneNow } from "@/lib/mobileLayout";
 
+const SettingsModal = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal));
+const BoardTab = part(() => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
+const FileViewer = part(() => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));
+const GoalTab = part(() => import("@/components/Goals/GoalTab").then((m) => m.GoalTab));
+const StudyTab = part(() => import("@/components/Study/StudyTab").then((m) => m.StudyTab));
+const PlanTab = part(() => import("./PlanTab").then((m) => m.PlanTab));
+const ProjectsPanel = part(() => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel));
+const ReplayView = part(() => import("@/components/Chat/ReplayView").then((m) => m.ReplayView));
+
 /** How long stream events are collected before being applied as one batch. */
 const STREAM_DRAIN_MS = 16;
+
+// One empty list each, so a pane with nothing of the kind isn't handed a new one on every store change.
+const NO_APPROVALS: PendingApproval[] = [];
+const NO_MESSAGES: Message[] = [];
 
 export function ChatPanel() {
   const narrow = useIsNarrow();
@@ -334,11 +343,7 @@ export function ChatPanel() {
       {replayChatId && (
         <ReplayView chatId={replayChatId} onClose={closeReplay} />
       )}
-      {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal />
-        </Suspense>
-      )}
+      {settingsOpen && <SettingsModal />}
       {projectsPanelOpen && <ProjectsPanel />}
       <ShareDialogHost />
       <BoardOptionsHost />
@@ -352,7 +357,7 @@ export function ChatPanel() {
  * second row under the tabs. The rest is in the pane's ⋯ menu.
  */
 function ChatBar({ chatId }: { chatId: string }) {
-  const chat = useApp((s) => s.chats.find((c) => c.id === chatId));
+  const chat = useApp((s) => byId(s.chats, chatId));
   const routing = useApp((s) => s.routingByChat[chatId] ?? null);
   const noZones = useApp((s) => s.zones.length === 0);
   // A phone has no workspace pane to reach for, only the drawer.
@@ -386,9 +391,8 @@ function ChatBar({ chatId }: { chatId: string }) {
  * of these side by side each run their own conversation.
  */
 function ChatPane({ chatId }: { chatId: string }) {
-  const { chats, zones, loadMessages, loadChatTags, loadChatZones, respondApproval } = useApp(
+  const { zones, loadMessages, loadChatTags, loadChatZones, respondApproval } = useApp(
     useShallow((s) => ({
-      chats: s.chats,
       zones: s.zones,
       loadMessages: s.loadMessages,
       loadChatTags: s.loadChatTags,
@@ -400,16 +404,14 @@ function ChatPane({ chatId }: { chatId: string }) {
   // workspace panel and approvals from elsewhere are about.
   const isActive = useApp((s) => s.activeChatId === chatId);
   useRevealBrowser(chatId);
-  const tabLayout = useApp((s) => s.tabLayout);
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
 
-  const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
   const setActiveChat = useApp((s) => s.setActiveChat);
   const stageImport = useApp((s) => s.stageImport);
-  const pendingApprovals = chatId ? (pendingApprovalByChat[chatId] ?? []) : [];
+  const pendingApprovals = useApp((s) => s.pendingApprovalByChat[chatId]) ?? NO_APPROVALS;
 
-  const activeChat = chats.find((c) => c.id === chatId) ?? null;
+  const activeChat = useApp((s) => byId(s.chats, chatId)) ?? null;
 
   // A pane restored from last session, or opened beside another, may show a
   // chat nothing has loaded yet — `setActiveChat` only loads the one it opens.
@@ -443,12 +445,20 @@ function ChatPane({ chatId }: { chatId: string }) {
   // approval timeout auto-denied it and the sub-agent stalled with no visible
   // cause. Surfacing it here — in the leader's chat, where the user is actually
   // sitting while the panel works — is what closes that loop.
+  //
+  // Read only in the active pane, and only while something waits: every pane following the whole chat list, layout and
+  // approvals redrew every open tab on each change to any of them.
+  const waiting = useApp((s) => isActive && Object.values(s.pendingApprovalByChat).some((l) => l?.length));
+  const pendingApprovalByChat = useApp((s) => (waiting ? s.pendingApprovalByChat : null));
+  const tabLayout = useApp((s) => (waiting ? s.tabLayout : null));
+  const chats = useApp((s) => (waiting ? s.chats : null));
   const elsewhereApprovals = useMemo(() => {
     const out: { chatId: string; title: string; count: number; sub: boolean }[] = [];
+    if (!pendingApprovalByChat || !tabLayout || !chats) return out;
     for (const [cid, list] of Object.entries(pendingApprovalByChat)) {
       // Not one that is on screen already, in this pane or another.
       if (!list?.length || isShowing(tabLayout, chatTab(cid))) continue;
-      const chat = chats.find((c) => c.id === cid);
+      const chat = byId(chats, cid);
       if (!chat) continue;
       out.push({ chatId: cid, title: chat.title || "Untitled chat", count: list.length, sub: !!chat.parentChatId });
     }
@@ -461,7 +471,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   const isSmartChat = !!activeChat?.smartRouting;
   const isSimpleChat = !!activeChat && activeChat.zoneId == null && !isSmartChat;
   const inputDisabled = isSmartChat || isSimpleChat ? !quickAvailable : !activeZone;
-  const messagesByChat = useApp((s) => s.messagesByChat);
+  const messages = useApp((s) => s.messagesByChat[chatId]) ?? NO_MESSAGES;
 
   // A turn paused on `ask_user` (the question arrives as a stream event, or is read back here
   // for a window or phone that joined after it was asked).
@@ -490,7 +500,7 @@ function ChatPane({ chatId }: { chatId: string }) {
     if (!chatId) return null;
     // Only the primary conversation surfaces an ask_user widget; perspective
     // tool messages (zone_id set) are ignored so they don't trip the scan.
-    const msgs = (messagesByChat[chatId] ?? []).filter((m) => !m.zoneId);
+    const msgs = messages.filter((m) => !m.zoneId);
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
       if (m.role === "user") return null;
@@ -507,7 +517,7 @@ function ChatPane({ chatId }: { chatId: string }) {
       }
     }
     return null;
-  }, [chatId, messagesByChat]);
+  }, [chatId, messages]);
 
   // The plain composer floats over the bottom of the thread (0.18.1): the
   // transcript runs to the window's edge and shows either side of the box,
@@ -547,7 +557,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   // the transcript is the signal to go and fetch the row it wrote.
   const planFiledMarker = useMemo(() => {
     if (!chatId) return null;
-    const msgs = (messagesByChat[chatId] ?? []).filter((m) => !m.zoneId);
+    const msgs = messages.filter((m) => !m.zoneId);
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
       if (m.role === "user") return null;
@@ -561,7 +571,7 @@ function ChatPane({ chatId }: { chatId: string }) {
       } catch {}
     }
     return null;
-  }, [chatId, messagesByChat]);
+  }, [chatId, messages]);
 
   useEffect(() => {
     if (chatId && planFiledMarker && pendingPlan?.id !== planFiledMarker) {
@@ -574,10 +584,10 @@ function ChatPane({ chatId }: { chatId: string }) {
   // plan, its tree and the chat's plan mode once the reply lands.
   const lastUserId = useMemo(() => {
     if (!chatId) return null;
-    const msgs = messagesByChat[chatId] ?? [];
+    const msgs = messages;
     for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "user") return msgs[i].id;
     return null;
-  }, [chatId, messagesByChat]);
+  }, [chatId, messages]);
   const refreshChats = useApp((s) => s.refreshChats);
   const hadPendingPlan = useRef(false);
   hadPendingPlan.current = !!pendingPlan;
@@ -601,8 +611,8 @@ function ChatPane({ chatId }: { chatId: string }) {
   );
   const toolResultCount = useMemo(() => {
     if (!chatId) return 0;
-    return (messagesByChat[chatId] ?? []).filter((m) => m.role === "tool").length;
-  }, [chatId, messagesByChat]);
+    return messages.filter((m) => m.role === "tool").length;
+  }, [chatId, messages]);
 
   useEffect(() => {
     if (chatId) void loadPlanTree(chatId);
@@ -818,9 +828,6 @@ function ChatPane({ chatId }: { chatId: string }) {
 import type { Zone } from "@/lib/types";
 import { claimSettingsDrop, isSettingsFileName } from "@/lib/importSettings";
 import { laneZone } from "@/lib/grouping";
-
-// Settings is a large chunk most launches never open; it loads on first open.
-const SettingsModal = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 
 /**
  * Notice above the composer in a subchat, naming the zone that started it.

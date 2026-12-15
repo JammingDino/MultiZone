@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Copy, Check, RotateCcw, BarChart3, Pencil, GitBranch, History, Redo2, Volume2, Pause, Play, Square, TriangleAlert } from "lucide-react";
 import type { Checkpoint, RestoreReport } from "@/lib/types";
 import { useApp } from "@/store/app";
+import { byId, indexOfId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import * as api from "@/lib/tauri";
 import { usePersistentBool, usePersistentChoice } from "@/lib/uiState";
@@ -414,14 +415,13 @@ function TurnHistory({
   // Read off the loaded transcript rather than asked of the backend, because
   // this decides what to *render*, on every turn in the chat.
   const later = useMemo(() => {
-    const order = new Map((messages ?? []).map((m, i) => [m.id, i] as const));
-    const pivot = order.get(messageId);
-    if (pivot === undefined) return [];
-    return (checkpoints ?? []).filter((c) => {
+    if (!checkpoints?.length) return [];
+    const pivot = indexOfId(messages, messageId);
+    if (pivot < 0) return [];
+    return checkpoints.filter((c) => {
       // Marks and per-restore undos are bookkeeping, not turns the user took.
       if (c.label === "rewind" || !c.messageId) return false;
-      const at = order.get(c.messageId);
-      return at !== undefined && at > pivot;
+      return indexOfId(messages, c.messageId) > pivot;
     });
   }, [checkpoints, messages, messageId]);
 
@@ -699,7 +699,7 @@ function ReadAloudButton({
 }) {
   const ttsConfigured = useApp((s) => !!s.appSettings.ttsProviderId && !!s.appSettings.ttsModel);
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
-  const chatZoneId = useApp((s) => s.chats.find((c) => c.id === chatId)?.zoneId ?? null);
+  const chatZoneId = useApp((s) => byId(s.chats, chatId)?.zoneId ?? null);
   const zone = useApp((s) => s.zones.find((z) => z.id === (zoneId ?? chatZoneId)));
   const activeMessageId = useTts((s) => s.activeMessageId);
   const status = useTts((s) => s.status);

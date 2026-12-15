@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 import type { ContextPin } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -18,7 +19,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
   const [busy, setBusy] = useState<Method | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [pins, setPins] = useState<ContextPin[]>([]);
-  const own = useApp((s) => s.chats.find((c) => c.id === chatId)?.rollingContextTokens ?? null);
+  const own = useApp((s) => byId(s.chats, chatId)?.rollingContextTokens ?? null);
   const fallback = useApp((s) => s.appSettings.rollingContextTokens);
   const limit = own ?? fallback;
 

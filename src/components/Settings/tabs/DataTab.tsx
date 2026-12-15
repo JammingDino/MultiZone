@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { UpdateSection } from "@/components/Settings/UpdateSection";
+import { SpeedSection } from "@/components/Settings/SpeedSection";
 import { ToggleRow } from "@/components/common/Toggle";
 import { PrivacyStatementLink } from "@/components/common/PrivacyStatement";
 import { saveTextFile } from "@/lib/saveFile";
@@ -163,6 +164,8 @@ export function DataTab() {
       <ChatLocksSection />
 
       <UpdateSection />
+
+      <SpeedSection />
 
       {/* Stats */}
       <section>

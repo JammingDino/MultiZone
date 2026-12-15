@@ -13,39 +13,17 @@
 
 import { useEffect, useState } from "react";
 import {
-  browserRemoteOrigin,
   connection,
   currentSession,
-  isRemote,
+  isRemoteShell,
   localSessionEnded,
+  needsPairing,
   onConnectionChange,
   type ConnectionState,
   type RemoteSession,
 } from "./transport";
-import { phoneStandalone } from "./phone";
 
-/**
- * True when this build can *only* be a remote — a phone or tablet, where there
- * is no local backend to fall back to.
- *
- * User-agent sniffing, rather than a platform plugin, because the question is
- * not really "what OS is this" — it is "is there a desktop behind this window",
- * and on every current build those coincide. The `?remote=1` escape hatch is
- * how this gets developed: a desktop browser pointed at a real instance is the
- * design's own suggested way to test the transport, and it needs to see the
- * pairing screen to get one.
- */
-export function isRemoteShell(): boolean {
-  if (typeof navigator === "undefined") return false;
-  if (browserRemoteOrigin()) return true;
-  if (typeof location !== "undefined" && new URLSearchParams(location.search).has("remote")) {
-    return true;
-  }
-  try {
-    if (localStorage.getItem("multizone.forceRemote") === "1") return true;
-  } catch {}
-  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-}
+export { isRemoteShell };
 
 export interface RemoteState {
   /** The desktop this window is a remote for, or null. */
@@ -78,7 +56,7 @@ export function useRemote(): RemoteState {
     shell,
     // A phone on its own has a backend of its own (0.24); pairing is for the
     // "Connect to my computer" mode.
-    needsPairing: shell && !isRemote() && session === null && !phoneStandalone(),
+    needsPairing: needsPairing(),
     browserEnded: session === null && localSessionEnded(),
     connection: state,
   };

@@ -5,6 +5,7 @@ import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
 import { reportError } from "@/lib/reportError";
 import { useTts } from "@/store/tts";
@@ -136,7 +137,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const [sending, setSending] = useState(false);
   const refreshChats = useApp((s) => s.refreshChats);
   const sendKey = useApp((s) => s.appSettings.sendKey);
-  const chats = useApp((s) => s.chats);
+  const chat = useApp((s) => byId(s.chats, chatId) ?? null);
   const zones = useApp((s) => s.zones);
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
@@ -144,7 +145,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const visionDetected = useVisionDetected();
   const audioOverrides = useApp((s) => s.appSettings.audioOverrides);
   const videoOverrides = useApp((s) => s.appSettings.videoOverrides);
-  const planMode = !!chats.find((c) => c.id === chatId)?.planMode;
+  const planMode = !!chat?.planMode;
   // The Telescope button, the options switch and ⌘K arm the next message as research (0.23.x).
   const researchArmed = useApp((s) => s.researchArmed);
   const setResearchArmed = useApp((s) => s.setResearchArmed);
@@ -255,7 +256,6 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const ovBtnRef = useRef<HTMLButtonElement>(null);
   const [ovModels, setOvModels] = useState<string[]>([]);
 
-  const chat = chats.find((c) => c.id === chatId) ?? null;
   // A Quick turn runs the base zone (Settings → Chat), or the first provider's
   // default model when none is set — the same order the backend resolves.
   const quickProviderId = resolveBaseProvider(providers, zones, baseZoneId)?.id ?? null;
@@ -332,7 +332,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   // drop had to say. Both are per chat, so a switch clears them.
   const pasteOffers = usePasteOffers();
   const [dropNotice, setDropNotice] = useState<string | null>(null);
-  const chatProjectId = chats.find((c) => c.id === chatId)?.projectId ?? null;
+  const chatProjectId = chat?.projectId ?? null;
   const projects = useApp((s) => s.projects);
   const setChatProject = useApp((s) => s.setChatProject);
   useEffect(() => {

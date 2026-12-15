@@ -394,6 +394,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/pdf", post(h::board_pdf))
         .route("/api/boards/:id/snapshot", post(h::board_snapshot))
         .route("/api/board-snapshots/:id", post(h::board_snapshot_answer))
+        .route("/api/speed-report", get(h::speed_report))
+        .route("/api/speed-report/:id", post(h::speed_report_answer))
         .route("/api/boards/:id/tree", post(h::board_tree))
         .route("/api/calc", post(h::calc))
         .route("/api/boards/:id/present", post(h::board_present))

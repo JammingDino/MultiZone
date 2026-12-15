@@ -9,17 +9,19 @@ import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { BoardList, importWorkings, newBoard, newNotebook } from "./BoardList";
-import { openGoals } from "@/components/Goals/GoalTab";
+import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { setUi, usePersistentSet } from "@/lib/uiState";
 import { resolveBaseModel } from "@/lib/baseZone";
-import type { Project } from "@/lib/types";
+import type { Chat, Project } from "@/lib/types";
 import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
+
+const NO_CHATS: Chat[] = [];
 
 /**
  * `docked`: drawn as a pane of the window's layout (0.21.0), which sizes it and
@@ -96,8 +98,18 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     for (const l of chatTagLinks) (m[l.chatId] ??= new Set()).add(l.tagId);
     return m;
   }, [chatTagLinks]);
-  const matchesTagFilter = (chatId: string) =>
-    tagFilter.size === 0 || [...tagFilter].some((tid) => tagIdsByChat[chatId]?.has(tid));
+  // Every list in one pass over the chats ("" holds the ungrouped), and only when they change: a pass per project on each
+  // click was most of a frame with 10,000 chats, and a new array each time redrew every row.
+  const chatsByProject = useMemo(() => {
+    const m = new Map<string, Chat[]>();
+    for (const c of chats) {
+      if (tagFilter.size > 0 && ![...tagFilter].some((tid) => tagIdsByChat[c.id]?.has(tid))) continue;
+      const list = m.get(c.projectId ?? "");
+      if (list) list.push(c);
+      else m.set(c.projectId ?? "", [c]);
+    }
+    return m;
+  }, [chats, tagFilter, tagIdsByChat]);
   const toggleTagFilter = tagFilterSet.toggle;
 
   async function onNewChat(projectId?: string) {
@@ -122,7 +134,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   }
 
   const chatLimit = useApp((s) => s.appSettings.sidebarChatLimit);
-  const ungroupedChats = chats.filter((c) => !c.projectId && matchesTagFilter(c.id));
+  const ungroupedChats = chatsByProject.get("") ?? NO_CHATS;
   const filtering = tagFilter.size > 0;
 
   // The expanded width is the user's (0.17.10). On a phone the sidebar is a
@@ -313,7 +325,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           }
         />
         {projects.map((project) => {
-          const projectChats = chats.filter((c) => c.projectId === project.id && matchesTagFilter(c.id));
+          const projectChats = chatsByProject.get(project.id) ?? NO_CHATS;
           // While a tag filter is active, hide projects with no matching chats.
           if (filtering && projectChats.length === 0) return null;
           const isOpen = !collapsed.has(project.id) || filtering;
@@ -392,7 +404,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           </div>
         )}
 
-        {filtering && !chats.some((c) => matchesTagFilter(c.id)) && (
+        {filtering && chatsByProject.size === 0 && (
           <div className="px-3 py-8 text-center text-xs text-[var(--color-text-muted)]">
             No chats match this tag filter.
           </div>

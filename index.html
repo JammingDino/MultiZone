@@ -80,6 +80,9 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <!-- Stays last until a dialog or a menu is added after it. WebKit restyles everything in the last child when something new
+         comes after it; with #root last, opening or closing any dialog cost the whole app, about 90 ms in the Mac window. -->
+    <div hidden></div>
+    <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

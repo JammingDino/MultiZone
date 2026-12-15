@@ -1,0 +1,200 @@
+# How fast MultiZone is, and what stops it being faster
+
+Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit it started from (`544ac268`, 0.23.8's line). Idle memory and CPU are in [PERFORMANCE_IDLE.md](PERFORMANCE_IDLE.md).
+
+**The goal:** every frame inside 4.17 ms (a 4K monitor at 240 Hz), every click answered in a frame or two, a launch you don't notice.
+
+**In short.** With 200 chats the app is 1.1 to 9 times faster at everything you click; with 10,000 it is 3 to 107 times faster, and the number of chats hardly matters any more. Dragging, scrolling and streaming now take about 4 ms or less for a typical frame on a slowed CPU, apart from dragging a pane's edge beside a long chat (11 ms). **Not reached:** changing chat takes 50 to 80 ms, and the worst frames of a long scroll still miss. What is left is the amount of page, not the framework: see the last two sections.
+
+## How it is measured
+
+`node scripts/perf/perf.mjs <release binary> --seed heavy --screen 4k --cpu 3` plays the same steps every time (`scripts/perf/driver.js`) on a release build, on a test profile of its own:
+
+- **small:** 200 chats of 20 messages, 20 boards. **heavy:** 10,000 chats, one of them with 2,000 messages, half of those answers with code, tables, diagrams and maths.
+- **Screens:** *4k* is the monitor (3840x2160 at 100%, 4.17 ms a frame). *laptop* is the Surface Laptop Studio's own (1600x1067 at 150%, 8.3 ms).
+- **Chromium 131 stands in for WebView2** (the same engine). Frames aren't capped, so the time between two frames is what one costs. **The page's CPU is slowed 3 times** to stand for the Surface's i7-11370H, 6 times for a bad day.
+- A step is timed from the click (button up, after being down for 80 ms, as a hand does it) until the frame that shows the result has been handed over.
+- `scripts/perf/compare.mjs` takes **before and after in turns** (A B A B), notes how busy the Mac was before and after each round, and repeats a round that shared the Mac with a compiler.
+
+**What it can't show.** Only the page is slowed: SQLite, the disk, raster threads and the GPU run at this M4 Pro's speed, so starting the process and drawing pixels will be slower on the Surface than here. There was no Windows machine. And slowing works by stopping the thread about 2 ms at a time, so many short frames read 2 to 2.5 ms longer than they are: for **work per frame**, the table at full speed ("1x") times 3 is the better guess.
+
+To see it on the real machine: **Settings > Data > Speed report** (or `GET /api/speed-report`) gives launch times, how long actions took, frame times on this screen, the GPU that draws, disk and battery, as text to copy. It holds no chat text, names or file paths, and is sent nowhere.
+
+## Before and after
+
+Milliseconds unless marked, before → **after**. Each side is two rounds, taken in turns. No round shared the Mac with a compiler; its load average was 2.5 to 6.7, as others were working on it. Spread: half of the rounds' medians are within 1% of the figure given, nine in ten within 4%.
+
+**The monitor, one chat open, CPU slowed 3 times.** Small is 200 chats, heavy is 10,000 and a 2,000-message chat.
+
+| | small, median | p95 |  | heavy, median | p95 |  |
+|---|---|---|---|---|---|---|
+| Page opened to last chat on screen, ready to type | 243 → **169** | 295 → 183 | 1.4x | 3.2 s → **275** | 4.5 s → 290 | 12x |
+| Open a chat not seen yet | 78 → **71** | 183 → 96 | 1.1x | 871 → **64** | 1.1 s → 69 | 14x |
+| Switch to a chat seen before | 69 → **60** | 76 → 67 | 1.2x | 481 → **51** | 485 → 52 | 9.5x |
+| Switch to the 2,000-message chat | – | – | – | 484 → **72** | 498 → 76 | 6.7x |
+| Open Settings | 84 → **17** | 123 → 21 | 4.9x | 2.5 s → **29** | 2.6 s → 30 | 87x |
+| Close Settings | 84 → **12** | 94 → 27 | 6.9x | 2.5 s → **26** | 2.5 s → 30 | 96x |
+| Open the palette | 93 → **19** | 101 → 24 | 4.9x | 2.4 s → **30** | 2.4 s → 32 | 78x |
+| Close the palette | 76 → **8.1** | 83 → 11 | 9.5x | 2.4 s → **22** | 2.4 s → 26 | 107x |
+| Open a board | 34 → **31** | 46 → 35 | 1.1x | 453 → **43** | 455 → 55 | 11x |
+| Search in the sidebar | 163 → **31** | 166 → 53 | 5.2x | 282 → **62** | 324 → 119 | 4.6x |
+| Send, until the answer starts | – | – | – | 1.0 s → **303** | 1.0 s → 303 | 3.3x |
+| A key in the composer | 2.6 → **3.0** | 21 → 20 | 0.9x | 4.7 → **1.4** | 8.5 → 20 | 3.4x |
+| A key while an answer streams | – | – | – | 13 → **6.8** | 29 → 11 | 1.9x |
+| Window moved to the other screen (longest frame) | 130 → **126** | 148 → 137 | 1.0x | 311 → **112** | 384 → 145 | 2.8x |
+
+**Frames, heavy profile** (goal 4.17). 3x stands for the Surface; 1x is this Mac, free of the slowing's own spikes.
+
+| | heavy 3x, median | p95 |  | heavy 1x, median | p95 |  |
+|---|---|---|---|---|---|---|
+| An answer streams in the 2,000-message chat | 7.2 → **2.2** | 16 → 6.7 | 3.3x | 1.6 → **0.5** | 8.6 → 1.8 | 3.3x |
+| Scroll down it | 6.8 → **3.9** | 12 → 7.5 | 1.7x | 2.5 → **1.8** | 4.8 → 3.2 | 1.4x |
+| Scroll up it (older turns come in) | 7.0 → **3.8** | 2.3 s → 23 | 1.8x | 2.6 → **1.7** | 1.0 s → 9.8 | 1.5x |
+| Drag a pane's edge, small chat | 15 → **4.3** | 18 → 6.9 | 3.4x | 7.8 → **2.0** | 8.8 → 2.7 | 3.8x |
+| Drag a pane's edge, 2,000-message chat | 15 → **11** | 17 → 13 | 1.4x | 7.7 → **5.0** | 8.5 → 5.6 | 1.6x |
+| Scroll the sidebar | 0.3 → **0.2** | 13 → 3.7 | 1.3x | 0.2 → **0.2** | 4.8 → 1.6 | 1.0x |
+
+**Other set-ups, small profile:** four panes open (three chats and a board), the Surface's own screen, and the page slowed 6 times.
+
+| | 4 panes, median | p95 |  | laptop, median | p95 |  | 6x, median | p95 |  |
+|---|---|---|---|---|---|---|---|---|---|
+| Page opened to last chat on screen, ready to type | 475 → **317** | 514 → 351 | 1.5x | 237 → **147** | 257 → 160 | 1.6x | 513 → **310** | 555 → 329 | 1.7x |
+| Open a chat not seen yet | 93 → **93** | 223 → 112 | 1.0x | 69 → **51** | 168 → 64 | 1.4x | 363 → **189** | 370 → 195 | 1.9x |
+| Switch to a chat seen before | 91 → **82** | 95 → 89 | 1.1x | 57 → **47** | 63 → 51 | 1.2x | 137 → **106** | 154 → 118 | 1.3x |
+| Open Settings | 114 → **22** | 131 → 32 | 5.2x | 74 → **17** | 93 → 22 | 4.5x | 174 → **33** | 178 → 36 | 5.3x |
+| Close Settings | 113 → **16** | 118 → 21 | 7.2x | 75 → **12** | 85 → 23 | 6.1x | 166 → **21** | 174 → 30 | 7.9x |
+| Open the palette | 115 → **23** | 127 → 31 | 5.1x | 78 → **18** | 96 → 26 | 4.2x | 176 → **43** | 180 → 45 | 4.1x |
+| Close the palette | 100 → **12** | 105 → 14 | 8.2x | 64 → **8.9** | 71 → 11 | 7.2x | 148 → **13** | 153 → 18 | 11x |
+| Open a board | 46 → **47** | 71 → 49 | 1.0x | 35 → **33** | 44 → 38 | 1.1x | 80 → **66** | 85 → 79 | 1.2x |
+| Search in the sidebar | 165 → **36** | 169 → 57 | 4.6x | 161 → **29** | 169 → 52 | 5.5x | 178 → **59** | 186 → 66 | 3.0x |
+| A key in the composer | 4.0 → **3.8** | 13 → 16 | 1.1x | 1.4 → **1.4** | 19 → 19 | 1.0x | 3.7 → **3.5** | 24 → 23 | 1.1x |
+| Window moved to the other screen (longest frame) | 120 → **115** | 154 → 145 | 1.1x | 131 → **118** | 154 → 155 | 1.1x | 108 → **114** | 137 → 150 | 0.9x |
+| Drag a pane's edge, small chat | 7.5 → **6.5** | 11 → 9.3 | 1.2x | 11 → **5.6** | 18 → 8.6 | 1.9x | 18 → **9.6** | 26 → 16 | 1.9x |
+| Scroll the sidebar | 3.4 → **3.3** | 94 → 86 | 1.0x | 0.7 → **0.7** | 91 → 104 | 1.0x | 2.9 → **2.4** | 115 → 94 | 1.2x |
+
+Three rows are not what they seem. *Scroll the sidebar* at p95 on the small profile is the time after the list has reached its end and nothing moves. *A key in the composer* at p95 (about 20 ms, before and after) is mostly waiting for the browser's next frame, not work: see `keys: work` in the raw output. Why that frame is late now and then was not found. *Window moved to the other screen* is one hitch of 0.11 to 0.15 s while everything is laid out at the new size: the heavy profile gained, the small one did not. Nothing stays blurred: the page is drawn again at the new scale.
+
+**The real window on this Mac** (WebKit, full speed, capped at 60 frames a second, so 17 is the best a frame can read). Launch is from starting the process:
+
+| | small, median | p95 |  | heavy, median | p95 |  |
+|---|---|---|---|---|---|---|
+| Window shown | 134 → **135** | 140 → 140 | 1.0x | 132 → **131** | 137 → 139 | 1.0x |
+| First pixels | 384 → **432** | 432 → 447 | 0.9x | 4.2 s → **486** | 4.3 s → 503 | 8.7x |
+| Last chat on screen, ready to type | 935 → **489** | 943 → 501 | 1.9x | 6.4 s → **665** | 6.5 s → 682 | 9.6x |
+| Open a chat not seen yet | 117 → **90** | 139 → 94 | 1.3x | 2.4 s → **137** | 2.4 s → 143 | 17x |
+| Switch to a chat seen before | 114 → **90** | 121 → 95 | 1.3x | 2.3 s → **137** | 2.3 s → 148 | 17x |
+| Switch to the 2,000-message chat | – | – | – | 2.3 s → **158** | 2.3 s → 159 | 15x |
+| Open Settings | 101 → **35** | 106 → 40 | 2.9x | 1.9 s → **55** | 1.9 s → 56 | 35x |
+| Close Settings | 112 → **30** | 118 → 37 | 3.7x | 2.0 s → **50** | 2.0 s → 52 | 40x |
+| Open the palette | 104 → **36** | 108 → 40 | 2.9x | 1.9 s → **51** | 1.9 s → 52 | 38x |
+| Close the palette | 97 → **25** | 100 → 30 | 3.9x | 1.9 s → **41** | 1.9 s → 42 | 46x |
+| Open a board | 109 → **47** | 111 → 62 | 2.3x | 455 → **75** | 465 → 76 | 6.1x |
+| Search in the sidebar | 184 → **50** | 185 → 69 | 3.7x | 1.7 s → **82** | 1.7 s → 150 | 21x |
+| Send, until the answer starts | – | – | – | 1.9 s → **162** | 1.9 s → 162 | 12x |
+| A key in the composer | 7.0 → **7.0** | 14 → 14 | 1.0x | 10 → **8.5** | 17 → 15 | 1.2x |
+| A key while an answer streams | – | – | – | 14 → **10** | 24 → 17 | 1.4x |
+| An answer streams in the 2,000-message chat | – | – | – | 17 → **17** | 21 → 19 | 1.0x |
+| Scroll down it | – | – | – | 16 → **17** | 20 → 21 | 0.9x |
+| Scroll up it (older turns come in) | – | – | – | 17 → **17** | 22 → 23 | 1.0x |
+| Drag a pane's edge, small chat | 59 → **17** | 63 → 18 | 3.4x | 154 → **17** | 159 → 18 | 9.1x |
+| Drag a pane's edge, 2,000-message chat | – | – | – | 155 → **17** | 163 → 18 | 9.1x |
+| Scroll the sidebar | 17 → **17** | 18 → 19 | 1.0x | 17 → **17** | 18 → 19 | 1.0x |
+| memory after use, MB | 722 → **707** | 731 → 729 | 1.0x | 760 → **632** | 760 → 632 | 1.2x |
+
+
+## What made the difference
+
+| Change | What it did |
+|---|---|
+| **One CSS rule for the launch screen** (`.mz-splash ~ *`) | It marked every element in the app as "depends on what comes before it", so putting a message in a chat made the browser work out the style of the whole chat again: 2,975 elements, now 1. A second rule of the same kind did it for every dialog, menu and palette. `scripts/css-cost.test.mjs` stops either coming back. |
+| **The sidebar holds only the rows near the view** | 10,000 chats were 97,000 elements; now about 2,000. Scroll height, arrow keys, Home and End are unchanged. |
+| **Tabs behind another are not laid out** | Eight open tabs cost one tab's work on a resize or a streamed word. |
+| **A chat draws what is on screen first** | The turns above follow in the background, and give way to a key or a click. |
+| **Only what changed is redrawn** | Opening a chat redraws two sidebar rows, not the list. A streamed word regroups the last round, not the chat. Answers drawn once are not parsed again. |
+| **The app asks for its data first** | A 55 KB script asks for the lists and the last chat while the main script (1.6 MB) is still loading; the app is then drawn once, complete, rather than empty and again for each of some twenty answers. |
+| **Less to load, less to wait for** | Boards, goals, study and files load after the app is up (main script 2.19 to 1.64 MB). The window no longer waits for MCP servers, file watchers and sweeps. |
+| **The launch cover leaves when the app is ready** | It used to stay 620 ms whatever happened. A launch that is ready in 200 ms shows no cover at all. **This is the one visible change:** on a fast start the animated "M" is not seen. |
+| **The Mac window no longer restyles the app for a dialog or a drag** | Three habits of WebKit: it restyled everything when a dialog was added after the app's root, when Settings took its own style sheet away with it, and at each new width of a chat (a CSS container). Settings and the palette went from about 100 to 30 ms, dragging an edge from 155 to 17 ms a frame. Chromium was not affected. |
+| **Search answers as you type** | It waited 140 ms after each key; it now waits about twice what the last search took. |
+
+## Tried and dropped
+
+- **Unmounting turns far from the view** in a long chat: the median frame while scrolling up went from 3.4 to 7.6 ms, and a resize gained nothing. The browser already skips what is off screen.
+- **Adding earlier turns five at a time** rather than forty: p95 work a frame while scrolling up 8.5 to 9.3 ms, and a wheel step was lost now and then as they came in.
+- **Asking Windows for the faster GPU** by default: see below.
+
+## Which GPU draws, on a laptop with two
+
+WebView2 draws on the integrated GPU (the Iris Xe) unless told otherwise, and a page can't ask: `powerPreference` is ignored. An app can pass `--force_high_performance_gpu` to WebView2 when it starts. One developer reports it works, another that it made things jerky, and it costs battery. Where the 4K monitor is wired to the integrated GPU, each frame drawn on the RTX would be copied across at 4K 240 times a second. So the default is unchanged; the speed report says which GPU draws, and a trial on the Surface would settle it. Two things to try there first, no build needed: plug the monitor into the port wired to the RTX if there is one, and Windows Settings > Display > Graphics > High performance (it may need to name `msedgewebview2.exe`; not verified).
+
+## What stops the rest
+
+What is still over the goal, and why. "3x" numbers stand for the Surface.
+
+| Over the goal | Now | What stops it |
+|---|---|---|
+| Switching to a chat, tab or board (one or two frames, 4 to 8 ms) | 47 to 82 ms | Bringing back a tab means style, layout and paint for everything in it: the 2,000-message chat is about 30,000 elements. The docking library (Trellis) also asks for a layout in the middle of the flip. A chat kept to what is on screen does the same in 4 to 8 ms (next section). |
+| Settings and the palette | 12 to 30 ms | Building the dialog's own contents, once each time it opens. |
+| Dragging a pane's edge beside a long chat | 11 ms, p95 13 | Every line on screen is wrapped again at each width. A short chat is at 4.3. |
+| Scrolling up a long chat | 3.8 ms, p95 23 | Forty older turns come in at once, with their code, tables and diagrams. Each diagram carries its own style sheet, which makes the browser look at the whole page again (about 2.5 ms at full speed, twice). |
+| Scrolling down, and an answer streaming | 3.9 and 2.2 ms, p95 7.5 and 6.7 | Partly the slowing itself: at full speed the p95s are 3.2 and 1.8. |
+| Launch | page ready in 169 ms (small), 275 ms (heavy), after the process and the web view have started | Starting WebView2 can't be shortened from inside the app, and its time on the Surface isn't known. The speed report has it. |
+| Sending in a profile of 10,000 chats | 303 ms | The server's round trip, then the whole chat list is read again. Not noticeable at 200. |
+
+
+## Would another framework be faster?
+
+Settled with prototypes rather than opinion. Each has a sidebar of 10,000 chats, tabs and panes, a composer that streams, and the same 2,000-message chat with markdown, code and tables, driven by the same steps against the same data. **None draws maths or diagrams**, so they have less to do than the app.
+
+- **React, stripped:** the app's own framework with nothing else. Every long list is virtual: only the rows near the view exist.
+- **Solid, stripped:** the same page in a lighter library.
+- **GPUI 0.3:** Zed's native Rust UI. No web view at all.
+
+4K at 100%, heavy profile, milliseconds, median / p95. Three rounds at full speed, two slowed, on the app as it was just before the Mac window fixes, which change nothing in Chromium.
+
+| | The app now | React, stripped | Solid, stripped | GPUI (native) |
+|---|---|---|---|---|
+| Elements on the page, long chat open | 30,761 | 368 | 377 | none |
+| Page (or window) ready | 174 / 190 | 108 / 135 | 123 / 136 | 55 |
+| Switch to a small chat | 23 / 38 | 1.7 / 8.1 | 4.2 / 6.6 | 0.5 / 0.5 |
+| Switch to the 2,000-message chat | 29 / 48 | 4.4 / 12 | 5.9 / 11 | 1.0 / 1.0 |
+| A frame while an answer streams | 0.5 / 1.7 | 0.5 / 1.7 | 0.2 / 1.1 | 1.7 / 2.4 |
+| A frame scrolling up | 1.3 / 9.1 | 0.1 / 0.9 | 0.1 / 0.9 | 0.8 / 1.1 |
+| A frame scrolling down | 1.6 / 3.0 | 0.1 / 0.6 | 0.1 / 0.6 | 0.7 / 0.9 |
+| A frame dragging a pane's edge | 4.4 / 5.0 | 1.3 / 2.9 | 1.3 / 2.7 | 0.8 / 0.9 |
+| A key in the composer | 2.5 | 2.1 | 0.7 | 3.0 |
+| **Slowed 3x:** switch, small chat | 46 / 55 | 3.6 / 4.3 | 1.5 / 3.7 | about 1.5 * |
+| **Slowed 3x:** switch, long chat | 65 / 73 | 7.9 / 12 | 7.4 / 11 | about 3 * |
+| **Slowed 3x:** scrolling up | 3.5 / 21 | 0.1 / 2.9 | 0.1 / 2.7 | about 2.4 / 3.3 * |
+| **Slowed 3x:** dragging an edge | 10 / 13 | 1.4 / 6.0 | 1.2 / 4.5 | about 2.4 / 2.7 * |
+
+\* GPUI can't be slowed the same way; these are its full-speed times multiplied by 3. Its numbers are CPU work per frame in the program; the web rows are work on the page's main thread. Neither includes the graphics card (GPUI's share was 0.1 to 2 ms a frame on this Mac; the web view's can't be read here).
+
+**What it shows.** React is not what is slow: stripped, it is level with Solid, both 4 to 13 times faster than the app at switching chats. The cost is **how much page there is**. The app keeps 30,000 elements for a long chat where 370 are in view.
+
+### On Windows
+
+- **Any web version** runs in WebView2, as now: pen pressure, touch, dictation, input methods and screen readers keep working. What it costs to put 4K on the Iris Xe 240 times a second is not known for either kind.
+- **GPUI** draws with Direct3D 11 straight to the window, taking the first graphics card Windows lists (as a rule the integrated one). From its source: input methods and screen readers are covered, **pen pressure and touch are not** (a pen arrives as a mouse), and it has no web view part.
+
+### What a conversion costs
+
+The interface is about 90,800 lines of TypeScript and 2,100 of CSS; the 126,000 lines of Rust behind it stay either way.
+
+| | Slimmer, same framework | Solid | Native (GPUI) |
+|---|---|---|---|
+| To write again | the chat's message list and the tab flip | every component (about 60,000 lines); the docking library, markdown and the rest of the React parts replaced | everything on screen |
+| Boards | unchanged | their frame around the canvas | drawn again from nothing, without pen pressure until GPUI has it |
+| Maths, diagrams, PDFs, charts | unchanged | unchanged | no ready replacement for KaTeX, Mermaid, pdf.js |
+| Phone app, browser app, guest pages | gain too | gain too | stay web: **two interfaces to keep in step from then on** |
+| Screen readers, input methods | unchanged | checked again | built again, per platform |
+| Risk | find in page, jump to a message, select across messages and scroll position must be made to work with rows that don't exist | everything | everything |
+
+**Mixed: a native window with web parts inside.** Sidebar and chat native, boards and Settings in a web view. It sounds like the best of both, but text, themes, shortcuts and focus exist twice, native menus can't easily be drawn over a web view, each web view costs memory and a slow first show, and GPUI has no such part. Not worth it.
+
+### Recommendation
+
+**Stay with the web view and React, and make the chat a truly virtual list, then take the forced layout out of the tab flip.** The prototype says that is where the remaining time is: switching at about 8 ms instead of 65 on a slow machine, scrolling up at p95 3 ms instead of 21. The real app will land somewhere between, as its messages also carry maths, diagrams and tools. Every platform gains, and nothing is lost while it is built.
+
+**The strongest case against it.** Native had every step inside 4.17 ms with room to spare at full speed, opened in a third of the time, and stays fast as features are added, where a web app has to be kept thin for ever. And nothing here measures the web view's own drawing at 4K 240 Hz on the Iris Xe: if the speed report shows frames missed there while the page is idle, a thinner page will not help and native is the answer. **So run the speed report on the Surface with the monitor attached before deciding.**
+

@@ -112,6 +112,14 @@ export interface CompactionState {
  */
 const SUMMARY_PREAMBLE_CHARS = 330;
 
+/** One message's characters, read once: a chat's every message is summed again each time one is added. */
+const sizes = new WeakMap<Message, { chars: number; images: number; written: number }>();
+function sizeOf(m: Message) {
+  let s = sizes.get(m);
+  if (!s) sizes.set(m, (s = { ...contentChars(m.content), written: m.role === "assistant" ? (m.reasoning?.length ?? 0) + toolCallChars(m.toolCalls) : 0 }));
+  return s;
+}
+
 /** The running sums for one set of messages, before they become an estimate. */
 function tally(messages: Message[]): { inputTokens: number; outputTokens: number } {
   let inputChars = 0;
@@ -119,10 +127,10 @@ function tally(messages: Message[]): { inputTokens: number; outputTokens: number
   let images = 0;
 
   for (const m of messages) {
-    const { chars, images: imgs } = contentChars(m.content);
+    const { chars, images: imgs, written } = sizeOf(m);
     images += imgs;
     if (m.role === "assistant") {
-      outputChars += chars + (m.reasoning?.length ?? 0) + toolCallChars(m.toolCalls);
+      outputChars += chars + written;
     } else {
       // user, tool (tool responses), system — all read by the model as input.
       inputChars += chars;

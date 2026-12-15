@@ -3,6 +3,8 @@ import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Che
 import * as api from "@/lib/tauri";
 import { createOutbox } from "@/lib/outbox";
 import type { InputPart } from "@/lib/types";
+import { putIfNew, reuseRows } from "@/lib/byId";
+import * as speed from "@/lib/speed";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
 // Dictation goes through its own seam: the microphone is on this device, and
@@ -13,7 +15,7 @@ import { clearAttention, competeNotice, finishedNotice, notifyWaiting } from "@/
 import { toolLabel } from "@/lib/stepSummary";
 import { accentButton, accentInkOn, shade } from "@/lib/color";
 import { IS_MAC } from "@/lib/shortcuts";
-import { batchable } from "@/lib/batchStore";
+import { batchable, batchUpdates } from "@/lib/batchStore";
 import { BASE_PALETTE, PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { normalizeApprovals } from "@/lib/approvals";
 import { sameKindAsDefault } from "@/lib/settingKinds";
@@ -24,11 +26,11 @@ import {
   HOME_TAB, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
+  TAB_LAYOUT_KEY,
 } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
-const TAB_LAYOUT_KEY = "ui.tabLayout";
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
 // layout saved before that has neither, so they are docked once, open or not
 // as the old switches had them; after that the layout alone says.
@@ -465,6 +467,8 @@ interface AppStore {
   providers: Provider[];
   /** True once the first providers fetch has completed (gates onboarding). */
   providersLoaded: boolean;
+  /** The chat list has been read at least once. */
+  chatsLoaded: boolean;
   zones: Zone[];
   chats: Chat[];
   projects: Project[];
@@ -1466,6 +1470,7 @@ const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentS
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
+  chatsLoaded: false,
   zones: [],
   chats: [],
   projects: [],
@@ -1599,11 +1604,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ zones: await api.listZones() });
   },
   async refreshChats() {
-    const chats = await api.listChats();
+    const read = await api.listChats();
+    const chats = reuseRows(get().chats, read);
     const ids = new Set(chats.map((c) => c.id));
     // A deleted chat's cached state goes with it, messages included.
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
-    set({ chats, ...pruneChatMaps(get(), deleted) });
+    if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
@@ -1621,8 +1627,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ pendingJump: null });
   },
   async setActiveChat(id, where = get().appSettings.chatClickOpens === "replace" ? "here" : "tab") {
-    get().updateTabLayout((l) => navigate(l, id ? chatTab(id) : HOME_TAB, where));
-    set({ activeChatId: id });
+    const timed = !id ? "Open the new-chat screen" : get().messagesByChat[id] ? "Open a chat again" : "Open a chat";
+    speed.begin(timed);
+    batchUpdates(() => {
+      get().updateTabLayout((l) => navigate(l, id ? chatTab(id) : HOME_TAB, where));
+      set({ activeChatId: id });
+    });
+    if (!id || get().messagesByChat[id]) speed.finish(timed);
     if (id) {
       // Always refresh from the DB on entry so the view reflects persisted
       // state (e.g. primary + perspective answers) even if the in-memory cache
@@ -1634,6 +1645,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         Object.keys(get().perspectiveStreamsByChat[id] ?? {}).length > 0;
       if (!streamingHere) await get().loadMessages(id);
       else if (!get().messagesByChat[id]) await get().loadMessages(id);
+      speed.finish(timed);
       if (!get().tagsByChat[id]) await get().loadChatTags(id);
       await get().loadChatZones(id);
     }
@@ -1667,8 +1679,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A locked chat's pane is its unlock screen, and Rust would refuse the read
     // anyway; skipping it keeps opening one from throwing (0.20).
     if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
-    const messages = await api.getMessages(chatId);
-    set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
+    const read = await api.getMessages(chatId);
+    const messages = reuseRows(get().messagesByChat[chatId], read);
+    if (messages !== get().messagesByChat[chatId]) set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
     void get().loadPending(chatId);
     // Opening a chat is also when its revertible turns are read.
     get().loadCheckpoints(chatId).catch(console.error);
@@ -1678,7 +1691,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   /** The backend's queue is the truth: held chips survive a restart and show in every window. */
   async loadPending(chatId) {
     const list = await api.listPendingMessages(chatId).catch(() => null);
-    if (!list) return;
+    if (!list || (!list.length && !get().pendingByChat[chatId])) return;
     set((s) => {
       const next = { ...s.pendingByChat };
       if (list.length === 0) delete next[chatId];
@@ -1695,10 +1708,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       api.listReviews(chatId).catch(() => [] as Review[]),
     ]);
     set((s) => ({
-      checkpointsByChat: { ...s.checkpointsByChat, [chatId]: checkpoints },
-      turnChangesByChat: { ...s.turnChangesByChat, [chatId]: turnChanges },
-      reviewsByChat: { ...s.reviewsByChat, [chatId]: reviews },
-      rewindByChat: { ...s.rewindByChat, [chatId]: rewind },
+      checkpointsByChat: putIfNew(s.checkpointsByChat, chatId, checkpoints),
+      turnChangesByChat: putIfNew(s.turnChangesByChat, chatId, turnChanges),
+      reviewsByChat: putIfNew(s.reviewsByChat, chatId, reviews),
+      rewindByChat: putIfNew(s.rewindByChat, chatId, rewind),
     }));
   },
 
@@ -2408,7 +2421,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async loadPlanTree(chatId) {
     try {
       const plans = await api.planTree(chatId);
-      set((s) => ({ planTreeByChat: { ...s.planTreeByChat, [chatId]: plans } }));
+      set((s) => ({ planTreeByChat: putIfNew(s.planTreeByChat, chatId, plans) }));
     } catch (e) {
       console.warn("failed to load the plan tree", e);
     }
@@ -2448,7 +2461,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async loadPendingPlan(chatId) {
     try {
       const plan = await api.pendingPlan(chatId);
-      set((s) => ({ pendingPlanByChat: { ...s.pendingPlanByChat, [chatId]: plan } }));
+      set((s) => ({ pendingPlanByChat: putIfNew(s.pendingPlanByChat, chatId, plan) }));
     } catch (e) {
       console.warn("failed to load the pending plan", e);
     }
@@ -2559,7 +2572,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
       // Opened mid-wait for a provider slot: the `queued` event already went by.
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
-      if (st.running || shown || fresh.length === 0) return { interruptedByChat, limitResumeByChat, queuedByChat, ...joined };
+      if (st.running || shown || fresh.length === 0) return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined });
       return {
         ...joined,
         interruptedByChat,
@@ -2823,6 +2836,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   openSettings: () => {
     const s = get();
+    speed.begin("Open Settings");
     if (settingsOpensIn(s.tabLayout, s.appSettings.settingsOpenIn, phoneNow()) === "tab") s.showSettingsTab();
     else set({ settingsOpen: true });
   },
@@ -2959,7 +2973,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     get().setSidebarOpen(true);
     set((st) => ({ focusChatSearchNonce: st.focusChatSearchNonce + 1 }));
   },
-  openCommandPalette: () => set({ commandPaletteOpen: true }),
+  openCommandPalette: () => { speed.begin("Open the command palette"); set({ commandPaletteOpen: true }); speed.finish("Open the command palette"); },
   closeCommandPalette: () => set({ commandPaletteOpen: false }),
   async setDefaultZone(id) {
     set({ defaultZoneId: id });
@@ -3031,7 +3045,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async loadChatTags(chatId) {
     const entries = await api.getChatTags(chatId);
-    set((s) => ({ tagsByChat: { ...s.tagsByChat, [chatId]: entries } }));
+    set((s) => ({ tagsByChat: putIfNew(s.tagsByChat, chatId, entries) }));
   },
   async setChatProject(chatId, projectId) {
     await api.setChatProject(chatId, projectId);
@@ -3084,7 +3098,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
   async loadChatZones(chatId) {
     const zones = await api.getChatZones(chatId);
-    set((s) => ({ chatZonesByChat: { ...s.chatZonesByChat, [chatId]: zones } }));
+    set((s) => ({ chatZonesByChat: putIfNew(s.chatZonesByChat, chatId, zones) }));
   },
   async addPerspectiveZone(chatId, zoneId) {
     await api.addPerspectiveZone(chatId, zoneId);

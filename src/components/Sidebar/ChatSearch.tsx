@@ -79,6 +79,8 @@ export function ChatSearch({
   }, [focusNonce]);
   useEffect(() => onActiveChange(active), [active, onActiveChange]);
 
+  // How long the last search took: one that answers at once (this computer, a few thousand messages) needn't wait for a pause.
+  const took = useRef(15);
   // Debounced so a fast typist runs one query per pause rather than one per
   // keystroke. `cancelled` guards against an older query landing after a newer
   // one — the results are ordered by relevance, not by when they were asked for.
@@ -92,9 +94,11 @@ export function ChatSearch({
     let cancelled = false;
     setBusy(true);
     const t = window.setTimeout(() => {
+      const asked = performance.now();
       api
         .searchMessages(q)
         .then((r) => {
+          took.current = performance.now() - asked;
           if (!cancelled) setHits(r);
         })
         .catch(() => {
@@ -103,7 +107,7 @@ export function ChatSearch({
         .finally(() => {
           if (!cancelled) setBusy(false);
         });
-    }, 140);
+    }, Math.min(140, 2 * took.current));
     return () => {
       cancelled = true;
       window.clearTimeout(t);

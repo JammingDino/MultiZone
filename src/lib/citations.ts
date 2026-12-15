@@ -108,28 +108,46 @@ export function collectCarriedCitations(
   messages: Message[],
   firstTurnMsgId: string | undefined,
 ): Citation[] {
+  // One pass per message list, not one per turn on screen: every turn asks, and each used to walk the whole chat.
+  let at = carried.get(messages);
+  if (!at) carried.set(messages, (at = carriedByMessage(messages)));
+  return (firstTurnMsgId && at.before.get(firstTurnMsgId)) || at.last;
+}
+
+type Carried = { before: Map<string, Citation[]>; last: Citation[] };
+const carried = new WeakMap<Message[], Carried>();
+const resultCitations = new WeakMap<Message, { name: string; list: Citation[] }>();
+
+/** What each message has behind it: the sources of the last citing tool result before it. */
+function carriedByMessage(messages: Message[]): Carried {
+  const before = new Map<string, Citation[]>();
   // Tool results carry only a `toolCallId`, so the tool's *name* has to come
   // from the assistant message that requested it.
   const nameByCallId = new Map<string, string>();
-  let latest: Citation[] = [];
+  let latest = NO_CITATIONS;
 
   for (const m of messages) {
-    if (firstTurnMsgId && m.id === firstTurnMsgId) break;
+    if (!before.has(m.id)) before.set(m.id, latest);
     if (m.role === "assistant") {
       for (const tc of parseToolCalls(m.toolCalls)) nameByCallId.set(tc.id, tc.function.name);
     } else if (m.role === "tool" && m.toolCallId) {
       const name = nameByCallId.get(m.toolCallId);
       if (!name) continue;
-      const sink = new CitationSink();
-      sink.absorbToolResult(name, m.content);
+      let hit = resultCitations.get(m);
+      if (!hit || hit.name !== name) {
+        const sink = new CitationSink();
+        sink.absorbToolResult(name, m.content);
+        resultCitations.set(m, (hit = { name, list: sink.list }));
+      }
       // A non-citing tool (or an empty/failed result) leaves the sink empty and
       // must not wipe the last real search.
-      if (sink.list.length > 0) latest = sink.list;
+      if (hit.list.length > 0) latest = hit.list;
     }
   }
 
-  return latest;
+  return { before, last: latest };
 }
+const NO_CITATIONS: Citation[] = [];
 
 function parseToolCalls(json: string | null): ToolCall[] {
   if (!json) return [];

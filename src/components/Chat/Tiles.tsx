@@ -1,5 +1,5 @@
 import "@danfessler/trellis/style.css";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
 import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
@@ -9,7 +9,7 @@ import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList
 import { askBoard, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { phoneStandalone } from "@/lib/remote/phone";
-import { openGoals } from "@/components/Goals/GoalTab";
+import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
@@ -22,6 +22,7 @@ function ReviewBadge({ chatId }: { chatId: string }) {
   useViewBadge(useStagedEdits(chatId).edits.length > 0 ? true : null);
   return null;
 }
+import { part } from "@/lib/part";
 import { paneTokens } from "@/lib/themes";
 import { Popover } from "@/components/common/Popover";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
@@ -35,8 +36,8 @@ import {
 import { clippedTabs, evenPanels, fromDocument, onScreen, resizePanel, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
-const EverythingView = lazy(() => import("@/components/Everything/EverythingView"));
-const SettingsView = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsView })));
+const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
+const SettingsView = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsView));
 
 type Phase = "move" | "drop" | "cancel";
 
@@ -647,8 +648,8 @@ function Tile({ render }: { render: (tab: string) => ReactNode }) {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {view.id === SIDEBAR_TAB ? <Sidebar docked />
-        : view.id === SETTINGS_TAB ? <Suspense fallback={null}><SettingsView /></Suspense>
-        : view.id === EVERYTHING_TAB ? <Suspense fallback={null}><EverythingView /></Suspense>
+        : view.id === SETTINGS_TAB ? <SettingsView />
+        : view.id === EVERYTHING_TAB ? <EverythingView />
         : section ? <SectionView section={section} />
         : render(view.id)}
     </div>
@@ -696,13 +697,14 @@ function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
       const ids = clippedTabs(strip.getBoundingClientRect(), tabs.map((t) => t.getBoundingClientRect())).map((i) => tabs[i].dataset.view ?? "");
       setCut((was) => (was.join("\n") === ids.join("\n") ? was : ids));
     };
-    measure();
-    const ro = new ResizeObserver(measure);
+    // Never in the middle of a change: reading sizes there made the page lay itself out an extra time on every chat switch.
+    const ro = new ResizeObserver(measure); // measures once by itself, after layout
     ro.observe(strip);
-    const mo = new MutationObserver(measure);
+    let frame = 0;
+    const mo = new MutationObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); });
     mo.observe(strip, { childList: true, subtree: true, characterData: true });
     strip.addEventListener("scroll", measure, { passive: true });
-    return () => { ro.disconnect(); mo.disconnect(); strip.removeEventListener("scroll", measure); };
+    return () => { cancelAnimationFrame(frame); ro.disconnect(); mo.disconnect(); strip.removeEventListener("scroll", measure); };
   }, []);
   const pick = (tab: string) => {
     setOpen(false);
