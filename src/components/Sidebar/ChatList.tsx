@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
 import { MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus } from "lucide-react";
 import * as api from "@/lib/tauri";
@@ -53,7 +53,6 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [extra, setExtra] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editValue, setEditValue] = useState("");
   const { projects, refreshChats, setChatTitle, regenerateTitle, setChatProject } = useApp(
     useShallow((s) => ({
       projects: s.projects,
@@ -131,14 +130,13 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
 
   function startRename(chat: Chat) {
     setEditingId(chat.id);
-    setEditValue(chat.title);
     setMenu(null);
   }
 
-  async function commitRename(chat: Chat) {
-    if (editValue.trim() && editValue !== chat.title) {
-      await api.renameChat(chat.id, editValue.trim());
-      setChatTitle(chat.id, editValue.trim());
+  async function commitRename(chat: Chat, title: string | null) {
+    if (title?.trim() && title !== chat.title) {
+      await api.renameChat(chat.id, title.trim());
+      setChatTitle(chat.id, title.trim());
       await refreshChats();
     }
     setEditingId(null);
@@ -174,6 +172,9 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
       .map((p) => ({ id: p.id, label: p.name })),
   ];
 
+  const on = useRef<RowActions>({ onSelect, openMenu, startRename, commitRename, toggleBranches });
+  useEffect(() => { on.current = { onSelect, openMenu, startRename, commitRename, toggleBranches }; });
+
   const renderChat = (chat: Chat, depth: number): React.ReactNode => {
     const active = chat.id === activeId;
     const editing = chat.id === editingId;
@@ -187,128 +188,26 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
     const subchatZone = chat.initiatedByZoneId
       ? zones.find((z) => z.id === chat.initiatedByZoneId)
       : null;
-    const tagLinks = tagsByChatId[chat.id] ?? [];
+    const tagLinks = tagsByChatId[chat.id] ?? NO_TAGS;
     const lockedBy = lockRoot(allChats, chat.id);
     const lockOpen = lockedBy !== null && unlockedLocks.includes(lockedBy);
+    const interrupted = interruptedByChat[chat.id];
     const row = (
-      <div
-        // A click opens the chat as the "Clicking a chat" setting says;
-        // middle-click always opens a new tab, the way a link does in a
-        // browser, and Ctrl/⌘-click opens it to the side (0.21.0). Or drag
-        // it onto the tiles: into a tab strip, or onto a pane's edge to open
-        // it beside what is there (0.18.3).
-        onPointerDown={(e) => { if (e.button === 0 && !editing) dragIntoTiles(e, chatTab(chat.id), dragged); }}
-        onClick={(e) => {
-          if (dragged.current) { dragged.current = false; return; }
-          if (e.ctrlKey || e.metaKey) void setActiveChat(chat.id, "right");
-          else onSelect(chat.id);
-          // On a phone the drawer closes once the picked chat is on screen; the chat already there changes nothing to close it on.
-          if (phoneNow()) useApp.getState().setSidebarOpen(false);
-        }}
-        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-        onAuxClick={(e) => { if (e.button === 1) void setActiveChat(chat.id, "tab"); }}
-        onContextMenu={(e) => openMenu(e, chat.id)}
-        // The box takes the pointer; the button inside it is what the keyboard
-        // and a screen reader reach, so the branches toggle beside it is not
-        // nested in another control (5 Dec, axe nested-interactive).
-        data-row-box=""
-        title={chat.initiatedByZoneId ? `Sub-agent${subchatZone ? ` · ${subchatZone.name}` : ""}` : undefined}
-        className={`${SIDEBAR_ROW} select-none ${
-          active
-            ? "bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[var(--color-text)]"
-            : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
-        }`}
-      >
-        <div
-          // Arrows, Enter and the menu key are the list's (Sidebar's listKeys); a
-          // click or a contextmenu event here bubbles to the box's handlers.
-          role={editing ? undefined : "button"}
-          tabIndex={-1}
-          data-row=""
-          aria-current={active || undefined}
-          onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(chat); } }}
-          className="flex min-w-0 flex-1 items-center gap-2 self-stretch"
-        >
-        {editing ? (
-          <input
-            autoFocus
-            value={editValue}
-            onChange={(e) => setEditValue(e.target.value)}
-            onBlur={() => commitRename(chat)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commitRename(chat);
-              if (e.key === "Escape") { e.stopPropagation(); setEditingId(null); }
-            }}
-            onClick={(e) => e.stopPropagation()}
-            className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm"
-          />
-        ) : (
-          <span className="min-w-0 flex-1 truncate" title={chat.title}>
-            {chat.title}
-          </span>
-        )}
-        {isRegenerating && <Loader2 size={12} className="shrink-0 animate-spin text-[var(--color-accent)]" />}
-        {lockedBy && (
-          <span className="shrink-0 text-[var(--color-text-muted)]" title={lockOpen ? "Unlocked until you lock it or restart" : "Locked"}>
-            {lockOpen ? <LockOpen size={12} /> : <Lock size={12} />}
-          </span>
-        )}
-        {/* A chat the quick assistant started (0.22.2): its tag shows as a bolt, not a dot. */}
-        {!editing && tagLinks.some((t) => t.name.toLowerCase() === "quick") && (
-          <span title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">
-            <Zap size={11} className="text-amber-500" />
-          </span>
-        )}
-        {/* Tags as dots, inline, so every row is the same height. */}
-        {!editing && tagLinks.some((t) => t.name.toLowerCase() !== "quick") && (
-          <span className="flex shrink-0 gap-0.5" title={tagLinks.map((t) => t.name).join(", ")}>
-            {tagLinks.filter((t) => t.name.toLowerCase() !== "quick").slice(0, 3).map((t) => (
-              <span key={t.tagId} className="h-1.5 w-1.5 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
-            ))}
-          </span>
-        )}
-        {/* A tool call waiting on the user in a chat that isn't open. Mostly
-            background sub-agents: without a marker here the request is
-            invisible until it times out and auto-denies. */}
-        {awaitingApproval && (
-          <span title="Waiting for your approval" className="shrink-0">
-            <ShieldAlert size={13} className="animate-pulse text-amber-500" />
-          </span>
-        )}
-        {/* A run a crash or an outage interrupted (0.22.0): open it to resume. */}
-        {interruptedByChat[chat.id] && interruptedByChat[chat.id].reason !== "stopped" && !awaitingApproval && (
-          <span
-            title={interruptedByChat[chat.id].reason === "outage"
-              ? "Stopped when the provider went away — open to resume"
-              : "Interrupted when MultiZone closed — open to resume"}
-            className="shrink-0"
-          >
-            <PauseCircle size={13} className="text-amber-500" />
-          </span>
-        )}
-        </div>
-        {kids.length > 0 && (
-          <button
-            onClick={(e) => { e.stopPropagation(); toggleBranches(chat.id); }}
-            title={branchesOpen ? "Hide branches and sub-agents" : "Show branches and sub-agents"}
-            className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:h-10 coarse:px-2"
-          >
-            {kids.length}
-            <Disclosure open={branchesOpen} />
-          </button>
-        )}
-        {/* A touchscreen has no right-click, and a long-press is not something anyone finds: rename, move and delete get a visible button. */}
-        {!editing && (
-          <button
-            type="button"
-            aria-label={`More for ${chat.title}`}
-            onClick={(e) => { e.stopPropagation(); openMenu(e, chat.id, e.currentTarget); }}
-            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] coarse:flex"
-          >
-            <MoreHorizontal size={16} />
-          </button>
-        )}
-      </div>
+      <ChatRow
+        chat={chat}
+        active={active}
+        editing={editing}
+        regenerating={isRegenerating}
+        awaitingApproval={awaitingApproval}
+        interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
+        kids={kids.length}
+        branchesOpen={branchesOpen}
+        subchatZone={subchatZone?.name ?? null}
+        tagLinks={tagLinks}
+        lock={lockedBy === null ? null : lockOpen ? "open" : "locked"}
+        on={on}
+        dragged={dragged}
+      />
     );
     return (
       <div key={chat.id}>
@@ -486,6 +385,163 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
         />
       )}
     </div>
+  );
+}
+
+const NO_TAGS: ChatTagLink[] = [];
+
+/** What a row can ask of its list. Read through a ref, so handing it over never redraws a row. */
+interface RowActions {
+  onSelect: (id: string) => void;
+  openMenu: (e: React.MouseEvent, chatId: string, anchor?: HTMLElement) => void;
+  startRename: (chat: Chat) => void;
+  commitRename: (chat: Chat, title: string | null) => void;
+  toggleBranches: (chatId: string) => void;
+}
+
+/** One chat. Memoized on what it shows: a list of hundreds redraws only the rows that changed. */
+const ChatRow = memo(function ChatRow({ chat, active, editing, regenerating, awaitingApproval, interrupted, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
+  chat: Chat;
+  active: boolean;
+  editing: boolean;
+  regenerating: boolean;
+  awaitingApproval: boolean;
+  interrupted: "outage" | "closed" | null;
+  kids: number;
+  branchesOpen: boolean;
+  subchatZone: string | null;
+  tagLinks: ChatTagLink[];
+  lock: "open" | "locked" | null;
+  on: React.RefObject<RowActions>;
+  dragged: React.RefObject<boolean>;
+}) {
+  return (
+    <div
+      // A click opens the chat as the "Clicking a chat" setting says;
+      // middle-click always opens a new tab, the way a link does in a
+      // browser, and Ctrl/⌘-click opens it to the side (0.21.0). Or drag
+      // it onto the tiles: into a tab strip, or onto a pane's edge to open
+      // it beside what is there (0.18.3).
+      onPointerDown={(e) => { if (e.button === 0 && !editing) dragIntoTiles(e, chatTab(chat.id), dragged); }}
+      onClick={(e) => {
+        if (dragged.current) { dragged.current = false; return; }
+        if (e.ctrlKey || e.metaKey) void useApp.getState().setActiveChat(chat.id, "right");
+        else on.current.onSelect(chat.id);
+        // On a phone the drawer closes once the picked chat is on screen; the chat already there changes nothing to close it on.
+        if (phoneNow()) useApp.getState().setSidebarOpen(false);
+      }}
+      onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+      onAuxClick={(e) => { if (e.button === 1) void useApp.getState().setActiveChat(chat.id, "tab"); }}
+      onContextMenu={(e) => on.current.openMenu(e, chat.id)}
+      // The box takes the pointer; the button inside it is what the keyboard
+      // and a screen reader reach, so the branches toggle beside it is not
+      // nested in another control (5 Dec, axe nested-interactive).
+      data-row-box=""
+      title={chat.initiatedByZoneId ? `Sub-agent${subchatZone ? ` · ${subchatZone}` : ""}` : undefined}
+      className={`${SIDEBAR_ROW} select-none ${
+        active
+          ? "bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[var(--color-text)]"
+          : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+      }`}
+    >
+      <div
+        // Arrows, Enter and the menu key are the list's (Sidebar's listKeys); a
+        // click or a contextmenu event here bubbles to the box's handlers.
+        role={editing ? undefined : "button"}
+        tabIndex={-1}
+        data-row=""
+        aria-current={active || undefined}
+        onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); on.current.startRename(chat); } }}
+        className="flex min-w-0 flex-1 items-center gap-2 self-stretch"
+      >
+      {editing ? (
+        <TitleInput title={chat.title} onDone={(title) => on.current.commitRename(chat, title)} />
+      ) : (
+        <span className="min-w-0 flex-1 truncate" title={chat.title}>
+          {chat.title}
+        </span>
+      )}
+      {regenerating && <Loader2 size={12} className="shrink-0 animate-spin text-[var(--color-accent)]" />}
+      {lock && (
+        <span className="shrink-0 text-[var(--color-text-muted)]" title={lock === "open" ? "Unlocked until you lock it or restart" : "Locked"}>
+          {lock === "open" ? <LockOpen size={12} /> : <Lock size={12} />}
+        </span>
+      )}
+      {/* A chat the quick assistant started (0.22.2): its tag shows as a bolt, not a dot. */}
+      {!editing && tagLinks.some((t) => t.name.toLowerCase() === "quick") && (
+        <span title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">
+          <Zap size={11} className="text-amber-500" />
+        </span>
+      )}
+      {/* Tags as dots, inline, so every row is the same height. */}
+      {!editing && tagLinks.some((t) => t.name.toLowerCase() !== "quick") && (
+        <span className="flex shrink-0 gap-0.5" title={tagLinks.map((t) => t.name).join(", ")}>
+          {tagLinks.filter((t) => t.name.toLowerCase() !== "quick").slice(0, 3).map((t) => (
+            <span key={t.tagId} className="h-1.5 w-1.5 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
+          ))}
+        </span>
+      )}
+      {/* A tool call waiting on the user in a chat that isn't open. Mostly
+          background sub-agents: without a marker here the request is
+          invisible until it times out and auto-denies. */}
+      {awaitingApproval && (
+        <span title="Waiting for your approval" className="shrink-0">
+          <ShieldAlert size={13} className="animate-pulse text-amber-500" />
+        </span>
+      )}
+      {/* A run a crash or an outage interrupted (0.22.0): open it to resume. */}
+      {interrupted && (
+        <span
+          title={interrupted === "outage"
+            ? "Stopped when the provider went away — open to resume"
+            : "Interrupted when MultiZone closed — open to resume"}
+          className="shrink-0"
+        >
+          <PauseCircle size={13} className="text-amber-500" />
+        </span>
+      )}
+      </div>
+      {kids > 0 && (
+        <button
+          onClick={(e) => { e.stopPropagation(); on.current.toggleBranches(chat.id); }}
+          title={branchesOpen ? "Hide branches and sub-agents" : "Show branches and sub-agents"}
+          className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:h-10 coarse:px-2"
+        >
+          {kids}
+          <Disclosure open={branchesOpen} />
+        </button>
+      )}
+      {/* A touchscreen has no right-click, and a long-press is not something anyone finds: rename, move and delete get a visible button. */}
+      {!editing && (
+        <button
+          type="button"
+          aria-label={`More for ${chat.title}`}
+          onClick={(e) => { e.stopPropagation(); on.current.openMenu(e, chat.id, e.currentTarget); }}
+          className="hidden h-10 w-10 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] coarse:flex"
+        >
+          <MoreHorizontal size={16} />
+        </button>
+      )}
+    </div>
+  );
+});
+
+/** Renaming in place. `onDone(null)` is Escape. */
+function TitleInput({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+  const [value, setValue] = useState(title);
+  return (
+    <input
+      autoFocus
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => onDone(value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onDone(value);
+        if (e.key === "Escape") { e.stopPropagation(); onDone(null); }
+      }}
+      onClick={(e) => e.stopPropagation()}
+      className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm"
+    />
   );
 }
 
