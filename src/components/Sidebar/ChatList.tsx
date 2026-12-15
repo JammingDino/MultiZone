@@ -4,6 +4,7 @@ import { MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderM
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
+import { byId } from "@/lib/byId";
 import { usePersistentSet } from "@/lib/uiState";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
@@ -230,11 +231,22 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
     );
   };
 
-  /** The rows a chat takes up: itself and its open branches. */
-  const openRows = (c: Chat): number =>
-    1 + (collapsedBranches.has(c.id) ? 0 : (childrenByParent[c.id] ?? []).reduce((n, k) => n + openRows(k), 0));
-  /** The open chat (where Tab lands) and one being renamed are there wherever the list is scrolled. */
-  const holds = (c: Chat): boolean => c.id === activeId || c.id === editingId || (childrenByParent[c.id] ?? []).some(holds);
+  const cap = (limit ?? 0) + extra;
+  const shown = useMemo(() => (limit && roots.length > cap + 1 ? roots.slice(0, cap) : roots), [limit, roots, cap]);
+  // Kept from one render to the next: a click redraws this list, and walking thousands of chats each time was a tenth of it.
+  const blocks = useMemo(() => {
+    /** The rows a chat takes up: itself and its open branches. */
+    const openRows = (c: Chat): number =>
+      1 + (collapsedBranches.ids.has(c.id) ? 0 : (childrenByParent[c.id] ?? []).reduce((n, k) => n + openRows(k), 0));
+    return blocksOf(shown).map((chats) => ({ chats, rows: chats.reduce((n, c) => n + openRows(c), 0), ids: new Set(chats.map((c) => c.id)) }));
+  }, [shown, collapsedBranches.ids, childrenByParent]);
+  /** The chat a branch hangs under in this list. */
+  const rootOf = (id: string | null): string | null => {
+    for (let c = id ? byId(chats, id) : undefined, n = 0; c && n < 1000; c = byId(chats, c.parentChatId!), n++) if (!c.parentChatId || !idSet.has(c.parentChatId)) return c.id;
+    return null;
+  };
+  // The open chat (where Tab lands) and one being renamed are there wherever the list is scrolled.
+  const held = [rootOf(activeId), rootOf(editingId)];
 
   const menuLockRoot = menu ? lockRoot(allChats, menu.chatId) : null;
   const menuLockedNow = menuLockRoot !== null && !unlockedLocks.includes(menuLockRoot);
@@ -243,21 +255,19 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
   const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
   const menuZone = menuChat ? zones.find((z) => z.id === (menuChat.zoneId ?? menuChat.initiatedByZoneId)) : undefined;
 
-  const cap = (limit ?? 0) + extra;
-  const shown = limit && roots.length > cap + 1 ? roots.slice(0, cap) : roots;
   const hidden = roots.length - shown.length;
 
   return (
     <div className="flex flex-col gap-px">
-      {blocksOf(shown).map((block, i) => (
+      {blocks.map((block, i) => (
         <Block
           key={i}
-          rows={block.reduce((n, c) => n + openRows(c), 0)}
-          roots={block.length}
+          rows={block.rows}
+          roots={block.chats.length}
           first={i * BLOCK * rowHeight() < window.innerHeight}
-          keep={i === Math.ceil(shown.length / BLOCK) - 1 || block.some((c) => holds(c))}
+          keep={i === Math.ceil(shown.length / BLOCK) - 1 || held.some((id) => id !== null && block.ids.has(id))}
         >
-          {() => block.map((chat) => renderChat(chat, 0))}
+          {() => block.chats.map((chat) => renderChat(chat, 0))}
         </Block>
       ))}
       {(hidden > 0 || (extra > 0 && limit && roots.length > limit + 1)) && (
@@ -473,7 +483,13 @@ const ChatRow = memo(function ChatRow({ chat, active, editing, regenerating, awa
       // browser, and Ctrl/⌘-click opens it to the side (0.21.0). Or drag
       // it onto the tiles: into a tab strip, or onto a pane's edge to open
       // it beside what is there (0.18.3).
-      onPointerDown={(e) => { if (e.button === 0 && !editing) dragIntoTiles(e, chatTab(chat.id), dragged); }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || editing) return;
+        dragIntoTiles(e, chatTab(chat.id), dragged);
+        // Read while the button is still going down, so the click has the messages to draw. Not under a finger: that may be a scroll.
+        const s = useApp.getState();
+        if (e.pointerType !== "touch" && !s.messagesByChat[chat.id]) void s.loadMessages(chat.id).catch(() => {});
+      }}
       onClick={(e) => {
         if (dragged.current) { dragged.current = false; return; }
         if (e.ctrlKey || e.metaKey) void useApp.getState().setActiveChat(chat.id, "right");

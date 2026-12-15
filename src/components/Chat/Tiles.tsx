@@ -679,13 +679,14 @@ function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
       const ids = clippedTabs(strip.getBoundingClientRect(), tabs.map((t) => t.getBoundingClientRect())).map((i) => tabs[i].dataset.view ?? "");
       setCut((was) => (was.join("\n") === ids.join("\n") ? was : ids));
     };
-    measure();
-    const ro = new ResizeObserver(measure);
+    // Never in the middle of a change: reading sizes there made the page lay itself out an extra time on every chat switch.
+    const ro = new ResizeObserver(measure); // measures once by itself, after layout
     ro.observe(strip);
-    const mo = new MutationObserver(measure);
+    let frame = 0;
+    const mo = new MutationObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); });
     mo.observe(strip, { childList: true, subtree: true, characterData: true });
     strip.addEventListener("scroll", measure, { passive: true });
-    return () => { ro.disconnect(); mo.disconnect(); strip.removeEventListener("scroll", measure); };
+    return () => { cancelAnimationFrame(frame); ro.disconnect(); mo.disconnect(); strip.removeEventListener("scroll", measure); };
   }, []);
   const pick = (tab: string) => {
     setOpen(false);
