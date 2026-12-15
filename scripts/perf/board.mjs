@@ -38,6 +38,10 @@ export function seedBoards(names, n, picture) {
   return [...out, "COMMIT;"].join("\n");
 }
 
+/** Put in before the page loads: every canvas made, on the page or not, so what they hold can be added up. */
+export const CANVASES = `(() => { const all = [], made = document.createElement; document.createElement = function (...a) { const e = made.apply(this, a); if (e instanceof HTMLCanvasElement) all.push(new WeakRef(e)); return e; };
+  window.__canvasMB = () => all.reduce((n, r) => { const c = r.deref(); return n + (c ? c.width * c.height * 4 : 0); }, 0) / 1048576; })();`;
+
 // ── In the page: what each frame cost, and how long after the pen its ink was handed over. ──
 const PAGE = `(() => { if (window.__bench) return; window.__bench = { on: false, frames: [], ink: [], first: null };
   const b = window.__bench, now = () => performance.now(), port = new MessageChannel(); let last = 0, drew = 0, from = 0, pend = [];
@@ -46,7 +50,7 @@ const PAGE = `(() => { if (window.__bench) return; window.__bench = { on: false,
   // Chromium drops to 60 frames a second once a frame has nothing new to show: a speck that moves keeps it going flat out.
   const speck = document.createElement("div"); speck.style.cssText = "position:fixed;left:0;bottom:0;width:2px;height:2px;background:#888;will-change:transform;pointer-events:none"; document.body.append(speck); let k = 0;
   /** What came in before by is on its way to the screen, if the board drew since. */
-  const look = (by) => { const d = draws(), live = b.inked; drew = drew || d || live; b.inked = false; if (!(d || live) || !pend.length) return; const t = now(), late = pend.filter((p) => p[1] > by); for (const p of pend) if (p[1] <= by) { b.ink.push(+(t - p[0]).toFixed(2)); if (b.first === 0) b.first = b.ink.at(-1); } pend = late; };
+  const look = (by) => { const d = draws(), live = b.inked; drew = drew || d || live; if (d) b.draws++; b.inked = false; if (!(d || live) || !pend.length) return; const t = now(), late = pend.filter((p) => p[1] > by); for (const p of pend) if (p[1] <= by) { b.ink.push(+(t - p[0]).toFixed(2)); if (b.first === 0) b.first = b.ink.at(-1); } pend = late; };
   // A message comes after the frame is handed over; a page busy frame after frame gets to it late, so the next frame looks too.
   const tick = () => { const t = now(); look(last); speck.style.transform = "translateX(" + (k ^= 1) + "px)"; if (b.on && last) { const g = t - last; if (drew || g > 4.17) b.frames.push(+g.toFixed(2)); } last = t; drew = false; requestAnimationFrame(tick); queueMicrotask(() => port.port2.postMessage(0)); };
   port.port1.onmessage = () => look(Infinity);
@@ -55,12 +59,12 @@ const PAGE = `(() => { if (window.__bench) return; window.__bench = { on: false,
   const fill = CanvasRenderingContext2D.prototype.fill; CanvasRenderingContext2D.prototype.fill = function (...a) { if (this.canvas.classList.contains("pointer-events-none")) b.inked = true; return fill.apply(this, a); };
   const take = (e) => { if (!b.on || !e.target.closest || !e.target.closest("[data-board-tab]")) return; if (e.type === "pointerdown") b.first = 0; if (e.buttons || e.type === "wheel") pend.push([e.timeStamp, now()]); };
   for (const k of ["pointerdown", "pointerrawupdate", "wheel"]) addEventListener(k, take, { capture: true, passive: true });
-  b.start = () => { b.frames = []; b.ink = []; b.first = null; pend = []; last = 0; window.__boardDrawMs ??= []; window.__boardDrawMs.length = 0; b.on = true; };
+  b.start = () => { b.draws = 0; b.frames = []; b.ink = []; b.first = null; pend = []; last = 0; window.__boardDrawMs ??= []; window.__boardDrawMs.length = 0; b.on = true; };
   b.stop = () => { b.on = false; return { frames: b.frames, ink: b.ink, first: b.first || null }; };
 })()`;
 
 /** Plays the steps on board `id` in the browser `b`; gives [{ k: "board", name, frames, ink, first }]. */
-export async function playBoard(b, { id, title, api, screen, prof, only }) {
+export async function playBoard(b, { id, title, api, screen, prof, only, soak }) {
   const { cdp } = b, out = [], W = SCREENS[screen].width, H = SCREENS[screen].height;
   await api("/layout/show", "POST", { tab: `board:${id}`, show: "tab" });
   const tab = `[data-board-tab="${id}"]`;
@@ -96,10 +100,11 @@ export async function playBoard(b, { id, title, api, screen, prof, only }) {
     const here = prof === name;
     if (here) { await cdp("Profiler.enable"); await cdp("Profiler.setSamplingInterval", { interval: 150 }); await cdp("Profiler.start"); }
     await b.evaluate("window.__bench.start()");
-    await run(); await settle();
+    const took = await run(); await settle(); // some steps are a wait: how long, in ms
     await sleep(700); // the save that follows, and the sharp set after a zoom, are felt too
     const r = await b.evaluate("window.__bench.stop()");
     if (here) printProfile(await cdp("Profiler.stop"), name);
+    if (typeof took === "number") r.first = took;
     out.push({ k: "board", name, ...r });
   };
   const curve = (t) => [cx - span + 2 * span * t, cy + Math.sin(t * 14) * span * 0.5];
@@ -129,7 +134,47 @@ export async function playBoard(b, { id, title, api, screen, prof, only }) {
   step("draw, zoomed out", () => stroke(2000, curve), () => tool("p"));
   step("drag everything, zoomed out", () => stroke(1200, (t) => [cx + t * 300, cy + Math.sin(t * 6) * 90]), async () => { await key("a", "KeyA", CTRL); await sleep(400); });
 
+  // Everything chosen, on the whole board in view: where its handles are on screen.
+  const all = async () => {
+    await b.evaluate(`document.querySelector('${tab}').focus()`); await key("Escape"); await key("Escape"); await key("!", "Digit1", SHIFT); await sleep(900); await key("a", "KeyA", CTRL); await sleep(400);
+    const { items } = await api(`/boards/${id}`), v = await b.evaluate("({ ...window.__boardView })"), x = [], y = [];
+    for (const it of items) if (!it.pg) { if (it.p) for (let i = 0; i < it.p.length; i += 3) { x.push(it.p[i]); y.push(it.p[i + 1]); } else if (it.x1 !== undefined) { x.push(it.x1, it.x2); y.push(it.y1, it.y2); } else { x.push(it.x, it.x + (it.w ?? 0)); y.push(it.y, it.y + (it.h ?? 0)); } }
+    const lo = (l) => l.reduce((m, n) => Math.min(m, n), Infinity), hi = (l) => l.reduce((m, n) => Math.max(m, n), -Infinity), at = (X, Y) => [bx[0] + v.x + X * v.z, bx[1] + v.y + Y * v.z];
+    return { corner: at(hi(x), hi(y)), turn: at((lo(x) + hi(x)) / 2, lo(y) - 30 / v.z), mid: at((lo(x) + hi(x)) / 2, (lo(y) + hi(y)) / 2) };
+  };
+  let box;
+  const settings = (o) => api("/settings/app_settings", "PATCH", o), undoAll = async () => { for (let i = 0; i < 2; i++) await key("z", "KeyZ", CTRL); await sleep(1200); };
+  step("resize everything", () => stroke(1200, (t) => [box.corner[0] - t * 260, box.corner[1] - t * 160]), async () => { box = await all(); });
+  step("turn everything", () => stroke(1200, (t) => [box.turn[0] + Math.sin(t * 1.4) * 220, box.turn[1] + (1 - Math.cos(t * 1.4)) * 160]), async () => { await undoAll(); box = await all(); });
+  step("rub out part of a line", () => stroke(2000, scrub), async () => { await undoAll(); await settings({ boardEraser: "partial" }); await pick("e")(); });
+  step("laser", () => stroke(1500, curve), async () => { await settings({ boardEraser: "object" }); await pick("q")(); });
+  const typing = (text) => async () => { send("Input.dispatchMouseEvent", { type: "mousePressed", x: cx, y: cy, button: "left", buttons: 1, clickCount: 1 }); send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cx, y: cy, button: "left", buttons: 0, clickCount: 1 }); await settle(); await sleep(250); await pace(text.length, 60, (i) => send("Input.insertText", { text: text[i] })); await settle(); await key("Escape"); };
+  step("type words", typing("The beam spans three metres and carries two"), pick("t"));
+  step("type maths", typing("so $M = \\frac{wL^2}{8} = 2.4$ kNm"), pick("t"));
+  step("an agent adds things while you draw", async () => {
+    let on = true;
+    const add = (async () => { for (let i = 0; on && i < 5; i++) { const { items, updatedAt } = await api(`/boards/${id}`); await api(`/boards/${id}`, "PATCH", { items: [...items, { t: "note", x: i * 40, y: i * 30, w: 120, h: 90, s: `Agent ${i}`, bg: "#ffe58a", c: "ink" }], baseRev: updatedAt }).catch(() => {}); await sleep(500); } })();
+    for (let i = 0; i < 4; i++) { await stroke(600, curve); await sleep(200); } on = false; await add;
+  }, pick("p"));
+  step("change page", async () => { for (let i = 0; i < 12; i++) { await key(i < 8 ? "PageDown" : "PageUp"); await sleep(120); } }, home);
+  step("make the window smaller and bigger", async () => { for (let i = 0; i < 40; i++) { await cdp("Emulation.setDeviceMetricsOverride", { ...SCREENS[screen], width: W - Math.round(Math.sin((i / 39) * Math.PI) * W * 0.3), mobile: false }); await sleep(16); } }, home);
+  step("present", async () => { await key("F5"); await sleep(500); for (let i = 0; i < 4; i++) { await key("PageDown"); await sleep(150); } await key("Escape"); await sleep(300); }, home);
+  step("to a chat and back", async () => { for (let i = 0; i < 3; i++) { await api("/layout/show", "POST", { tab: "chats", show: "tab" }); await sleep(300); await api("/layout/show", "POST", { tab: `board:${id}`, show: "tab" }); await sleep(400); } }, home);
+  step("a picture of it", async () => { const t0 = performance.now(); await api(`/boards/${id}/snapshot`, "POST", {}).catch((e) => console.error("  " + e.message)); return performance.now() - t0; }, home);
+  step("close and open", async () => { await api("/layout/show", "POST", { tab: `board:${id}`, show: "close" }); await sleep(600);
+    const seen = b.evaluate("new Promise((ok) => { const t = performance.now(), n = window.__bench.draws, f = () => (window.__bench.draws > n ? ok(performance.now() - t) : requestAnimationFrame(f)); f(); })");
+    await api("/layout/show", "POST", { tab: `board:${id}`, show: "tab" });
+    const ms = await seen; await sleep(1000); return ms;
+  }, home);
+
   for (const [name, s] of steps) if (!only || only.split(";").includes(name)) { await s.ready?.(); await rec(name, s.run); }
+  const memory = async (when) => { await cdp("HeapProfiler.collectGarbage"); await sleep(300); out.push({ k: "memory", name: when, heap: (await cdp("Runtime.getHeapUsage")).usedSize / 1048576, canvas: await b.evaluate("window.__canvasMB?.() ?? 0") }); };
+  if (!only) await memory("after the steps");
+  if (soak) {
+    const until = Date.now() + soak * 60000;
+    while (Date.now() < until) for (const [, s] of steps) { if (Date.now() > until) break; await s.ready?.(); await s.run(); await settle(); }
+    await home(); await sleep(3000); await memory(`after ${soak} more minutes of all of it`);
+  }
   return out;
 }
 
