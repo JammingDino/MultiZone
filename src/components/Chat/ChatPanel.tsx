@@ -41,6 +41,7 @@ import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
 import { ReplayView } from "@/components/Chat/ReplayView";
 import { ShareButton, ShareDialogHost } from "@/components/Chat/ShareChat";
+import { BoardOptionsHost } from "@/components/Sidebar/BoardOptions";
 import { resolveBaseModel } from "@/lib/baseZone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { FileDiff, StreamEnvelope } from "@/lib/types";
@@ -337,6 +338,7 @@ export function ChatPanel() {
       )}
       {projectsPanelOpen && <ProjectsPanel />}
       <ShareDialogHost />
+      <BoardOptionsHost />
     </main>
   );
 }

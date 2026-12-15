@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, ListTodo, Loader2, Eye, EyeOff, Merge, Pencil,
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { openBoard } from "@/components/Sidebar/BoardList";
+import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { Snippet } from "./Snippet";
 import { openMail } from "@/lib/everything";
 import type { BrainEntity, BrainEntityItem, BrainEntityPage, BrainKind } from "@/lib/types";
@@ -26,7 +27,7 @@ function Items({ items, onOpen }: { items: BrainEntityItem[]; onOpen: Open }) {
     <>
       {items.map((it, i) => (
         <li key={`${it.sourceId}:${it.ref}:${i}`}>
-          <button onClick={() => onOpen(it.kind, it.sourceId, it.ref)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
+          <button onClick={() => onOpen(it.kind, it.sourceId, it.ref)} onContextMenu={(e) => { if (it.kind === "board") openBoardMenu(e, it.sourceId); }} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
             <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{it.title || "(untitled)"}</span><span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(it.at)}</span></div>
             {it.text && <Snippet text={it.text} />}
           </button>
@@ -91,7 +92,7 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
       <Section title="Notebook lines" icon={<Mic size={12} />} count={page.notebookLines.length}>
         {page.notebookLines.map((l, i) => (
           <li key={`${l.notebookId}:${l.start}:${i}`}>
-            <button onClick={() => openBoard(l.boardId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
+            <button onClick={() => openBoard(l.boardId)} onContextMenu={(e) => openBoardMenu(e, l.boardId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
               <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{l.title}</span><span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(l.at)}</span></div>
               <div className="line-clamp-2 text-xs text-[var(--color-text-muted)]"><b>{l.speaker}:</b> {l.text}</div>
             </button>

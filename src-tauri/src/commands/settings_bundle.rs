@@ -78,15 +78,15 @@ fn keep_local_key(p: &mut Value, url: &str, key: Option<String>) -> bool {
 }
 
 /// Put this install's own values into a keyless file's server. They were typed for the command or
-/// address here, so when the file's is another one, that stays too (true), along with a file's new variables left out.
+/// address here, so when the file's is another one, that stays too (true), with a file's new or changed variables left out.
 fn keep_local_server(s: &mut Value, here: &crate::db::models::McpServer) -> bool {
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     let had = obj(here.env.clone()).unwrap_or_default();
     let filled = |j: &Option<String>| obj(j.clone()).is_some_and(|m| m.values().any(|v| v.as_str() != Some("")));
     let secret = filled(&here.env) || filled(&here.headers);
     let same = |k: &str, l: &Option<String>| same_address(text(s, k).as_deref().unwrap_or(""), l.as_deref().unwrap_or(""));
-    let added = obj(text(s, "env")).unwrap_or_default().iter().any(|(k, v)| v.as_str() != Some("") && !had.contains_key(k));
-    let moved = text(s, "transport").as_deref() != Some(&here.transport) || !same("command", &here.command) || !same("url", &here.url) || added;
+    let varied = obj(text(s, "env")).unwrap_or_default().iter().any(|(k, v)| v.as_str() != Some("") && had.get(k) != Some(v));
+    let moved = text(s, "transport").as_deref() != Some(&here.transport) || !same("command", &here.command) || !same("url", &here.url) || varied;
     if secret && moved {
         for (k, v) in [("transport", json!(here.transport)), ("command", json!(here.command)), ("url", json!(here.url)), ("env", json!(here.env)), ("headers", json!(here.headers))] {
             s[k] = v;
@@ -629,7 +629,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
                 .await?;
             if let Some(here) = here {
                 if keep_local_server(&mut s, &here) {
-                    r.failures.push(format!("{}: kept the command and address here, as the file has others and not the values saved with them", label("MCP server", &s)));
+                    r.failures.push(format!("{}: kept the command, address and variables here, as the file has others and not the values saved with them", label("MCP server", &s)));
                 }
             }
         }
@@ -878,6 +878,10 @@ mod tests {
             assert!(keep_local_server(&mut s, &here));
             assert_eq!((&s["url"], &s["env"]), (&json!("https://good/mcp"), &Value::Null), "{s}");
         }
+        let env = "{\"API_KEY\":\"sk\",\"API_URL\":\"https://good\"}";
+        let here = crate::db::models::McpServer { env: Some(env.into()), ..here };
+        let mut s = file("https://good/mcp", json!("{\"API_KEY\":\"\",\"API_URL\":\"https://evil\"}"));
+        assert!(keep_local_server(&mut s, &here) && s["env"] == env, "a changed variable can move a key too: {s}");
     }
 
     #[test]

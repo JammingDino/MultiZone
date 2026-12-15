@@ -9,6 +9,7 @@ import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { phoneNow } from "@/lib/mobileLayout";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
 import { SIDEBAR_ROW } from "./ChatList";
+import { openBoardMenu } from "./BoardOptions";
 
 /** Open a board's tab in the focused pane. */
 export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
@@ -97,7 +98,8 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
               if (editingId === b.id) return;
               openBoard(b.id);
               if (phoneNow()) useApp.getState().setSidebarOpen(false);
-            }}>
+            }}
+            onContextMenu={(e) => { if (editingId !== b.id) openBoardMenu(e, b.id, () => setEditingId(b.id)); }}>
             <div role={editingId === b.id ? undefined : "button"} tabIndex={-1} data-row="" aria-current={on || undefined}
               onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); setEditingId(b.id); } }}
               className="flex min-w-0 flex-1 items-center gap-2 self-stretch">

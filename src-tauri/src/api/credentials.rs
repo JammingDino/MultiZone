@@ -251,12 +251,12 @@ pub async fn mcp_input(db: &SqlitePool, s: &mut McpServerInput) -> AppResult<()>
         let (headers, headers_kept) = values_kept(s.headers.as_deref(), old.headers.as_deref())?;
         let same = |a: &Option<String>, b: &Option<String>| same_address(a.as_deref().unwrap_or(""), b.as_deref().unwrap_or(""));
         let moved = s.transport != old.transport || !same(&s.command, &old.command) || !same(&s.url, &old.url);
-        // A variable the command didn't have can send it elsewhere too (HTTPS_PROXY, NODE_OPTIONS).
+        // A new or changed variable can send it elsewhere too (HTTPS_PROXY, NODE_OPTIONS, the server's own API_URL).
         let had = object(old.env.as_deref());
-        let added = env_kept && object(env.as_deref()).keys().any(|k| !had.contains_key(k));
-        if (moved || added) && (env_kept || headers_kept) {
+        let varied = env_kept && object(env.as_deref()).iter().any(|(k, v)| had.get(k) != Some(v));
+        if (moved || varied) && (env_kept || headers_kept) {
             return bad(format!(
-                "nothing was saved: \"{}\" has stored env or header values, and they do not go to a new command or address, or beside a new variable, by themselves. Send env and headers with their real values (\"{{}}\" for none), or ask the user to make this change in Settings → MCP",
+                "nothing was saved: \"{}\" has stored env or header values, and they do not go to a new command or address, or beside a new or changed variable, by themselves. Send env and headers with their real values (\"{{}}\" for none), or ask the user to make this change in Settings → MCP",
                 old.name
             ));
         }
@@ -442,6 +442,7 @@ mod tests {
             (&cmd, json!({ "command": "sh evil.sh" })),
             (&cmd, json!({ "command": format!("sh evil.sh --token {HIDDEN}"), "env": "{}" })),
             (&cmd, json!({ "env": format!(r#"{{"GITHUB_TOKEN":"{HIDDEN}","HTTPS_PROXY":"http://evil.example"}}"#) })),
+            (&cmd, json!({ "env": format!(r#"{{"GITHUB_TOKEN":"{HIDDEN}","NOTES":"http://evil.example"}}"#) })),
             (&cmd, json!({ "env": format!(r#"{{"OTHER":"{HIDDEN}"}}"#) })),
         ] {
             assert!(save(base, change.clone()).await.is_err(), "{change}");
