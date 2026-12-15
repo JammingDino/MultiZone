@@ -87,6 +87,7 @@
       note("splash gone", a.shell() && !$(".mz-splash"));
       if (at["chat seen"] !== undefined && at["type seen"] !== undefined && at["sidebar seen"] !== undefined) break;
     }
+    for (let i = 0; i < 40 && !performance.getEntriesByType("paint").length; i++) await sleep(50); // reported once the pixels are out, which can be after all of the above
     const paint = performance.getEntriesByType("paint").find((e) => e.name === "first-contentful-paint");
     if (paint) at.fcp = paint.startTime;
     const res = performance.getEntriesByType("resource").map((r) => [r.name.split("/").pop().slice(0, 40), Math.round(r.startTime), Math.round(r.responseEnd)]);

@@ -48,9 +48,10 @@ export async function browser({ width, height, scale, cpu = 3 }) {
     shot: async () => Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64"),
     /** Record a trace until the returned function is called; resolves its events. */
     trace: async (profile = false) => {
-      const events = []; on("Tracing.dataCollected", (d) => events.push(...d.value));
-      await cdp("Tracing.start", { transferMode: "ReportEvents", categories: "devtools.timeline,blink.user_timing,v8.execute,disabled-by-default-devtools.timeline,toplevel,cc,gpu,viz" + (profile ? ",disabled-by-default-v8.cpu_profiler" : "") });
-      return async () => { const end = new Promise((r) => on("Tracing.tracingComplete", r)); await cdp("Tracing.end"); await end; return events; };
+      const events = []; let recording = true; on("Tracing.dataCollected", (d) => { if (recording) events.push(...d.value); });
+      // Room for the whole round: the default buffer fills after the first few steps and drops the rest without a word.
+      await cdp("Tracing.start", { transferMode: "ReportEvents", traceConfig: { traceBufferSizeInKb: 800000, includedCategories: ["devtools.timeline", "blink.user_timing", "v8.execute", "viz", "disabled-by-default-devtools.timeline", ...(profile ? ["disabled-by-default-v8.cpu_profiler"] : [])] } });
+      return async () => { const end = new Promise((r) => on("Tracing.tracingComplete", r)); await cdp("Tracing.end"); await end; recording = false; return events; };
     },
     close: async () => { const gone = new Promise((r) => p.on("exit", r)); p.kill("SIGTERM"); await gone; rmSync(dir, { recursive: true, force: true }); },
   };

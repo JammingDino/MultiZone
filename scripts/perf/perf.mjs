@@ -144,7 +144,7 @@ async function surface(cfg) {
     b.on("Fetch.requestPaused", (e) => {
       const path = new URL(e.request.url).pathname, file = join(DIST, path === "/" ? "index.html" : decodeURIComponent(path));
       if (!existsSync(file)) return void b.cdp("Fetch.continueRequest", { requestId: e.requestId });
-      void b.cdp("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: types[file.split(".").pop()] ?? "application/octet-stream" }], body: readFileSync(file).toString("base64") });
+      void b.cdp("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: types[file.split(".").pop()] ?? "application/octet-stream" }], body: readFileSync(file).toString("base64") }).catch(() => {}); // the page has moved on
     });
     await b.cdp("Fetch.enable", { patterns: [{ urlPattern: `${origin}/` }, { urlPattern: `${origin}/assets/*` }] });
   }
