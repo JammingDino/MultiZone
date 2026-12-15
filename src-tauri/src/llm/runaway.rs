@@ -221,6 +221,8 @@ pub struct LoopGuard {
     warnings: Vec<String>,
     /// Failures in a row per tool this turn, for the escalation ladder.
     fail_streak: HashMap<String, usize>,
+    /// The turn offers `write`, so the ladder's stop for `edit` can name it as the way out.
+    pub write_offered: bool,
 }
 
 fn key_of(parts: &[&dyn std::fmt::Debug]) -> u64 {
@@ -308,6 +310,14 @@ impl LoopGuard {
                 "# `{tool}` failed again\nIt has failed twice in a row (last: {brief}). Before \
                  the next try: read the file or the error again, check the path and the \
                  arguments, or use a different tool for the same job."
+            ),
+            // Stopping `edit` alone leaves no way to change the file (15 Dec): point to
+            // a whole-file rewrite, which has its own ladder.
+            3 if tool == "edit" && self.write_offered => format!(
+                "# Stop using `edit` this turn\n`edit` has failed three times in a row (last: \
+                 {brief}). Do not call it again in this turn. To change the file, `read` it \
+                 again for its current contents, then rewrite the whole file with `write`. If \
+                 that fails too, say what you were trying to do and what failed."
             ),
             3 => format!(
                 "# Stop using `{tool}` this turn\n`{tool}` has failed three times in a row (last: \
@@ -639,6 +649,44 @@ mod tests {
         g.observe("edit", "{\"a\":5}", "err x", true);
         g.observe("read", "{}", "err y", true);
         assert!(g.take_warnings().is_empty());
+    }
+
+    /// The stop for `edit` is not a dead end when `write` is offered: it names a
+    /// fresh `read` and a whole-file `write`, and both go through untouched.
+    #[test]
+    fn the_edit_stop_points_to_read_then_write() {
+        let mut g = guard();
+        g.write_offered = true;
+        let mut w = Vec::new();
+        for (i, err) in ["old_text not found", "old_text matches 2 places", "no such text"].iter().enumerate() {
+            g.observe("edit", &format!("{{\"n\":{i}}}"), err, true);
+            w = g.take_warnings();
+        }
+        assert!(w.last().is_some_and(|w| w.contains("Stop using `edit`") && w.contains("rewrite the whole file with `write`")), "{w:?}");
+        assert_eq!(g.observe("read", "{\"path\":\"a.rs\"}", "fn a() {}", false), Runaway::None);
+        assert_eq!(g.observe("write", "{\"path\":\"a.rs\"}", "Wrote a.rs", false), Runaway::None);
+        assert!(g.take_warnings().is_empty());
+        // Without `write` the stop keeps its general wording.
+        let mut g = guard();
+        for i in 0..3 {
+            g.observe("edit", &format!("{{\"n\":{i}}}"), &format!("err {i}"), true);
+            w = g.take_warnings();
+        }
+        assert!(w.last().is_some_and(|w| w.contains("Stop using `edit`") && !w.contains("`write`")), "{w:?}");
+    }
+
+    /// A model that ignores the stop and repeats the same failing edit is still
+    /// stopped by the stuck-error rule.
+    #[test]
+    fn an_edit_runaway_after_the_stop_is_still_stopped() {
+        let mut g = guard();
+        g.write_offered = true;
+        let err = "{\"error\":\"old_text not found\"}";
+        let mut verdict = Runaway::None;
+        for i in 0..ERROR_LIMIT {
+            verdict = g.observe("edit", &format!("{{\"n\":{i}}}"), err, true);
+        }
+        assert!(matches!(verdict, Runaway::StuckError { ref tool, .. } if tool == "edit"), "{verdict:?}");
     }
 
     /// Same file, same bytes, four times: a warning naming the call and what
