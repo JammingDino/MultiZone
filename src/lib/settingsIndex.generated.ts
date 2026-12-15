@@ -838,14 +838,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Waiting for you",
-    "description": "These runs stopped at an approval step.",
+    "description": "These runs go on when you answer.",
     "keywords": []
   },
   {
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Automations",
-    "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.",
+    "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running; each one can be set to carry on and catch up when it starts again.",
     "keywords": [
       "New automation",
       "A new Gmail message gets a draft reply for you to approve",

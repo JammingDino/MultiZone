@@ -174,8 +174,8 @@ export const fireTrigger = (id: string, event?: Record<string, unknown>) =>
   invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null });
 export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
   invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
-export const answerTriggerApproval = (id: string, approve: boolean, note?: string) =>
-  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null });
+export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean) =>
+  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false });
 export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
 export const googleConnect = (services?: string[]) =>
   invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });

@@ -501,6 +501,9 @@ pub async fn poll_gmail(app: &tauri::AppHandle, t: &crate::triggers::Row, newest
     }
     // Gmail answers newest first.
     events.reverse();
+    if newest.is_some() && found.len() == 50 {
+        left_out.push("perhaps older messages, not looked at".into());
+    }
     // Kept short: ids older than the last few hundred can't come back into a two-day window.
     let mut keep: Vec<String> = ids.into_iter().chain(seen).collect();
     keep.dedup();

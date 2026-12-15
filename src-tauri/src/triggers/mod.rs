@@ -1306,8 +1306,6 @@ pub struct Found {
     pub events: Vec<Happened>,
     pub bookmark: Value,
     pub left_out: Vec<String>,
-    /// Left out and not even named.
-    pub more: usize,
 }
 
 /// How many to run for when a trigger that catches up has not looked for a while (the app closed, the computer
@@ -1323,21 +1321,17 @@ fn newest_first(mut found: Found, most: usize) -> (Vec<Happened>, Option<(Happen
     let run = found.events.split_off(found.events.len().saturating_sub(most));
     let mut names: Vec<String> = found.events.into_iter().map(|(s, _)| s).rev().collect();
     names.append(&mut found.left_out);
-    let n = names.len() + found.more;
     let run = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
-    (run, (n > 0).then(|| left_out(n, names, most)))
+    (run, (!names.is_empty()).then(|| left_out(names, most)))
 }
 
 /// The history's one line for what catching up left out.
-pub fn left_out(n: usize, names: Vec<String>, most: usize) -> (Happened, String) {
+pub fn left_out(names: Vec<String>, most: usize) -> (Happened, String) {
+    let n = names.len();
     let shown: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
     let rest = n - shown.len();
-    let listed = match (shown.is_empty(), rest) {
-        (true, _) => String::new(),
-        (_, 0) => format!(" Not run: {}.", shown.join("; ")),
-        _ => format!(" Not run: {}; and {rest} more.", shown.join("; ")),
-    };
-    let why = format!("Skipped: this automation catches up on the newest {most}.{listed}");
+    let and = if rest > 0 { format!("; and {rest} more") } else { String::new() };
+    let why = format!("Skipped: this automation catches up on the newest {most}. Not run: {}{and}.", shown.join("; "));
     ((format!("{n} more came while MultiZone was closed or offline"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
 }
 
@@ -1383,6 +1377,7 @@ async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult
         _ => None,
     };
     let (from, subject) = (c["from"].as_str().unwrap_or(""), c["subject"].as_str().unwrap_or(""));
+    let called = |msg: &Value| format!("new mail from {}: \"{}\"", msg["from"].as_str().unwrap_or("?"), msg["subject"].as_str().unwrap_or(""));
     let wanted = |raw: &[u8]| imap::matches(&mail::parse(raw), from, subject);
     let got = match newest {
         Some(n) => imap::poll_newest(&cfg, &password, last, n, &wanted).await?,
@@ -1397,9 +1392,13 @@ async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult
         }
         msg["uid"] = json!(uid);
         msg["folder"] = json!(folder);
-        events.push((format!("new mail from {}: \"{}\"", msg["from"].as_str().unwrap_or("?"), msg["subject"].as_str().unwrap_or("")), msg));
+        events.push((called(&msg), msg));
     }
-    Ok(Found { events, bookmark: json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid }), more: got.older, ..Default::default() })
+    let mut left_out: Vec<String> = got.left_out.iter().map(|raw| called(&mail::parse(raw))).collect();
+    if got.older > 0 {
+        left_out.push(format!("{} older messages, not looked at", got.older));
+    }
+    Ok(Found { events, bookmark: json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid }), left_out })
 }
 
 async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult<Found> {
@@ -1657,23 +1656,23 @@ mod tests {
         sqlx::query("CREATE TRIGGER no BEFORE UPDATE OF state ON triggers WHEN instr(NEW.state, 'boom') BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
         assert!(record(&db, &row, some(2), vec![], Mark::State(json!({ "lastUid": "boom" })), false, false).await.is_err());
         assert_eq!(runs(&db, None, None, 10).await.unwrap().len(), 0, "no run without its bookmark");
-        let (ids, start) = record(&db, &row, some(3), vec![left_out(4, vec!["a".into()], 3)], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
+        let (ids, start) = record(&db, &row, some(3), vec![left_out((0..24).map(|i| format!("f{i}")).collect(), 3)], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
         assert_eq!((ids.len(), start.as_slice()), (4, &ids[..2]), "the first two get the hour's cap");
         assert_eq!(get_row(&db, &t.id).await.unwrap().unwrap().state(), json!({ "nextPollAt": 9, "lastUid": 5 }));
         let all = runs(&db, None, Some("skipped"), 10).await.unwrap();
         assert!(all.iter().any(|r| r.row.error.as_deref().unwrap().contains("over its cap")));
-        assert!(all.iter().any(|r| r.row.source.starts_with("4 more came") && r.row.error.as_deref().unwrap().ends_with("Not run: a; and 3 more.")), "{all:?}");
+        assert!(all.iter().any(|r| r.row.source.starts_with("24 more came") && r.row.error.as_deref().unwrap().ends_with("f19; and 4 more.")), "{all:?}");
     }
 
     #[test]
     fn after_a_long_gap_the_newest_run_and_the_rest_are_named() {
-        let found = Found { events: (1..=5).map(|i| (format!("mail {i}"), json!(i))).collect(), more: 7, ..Default::default() };
+        let found = Found { events: (1..=5).map(|i| (format!("mail {i}"), json!(i))).collect(), left_out: vec!["7 older".into()], ..Default::default() };
         let (run, rest) = newest_first(found, 2);
         assert_eq!(run.iter().map(|r| r.1.as_i64().unwrap()).collect::<Vec<_>>(), [5, 4]);
         let ((what, event), why) = rest.unwrap();
-        assert!(what.starts_with("10 more came"), "{what}");
-        assert_eq!(event["leftOut"], 10);
-        assert!(why.contains("Not run: mail 3; mail 2; mail 1; and 7 more."), "{why}");
+        assert!(what.starts_with("4 more came"), "{what}");
+        assert_eq!(event["leftOut"], 4);
+        assert!(why.contains("Not run: mail 3; mail 2; mail 1; 7 older."), "{why}");
         assert!(newest_first(Found { events: vec![("one".into(), json!(1))], ..Default::default() }, 2).1.is_none());
     }
 

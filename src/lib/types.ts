@@ -146,6 +146,10 @@ export interface Trigger {
   retries: number;
   backoffSeconds: number;
   dailyCapUsd: number | null;
+  /** A run that a close, crash or restart cuts off goes on from its last finished step. */
+  carryOn: boolean;
+  /** How many of the things that happened while MultiZone was closed it runs for, newest first. 0: off. */
+  catchUp: number;
   spentTodayUsd: number;
   /** Webhooks: the path to POST to, token included. */
   hookPath?: string;
@@ -170,6 +174,8 @@ export interface TriggerInput {
   retries?: number;
   backoffSeconds?: number;
   dailyCapUsd?: number | null;
+  carryOn?: boolean;
+  catchUp?: number;
   password?: string;
   newToken?: boolean;
 }
@@ -188,7 +194,12 @@ export interface TriggerRun {
   costMicros: number;
   steps: {
     type: string;
+    /** "cut_off": MultiZone closed in the middle of something that can't simply be repeated, and it asks. */
     status: string;
+    /** A cut-off step whose half-done call can be run again. */
+    canRepeat?: boolean;
+    /** How often it went on after a close. */
+    carried?: number;
     chatId?: string;
     message?: string;
     at: number;

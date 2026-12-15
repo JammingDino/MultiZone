@@ -121,7 +121,8 @@ pub struct Poll {
     pub messages: Vec<(u32, Vec<u8>)>,
     pub uid_validity: u32,
     pub last_uid: u32,
-    /// `poll_newest`: new messages left alone (older than the ones fetched).
+    /// `poll_newest`: the headers of the wanted messages beyond `max`, newest first, and how many older ones were not looked at.
+    pub left_out: Vec<Vec<u8>>,
     pub older: usize,
 }
 
@@ -140,8 +141,8 @@ pub async fn poll(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, ma
     poll_from(cfg, password, last, max, None).await
 }
 
-/// The newest `max` messages since the bookmark that are `wanted`, oldest first, after a long gap. It looks at no
-/// more than 100, and moves the bookmark past all of them.
+/// The newest `max` messages since the bookmark that are `wanted`, oldest first, after a long gap; of the others only
+/// the headers. It looks at no more than 100, and moves the bookmark past all of them.
 pub async fn poll_newest(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max: usize, wanted: &(dyn Fn(&[u8]) -> bool + Sync)) -> AppResult<Poll> {
     search(cfg, password, last, max, None, Some(wanted)).await
 }
@@ -160,7 +161,7 @@ async fn search(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max:
     let sel = c.cmd(&format!("SELECT {}", quote(&folder))).await?;
     let validity = bracket_number(&sel, "UIDVALIDITY").unwrap_or(0);
     let next = bracket_number(&sel, "UIDNEXT");
-    let mut out = Poll { messages: Vec::new(), uid_validity: validity, last_uid: 0, older: 0 };
+    let mut out = Poll { messages: Vec::new(), uid_validity: validity, last_uid: 0, left_out: vec![], older: 0 };
     let resume = match (last, backfill) {
         (Some((v, uid)), _) if v == validity => Some((uid, format!("UID SEARCH UID {}:*", uid + 1))),
         (_, Some("")) => Some((0, "UID SEARCH UID 1:*".to_string())),
@@ -186,12 +187,14 @@ async fn search(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max:
                 out.last_uid = uids.last().copied().unwrap_or(uid);
                 let mut left = uids;
                 for _ in 0..100 {
-                    if out.messages.len() >= max {
-                        break;
-                    }
                     let Some(u) = left.pop() else { break };
-                    let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[])")).await?;
-                    out.messages.extend(got.into_iter().find(|(_, lit)| !lit.is_empty()).filter(|(_, raw)| wanted(raw)).map(|(_, raw)| (u, raw)));
+                    let full = out.messages.len() >= max;
+                    let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[{}])", if full { "HEADER" } else { "" })).await?;
+                    let Some((_, raw)) = got.into_iter().find(|(_, lit)| !lit.is_empty()).filter(|(_, raw)| wanted(raw)) else { continue };
+                    match full {
+                        true => out.left_out.push(raw),
+                        false => out.messages.push((u, raw)),
+                    }
                 }
                 out.older = left.len();
                 out.messages.reverse();
@@ -275,7 +278,7 @@ mod tests {
         let bank = |raw: &[u8]| matches(&crate::triggers::mail::parse(raw), "bank", "");
         let got = poll_newest(&cfg(port), "secret", Some((7, 1)), 2, &bank).await.unwrap();
         assert_eq!(got.messages.iter().map(|m| m.0).collect::<Vec<_>>(), [6, 8], "the two newest that match, oldest first");
-        assert_eq!((got.last_uid, got.older), (8, 4), "past all of them: 2 to 5 were not looked at");
+        assert_eq!((got.last_uid, got.left_out.len(), got.older), (8, 2, 0), "the bank's 2 and 4 are only named");
         let none = poll_newest(&cfg(port), "secret", Some((7, 8)), 2, &bank).await.unwrap();
         assert_eq!((none.messages.len(), none.last_uid, none.older), (0, 8, 0));
     }

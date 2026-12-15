@@ -532,7 +532,7 @@ async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<PathBuf>, roo
     }
     *room -= run.len();
     if !names.is_empty() {
-        skip.push(super::left_out(names.len(), names, w.most));
+        skip.push(super::left_out(names, w.most));
     }
     (run, skip, seen)
 }
