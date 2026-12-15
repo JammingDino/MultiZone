@@ -883,6 +883,13 @@ html.translucent .trellis [data-trellis-part="surface"] {
 .trellis [data-trellis-part="surface"] {
   will-change: auto;
 }
+/* A tab behind another stays mounted (its scroll place, its draft), and Trellis
+   only makes it invisible: still styled and laid out on every pane resize and
+   every token it is streamed. This skips all of that until it is shown, and
+   keeps the state. `inert` is what Trellis sets on exactly those surfaces. */
+.trellis [data-trellis-part="surface"][inert] > [data-trellis-part="content"] {
+  content-visibility: hidden;
+}
 html.glass-tinted {
   --mz-pane-tint: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg));
 }
