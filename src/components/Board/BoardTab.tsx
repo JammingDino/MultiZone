@@ -968,10 +968,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     // Moving the window to another screen, or the browser's own zoom, changes the pixel ratio without resizing the pane.
-    let mq: MediaQueryList | null = null;
-    const watchDpr = () => { mq?.removeEventListener("change", onDpr); mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`); mq.addEventListener("change", onDpr); };
+    let mq: MediaQueryList | null = null, ratio = window.devicePixelRatio;
+    const watchDpr = () => { ratio = window.devicePixelRatio; mq?.removeEventListener("change", onDpr); mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`); mq.addEventListener("change", onDpr); };
     const onDpr = () => { fit(); watchDpr(); };
     watchDpr();
+    const checkDpr = () => { if (window.devicePixelRatio !== ratio) onDpr(); }; // the query's event does not always come, so the pointer's first move on the board looks too
+    window.addEventListener("resize", checkDpr);
+    wrap.addEventListener("pointermove", checkDpr, { passive: true });
     const at = (e: { clientX: number; clientY: number }): Pt => {
       const r = cv.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -1022,6 +1025,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return () => {
       ro.disconnect();
       mq?.removeEventListener("change", onDpr);
+      window.removeEventListener("resize", checkDpr);
+      wrap.removeEventListener("pointermove", checkDpr);
       mo.disconnect();
       calm.removeEventListener("change", onCalm);
       cv.removeEventListener("pointerrawupdate", onRaw);
