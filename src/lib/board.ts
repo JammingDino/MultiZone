@@ -45,8 +45,12 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+const strokeBoxes = new WeakMap<BoardStroke, Box>(); // a stroke on a board never changes: an edit is a new one
 /** Whether a circle of radius r at (x, y) touches the stroke's line or its width. */
 export function touches(s: BoardStroke, x: number, y: number, r: number): boolean {
+  let b = strokeBoxes.get(s);
+  if (!b) strokeBoxes.set(s, (b = bounds({ ...s, t: "stroke" })));
+  if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
   const p = s.p;
   for (let i = 0; i + 2 < p.length; i += 3) {
     const j = i + 3 < p.length ? i + 3 : i; // a one-point stroke is a dot
@@ -59,6 +63,19 @@ export function touches(s: BoardStroke, x: number, y: number, r: number): boolea
 export type Box = [number, number, number, number]; // x0, y0, x1, y1
 
 /** shortcut: a text box is sized by 0.6 em a letter and 1.25 em a line, not measured; measure with the canvas if the selection box looks off. */
+/** The lines of `s` wrapped to `width`, words kept whole, measured by `measure`. */
+export function wrapText(s: string, width: number, measure: (t: string) => number): string[] {
+  const out: string[] = [];
+  for (const para of s.split("\n")) {
+    let line = "";
+    for (const word of para.split(/(?<= )/)) {
+      if (line && measure(line + word) > width) { out.push(line.trimEnd()); line = word; } else line += word;
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
 export const textSize = (s: string, size: number): [number, number] => {
   const lines = s.split("\n");
   return [Math.max(1, ...lines.map((l) => l.length)) * size * 0.6, lines.length * size * 1.25];
@@ -127,6 +144,7 @@ export function bounds(it: BoardItem): Box {
     case "text": {
       const tex = inlineTex(it);
       if (tex) { const [w, h] = mathSizes.get(mathKey(tex)) ?? textSize(it.s.replace(/\$/g, ""), it.size); return [it.x, it.y, it.x + w, it.y + h]; }
+      if (it.w && !it.calc) return [it.x, it.y, it.x + it.w, it.y + wrapText(it.s, it.w, (t) => t.length * it.size * 0.6).length * it.size * 1.25]; // a set width: the words wrap to it (shortcut: an estimate of the letters' width, as textSize)
       const [w, h] = textSize(it.s, it.size);
       return [it.x, it.y, it.x + w + (it.calc ? it.size * 9 : 0), it.y + h]; // room for the answers
     }
@@ -273,9 +291,9 @@ export function within(it: BoardItem, x: number, y: number, r: number): boolean 
 }
 
 const milli = (n: number) => Math.round(n * 1000) / 1000;
-/** A stroke's points put elsewhere by `X` and `Y` (its pressures kept), to a thousandth of a unit as they were drawn: a moved line must not take twice the room in the save. */
+/** A stroke's points put elsewhere by `X` and `Y` (its pressures kept), to a thousandth of a unit as they were drawn: a moved line must not take three times the room in the save. */
 export function strokeTo(p: number[], X: (x: number, y: number) => number, Y: (x: number, y: number) => number): number[] {
-  const to = new Array<number>(p.length);
+  const to = new Array<number>(p.length); // a plain loop: every point of every chosen line goes through here each time the hand moves
   for (let i = 0; i < p.length; i += 3) { to[i] = milli(X(p[i], p[i + 1])); to[i + 1] = milli(Y(p[i], p[i + 1])); to[i + 2] = p[i + 2]; }
   return to;
 }
@@ -312,10 +330,18 @@ export function eraseAt(items: BoardItem[], x: number, y: number, r: number): Bo
   return left.length === items.length ? items : left;
 }
 
+/** Strokes that are another one moved, and how far: what was worked out for the first (its outline) still fits. */
+const shifts = new WeakMap<BoardItem, { of: BoardItem; dx: number; dy: number }>();
+export const shiftOf = (it: BoardItem | BoardStroke) => shifts.get(it as BoardItem);
 /** The item moved by (dx, dy). */
 export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {
-    case "stroke": return { ...it, p: strokeTo(it.p, (x) => x + dx, (_, y) => y + dy) };
+    case "stroke": {
+      const was = shifts.get(it), of = was?.of ?? it, mx = dx + (was?.dx ?? 0), my = dy + (was?.dy ?? 0); // from where it was drawn, so many small moves don't drift
+      const to: BoardItem = { ...it, p: strokeTo((of as BoardStroke).p, (x) => x + mx, (_, y) => y + my) };
+      shifts.set(to, { of, dx: mx, dy: my });
+      return to;
+    }
     case "shape": case "dim": case "ruler": return withPts({ ...it, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy }, (x, y) => [x + dx, y + dy]);
     case "angle": return { ...it, x: it.x + dx, y: it.y + dy, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
     default: return { ...it, x: it.x + dx, y: it.y + dy };
@@ -332,16 +358,18 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
   switch (it.t) {
     case "stroke": return { ...it, w: it.w * m, p: strokeTo(it.p, X, (_, y) => Y(y)) };
     case "shape": {
-      if (!it.rot) return withPts({ ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way
+      // a shape keeps its line weight, as the original's (only ink, drawn by hand, grows thicker with it)
+      if (!it.rot) return withPts({ ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way
       // a turned box: its middle moves with the scale; each of its own sides stretches by how much the scale stretches that direction (exact at quarter turns)
       const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], fx = Math.hypot(sx * c, sy * s), fy = Math.hypot(sx * s, sy * c);
       const [cx, cy, ex, ey] = [X((it.x1 + it.x2) / 2), Y((it.y1 + it.y2) / 2), ((it.x2 - it.x1) / 2) * fx, ((it.y2 - it.y1) / 2) * fy];
-      return { ...it, w: it.w * m, x1: cx - ex, y1: cy - ey, x2: cx + ex, y2: cy + ey };
+      return { ...it, x1: cx - ex, y1: cy - ey, x2: cx + ex, y2: cy + ey };
     }
-    case "text": case "math": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
-    case "dim": return { ...it, w: it.w * m, off: it.off * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+    case "text": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m, ...(it.w ? { w: it.w * Math.abs(sx) } : {}) };
+    case "math": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
+    case "dim": return { ...it, off: it.off * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "ruler": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
-    case "angle": return { ...it, w: it.w * m, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+    case "angle": return { ...it, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     default: {
       if (it.t === "symbol" && it.rot) { // as a turned box shape: the middle moves, each own side stretches as the scale does that way
         const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], w = it.w * Math.hypot(sx * c, sy * s), h = it.h * Math.hypot(sx * s, sy * c), [cx, cy] = [X(it.x + it.w / 2), Y(it.y + it.h / 2)];
@@ -394,7 +422,7 @@ export function cleanItems(v: unknown): BoardItem[] {
     switch (i.t) {
       case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
       case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num) && (i.pts === undefined || (Array.isArray(i.pts) && i.pts.length % 2 === 0 && i.pts.every(num))) && (i.cv === undefined || (Array.isArray(i.cv) && i.cv.length === 2 && i.cv.every(num)));
-      case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c);
+      case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c) && (i.w === undefined || (num(i.w) && i.w > 0));
       case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
       case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
       case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);
@@ -410,7 +438,8 @@ export function cleanItems(v: unknown): BoardItem[] {
 }
 
 /** Where the turn handle of a selection box `b` sits at zoom `z`: on a stalk above the middle of its top, as the original's ring. */
-export const turnHandleAt = (b: Box, z: number): [number, number] => [(b[0] + b[2]) / 2, b[1] - 30 / z];
+/** Where the turn handle sits over selection box `b`: on a stalk, further up after a pen or finger (the original's 28 / 38 px). */
+export const turnHandleAt = (b: Box, z: number, coarse = false): [number, number] => [(b[0] + b[2]) / 2, b[1] - (coarse ? 40 : 30) / z];
 
 /** The handle of `b` within r of (x, y): corners 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left; the middles of the sides 4 top, 5 right, 6 bottom, 7 left (as the original's eight handles); or -1. */
 export function cornerAt(b: Box, x: number, y: number, r: number): number {
@@ -540,6 +569,7 @@ const sidePoint = (it: BoardItem, tx: number, ty: number) => unturned(it, tx, ty
  * The same array when nothing moved, so nothing saves.
  */
 export function relink(items: BoardItem[]): BoardItem[] {
+  const unsized = (it?: BoardItem) => { const tex = it && (it.t === "math" ? it : it.t === "text" ? inlineTex(it) : null); return !!tex && !mathSizes.has(mathKey(tex)); }; // maths not typeset yet (a board just opened): what is tied to it stays where it was left, as its size is a guess
   let ids: Map<string, BoardItem> | null = null;
   let out = items;
   items.forEach((it, i) => {
@@ -548,8 +578,8 @@ export function relink(items: BoardItem[]): BoardItem[] {
       const n = { ...it }, A = it.ar && ids.get(it.ar[0]), B = it.br && ids.get(it.br[0]);
       if (it.ar && !A) delete n.ar;
       if (it.br && !B) delete n.br;
-      if (A) [n.x1, n.y1] = placeOn(A, it.ar![1], it.ar![2]);
-      if (B) [n.x2, n.y2] = placeOn(B, it.br![1], it.br![2]);
+      if (A && !unsized(A)) [n.x1, n.y1] = placeOn(A, it.ar![1], it.ar![2]);
+      if (B && !unsized(B)) [n.x2, n.y2] = placeOn(B, it.br![1], it.br![2]);
       if (n.ar !== it.ar || n.br !== it.br || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
         if (out === items) out = [...items];
         out[i] = n;
@@ -558,10 +588,11 @@ export function relink(items: BoardItem[]): BoardItem[] {
     }
     if (it.t !== "shape" || !(it.a || it.b)) return;
     ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
-    const A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
+    let A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
     const n: BoardShape = { ...it };
     if (it.a && !A) { delete n.a; delete n.af; }
     if (it.b && !B) { delete n.b; delete n.bf; }
+    if (unsized(A) || unsized(B)) A = B = undefined;
     const [ca, cb] = [A ? centre(geom(A)) : [it.x1, it.y1], B ? centre(geom(B)) : [it.x2, it.y2]];
     const at = it.r === "elbow" ? sidePoint : edgePoint, p = it.pts, L = p ? p.length : 0;
     // a polyline or moment leaves each end toward its next point; a wire sits on the terminal it was tied to

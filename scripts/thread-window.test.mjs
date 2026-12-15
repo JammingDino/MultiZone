@@ -1,7 +1,7 @@
 // A long thread mounts only its latest turns, grows upward, and never slides under a reader.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "../src/lib/threadWindow.ts";
+import { firstTurns, mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "../src/lib/threadWindow.ts";
 
 test("a short chat mounts everything; a long one only its last page", () => {
   assert.equal(mountStart(10, null), 0);
@@ -35,4 +35,11 @@ test("a window opened down to an old message stays open until a turn arrives", (
   const jumped = startToReach(total - THREAD_PAGE, 0);
   assert.equal(slideWhileFollowing(total, total, jumped, true), jumped);
   assert.equal(slideWhileFollowing(total + 1, total, jumped, true), total + 1 - THREAD_PAGE, "then a new turn while following");
+});
+
+test("the first frame fills the window it opens in, and never more than a page", () => {
+  assert.equal(firstTurns(2160), 15);
+  assert.equal(firstTurns(1067), 8);
+  assert.equal(firstTurns(300), 6);
+  assert.equal(firstTurns(20000), THREAD_PAGE);
 });

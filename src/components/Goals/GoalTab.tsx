@@ -6,14 +6,12 @@ import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { boardTab, GOALS_TAB, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
+import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
+import { openGoals } from "./openGoals";
 import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-
-/** Open the goals list (with the new-goal form), or one goal, in the focused pane. */
-export const openGoals = (id?: string) => useApp.getState().updateTabLayout((l) => openTab(l, id ? goalTab(id) : GOALS_TAB));
 
 const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 const INPUT = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none";

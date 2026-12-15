@@ -152,7 +152,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
           {shown.length > 0 && (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
           <span>
             {shown.length > 0 ? plural(shown.length) : `${plural(rows.length)}, shown under their tools`}
-            {changeSet?.truncated ? " (and more)" : ""}
+            {changeSet?.truncated ? " (and more; big folder, partly checked)" : ""}
           </span>
           {total.any && (
             <span className="tabular-nums">

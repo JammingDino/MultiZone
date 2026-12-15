@@ -1,0 +1,16 @@
+// Apart from the zones and skills themselves, so starting the app doesn't load their text to learn there is nothing to seed.
+
+/** Bump when the shipped curated set changes so existing installs re-seed the
+ * library (idempotent — stable ids overwrite, user snapshots are untouched). */
+export const CURATED_LIBRARY_VERSION = 13;
+
+/**
+ * Highest version of the built-in set that has been seeded. Bumped whenever a
+ * skill is *added* to defaultSkills.ts, so an install that seeded an earlier set picks the new
+ * one up — one-time seeding alone would mean only brand-new installs ever see
+ * anything added later.
+ *
+ * 1 — `about-this-app` (0.9.11).
+ * 2 — `frontend-design` retired (0.23.3); see `RETIRED_SKILLS` in retiredSkills.ts.
+ */
+export const SKILL_SEED_VERSION = 2;

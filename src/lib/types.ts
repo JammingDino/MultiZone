@@ -146,6 +146,10 @@ export interface Trigger {
   retries: number;
   backoffSeconds: number;
   dailyCapUsd: number | null;
+  /** A run that a close, crash or restart cuts off goes on from its last finished step. */
+  carryOn: boolean;
+  /** How many of the things that happened while MultiZone was closed it runs for, newest first. 0: off. */
+  catchUp: number;
   spentTodayUsd: number;
   /** Webhooks: the path to POST to, token included. */
   hookPath?: string;
@@ -170,6 +174,8 @@ export interface TriggerInput {
   retries?: number;
   backoffSeconds?: number;
   dailyCapUsd?: number | null;
+  carryOn?: boolean;
+  catchUp?: number;
   password?: string;
   newToken?: boolean;
 }
@@ -188,7 +194,12 @@ export interface TriggerRun {
   costMicros: number;
   steps: {
     type: string;
+    /** "cut_off": MultiZone closed in the middle of something that can't simply be repeated, and it asks. */
     status: string;
+    /** A cut-off step whose half-done call can be run again. */
+    canRepeat?: boolean;
+    /** How often it went on after a close. */
+    carried?: number;
     chatId?: string;
     message?: string;
     at: number;
@@ -882,6 +893,17 @@ export interface McpServerStatus {
 export interface McpServerView extends McpServer {
   tools: McpTool[];
   status: McpServerStatus;
+  /** Whether its command may run: "pending" until approved, and again after any edit. */
+  trust: McpServerTrust;
+}
+
+export interface McpServerTrust {
+  state: "trusted" | "pending" | "notNeeded";
+  fingerprint: string | null;
+  program: string | null;
+  args: string[];
+  /** Names only; the values are part of what is approved but never shown. */
+  envKeys: string[];
 }
 
 /**
@@ -1364,6 +1386,12 @@ export interface AppSettings {
    * on, so a browser can open it by IP and pair like a phone. Read per request.
    */
   apiServeUi: boolean;
+  /**
+   * Serve the web app to your own Tailscale devices at an https `…ts.net`
+   * address, through `tailscale serve` (tailnet only, never Funnel). Applied
+   * at once while the API server is listening (`remote::tailnet`). Off by default.
+   */
+  apiTailnetHttps: boolean;
   /** A phone on its own syncs chats with its paired computer (phase B). On by default. */
   phoneSync: boolean;
   /**
@@ -1461,8 +1489,19 @@ export interface AppSettings {
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
   boardPaperColor: string;
-  /** What one finger does on a new board. */
-  boardTouch: "draw" | "pan";
+  /** What one finger does on every board, at once: "auto" draws until a pen has been used on this device, then pans. */
+  boardTouch: "auto" | "draw" | "pan";
+  /** How big a board's controls and handles are: 1 to 2, or 0 to follow the board's size on screen. */
+  boardControlSize: number;
+  /** A board's panels, each folded away by its own handle: the tools on the left, the style panel on the right, the actions along the top, the zoom bar and pages along the bottom. */
+  boardToolsShown: boolean;
+  boardStyleShown: boolean;
+  boardTopShown: boolean;
+  boardBottomShown: boolean;
+  /** Every panel put away at once (Ctrl+\), whatever each one's own state. */
+  boardClear: boolean;
+  /** The line under the pen goes straight to the screen, ahead of the page; off if it flickers. */
+  boardFastInk: boolean;
   /** Pen setups: saved pens to switch between (toolbar, right-click menu, Alt+1…8), at most eight. */
   boardPens: BoardPen[];
   /** Holding a finger still on a board opens the right-click menu there. */
@@ -1578,6 +1617,11 @@ export interface AppSettings {
    * or argument name. What was fixed shows on the tool result and in Replay.
    */
   repairToolCalls: boolean;
+  /**
+   * Run a tool call the model wrote out as text instead of making. Off: the same text can be a
+   * quote from a web page, a file, an email or a guest. Needs `repairToolCalls`.
+   */
+  rescueTextCalls: boolean;
   /**
    * A turn refused at the plan's usage limit waits for the reset and then
    * sends a continue message into the chat (0.23.0), up to three times.
@@ -2115,6 +2159,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   apiBindAddress: "",
   apiDiscovery: true,
   apiServeUi: false,
+  apiTailnetHttps: false,
   phoneSync: true,
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
@@ -2141,7 +2186,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardTapUndo: true,
   boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
-  boardTouch: "draw",
+  boardTouch: "auto",
+  boardControlSize: 0,
+  boardToolsShown: true,
+  boardStyleShown: true,
+  boardTopShown: true,
+  boardBottomShown: true,
+  boardClear: false,
+  boardFastInk: true,
   boardPens: [],
   boardHoldMenu: true,
   boardHoldPen: true,
@@ -2171,6 +2223,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   googleDrafts: false,
   browserPath: "",
   repairToolCalls: true,
+  rescueTextCalls: false,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
   usageHistory: true,
@@ -2793,6 +2846,9 @@ export interface RemoteStatus {
   interfaces: NetworkInterface[];
   /** False on a machine whose only address is loopback. */
   lanAvailable: boolean;
+  /** The web app's https address on the tailnet while Tailscale serves it, and why not when that failed. */
+  tailnetUrl: string | null;
+  tailnetError: string | null;
 }
 
 /** A device that has been through pairing. The token is never here — the
@@ -3397,7 +3453,8 @@ export interface BoardShape {
   cv?: [number, number];
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
-export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number; /** the original's Hand font; Clean (sans) when absent */ font?: "hand"; /** lines centred or to the right of the widest; left when absent */ al?: "c" | "r" }
+export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number; /** the original's Hand font; Clean (sans) when absent */ font?: "hand"; /** lines centred or to the right of the widest; left when absent */ al?: "c" | "r";
+  /** a width the words wrap to (dragged out with the text tool, as the original's); grows with the words when absent */ w?: number }
 /** A sticky note: a coloured box (`bg`) with text. */
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */

@@ -159,6 +159,15 @@ impl Cdp {
                 } else if v["method"] == "Target.detachedFromTarget" {
                     let sid = v["params"]["sessionId"].as_str().unwrap_or("");
                     at.lock().unwrap().retain(|(s, _)| s != sid);
+                } else if v["method"] == "Fetch.requestPaused" {
+                    let mut msg = match v["params"]["request"]["url"].as_str().and_then(closed_page) {
+                        Some(_) => json!({ "id": 0, "method": "Fetch.failRequest", "params": { "requestId": v["params"]["requestId"], "errorReason": "AccessDenied" } }),
+                        None => json!({ "id": 0, "method": "Fetch.continueRequest", "params": { "requestId": v["params"]["requestId"] } }),
+                    };
+                    if let Some(sid) = v["sessionId"].as_str() {
+                        msg["sessionId"] = json!(sid);
+                    }
+                    let _ = t.send(Message::text(msg.to_string()));
                 } else if v["method"] == "Page.downloadWillBegin" {
                     downloads.fetch_add(1, Ordering::Relaxed);
                 }
@@ -367,6 +376,8 @@ async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<AtomicU64
     let t = found.ok_or("the browser opened no page")?;
     let cdp = Cdp::connect(&t.ws, dl.clone()).await?;
     cdp.call("Page.enable", json!({})).await?;
+    // Only `file:` loads are held for [`closed_page`]; web pages run untouched.
+    cdp.call("Fetch.enable", json!({ "patterns": [{ "urlPattern": "file://*" }] })).await?;
     // Cross-site iframes get their own session so the agent can look inside them.
     let _ = cdp.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true })).await;
     // Downloads land in a folder of ours, to be taken into the chat's files.
@@ -1008,6 +1019,9 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
                 return Err("browser_open needs a `url`".into());
             }
             let url = if url.contains("://") || url.starts_with("about:") || url.starts_with("data:") { url.to_string() } else { format!("https://{url}") };
+            if let Some(why) = closed_page(&url) {
+                return Err(why);
+            }
             let r = s.cdp.call("Page.navigate", json!({ "url": url })).await?;
             if let Some(e) = r["errorText"].as_str() {
                 return Err(format!("could not open {url}: {e}"));
@@ -1175,6 +1189,11 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             out["new_tab"] = json!(format!("A new tab opened and is now the current one: {url}"));
         }
     }
+    // A tab the page opened may have loaded one before we were attached to it.
+    if let Some(why) = s.frames().await.iter().find_map(|f| closed_page(&f.url)) {
+        let _ = s.cdp.call("Page.navigate", json!({ "url": "about:blank" })).await;
+        return Err(why);
+    }
     let (saved, refused) = take_downloads(db, chat_id, &s, begun0).await;
     if !saved.is_empty() {
         out["downloads"] = json!(saved);
@@ -1271,6 +1290,11 @@ pub const DOWNLOAD_CAP: u64 = 50 * 1024 * 1024;
 /// attachments (by file name), or a file inside the project folder (relative or
 /// absolute, symlinks resolved). Anything else is refused.
 pub fn upload_path(name: &str, attachments: &[(String, String)], project: Option<&Path>) -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    upload_path_in(name, attachments, project, home.as_deref(), ROOT.get().and_then(|r| r.parent()))
+}
+
+fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<&Path>, home: Option<&Path>, data: Option<&Path>) -> Result<PathBuf, String> {
     if let Some((_, p)) = attachments.iter().rev().find(|(n, _)| n == name) {
         let p = PathBuf::from(p);
         return if p.is_file() { Ok(p) } else { Err(format!("the attachment `{name}` is gone from disk")) };
@@ -1285,7 +1309,48 @@ pub fn upload_path(name: &str, attachments: &[(String, String)], project: Option
     if !real.starts_with(&project) || !real.is_file() {
         return Err(format!("`{name}` is outside the chat's attachments and the project folder: only those can be uploaded"));
     }
+    if let Some(why) = sensitive(&real, home, data) {
+        return Err(format!("`{name}` is {why}, so it is never uploaded, even from the project folder"));
+    }
     Ok(real)
+}
+
+/// Why a `file:` page may not open: the app's own files, and what is never uploaded.
+fn closed_page(url: &str) -> Option<String> {
+    let p = crate::own_data::file_url(url)?;
+    crate::own_data::refuse(&p).or_else(|| {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        sensitive(&crate::own_data::real(&p), home.as_deref(), None).map(|why| format!("{} is {why}, so the browser doesn't open it", p.display()))
+    })
+}
+
+/// Why a resolved path must never be uploaded (credentials, keys, the app's own data), if it must not.
+fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'static str> {
+    let home = home.and_then(|h| h.canonicalize().ok());
+    if let Some(h) = &home {
+        for d in [".ssh", ".aws", ".gnupg", ".config/gcloud", ".config/gh", ".kube", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+                  ".cargo/credentials", ".cargo/credentials.toml", "Library/Keychains", "Library/Cookies", "Library/Safari",
+                  "Library/Application Support/Google/Chrome", "Library/Application Support/Chromium", "Library/Application Support/BraveSoftware",
+                  "Library/Application Support/Microsoft Edge", "Library/Application Support/Arc", "Library/Application Support/Firefox",
+                  ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".mozilla"] {
+            let d = h.join(d);
+            // A dotfile manager links the folder, or each file in it, to somewhere else: `real` is that place.
+            if real.starts_with(&d)
+                || d.canonicalize().is_ok_and(|c| real.starts_with(c))
+                || !d.starts_with(h.join("Library")) && std::fs::read_dir(&d).into_iter().flatten().flatten().any(|e| e.path().canonicalize().is_ok_and(|c| real.starts_with(c)))
+            {
+                return Some("a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)");
+            }
+        }
+    }
+    if data.and_then(|d| d.canonicalize().ok()).is_some_and(|d| real.starts_with(d)) || crate::own_data::held().has(real) {
+        return Some("inside MultiZone's own data folder");
+    }
+    let n = real.file_name()?.to_string_lossy().to_lowercase();
+    if n == ".env" || n == ".envrc" || n.starts_with(".env.") || n.ends_with(".p12") || n.ends_with(".pem") || n.ends_with(".key") || n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.starts_with("id_ecdsa") || n.starts_with("id_dsa") {
+        return Some("a secrets or private-key file (.env, .pem, id_*)");
+    }
+    None
 }
 
 #[derive(Debug, Default)]
@@ -1548,6 +1613,50 @@ mod tests {
         {
             std::os::unix::fs::symlink(&secret, project.join("link.txt")).unwrap();
             assert!(upload_path("link.txt", &rows, p).is_err(), "a symlink out of the project is followed and refused");
+        }
+    }
+
+    #[test]
+    fn credentials_are_never_uploaded_even_when_the_project_is_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let data = home.join("appdata");
+        for (d, f) in [(".ssh", "config"), (".aws", "credentials"), (".gnupg", "k"), (".config/gcloud", "a.json"), (".kube", "config"),
+                       (".docker", "config.json"), ("Library/Keychains", "login.keychain"), (".config/gh", "hosts.yml"), (".cargo", "credentials.toml"),
+                       ("Library/Application Support/Google/Chrome", "Cookies"), ("work", ".envrc"), ("work", "x.p12"), ("appdata", "db.sqlite"), ("work", ".env"), ("work", "x.pem"), ("work", "id_ed25519")] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+            let p = home.join(d).join(f);
+            std::fs::write(&p, b"s").unwrap();
+            assert!(sensitive(&p, Some(&home), Some(&data)).is_some(), "{d}/{f}");
+        }
+        for f in [".netrc", ".npmrc", ".pypirc", ".git-credentials"] {
+            std::fs::write(home.join(f), b"s").unwrap();
+            assert!(sensitive(&home.join(f), Some(&home), Some(&data)).is_some(), "{f}");
+        }
+        std::fs::write(home.join("work/cv.txt"), b"ok").unwrap();
+        assert!(sensitive(&home.join("work/cv.txt"), Some(&home), Some(&data)).is_none());
+        #[cfg(unix)]
+        {
+            // Dotfile managers: the whole folder linked, or a file in it.
+            std::fs::remove_dir_all(home.join(".aws")).unwrap();
+            std::fs::create_dir_all(home.join("dotfiles/aws")).unwrap();
+            std::fs::write(home.join("dotfiles/aws/credentials"), b"s").unwrap();
+            std::fs::write(home.join("dotfiles/kubeconf"), b"s").unwrap();
+            std::fs::write(home.join("dotfiles/readme"), b"ok").unwrap();
+            std::os::unix::fs::symlink(home.join("dotfiles/aws"), home.join(".aws")).unwrap();
+            std::os::unix::fs::symlink(home.join("dotfiles/kubeconf"), home.join(".kube/linked")).unwrap();
+            let s = |p: &str| sensitive(&home.join(p), Some(&home), Some(&data)).is_some();
+            assert!(s("dotfiles/aws/credentials") && s("dotfiles/kubeconf") && !s("dotfiles/readme"));
+        }
+        // upload_path with the project = home: ordinary files pass, a symlink into ~/.ssh does not
+        let up = |n: &str| upload_path_in(n, &[], Some(&home), Some(&home), Some(&data));
+        assert!(up("work/cv.txt").is_ok());
+        let msg = up(".ssh/config").unwrap_err();
+        assert!(msg.contains("never uploaded"), "{msg}");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(home.join(".ssh/config"), home.join("work/innocent.txt")).unwrap();
+            assert!(up("work/innocent.txt").is_err());
         }
     }
 

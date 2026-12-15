@@ -1308,7 +1308,7 @@ async fn insert_quiz_into(
         return Err(AppError::Invalid("a quiz needs at least one question with two or more options".into()));
     }
     spread_answers(&mut kept);
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let (set_id, first) = match into {
         Some(id) => {
             let after: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(ordinal) + 1, 0) FROM study_questions WHERE set_id = ?1")

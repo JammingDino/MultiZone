@@ -350,6 +350,7 @@ function keptWords(keys: string[]): string {
     k.startsWith("api") ? "its API settings"
     : k === "openIn" || k === "restoreWindow" ? "how the app opens"
     : k === "defaultDirectory" || k === "markdownMirrorDir" || k === "skillPackDirs" ? "its folders"
+    : k === "browserPath" ? "the agent's browser"
     : k;
   return [...new Set(keys.map(word))].join(", ");
 }

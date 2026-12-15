@@ -52,6 +52,17 @@ pub fn mask_command(s: &str) -> String {
     QUERY.replace_all(&USERINFO.replace_all(&s, format!("${{1}}{HIDDEN}@")), format!("${{1}}{HIDDEN}")).into_owned()
 }
 
+/// [`mask_command`] for a command line already split: `--token` and its value are two items.
+fn mask_args(args: &mut [Value]) {
+    let mut flag = String::new();
+    for a in args {
+        let Some(arg) = a.as_str().map(str::to_string) else { continue };
+        let after_flag = mask_command(&format!("{flag} {arg}")) == format!("{flag} {HIDDEN}");
+        *a = if after_flag { HIDDEN.into() } else { mask_command(&arg).into() };
+        flag = arg;
+    }
+}
+
 fn object(v: Option<&str>) -> Map<String, Value> {
     v.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
 }
@@ -66,6 +77,7 @@ fn walk(v: &mut Value) {
         Value::Array(a) => a.iter_mut().for_each(walk),
         Value::Object(o) => {
             let server = o.contains_key("transport");
+            let started = o.contains_key("program");
             for (k, v) in o.iter_mut() {
                 match (k.as_str(), &mut *v) {
                     ("apiKey", Value::String(s)) if !s.is_empty() => *s = HIDDEN.into(),
@@ -83,6 +95,8 @@ fn walk(v: &mut Value) {
                         }
                     }
                     ("env" | "headers", Value::Object(m)) if server => mask_values(m),
+                    // The approval card's split command line.
+                    ("args", Value::Array(a)) if started => mask_args(a),
                     (_, v) => walk(v),
                 }
             }
@@ -355,6 +369,14 @@ mod tests {
         for c in ["npx x --api-key S3C --v", "npx x --token=S3C", "API_KEY=S3C npx x", r#"npx mcp-remote https://h --header "X-Api-Key: S3C""#, "npx x https://h?token=S3C"] {
             assert!(!mask_command(c).contains("S3C") && mask_command(c).contains(HIDDEN), "{c} → {}", mask_command(c));
         }
+    }
+
+    #[test]
+    fn the_approval_cards_split_command_is_masked_too() {
+        let mut v = json!({ "trust": { "program": "npx", "args": ["-y", "gh-mcp", "--token", "S3C", "--api-key=S3C", "/Users/me/notes"], "envKeys": ["TOKEN"] } });
+        walk(&mut v);
+        assert_eq!(v["trust"]["args"], json!(["-y", "gh-mcp", "--token", HIDDEN, format!("--api-key={HIDDEN}"), "/Users/me/notes"]));
+        assert_eq!(v["trust"]["envKeys"], json!(["TOKEN"]));
     }
 
     fn provider(v: Value) -> ProviderInput {

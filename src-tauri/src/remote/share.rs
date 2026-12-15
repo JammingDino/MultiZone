@@ -434,6 +434,11 @@ impl GuestTurn {
     }
 }
 
+/// Whether the chat's running turn answers a guest (docs/LIVE_SHARING.md).
+pub fn is_guest_turn(chat_id: &str) -> bool {
+    GUEST_TURNS.lock().map_or(true, |m| m.contains_key(chat_id))
+}
+
 impl Drop for GuestTurn {
     fn drop(&mut self) {
         if let Ok(mut m) = GUEST_TURNS.lock() {
@@ -811,6 +816,10 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     if let Some(s) = active_board(db, board_id).await? {
         return update(db, &s.chat_id, cap_usd, hours, false).await;
     }
+    let mut items: Vec<Value> = board.items.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let named = with_ids(&mut items);
+    let items = Value::Array(items).to_string();
+    crate::commands::boards::fits_shared(items.len())?;
     let room: Option<String> = sqlx::query_scalar(
         "SELECT s.chat_id FROM chat_shares s JOIN chats c ON c.id = s.chat_id WHERE s.board_id = ?1 ORDER BY s.created_at DESC LIMIT 1",
     )
@@ -827,11 +836,10 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     };
     let share = start(db, &chat_id, cap_usd, hours).await?;
     sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
-    let mut items: Vec<Value> = board.items.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    if with_ids(&mut items) {
+    if named {
         sqlx::query("UPDATE boards SET items = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
             .bind(board_id)
-            .bind(Value::Array(items).to_string())
+            .bind(items)
             .bind(now_ts())
             .execute(db)
             .await?;
@@ -1151,7 +1159,23 @@ pub async fn messages(State(st): State<ApiState>, Extension(ctx): Extension<Gues
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;
+    let mut rows = json!(rows);
+    rows.as_array_mut().into_iter().flatten().for_each(guest_message);
     Ok(Json(rows).into_response())
+}
+
+/// A chat message as a guest gets it, read or streamed: the text their page draws. The host's hidden
+/// parts (a skill's instructions, an attached file's text), tool arguments and reasoning stay here.
+fn guest_message(m: &mut Value) {
+    m["toolCalls"] = Value::Null;
+    m["reasoning"] = Value::Null;
+    if let Some(Value::Array(mut parts)) = m["content"].as_str().and_then(|c| serde_json::from_str(c).ok()) {
+        // Plain text that happens to be a JSON list is no list of parts.
+        if parts.iter().any(|p| p["type"].is_string()) {
+            parts.retain(|p| p["type"] == "text");
+            m["content"] = json!(Value::Array(parts).to_string());
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1246,15 +1270,36 @@ pub async fn typing(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
     StatusCode::NO_CONTENT
 }
 
+/// The stream events the guest pages draw (guest.html, src/lib/hostAsk.ts). Everything else about the
+/// host's turn stays here: their queued and held messages, approvals, questions, tool results.
+const GUEST_STREAM: [&str; 8] =
+    ["user_message_saved", "assistant_start", "token", "tool_call_start", "assistant_saved", "done", "cancelled", "error"];
+
 /// Is this bus event about the guest's chat? Only its own turn, title and room.
 fn for_chat(name: &str, payload: &str, chat_id: &str, board_id: Option<&str>) -> bool {
     let v = serde_json::from_str::<Value>(payload).ok();
     let field = |k: &str| v.as_ref().and_then(|v| v.get(k)).and_then(Value::as_str);
     match name {
-        "stream" | "share-presence" | "chat-title-updated" | "board-cursor" => field("chatId") == Some(chat_id),
+        "stream" => {
+            field("chatId") == Some(chat_id)
+                && field("perspectiveZoneId").is_none()
+                && v.as_ref().and_then(|v| v.pointer("/event/type")).and_then(Value::as_str).is_some_and(|t| GUEST_STREAM.contains(&t))
+        }
+        "share-presence" | "chat-title-updated" | "board-cursor" => field("chatId") == Some(chat_id),
         // A shared board's own saves, by anyone; never another board's.
         "boards-changed" => board_id.is_some() && field("id") == board_id,
         _ => false,
+    }
+}
+
+/// An event's payload as it goes to the guest.
+fn guest_payload(payload: String) -> String {
+    match serde_json::from_str::<Value>(&payload) {
+        Ok(mut v) if v.pointer("/event/message/content").is_some() => {
+            guest_message(&mut v["event"]["message"]);
+            v.to_string()
+        }
+        _ => payload,
     }
 }
 
@@ -1291,7 +1336,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                             break;
                         }
                         if for_chat(ev.name, &ev.payload, &ctx.chat_id, ctx.board_id.as_deref()) {
-                            yield Ok(Event::default().event(ev.name).data(ev.payload));
+                            yield Ok(Event::default().event(ev.name).data(guest_payload(ev.payload)));
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
@@ -1505,9 +1550,43 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_never_sees_what_the_host_queued_or_holds() {
+        use crate::commands::messages::StreamPayload as P;
+        let sent = |e: P| for_chat("stream", &json!({ "chatId": "c", "event": e }).to_string(), "c", None);
+        assert!(!sent(P::PendingQueued { id: "p".into(), text: "draft".into() }));
+        assert!(!sent(P::PendingHeld { items: vec![] }));
+        assert!(!sent(P::PendingCleared { ids: vec!["p".into()] }));
+        // What the pages draw, by the names the engine really sends.
+        for e in [P::AssistantStart { message_id: "m".into(), draft: false }, P::Token { delta: "x".into() },
+                  P::ToolCallStart { index: 0, id: "t".into(), name: "read".into() }, P::Done, P::Cancelled, P::Error { message: "x".into() }] {
+            assert!(sent(e.clone()), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn a_guest_gets_a_messages_text_and_not_its_hidden_parts_arguments_or_reasoning() {
+        let content = r#"[{"type":"text","text":"Hi"},{"type":"hidden_text","text":"[file .env]"},{"type":"image_url","image_url":{"url":"data:x"}}]"#;
+        let sent = json!({ "chatId": "c", "event": { "type": "assistant_saved", "message": {
+            "id": "m", "role": "assistant", "content": content, "toolCalls": "[{\"arguments\":\"cat notes\"}]", "reasoning": "thinking it over" } } });
+        let got: Value = serde_json::from_str(&guest_payload(sent.to_string())).unwrap();
+        let m = &got["event"]["message"];
+        assert_eq!(serde_json::from_str::<Value>(m["content"].as_str().unwrap()).unwrap(), json!([{ "type": "text", "text": "Hi" }]));
+        assert!(m["toolCalls"].is_null() && m["reasoning"].is_null() && m["id"] == "m", "{m}");
+        for plain in ["just text", "[1, 2]", r#"{"a":1}"#] {
+            let mut m = json!({ "content": plain });
+            guest_message(&mut m);
+            assert_eq!(m["content"], plain);
+        }
+        // The raw stream's other events go out as they are, and no zone's side answer does.
+        let token = r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#;
+        assert_eq!(guest_payload(token.into()), token);
+        assert!(!for_chat("stream", r#"{"chatId":"c","perspectiveZoneId":"z","event":{"type":"token","delta":"Hi"}}"#, "c", None));
+    }
+
+    #[test]
     fn a_guest_stream_carries_only_its_own_chat() {
-        assert!(for_chat("stream", r#"{"chatId":"c","event":{}}"#, "c", None));
-        assert!(!for_chat("stream", r#"{"chatId":"other","event":{}}"#, "c", None));
+        assert!(for_chat("stream", r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#, "c", None));
+        assert!(!for_chat("stream", r#"{"chatId":"other","event":{"type":"token","delta":"Hi"}}"#, "c", None));
         assert!(!for_chat("settings-updated", r#"{"chatId":"c"}"#, "c", None));
         assert!(!for_chat("chats-changed", r#"{}"#, "c", None));
         // A board guest: that board's saves and cursors, never another board's, and none for a chat guest.
@@ -1557,6 +1636,24 @@ mod tests {
         let again = start_board(&db, "b", None, None).await.unwrap();
         assert_eq!(again.chat_id, share.chat_id, "the room chat is used again");
         assert_ne!(again.id, share.id);
+    }
+
+    #[tokio::test]
+    async fn a_shared_board_holds_what_an_older_app_can_keep_a_copy_of() {
+        let db = board_db().await;
+        let note = |mb: usize| json!([{ "t": "note", "s": "a".repeat(mb << 20) }]);
+        let put = |id: &'static str, mb: usize| { let (db, b) = (db.clone(), json!({ "items": note(mb) })); async move { crate::commands::boards::update(&db, id, &b).await } };
+        put("private", 12).await.unwrap();
+        let e = start_board(&db, "private", None, None).await.unwrap_err().to_string();
+        assert!(e.contains("12.0 MB") && e.contains("holds 8 MB"), "{e}");
+        assert!(!board_shared(&db, "private").await);
+        start_board(&db, "b", None, None).await.unwrap();
+        put("b", 7).await.unwrap();
+        assert!(put("b", 9).await.unwrap_err().to_string().contains("shared board"));
+        // Over already (it came in by a sync): it can still be made smaller.
+        sqlx::query("UPDATE boards SET items = ?1 WHERE id = 'b'").bind(note(12).to_string()).execute(&db).await.unwrap();
+        put("b", 11).await.unwrap();
+        assert!(put("b", 12).await.is_err());
     }
 
     #[tokio::test]

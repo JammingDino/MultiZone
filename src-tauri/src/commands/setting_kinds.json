@@ -9,6 +9,7 @@
  "apiLan": "boolean",
  "apiPort": "number",
  "apiServeUi": "boolean",
+ "apiTailnetHttps": "boolean",
  "apiToken": "string",
  "approvals": "object",
  "audioOverrides": "object",
@@ -28,7 +29,10 @@
   "always",
   "off"
  ],
+ "boardBottomShown": "boolean",
+ "boardClear": "boolean",
  "boardColour": "string",
+ "boardControlSize": "number",
  "boardEraser": [
   "object",
   "partial"
@@ -48,6 +52,7 @@
   "light",
   "dark"
  ],
+ "boardFastInk": "boolean",
  "boardGuides": "boolean",
  "boardHoldDelay": "number",
  "boardHoldMenu": "boolean",
@@ -79,6 +84,7 @@
  "boardSnapGrid": "boolean",
  "boardSnapPoints": "boolean",
  "boardStickyTools": "boolean",
+ "boardStyleShown": "boolean",
  "boardTapUndo": "boolean",
  "boardTool": [
   "pen",
@@ -87,7 +93,10 @@
   "select",
   "pan"
  ],
+ "boardToolsShown": "boolean",
+ "boardTopShown": "boolean",
  "boardTouch": [
+  "auto",
   "draw",
   "pan"
  ],
@@ -194,6 +203,7 @@
  "repairToolCalls": "boolean",
  "replyGuard": "boolean",
  "repoMapTokens": "number",
+ "rescueTextCalls": "boolean",
  "researchBudget": [
   "auto",
   "fixed"

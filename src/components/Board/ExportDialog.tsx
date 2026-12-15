@@ -5,7 +5,8 @@
 // board with the dialog out of the way, remembered while the app is open.
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { unionBox, type Box, type Units } from "@/lib/board";
+import { type Box, type Units } from "@/lib/board";
+import { inkBox, printBox } from "./paint";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { saveBytesFile } from "@/lib/saveFile";
 import { useApp } from "@/store/app";
@@ -32,11 +33,11 @@ const LOOKS = { light: { background: "#ffffff", ink: "#111827" }, dark: { backgr
 const MM = 25.4 / 96; // mm in a board unit
 const kept = { region: null as Box | null }; // the region, for this run of the app, as the original's
 const grown = (b: Box, m: number): Box => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
-const touches = (it: BoardItem, r: Box) => { const b = unionBox([it]); return !!b && b[2] >= r[0] && b[0] <= r[2] && b[3] >= r[1] && b[1] <= r[3]; };
+const touches = (it: BoardItem, r: Box) => { const b = inkBox(it); return b[2] >= r[0] && b[0] <= r[2] && b[3] >= r[1] && b[1] <= r[3]; };
 
 /** What an area holds: each sheet's items and the box it covers. The view and a region are exactly that box; the rest grow by `margin`. */
 export function sheetsOf(h: ExportHost, area: Area, margin = 24, region: Box | null = null): { items: BoardItem[]; box: Box }[] {
-  const one = (items: BoardItem[], box = unionBox(items), exact = false) => (box && items.length ? [{ items, box: exact ? box : grown(box, margin) }] : []);
+  const one = (items: BoardItem[], box = printBox(items), exact = false) => (box && items.length ? [{ items, box: exact ? box : grown(box, margin) }] : []);
   if (area === "board") return h.pages.flatMap((p) => one(p));
   if (area === "selection") return one(h.selection);
   if (area === "view") return one(h.pages[h.current]!.filter((it) => touches(it, h.view)), h.view, true);

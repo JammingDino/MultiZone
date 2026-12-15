@@ -57,7 +57,7 @@ board is made the first time. Over the API: `POST /api/boards/:id/desk`.
 - A board opens at the origin, at 100%, with no "fit to content".
 
 **Limits (marked `shortcut:` in the code):**
-- Strokes are saved as one array, capped at 8 MB. Split them into rows if
+- Strokes are saved as one array, capped at 24 MB. Split them into rows if
   boards grow that big.
 - Every change redraws every stroke. Cache the settled ink in a bitmap if
   big boards lag.
@@ -117,7 +117,7 @@ measured. Not tried on real touch or a pen.
 - **PDF pages** are rendered by the app window (PDF.js; 1568 px on the long
   edge as JPEG), laid out 800 units wide, three to a row, below what is there.
   Over the API this needs the real window: a browser tab cannot answer, so the
-  call waits 45 s and fails. A board holds 8 MB of items, about 15 pages.
+  call waits 45 s and fails. A board holds 24 MB of items, about 45 pages.
 - **`.dpo` import** maps strokes (a multiply or see-through stroke is a
   highlighter), rect, ellipse, line and arrow, text, notes, pictures (from the
   `.board` file, or beside a `.dpo` as `.dpo/<id>.bin`), flow-chart nodes and
@@ -274,8 +274,8 @@ touch, pressure, unit, scale), so its pages and items travel with it.
   both sides is not a clash. A board changed on one side just arrives.
 - **Not synced:** board versions (per-device history, up to 20 per board) and board audio (up to 24 MB).
   A synced board keeps strokes' `at` stamps, but the sound stays where it was recorded, so the replay
-  slider is only there on that device. A board whose row is over 16 MB (pasted images) is not sent.
-- Pushes are batched at about 1 MB like every other row; a board's own limit is the 8 MB of items the
+  slider is only there on that device. A board whose row is over 32 MB is not sent.
+- Pushes are batched at about 1 MB like every other row; a board's own limit is the 24 MB of items the
   API already enforces, so one board is one batch.
 - An open board tab reloads when a sync changes it (`boards-changed`, source `sync`); a tab being saved
   at that moment keeps its own edit and syncs it next time.
@@ -305,12 +305,12 @@ pointer: on an item or a selection, Copy / Cut / Duplicate / Delete, Colour, Pap
 Smaller / Bigger, Flip, To front / To back, Group, Lock, Edit the text, Align and space, Frame the selection, Paper size (a
 frame), Link to a board, Copy style / Paste style, Copy as a picture, Paste here, Send to chat, Undo / Redo; on a locked item,
 Unlock; on bare paper, Paste here, Select all, Fit, Frame here, the tools, Pen setups, Chisel nib, Search, Unlock all, Present.
-On touch a held finger (500 ms) opens the same menu (`boardHoldMenu`, on). Erase, pan, select and nothing stay as choices.
+On touch a held finger (500 ms) opens a short one under the hand (tools, colours, sizes, pen setups, "More…"): slide to a choice and let go (`boardHoldMenu`, on; a held pen too, and the right button after 260 ms). Erase, pan, select and nothing stay as choices.
 
 **Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
 `boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure`, `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
 `boardScribbleErase`, `boardWheel` (`pan`|`zoom`), `boardHoldPen` (a held pen opens the menu too, on),
-`boardHoldDelay` (200-1500 ms, 500), `boardStickyTools` (keep a shape tool after drawing, on), and for new boards `boardPaper`, `boardPaperColor`, `boardTouch`. New
+`boardHoldDelay` (200-1500 ms, 500), `boardToolsShown`, `boardStyleShown`, `boardTopShown`, `boardBottomShown`, `boardClear` (panels folded away), `boardControlSize` (0 = by screen, else a factor), `boardStickyTools` (keep a shape tool after drawing, on), and for new boards `boardPaper`, `boardPaperColor`; `boardTouch` (`auto`|`draw`|`pan`) is for every board. New
 boards made over the API or by an agent take the paper, colour and finger setting too. Defaults are today's, except right
 click (menu, as the original; it was erase) and smoothing (0.5, the original's default; it was none).
 
@@ -318,7 +318,7 @@ click (menu, as the original; it was erase) and smoothing (0.5, the original's d
 - *History:* a version holds a picture as `blob:<sha256>` and the picture is stored once per board (`board_blobs`, migration
   `094_board_blobs.sql`, which also adds `events` to `board_audio`); at most 20 versions and 48 MB of them per board. A board
   with 1.5 MB of picture and 6 versions went from 9 MB of versions to 1.5 MB once plus 1 KB each. The sync format is
-  unchanged (versions were never synced). The 8 MB items cap stays; what changed is that HTTP carried only 2 MB (axum's
+  unchanged (versions were never synced). The items cap stayed at 8 MB (24 MB since 0.23.9); what changed is that HTTP carried only 2 MB (axum's
   default), so a board with pictures could not be saved or created over the API or from the browser; board routes now take 32 MB.
 - *Replay:* a recording stores page changes and erased items (`events` on the audio: `{at, k:"page", id}`,
   `{at, k:"erase", page, item}`); replay shows the page in front at that time and an erased item until it was erased.

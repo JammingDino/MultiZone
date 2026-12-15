@@ -26,7 +26,8 @@ pub async fn write_backup(db: &SqlitePool, backup_path: &Path) -> AppResult<()> 
     if let Some(parent) = backup_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(backup_path, serde_json::to_string_pretty(&map)?)?;
+    // Whole or not at all: a file cut off by a crash restores nothing.
+    crate::util::atomic::write(backup_path, serde_json::to_string_pretty(&map)?.as_bytes())?;
     Ok(())
 }
 
@@ -187,6 +188,8 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
         crate::tray::sync(&state.db).await;
         crate::quick::sync(app, &state.db).await;
         crate::chat_lock::sync_idle(&state.db).await;
+        // `apiTailnetHttps`, applied at once (a no-op unless it or the API's address changed).
+        crate::remote::tailnet::sync(&state.db).await;
     }
     // Mirror user-facing preferences to the installer-safe backup so they survive
     // a version update that clears the per-app data dir. Best-effort — a failed
@@ -298,6 +301,7 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     if num("boardSmoothing").is_some_and(|n| !(0.0..=1.0).contains(&n)) { bad.push("boardSmoothing is between 0 and 1".into()); }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
     if num("boardHoldDelay").is_some_and(|n| !(200.0..=1500.0).contains(&n)) { bad.push("boardHoldDelay is between 200 and 1500".into()); }
+    if num("boardControlSize").is_some_and(|n| n != 0.0 && !(1.0..=2.0).contains(&n)) { bad.push("boardControlSize is 1 to 2, or 0 to follow the board's size".into()); }
     for (k, empty) in [("boardColour", false), ("boardPaperColor", true)] {
         if let Some(c) = fields.get(k).and_then(|v| v.as_str()) {
             let hex = c.strip_prefix('#').is_some_and(|h| [3, 4, 6, 8].contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -470,7 +474,7 @@ mod merge_tests {
         assert!(err.contains("sendKey is one of enter, ctrl_enter, not \"s27\""), "{err}");
         assert!(check_kinds("app_settings", &m(json!({"sendKey": "ctrl_enter", "autoApproveLevel": null}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": "x"}))).is_err());
-        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardHoldMs": -1}), json!({"boardHoldDelay": 50}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
+        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardHoldMs": -1}), json!({"boardHoldDelay": 50}), json!({"boardControlSize": 0.5}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
             assert!(check_kinds("app_settings", &m(bad.clone())).is_err(), "{bad}");
         }
         assert!(check_kinds("app_settings", &m(json!({"boardSize": 2, "boardSmoothing": 0.5, "boardHoldMs": 0, "boardColour": "ink", "boardPaperColor": "", "boardPaper": "grid"}))).is_ok());

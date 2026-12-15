@@ -255,7 +255,7 @@ pub(crate) async fn call_in_process(
 #[derive(Clone, Copy)]
 pub(crate) struct FromAgent;
 
-const BOARD_BODY: usize = 32 << 20;
+pub(crate) const BOARD_BODY: usize = 32 << 20;
 
 /// A guest's few routes, each pinned to their one chat by their own token,
 /// which `auth_mw` never accepts — so every other route answers them 401.
@@ -372,7 +372,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/compete/:id/pick", post(h::pick_compete))
         .route("/api/chats/:id/reviews", get(h::list_reviews))
         .route("/api/reviews/:id", get(h::get_review))
-        // A board's items (pictures inside) are up to 8 MB, a recording 24 MB: past axum's 2 MB default these were refused.
+        // A board's items (pictures inside) are up to 24 MB, as is a recording: past axum's 2 MB default these were refused.
         .route("/api/boards", get(h::list_boards).post(h::create_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/boards/:id", get(h::get_board).patch(h::update_board).delete(h::delete_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/notebooks", get(h::list_notebooks).post(h::create_notebook))
@@ -394,6 +394,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/pdf", post(h::board_pdf))
         .route("/api/boards/:id/snapshot", post(h::board_snapshot))
         .route("/api/board-snapshots/:id", post(h::board_snapshot_answer))
+        .route("/api/speed-report", get(h::speed_report))
+        .route("/api/speed-report/:id", post(h::speed_report_answer))
         .route("/api/boards/:id/tree", post(h::board_tree))
         .route("/api/calc", post(h::calc))
         .route("/api/boards/:id/present", post(h::board_present))
@@ -442,6 +444,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/google", get(h::google_status))
         .route("/api/google/connect", post(h::google_connect))
         .route("/api/google/disconnect", post(h::google_disconnect))
+        .route("/api/secrets", get(h::list_secrets).post(h::add_secret))
+        .route("/api/secrets/:name", axum::routing::patch(h::update_secret).delete(h::delete_secret))
         // Live sharing (docs/LIVE_SHARING.md): the host's side; guests have `/api/guest/…`.
         .route("/api/chats/:id/share", get(h::get_chat_share).post(h::start_chat_share).patch(h::update_chat_share).delete(h::end_chat_share))
         .route("/api/chats/:id/share/guests/:guestId", axum::routing::delete(h::remove_chat_guest).patch(h::set_chat_guest_access))
@@ -509,6 +513,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/approval", post(h::respond_approval))
         .route("/api/chats/:id/queue", post(h::queue_message))
         .route("/api/chats/:id/queue/:messageId", axum::routing::delete(h::cancel_queued))
+        .route("/api/chats/:id/pending", get(h::list_pending))
+        .route("/api/chats/:id/pending/:pid/send", post(h::send_pending))
+        .route("/api/chats/:id/pending/:pid", axum::routing::delete(h::discard_pending))
         .route("/api/chats/:id/terminals", get(h::list_terminals).post(h::start_terminal))
         .route(
             "/api/chats/:id/terminals/:terminalId",
@@ -581,6 +588,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/mcp/servers/:id/resources/read", post(h::read_mcp_resource))
         .route("/api/mcp/servers/:id/prompts", get(h::list_mcp_prompts))
         .route("/api/mcp/servers/:id/prompts/get", post(h::get_mcp_prompt))
+        .route("/api/mcp/servers/:id/approve", post(h::approve_mcp_server))
         .route("/api/mcp/servers/:id/disconnect", post(h::disconnect_mcp_server))
         .route("/api/mcp/tools/:toolId/danger", post(h::set_mcp_tool_danger))
         .route("/api/mcp/servers/:id/diagnose", get(h::diagnose_mcp_server))
@@ -660,9 +668,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/library/update/preview", post(h::library_update_preview))
         .route("/api/library/update", post(h::library_update))
         .route("/api/packs/export", post(h::export_pack))
-        .route("/api/packs/preview", post(h::preview_pack))
+        .route("/api/packs/preview", post(h::preview_pack).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route("/api/packs/link", post(h::open_install_link))
-        .route("/api/packs/install", post(h::install_pack))
+        .route("/api/packs/install", post(h::install_pack).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route(
             "/api/settings/:key",
             get(h::get_setting).put(h::set_setting).patch(h::patch_setting).delete(h::delete_setting),
@@ -827,9 +835,8 @@ fn bearer(req: &axum::extract::Request) -> Option<&str> {
 /// socket — so every use of this is "record it if we have it" rather than a
 /// check that would reject the app's own tool for not having an IP.
 fn peer_address(req: &axum::extract::Request) -> Option<String> {
-    req.extensions()
-        .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip().to_string())
+    let peer = req.extensions().get::<axum::extract::ConnectInfo<SocketAddr>>().map(|ci| ci.0.ip());
+    crate::remote::tailnet::caller(peer, req.headers())
 }
 
 /// Two credentials now, not one (0.17.0).

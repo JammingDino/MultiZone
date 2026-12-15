@@ -57,7 +57,9 @@ mod runs;
 mod schedule;
 mod triggers;
 mod google;
+mod own_data;
 mod secret_store;
+mod secrets;
 mod goals;
 mod limit_resume;
 mod provider_queue;
@@ -81,6 +83,7 @@ mod agent_gate;
 // Compete mode (0.23.3): candidates fix one issue in copies; tests pick.
 mod compete;
 mod board_snapshot;
+mod speed;
 mod pdf_bridge;
 mod skillpacks;
 mod tools;
@@ -112,6 +115,8 @@ mod updater_token;
 mod screen_lock;
 mod sandbox;
 mod browser;
+#[cfg(desktop)]
+mod perf;
 
 #[cfg(desktop)]
 use state::AppState;
@@ -196,7 +201,8 @@ pub fn run() {
         let log_dir = std::env::temp_dir();
         install_panic_hook(log_dir.join("multizone_crash.txt"));
         let appender = tracing_appender::rolling::never(&log_dir, "multizone.log");
-        let (writer, guard) = tracing_appender::non_blocking(appender);
+        // The default queue is 128,000 lines, allocated up front: 4 MB resident for a log that writes a few lines a minute.
+        let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default().buffered_lines_limit(2048).finish(appender);
         tracing_subscriber::fmt()
             .with_ansi(false)
             .with_writer(writer)
@@ -210,6 +216,7 @@ pub fn run() {
     #[cfg(debug_assertions)]
     tracing_subscriber::fmt().with_env_filter(filter()).init();
 
+    perf::mark("main");
     tracing::info!("MultiZone {} starting", env!("CARGO_PKG_VERSION"));
     // A path on the command line (0.19.3) is parked for the window to pull once
     // it is listening — see `launch`. Read before the single-instance plugin
@@ -273,6 +280,7 @@ pub fn run() {
         .plugin(quick::plugin())
         // The main window's size and place across restarts — see `window_bounds`.
         .plugin(window_bounds::plugin())
+        .plugin(perf::plugin())
         // A phone keeps its process alive while a chat is working — see `keep_alive`.
         .plugin(keep_alive::plugin())
         .plugin(share_intake::plugin())
@@ -280,6 +288,7 @@ pub fn run() {
         // — see `preview`.
         .register_uri_scheme_protocol(preview::SCHEME, |_ctx, request| preview::serve(request))
         .setup(|app| {
+            perf::mark("setup");
             let handle = app.handle().clone();
             // Paths for dropped files and folders (0.19.3), without giving up
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
@@ -299,6 +308,8 @@ pub fn run() {
                 util::children::init(&dir);
                 // A public link (Tailscale Funnel) the last run left on when it died.
                 remote::funnel::clean_up_after_crash(&dir);
+                // And the web app's tailnet address (`tailscale serve`), likewise.
+                remote::tailnet::clean_up_after_crash(&dir);
             }
             tauri::async_runtime::block_on(async move {
                 // `setup()` runs after the window exists, so panicking here shows
@@ -312,9 +323,11 @@ pub fn run() {
                     Err(e) => return startup_failure::handle(&handle, e),
                 };
                 handle.manage(state);
+                perf::mark("state");
                 tray::sync(&handle.state::<AppState>().db).await;
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
+                commands::pending::restore(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();
                     commands::skills::warn_duplicate_names(&st.db).await;
@@ -347,73 +360,79 @@ pub fn run() {
                 } else {
                     tray::show_main(&handle);
                 }
-                // Scheduled runs (0.18). Started after the state is managed,
-                // since a firing needs the database and the engine.
-                schedule::start(handle.clone());
-                // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
-                triggers::start(handle.clone());
-                goals::start(handle.clone());
-                // Continues chats that stopped at a usage limit, at its reset (0.23.0).
-                limit_resume::start(handle.clone());
-                // Reminders from notebook to-dos (and the API), and audio left by deleted boards.
-                reminders::start(handle.clone());
-                notebook::sweep(&handle);
-                // Encrypts locked chats nobody has open (0.21), first of all
-                // any a crash left decrypted.
-                chat_lock::start_sealer(handle.clone());
-                // A SIGTERM (logout, `kill`, a service manager) ends the process
-                // without Tauri's Exit event, leaving terminals running; quit the
-                // normal way instead so they are stopped.
-                #[cfg(unix)]
-                {
-                    let h = handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        use tokio::signal::unix::{signal, SignalKind};
-                        if let Ok(mut term) = signal(SignalKind::terminate()) {
-                            term.recv().await;
-                            h.exit(0);
-                        }
-                    });
-                }
-                // Launch the HTTP API server if the user has enabled it.
-                commands::api::start_if_enabled(&handle).await;
-                // A phone on its own with a paired computer catches up (phase B).
-                sync::kick(&handle);
-                // Bring every enabled MCP server up (0.14.0). Returns as soon as
-                // the servers are read from the database — each connection runs
-                // in its own task, so npx starting three stdio servers is not in
-                // front of the first window paint.
-                commands::mcp::start_enabled(&handle).await;
-                // Start the knowledge directory watcher (live auto re-index).
-                {
-                    let st = handle.state::<AppState>();
-                    knowledge::watcher::init(st.db.clone(), st.http.clone(), handle.clone());
-                    // The second brain's index, fed by the change log. A phone asks the computer's.
-                    #[cfg(desktop)]
-                    brain::start(st.db.clone(), st.http.clone());
-                    // Markdown two-way sync watcher (0.7.2): pulls external `.md`
-                    // edits in the mirror folder back into the DB.
-                    commands::mirror::init(st.db.clone(), handle.clone());
-                    // Bring the checkpoint store back under its retention
-                    // limits (0.10.0). Detached: a store with thousands of
-                    // blobs is a few hundred milliseconds of file deletion,
-                    // which the first window paint should not wait for.
-                    let db = st.db.clone();
-                    tauri::async_runtime::spawn(async move {
-                        match checkpoints::prune_to_settings(&db).await {
-                            Ok(out) if out.removed_checkpoints > 0 => tracing::info!(
-                                "checkpoint retention: dropped {} checkpoint(s), freed {} bytes",
-                                out.removed_checkpoints,
-                                out.freed_bytes
-                            ),
-                            Ok(_) => {}
-                            Err(e) => tracing::warn!("checkpoint prune failed: {e}"),
-                        }
-                    });
-                }
-                knowledge::watcher::resync().await;
-                commands::mirror::resync().await;
+                perf::mark("shown");
+                // Nothing below is needed to draw the window, and the page cannot load while this thread is busy (its
+                // own files are served from here), so the rest starts alongside it.
+                tauri::async_runtime::spawn(async move {
+                    // Scheduled runs (0.18). Started after the state is managed,
+                    // since a firing needs the database and the engine.
+                    schedule::start(handle.clone());
+                    // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
+                    triggers::start(handle.clone());
+                    goals::start(handle.clone());
+                    // Continues chats that stopped at a usage limit, at its reset (0.23.0).
+                    limit_resume::start(handle.clone());
+                    // Reminders from notebook to-dos (and the API), and audio left by deleted boards.
+                    reminders::start(handle.clone());
+                    notebook::sweep(&handle);
+                    // Encrypts locked chats nobody has open (0.21), first of all
+                    // any a crash left decrypted.
+                    chat_lock::start_sealer(handle.clone());
+                    // A SIGTERM (logout, `kill`, a service manager) ends the process
+                    // without Tauri's Exit event, leaving terminals running; quit the
+                    // normal way instead so they are stopped.
+                    #[cfg(unix)]
+                    {
+                        let h = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            use tokio::signal::unix::{signal, SignalKind};
+                            if let Ok(mut term) = signal(SignalKind::terminate()) {
+                                term.recv().await;
+                                h.exit(0);
+                            }
+                        });
+                    }
+                    // Launch the HTTP API server if the user has enabled it.
+                    commands::api::start_if_enabled(&handle).await;
+                    // A phone on its own with a paired computer catches up (phase B).
+                    sync::kick(&handle);
+                    // Bring every enabled MCP server up (0.14.0). Returns as soon as
+                    // the servers are read from the database — each connection runs
+                    // in its own task, so npx starting three stdio servers is not in
+                    // front of the first window paint.
+                    commands::mcp::start_enabled(&handle).await;
+                    // Start the knowledge directory watcher (live auto re-index).
+                    {
+                        let st = handle.state::<AppState>();
+                        knowledge::watcher::init(st.db.clone(), st.http.clone(), handle.clone());
+                        // The second brain's index, fed by the change log. A phone asks the computer's.
+                        #[cfg(desktop)]
+                        brain::start(st.db.clone(), st.http.clone());
+                        // Markdown two-way sync watcher (0.7.2): pulls external `.md`
+                        // edits in the mirror folder back into the DB.
+                        commands::mirror::init(st.db.clone(), handle.clone());
+                        // Bring the checkpoint store back under its retention
+                        // limits (0.10.0). Detached: a store with thousands of
+                        // blobs is a few hundred milliseconds of file deletion,
+                        // which the first window paint should not wait for.
+                        let db = st.db.clone();
+                        tauri::async_runtime::spawn(async move {
+                            match checkpoints::prune_to_settings(&db).await {
+                                Ok(out) if out.removed_checkpoints > 0 => tracing::info!(
+                                    "checkpoint retention: dropped {} checkpoint(s), freed {} bytes",
+                                    out.removed_checkpoints,
+                                    out.freed_bytes
+                                ),
+                                Ok(_) => {}
+                                Err(e) => tracing::warn!("checkpoint prune failed: {e}"),
+                            }
+                        });
+                    }
+                    knowledge::watcher::resync().await;
+                    commands::mirror::resync().await;
+                });
             });
+            perf::mark("setup done");
             Ok(())
         })
         // A window left hidden at launch (browser mode) is told so once its
@@ -494,6 +513,7 @@ pub fn run() {
                 commands::layout::windows::quitting();
             }
             if let tauri::RunEvent::Exit = event {
+                util::children::quitting();
                 tauri::async_runtime::block_on(tools::terminal::shutdown_all());
                 // The agent's browsers go too, and their throwaway profiles with them.
                 tauri::async_runtime::block_on(browser::close_all());
@@ -502,8 +522,11 @@ pub fn run() {
                     tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
                 }
                 local_stt::shutdown();
+                util::children::stop_all();
                 // A public link must not outlive the app.
                 remote::funnel::off_on_exit();
+                // Nor the web app's tailnet address: only the serve config the app added.
+                remote::tailnet::off_on_exit();
             }
         });
 }
@@ -563,6 +586,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::triggers::google_status,
         commands::triggers::google_connect,
         commands::triggers::google_disconnect,
+        commands::secrets::list_secrets,
+        commands::secrets::add_secret,
+        commands::secrets::update_secret,
+        commands::secrets::delete_secret,
         commands::projects::setup_new_project,
         commands::projects::draw_project_icon,
         commands::projects::list_generated_icons,
@@ -666,6 +693,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::mcp::upsert_mcp_server,
         commands::mcp::delete_mcp_server,
         commands::mcp::connect_mcp_server,
+        commands::mcp::approve_mcp_server,
         commands::mcp::disconnect_mcp_server,
         commands::mcp::set_mcp_tool_danger,
         commands::connectors::list_connectors,
@@ -822,6 +850,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::cancel_stream,
         commands::pending::queue_chat_message,
         commands::pending::cancel_pending_message,
+        commands::pending::list_pending_messages,
+        commands::pending::send_pending_message,
+        commands::pending::discard_pending_message,
         commands::terminals::list_terminals,
         commands::terminals::read_terminal,
         commands::terminals::write_terminal,
@@ -852,6 +883,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::respond_tool_approval,
         pdf_bridge::resolve_pdf_read,
         board_snapshot::resolve_board_snapshot,
+        speed::speed_launch,
+        speed::speed_report,
+        speed::resolve_speed_report,
         #[cfg(desktop)]
         dropbridge::drop_paths,
         commands::messages::update_message,

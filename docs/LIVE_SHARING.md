@@ -60,7 +60,7 @@ The board's format is unchanged but for the optional `u` (old clients keep it as
 | `DELETE /api/chats/:id/share/guests/:guestId` | remove a guest |
 | `POST /api/chats/:id/share/presence` | the host is here `{typing?}` |
 | `GET /guest`, `POST /api/guest/join` | the guest page; join `{code, name}` → token |
-| `GET /api/guest/me`, `GET/POST /api/guest/messages`, `POST /api/guest/typing`, `GET /api/guest/events` | a guest's own routes (Bearer token; `?token=` on the event stream) |
+| `GET /api/guest/me`, `GET/POST /api/guest/messages`, `POST /api/guest/typing`, `GET /api/guest/events` | a guest's own routes (Bearer token; `?token=` on the event stream). A message arrives as its text only: attached files' text, a skill's instructions, tool arguments and reasoning stay with the host, as do queued and held messages |
 | `GET/POST/DELETE /api/boards/:id/share` | a board's share (its room chat's status plus `chatId`, `boardId`); share `{capUsd?, hours?}`; stop. Change it, or remove a guest, on `/api/chats/:chatId/share…` |
 | `PATCH /api/chats/:id/share/guests/:guestId` | `{canEdit: false}` view-only, `true` can draw and ask again |
 | `POST /api/boards/:id/share/cursor` | the host's cursor `{x, y, pg?, sel?}` (board units, page id, the `u` of each selected item) |

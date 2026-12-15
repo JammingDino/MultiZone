@@ -1,5 +1,6 @@
-import { PX, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
+import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
@@ -23,7 +24,12 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   ctx.setLineDash(dashFor(s.dash, s.w));
   ctx.beginPath();
   const [x0, y0, x1, y1] = [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
-  if (s.k === "rect") { if (s.rr) ctx.roundRect(x0, y0, x1 - x0, y1 - y0, Math.min(s.rr, (x1 - x0) / 2, (y1 - y0) / 2)); else ctx.rect(x0, y0, x1 - x0, y1 - y0); }
+  const R = detail.scale, path = s.k === "line" || s.k === "arrow" ? connectorPath(s) : null, solid = ctx.globalAlpha;
+  // Upright and level lines fill whole screen pixels: straddling two, a thin one is grey and soft on a screen at 100%.
+  const even = !s.rot && s.w * R < 8 && (path ? path.every((v, i) => i < 2 || Math.abs(v - path[i - 2]) * R < 0.5 || Math.abs(path[i ^ 1] - path[(i ^ 1) - 2]) * R < 0.5) : s.k === "rect");
+  const px = even ? Math.max(1, Math.round(s.w * R)) : 0, to = (v: number) => (px ? (Math.round(v * R - px / 2) + px / 2) / R : v);
+  if (px) ctx.lineWidth = px / R;
+  if (s.k === "rect") { const [a, b, w, h] = [to(x0), to(y0), to(x1) - to(x0), to(y1) - to(y0)]; if (s.rr) ctx.roundRect(a, b, w, h, Math.min(s.rr, w / 2, h / 2)); else ctx.rect(a, b, w, h); }
   else if (s.k === "ellipse") ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0, 0, 2 * Math.PI);
   else if (s.k === "diamond") {
     const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
@@ -33,14 +39,17 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, x = cx + Math.cos(a) * (x1 - x0) / 2, y = cy + Math.sin(a) * (y1 - y0) / 2; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
     ctx.closePath();
   } else {
-    const p = connectorPath(s);
-    ctx.moveTo(p[0], p[1]);
-    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+    const p = path!;
+    ctx.moveTo(to(p[0]), to(p[1]));
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(to(p[i]), to(p[i + 1]));
     const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3 * Math.max(1, s.hz ?? 1), (12 + s.w * 3) * (s.hz ?? 1)), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
     heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
   if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = fillOf(s.f, ink); ctx.fill(); }
+  if (px) ctx.globalAlpha = solid * Math.min(1, Math.max(0.35, s.w * R)); // under a pixel it fades, not thins
   ctx.stroke();
+  ctx.globalAlpha = solid;
+  if (px) ctx.lineWidth = s.w;
   ctx.setLineDash([]);
   for (const [kind, x, y, a, h] of heads) { // the heads, each its own path so a filled one does not fill the line
     if (kind === "none") continue;
@@ -89,58 +98,67 @@ function steady(s: BoardStroke): number[] {
   return p;
 }
 
+/** Device pixels a board unit covers in the picture being painted; whoever paints small sets it, so ink thinner than a pixel is drawn as a plain line. */
+export const detail = { scale: Infinity, /** the first picture of a full board: lines with no outline yet are drawn the quick way */ quick: false };
+export const THIN_PX = 1.4; // a nib under this shows neither pressure nor taper
+const paths = new WeakMap<BoardStroke, { smooth: number; full?: Path2D; thin?: Path2D }>();
+export const centre = (out: Pick<PathSink, "moveTo" | "lineTo">, p: number[]) => {
+  out.moveTo(p[0], p[1]);
+  for (let i = 3; i + 2 < p.length; i += 3) out.lineTo(p[i], p[i + 1]);
+  if (p.length < 6) out.lineTo(p[0] + 0.01, p[1]);
+};
+/** The flat nib's sweep, held at 45 degrees: thick across it, a hairline along it. */
+export function chisel(out: PathSink, p: number[], w: number) {
+  const n = p.length / 3, c = Math.SQRT1_2;
+  for (let k = 0; k < Math.max(1, n - 1); k++) {
+    const [ax, ay, bx, by] = [p[k * 3], p[k * 3 + 1], p[(k + 1) * 3] ?? p[k * 3], p[(k + 1) * 3 + 1] ?? p[k * 3 + 1]];
+    const h = widthAt(w, p[k * 3 + 2]) * 1.6, dx = c * h, dy = -c * h; // half the nib's length, up and to the right
+    const q = [[ax - dx, ay - dy], [ax + dx, ay + dy], [bx + dx, by + dy], [bx - dx, by - dy]];
+    if (2 * (dx * (by - ay) - dy * (bx - ax)) < 0) q.reverse(); // one winding for every piece, so overlaps never cancel
+    q.forEach(([x, y], i) => (i ? out.lineTo(x, y) : out.moveTo(x, y)));
+    out.closePath();
+  }
+}
+
+const made = (s: BoardStroke, thin: boolean) => { const c = paths.get(s); return c?.smooth === oldInk.smooth ? c[thin ? "thin" : "full"] : undefined; };
+/** A stroke's outline, or its centre line when it is too thin to have one: made once and kept. */
+export function outline(s: BoardStroke, thin = false): Path2D {
+  let path = made(s, thin);
+  if (path) return path;
+  const p = steady(s), c = paths.get(s), keep = c?.smooth === oldInk.smooth ? c : { smooth: oldInk.smooth };
+  path = new Path2D();
+  if (thin) centre(path, p); else if (s.nib === "chisel") chisel(path, p, s.w); else strokeOutline(path, p, s.w);
+  paths.set(s, { ...keep, [thin ? "thin" : "full"]: path });
+  return path;
+}
+
 export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string) {
-  const p = steady(s);
-  const colour = s.c === "ink" ? ink : s.c;
-  ctx.strokeStyle = ctx.fillStyle = colour;
-  if (s.e) {
-    // One path at one width, so the see-through ink does not darken where segments meet.
-    ctx.globalAlpha = 0.4;
-    ctx.lineWidth = s.w;
+  ctx.strokeStyle = ctx.fillStyle = s.c === "ink" ? ink : s.c;
+  if (typeof CanvasRenderingContext2D === "undefined" || !(ctx instanceof CanvasRenderingContext2D)) { // an export's context takes the same outline, piece by piece
+    const p = steady(s);
     ctx.beginPath();
-    ctx.moveTo(p[0], p[1]);
-    for (let i = 3; i + 2 < p.length; i += 3) ctx.lineTo(p[i], p[i + 1]);
-    if (p.length < 6) ctx.lineTo(p[0] + 0.01, p[1]);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    return;
-  }
-  if (s.nib === "chisel") { // the sweep of a flat nib held at 45 degrees: thick across it, a hairline along it
-    const n = p.length / 3, c = Math.SQRT1_2;
-    ctx.beginPath();
-    for (let k = 0; k < Math.max(1, n - 1); k++) {
-      const [ax, ay, bx, by] = [p[k * 3], p[k * 3 + 1], p[(k + 1) * 3] ?? p[k * 3], p[(k + 1) * 3 + 1] ?? p[k * 3 + 1]];
-      const h = widthAt(s.w, p[k * 3 + 2]) * 1.6, dx = c * h, dy = -c * h; // half the nib's length, up and to the right
-      const q = [[ax - dx, ay - dy], [ax + dx, ay + dy], [bx + dx, by + dy], [bx - dx, by - dy]];
-      if (2 * (dx * (by - ay) - dy * (bx - ax)) < 0) q.reverse(); // one winding for every piece, so overlaps never cancel
-      q.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.closePath();
-    }
+    if (s.e) { ctx.globalAlpha = 0.4; ctx.lineWidth = s.w; centre(ctx, p); ctx.stroke(); ctx.globalAlpha = 1; return; }
+    if (s.nib === "chisel") chisel(ctx, p, s.w); else strokeOutline(ctx, p, s.w);
     ctx.fill();
     return;
   }
-  if (p.length < 6) {
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], widthAt(s.w, p[2]) / 2, 0, 2 * Math.PI);
-    ctx.fill();
+  const from = shiftOf(s), base = (from?.of ?? s) as BoardStroke; // a stroke that was only moved keeps the outline it had
+  const thin = s.e || s.w * detail.scale < THIN_PX;
+  if (detail.quick && !thin && !made(base, false) && s.nib !== "chisel" && s.p.length >= 6 && ctx.globalAlpha === 1 && isLight(ctx.fillStyle as string) !== null) { // see-through ink would darken where its runs meet
+    if (from) ctx.translate(from.dx, from.dy);
+    strokeQuick(ctx, steady(base), s.w, detail.scale);
+    if (from) ctx.translate(-from.dx, -from.dy);
     return;
   }
-  // Curves through the midpoints of the samples, each bent toward its sample, so far-apart samples do not show as corners.
-  const n = p.length / 3;
-  const mx = (k: number) => (p[k * 3] + p[k * 3 + 3]) / 2, my = (k: number) => (p[k * 3 + 1] + p[k * 3 + 4]) / 2;
-  // Length along the line to each sample, so the ends can taper.
-  const along = new Float64Array(n);
-  for (let k = 1; k < n; k++) along[k] = along[k - 1] + Math.hypot(p[k * 3] - p[k * 3 - 3], p[k * 3 + 1] - p[k * 3 - 2]);
-  const total = along[n - 1];
-  const piece = (k: number, draw: () => void) => {
-    ctx.lineWidth = widthAt(s.w, p[k * 3 + 2]) * taperAt(along[k], total, s.w);
-    ctx.beginPath();
-    draw();
-    ctx.stroke();
-  };
-  piece(0, () => { ctx.moveTo(p[0], p[1]); ctx.lineTo(mx(0), my(0)); });
-  for (let k = 1; k < n - 1; k++) piece(k, () => { ctx.moveTo(mx(k - 1), my(k - 1)); ctx.quadraticCurveTo(p[k * 3], p[k * 3 + 1], mx(k), my(k)); });
-  piece(n - 1, () => { ctx.moveTo(mx(n - 2), my(n - 2)); ctx.lineTo(p[(n - 1) * 3], p[(n - 1) * 3 + 1]); });
+  const path = outline(base, thin);
+  if (from) ctx.translate(from.dx, from.dy);
+  if (thin) { // one path at one width, so see-through ink does not darken where it crosses itself
+    if (s.e) ctx.globalAlpha = 0.4;
+    ctx.lineWidth = s.e ? s.w : Math.max(s.w, 0.9 / detail.scale);
+    ctx.stroke(path);
+    if (s.e) ctx.globalAlpha = 1;
+  } else ctx.fill(path);
+  if (from) ctx.translate(-from.dx, -from.dy);
 }
 
 /** Paper: lines, a grid or dots every PAPER_STEP board units, over the part of the board in view. */
@@ -163,28 +181,51 @@ export function paintPaper(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: 
   ctx.globalAlpha = 1;
 }
 
+const strip = { c: null as HTMLCanvasElement | null };
+/**
+ * The paper on screen, in device pixels: every line and dot sits on whole ones, so it is crisp at any zoom. As a zoom out
+ * crowds them, they fade and leave every fifth, then every twenty-fifth.
+ */
+export function paintGrid(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: View, dpr: number, W: number, H: number, ink: string) {
+  if (paper === "plain") return;
+  let gap = PAPER_STEP * v.z;
+  while (gap < 6) gap *= 5;
+  const t = Math.min(1, (gap - 6) / 8), px = paper === "dots" ? Math.max(1, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
+  const full = paper === "dots" ? 0.14 : (0.14 * dpr) / px, thin = full * t * t * (3 - 2 * t);
+  ctx.fillStyle = ink;
+  for (const [step, alpha] of [[gap * dpr, thin], [gap * 5 * dpr, (full - thin) / (1 - thin)]]) { // the fives, over the rest, come to the full strength
+    if (alpha < 0.004) continue;
+    ctx.globalAlpha = Math.min(1, alpha);
+    const x0 = (((v.x * dpr) % step) + step) % step, y0 = (((v.y * dpr) % step) + step) % step, c = Math.floor(px / 2);
+    if (paper === "dots") { // one row of dots, laid down once a row
+      const s = (strip.c ??= document.createElement("canvas"));
+      if (s.width !== W || s.height !== px) { s.width = W; s.height = px; }
+      const g = s.getContext("2d")!;
+      g.clearRect(0, 0, W, px);
+      g.fillStyle = ink;
+      for (let x = x0 - step; x < W + px; x += step) g.fillRect(Math.round(x) - c, 0, px, px);
+      for (let y = y0 - step; y < H + px; y += step) ctx.drawImage(s, 0, Math.round(y) - c);
+      continue;
+    }
+    for (let y = y0; y < H; y += step) ctx.fillRect(0, Math.round(y) - c, W, px);
+    if (paper === "grid") for (let x = x0; x < W; x += step) ctx.fillRect(Math.round(x) - c, 0, px, H);
+  }
+  ctx.globalAlpha = 1;
+}
+
 export const NOTE_PAD = 8;
 export const NOTE_FONT = 16;
 export const NOTE_LINE = 20;
 export const NOTE_INK = "#1f2937"; // a note's colour is a pastel in both themes, so its text is always dark
 
 /** `s` broken into lines no wider than `width`, at the context's current font. */
-export function wrap(ctx: CanvasRenderingContext2D, s: string, width: number): string[] {
-  const out: string[] = [];
-  for (const para of s.split("\n")) {
-    let line = "";
-    for (const word of para.split(/(?<= )/)) {
-      if (line && ctx.measureText(line + word).width > width) { out.push(line.trimEnd()); line = word; } else line += word;
-    }
-    out.push(line.trimEnd());
-  }
-  return out;
-}
+export const wrap = (ctx: CanvasRenderingContext2D, s: string, width: number): string[] => wrapText(s, width, (t) => ctx.measureText(t).width);
 
 /** shortcut: pictures are decoded once and kept for the life of the page; a board of many large photos would want eviction. */
 const images = new Map<string, HTMLImageElement>();
-let onImage: () => void = () => {};
-export const setImageLoaded = (f: () => void) => { onImage = f; };
+const watching = new Set<(src: string) => void>();
+/** Told of each picture as it comes in, by its address; answers how to stop. Every open board listens: the picture may be on any of them. */
+export const onImageLoaded = (f: (src: string) => void) => { watching.add(f); return () => void watching.delete(f); };
 
 /** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
 export const hires = new Map<string, HTMLCanvasElement>();
@@ -192,14 +233,21 @@ export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.p
 /** Past the whole-page cap, the part of a PDF page in view at this zoom's pixels (`u0, v0, u1, v1`: fractions of the page), by `pdf|page`; drawn over the page. */
 export const tiles = new Map<string, { c: HTMLCanvasElement; u0: number; v0: number; u1: number; v1: number; px: number }>();
 
-function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
-  let img = images.get(it.src);
+function imageOf(src: string) {
+  let img = images.get(src);
   if (!img) {
     img = new Image();
-    img.onload = () => onImage();
-    img.src = it.src;
-    images.set(it.src, img);
+    img.onload = () => watching.forEach((f) => f(src));
+    img.src = src;
+    images.set(src, img);
   }
+  return img;
+}
+/** Once every picture among `items` can be drawn (or can't be read at all): an export is painted once, so it has to wait for them. */
+export const picturesIn = (items: BoardItem[]) => Promise.all(items.map((it) => (it.t === "image" ? imageOf(it.src).decode().catch(() => undefined) : undefined)));
+
+function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
+  const img = imageOf(it.src);
   if (img.complete && img.naturalWidth) {
     let src: CanvasImageSource = img;
     const h = it.pdf ? hires.get(hiresKey(it)) : undefined;
@@ -249,7 +297,7 @@ function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
   ctx.font = `${it.size}px ${it.font === "hand" ? HAND_FONT : "sans-serif"}`;
   ctx.textBaseline = "top";
   if (!it.calc) {
-    const lines = it.s.split("\n"), ws = it.al ? lines.map((l) => ctx.measureText(l).width) : [], wide = Math.max(0, ...ws);
+    const lines = it.w ? wrap(ctx, it.s, it.w) : it.s.split("\n"), ws = it.al ? lines.map((l) => ctx.measureText(l).width) : [], wide = it.w ?? Math.max(0, ...ws); // a set width: wrapped to it, aligned in it
     lines.forEach((l, i) => ctx.fillText(l, it.x + (it.al ? (wide - ws[i]) / (it.al === "c" ? 2 : 1) : 0), it.y + i * it.size * 1.25));
     return;
   }
@@ -537,11 +585,77 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else paintImage(ctx, it, isLight(ink) === true);
 }
 
-/** The dots where three or more wires (and part leads) meet, in each wire's colour. */
+let gauge: CanvasRenderingContext2D | null = null; // measures words, paints nothing
+/** The size of these words as they are painted, wrapped to `width` when there is one. */
+function wordsAt(s: string, font: string, size: number, width?: number): [number, number] {
+  gauge ??= document.createElement("canvas").getContext("2d")!;
+  gauge.font = font;
+  const g = gauge, lines = width ? wrap(g, s, width) : s.split("\n");
+  return [Math.max(0, ...lines.map((l) => g.measureText(l).width)), lines.length * size * 1.25];
+}
+const inked = new WeakMap<BoardItem, Box>();
+/**
+ * All the board an item's paint may touch: its box, and what runs past it (words wider than their box, a label, an arrow's
+ * head, a nib). What is kept painted in tiles is laid down and cleared by this, so a paint* function that reaches further
+ * must say so here. `box`: its own box, when it is known already.
+ */
+export function inkBox(it: BoardItem, box?: Box): Box {
+  if (it.t === "stroke") { const b = box ?? bounds(it), m = it.w * 2 + 1; return [b[0] - m, b[1] - m, b[2] + m, b[3] + m]; }
+  let b = inked.get(it);
+  if (!b) inked.set(it, (b = reachOf(it, box ?? bounds(it))));
+  return b;
+}
+const oneLine = (s?: string) => s?.replace(/\n/g, " ") ?? ""; // a canvas draws a line break as a space
+function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
+  const out: Box = [...b], by = (m: number) => { out[0] -= m; out[1] -= m; out[2] += m; out[3] += m; };
+  const also = (x0: number, y0: number, x1: number, y1: number) => { out[0] = Math.min(out[0], x0); out[1] = Math.min(out[1], y0); out[2] = Math.max(out[2], x1); out[3] = Math.max(out[3], y1); };
+  const round = (x: number, y: number, r: number) => also(x - r, y - r, x + r, y + r);
+  if (it.t === "shape") {
+    const wire = it.k === "line" || it.k === "arrow", size = it.size ?? 15, [x, y] = labelPoint(it);
+    if (wire) { // turned about its middle, as it is drawn
+      const p = connectorPath(it), [cx, cy, c, s] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)];
+      for (let i = 0; i < p.length; i += 2) { const [dx, dy] = [p[i] - cx, p[i + 1] - cy]; round(cx + dx * c - dy * s, cy + dx * s + dy * c, it.w); }
+      by((12 + it.w * 3) * Math.max(1, it.hz ?? 1));
+    }
+    if (it.s) { // centred on its middle; a turned shape's turns with it
+      const wide = Math.abs(it.x2 - it.x1), [w, h] = wordsAt(it.s, `${size}px sans-serif`, size, wire ? 160 : wide * (it.k === "rect" ? 0.94 : it.k === "diamond" ? 0.62 : 0.8) || 1);
+      const [hw, hh] = [wire ? w + 8 : w / 2, h / 2 + size];
+      if (it.rot) round((it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2, Math.hypot(hw, hh) + Math.hypot(x - (it.x1 + it.x2) / 2, y - (it.y1 + it.y2) / 2)); else also(x - hw, y - hh, x + hw, y + hh);
+    }
+  } else if (it.t === "text") {
+    const f = `${it.size}px ${it.font === "hand" ? HAND_FONT : "sans-serif"}`;
+    if (it.calc) { // each sum with its answer after it
+      const lines = calcLines(it.s).map((r) => r.src + (r.err ? "  ?" : r.out ? `  = ${r.out}` : "")).join("\n"), [w, h] = wordsAt(lines, f, it.size);
+      also(it.x, it.y, it.x + w, it.y + h);
+    } else { const [w, h] = wordsAt(it.s, f, it.size, it.w); also(it.x - (it.al ? Math.max(0, w - (it.w ?? w)) : 0), it.y, it.x + w, it.y + h); }
+    by(it.size * 0.3); // a slanted or accented letter past its own measure
+  } else if (it.t === "dim" || it.t === "ruler") { // labels step aside for each other, up to eight lines of words
+    const size = it.t === "dim" ? Math.max(10, 12 + it.w) : 12, [w] = wordsAt((it.t === "dim" && oneLine(it.s)) || "\u00d8 0000000.000 mm", `${size}px sans-serif`, size), g = it.t === "dim" ? dimGeometry(it) : null, r = rulerGeometry(it), l = it.t === "dim" && it.k ? dimLeader(it) : null;
+    const [p, q] = g ? [g.p, g.q] : [r.c, r.d];
+    by(16);
+    if (l) also(Math.min(l.s[0], l.s[0] + l.side * (w + 3)), l.t[1] - size, Math.max(l.s[0], l.s[0] + l.side * (w + 3)), l.t[1] + size); else round((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, Math.hypot(w / 2 + 4, 4 + 9 * (size + 2)));
+    if (it.t === "ruler") by(20);
+  } else if (it.t === "angle") round(it.x, it.y, Math.min(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y)) * 0.4 + 18 + 32);
+  else if (it.t === "symbol") { if (it.s) { const [lx, ly] = labelAt(it, SYMBOL_LABEL), [w] = wordsAt(oneLine(it.s), `${SYMBOL_LABEL}px sans-serif`, SYMBOL_LABEL), [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [x, y] = [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c]; also(x - w / 2, y - SYMBOL_LABEL, x + w / 2, y + SYMBOL_LABEL); } by(4); }
+  else if (it.t === "graph") { const [w, h] = wordsAt(it.fns.map((f) => `y = ${f}`).join("\n"), "600 11px sans-serif", 12); also(it.x, it.y, it.x + 12 + w, it.y + 12 + h); by(60); } // the numbers along its sides
+  else by(it.t === "note" ? 10 : 4);
+  return out;
+}
+
+/** The box a picture of `items` has to hold: their boxes, and their words where those run past them. */
+export function printBox(items: BoardItem[]): Box | null {
+  const l = items.map((it) => { const b = bounds(it); return (it.t === "text" || it.t === "shape" || it.t === "symbol" || it.t === "dim") && it.s ? inkBox(it, b) : b; });
+  return l.length ? l.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]) : null;
+}
+
+const dotsOf = new WeakMap<BoardItem[], [number, number][]>(); // worked out once a list: every tile of the board asks
+export const dotsFor = (items: BoardItem[]) => { let d = dotsOf.get(items); if (!d) dotsOf.set(items, (d = items.some(isWire) ? junctions(items) : [])); return d; };
+export const dotColour = (items: BoardItem[]) => items.find(isWire)?.c ?? "ink";
+/** The dots where three or more wires (and part leads) meet, in the first wire's colour. */
 export function paintJunctions(ctx: CanvasRenderingContext2D, items: BoardItem[], ink: string) {
-  const dots = junctions(items);
+  const dots = dotsFor(items);
   if (!dots.length) return;
-  ctx.fillStyle = colourOf(items.find(isWire)?.c ?? "ink", ink);
+  ctx.fillStyle = colourOf(dotColour(items), ink);
   for (const [x, y] of dots) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * Math.PI); ctx.fill(); }
 }
 

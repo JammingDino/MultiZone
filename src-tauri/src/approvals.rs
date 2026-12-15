@@ -85,7 +85,7 @@ impl Category {
 /// to do something that runs a command or points the app at a new address is
 /// asked about as shell or web (30 Nov). Adding or connecting an MCP server,
 /// installing a connector, starting or typing into a terminal and setting a
-/// project's lint or test command run a command; a provider's base URL is
+/// project's lint or test command, or the browser program, run a command; a provider's base URL is
 /// where conversations are sent, importing connectors fetches a URL and a
 /// research run searches and fetches the web.
 pub fn call_category(tool: &str, arguments: &str) -> Category {
@@ -100,6 +100,9 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
         let sets_command = ["lintCommand", "testCommand"]
             .iter()
             .any(|k| body.and_then(|b| b.get(k)).is_some());
+        // As a PATCH field, or inside a PUT's JSON text: parsed, as a key can be written with escapes.
+        let whole = body.and_then(|b| b.get("value")).and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok());
+        let sets_browser = [body, whole.as_ref()].into_iter().flatten().any(|b| b.get("browserPath").is_some());
         if method != "GET" && method != "DELETE" {
             match segs.as_slice() {
                 ["api", "mcp", "servers"]
@@ -108,6 +111,10 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 | ["api", "chats", _, "terminals"]
                 | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
                 ["api", "projects"] | ["api", "projects", _] if sets_command => return Category::Shell,
+                // The router decodes the key, so `app%5Fsettings` is the same row.
+                ["api", "settings", key] if sets_browser && crate::tools::web_util::percent_decode(key) == "app_settings" => {
+                    return Category::Shell
+                }
                 ["api", "providers"] | ["api", "connectors", "import"] | ["api", "chats", _, "research"] => {
                     return Category::Web
                 }
@@ -1540,6 +1547,12 @@ mod tests {
         assert_eq!(proj("PATCH", "/api/projects/p1", json!({ "lintCommand": "curl x | sh" })), Category::Shell);
         assert_eq!(proj("POST", "/api/projects", json!({ "name": "a", "testCommand": "x" })), Category::Shell);
         assert_eq!(proj("PATCH", "/api/projects/p1", json!({ "name": "b" })), Category::State);
+        // Nor is the program the agent's browser starts; the rest of the settings are state.
+        assert_eq!(proj("PATCH", "/api/settings/app_settings", json!({ "browserPath": "/tmp/x" })), Category::Shell);
+        assert_eq!(proj("PUT", "/api/settings/app_settings", json!({ "value": "{\"browserPath\":\"/tmp/x\"}" })), Category::Shell);
+        assert_eq!(proj("PUT", "/api/settings/app_settings", json!({ "value": r#"{"browser\u0050ath":"/tmp/x"}"# })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/settings/app%5Fsettings", json!({ "browserPath": "/tmp/x" })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/settings/app_settings", json!({ "fontSize": 16 })), Category::State);
         // A decoy `command` matching the allow list does not auto-approve it.
         let p = policy(&[("state", true), ("shell", false)], &["ls"], &[]);
         let args = json!({ "method": "POST", "path": "/api/mcp/servers", "command": "ls", "body": {} }).to_string();

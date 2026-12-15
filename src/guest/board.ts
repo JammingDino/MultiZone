@@ -175,7 +175,7 @@ function onDown(e: PointerEvent) {
     sendCursor(sx, sy);
   } else {
     const s = prompt(t === "note" ? "The note says:" : "Text:");
-    if (s?.trim()) commit(withPage([...start, t === "note" ? { t: "note", x, y, w: 180, h: 120, s: s.trim(), bg: "#fde68a" } : { t: "text", x, y, s: s.trim(), c: colour, size: 22 }]));
+    if (s?.trim()) commit(withPage([...start, t === "note" ? { t: "note", x, y, w: 180, h: 120, s: s.trim(), bg: "#ffe58a" } : { t: "text", x, y, s: s.trim(), c: colour, size: 22 }]));
   }
   redraw();
 }

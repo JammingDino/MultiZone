@@ -3,6 +3,7 @@ import { Bot, ChevronRight, ChevronDown, Loader2, CheckCircle2, AlertCircle } fr
 import { SubchatTranscript } from "../StackTrace";
 import { Shaped } from "./Shaped";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 
 /**
  * Family 9 — a sub-agent as a card (0.13.2).
@@ -125,7 +126,7 @@ function AgentCard({
 }) {
   const [openTranscript, setOpenTranscript] = useState(false);
   // The sub-chat's title, as the sidebar shows it, tells two agents on one zone apart.
-  const title = useApp((s) => s.chats.find((c) => c.id === subchatId)?.title)?.replace(/^↳ /, "");
+  const title = useApp((s) => byId(s.chats, subchatId)?.title)?.replace(/^↳ /, "");
   const shown = facts.filter(Boolean) as string[];
   const running = status === "running" || status === "still_running";
   const failed = status === "failed";

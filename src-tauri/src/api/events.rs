@@ -68,6 +68,8 @@ pub const FORWARDED: &[&str] = &[
     "board-present",
     // A picture of a board is wanted; a browser tab or phone draws it as the window does and answers with a command.
     "board-snapshot-request",
+    // A speed report is wanted: the window adds what it measured, and answers with a command.
+    "speed-report-request",
     // A usage-limit wait began or ended, or a stopped turn can be continued.
     "turn-state-changed",
     // A folder or file was handed to a chat, or taken back (0.19.3).

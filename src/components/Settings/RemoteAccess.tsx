@@ -25,12 +25,13 @@ import {
   X,
 } from "lucide-react";
 import * as api from "@/lib/tauri";
-import { currentSession, disconnect, isLocalBrowser, isRemote } from "@/lib/remote/transport";
+import { browserRemoteOrigin, currentSession, disconnect, isLocalBrowser, isRemote, signOutThisBrowser } from "@/lib/remote/transport";
 import { useApp } from "@/store/app";
 import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import type { PairedDevice, PairingView, RemoteStatus } from "@/lib/types";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
+import { HelpLink } from "@/components/common/HelpModal";
 
 /** How the applying half of the API tab hands control down. */
 export interface RemoteAccessProps {
@@ -76,6 +77,19 @@ function ThisConnection() {
         Switch computer
       </button>
       <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">This device stays paired.</p>
+      {browserRemoteOrigin() && (
+        <>
+          <button
+            onClick={() => signOutThisBrowser().catch(reportError("Couldn't sign out"))}
+            className="mz-tap mt-3 rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"
+          >
+            Sign out
+          </button>
+          <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+            Signs this browser out; it has to pair again. Other devices are not touched.
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -265,6 +279,8 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
         )}
       </section>
 
+      <TailnetWeb status={status} readOnly={readOnly} apply={apply} onChanged={refresh} />
+
       {error && (
         <div className="flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
           <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
@@ -274,7 +290,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
 
       <PairingSection
         pairing={pairing}
-        canPair={Boolean(status?.bound && status?.lan)}
+        canPair={Boolean(status?.bound && (status?.lan || status?.tailnetUrl))}
         busy={busy}
         onChanged={refresh}
         onError={setError}
@@ -282,6 +298,84 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
 
       <DeviceList devices={devices} onChanged={refresh} onError={setError} />
     </>
+  );
+}
+
+// ─── The web app over Tailscale ──────────────────────────────────────────────
+
+/**
+ * Web app phase 1 (docs/designs/web-app.md): `tailscale serve` gives the API a
+ * real https `…ts.net` address on the user's tailnet, never the internet. Also
+ * PATCH /api/settings/app_settings {apiTailnetHttps}; GET /api/remote says
+ * where (tailnetUrl) or why not (tailnetError).
+ */
+function TailnetWeb({
+  status,
+  readOnly,
+  apply,
+  onChanged,
+}: {
+  status: RemoteStatus | null;
+  readOnly: boolean;
+  apply: RemoteAccessProps["apply"];
+  onChanged: () => Promise<void>;
+}) {
+  const on = useApp((s) => s.appSettings.apiTailnetHttps);
+  const apiEnabled = useApp((s) => s.appSettings.apiEnabled);
+  const setAppSettings = useApp((s) => s.setAppSettings);
+  const [busy, setBusy] = useState(false);
+  const url = on ? status?.tailnetUrl : null;
+  const why = on ? status?.tailnetError : null;
+
+  async function toggle(v: boolean) {
+    if (readOnly || busy) return;
+    setBusy(true);
+    try {
+      await setAppSettings({ apiTailnetHttps: v });
+      // It serves the API, so it switches the API on, as remote access does.
+      if (v && !apiEnabled) await apply({ apiEnabled: true });
+    } finally {
+      await onChanged();
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section>
+      <h3 className="mb-1 text-sm font-medium">
+        Web app over Tailscale <HelpLink topic="web-app" openHelp={(t) => useApp.getState().openHelp(t)} />
+      </h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+        Open MultiZone in a browser on any of your devices on Tailscale, at a secure https address where the microphone, copy buttons and install as an app work.
+      </p>
+      <ToggleRow
+        label="Serve the web app over Tailscale HTTPS"
+        description={
+          readOnly
+            ? "Change this on the computer itself."
+            : "Only devices on your Tailscale network can reach it, never the public internet. Each browser still has to be paired, and one unused for 30 days is signed out."
+        }
+        checked={on}
+        onChange={(v) => void toggle(v)}
+      />
+      {busy && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
+          <Loader2 size={12} className="animate-spin" /> Asking Tailscale…
+        </p>
+      )}
+      {!busy && url && (
+        <div className="mt-2 text-xs text-[var(--color-text-muted)]">
+          <p className="mb-1">Open this in a browser on a device signed in to your Tailscale, then pair it below:</p>
+          <CopyableAddress value={url} />
+        </div>
+      )}
+      {!busy && why && (
+        <div className="mt-2 flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
+          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+          <ErrorNote error={why} className="min-w-0" />
+        </div>
+      )}
+    </section>
   );
 }
 

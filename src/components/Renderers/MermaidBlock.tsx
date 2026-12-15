@@ -849,8 +849,8 @@ function MermaidViewport({ svg }: { svg: string }) {
       >
         {!fullscreen && frame}
       </div>
-      {/* Portalled to the body: the thread is a container-query context, and
-          containment would otherwise pin this to the message list rather than
+      {/* Portalled to the body: the thread is contained, and that
+          would otherwise pin this to the message list rather than
           the window (see `.mz-thread`). */}
       {fullscreen &&
         createPortal(

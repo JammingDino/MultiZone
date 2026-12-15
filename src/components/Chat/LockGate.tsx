@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Loader2, Lock } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { idleExpired, idleMinutes, lockRoot, setUnlocked, useChatLocks } from "@/lib/chatLock";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -111,7 +112,7 @@ export function LockGate({ chatId, children }: { chatId: string; children: React
 }
 
 function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
-  const rootChat = useApp((s) => s.chats.find((c) => c.id === root));
+  const rootChat = useApp((s) => byId(s.chats, root));
   const appPasswordSet = useChatLocks((s) => s.appPasswordSet);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);

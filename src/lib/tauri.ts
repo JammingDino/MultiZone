@@ -174,12 +174,17 @@ export const fireTrigger = (id: string, event?: Record<string, unknown>) =>
   invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null });
 export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
   invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
-export const answerTriggerApproval = (id: string, approve: boolean, note?: string) =>
-  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null });
+export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean) =>
+  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false });
 export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
 export const googleConnect = (services?: string[]) =>
   invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });
 export const googleDisconnect = () => invoke<void>("google_disconnect");
+// Saved secrets (docs/designs/secrets.md): names come back, values never do.
+export const listSecrets = () => invoke<string[]>("list_secrets");
+export const addSecret = (name: string, value: string) => invoke<string[]>("add_secret", { name, value });
+export const updateSecret = (name: string, change: { rename?: string; value?: string }) => invoke<string[]>("update_secret", { name, ...change });
+export const deleteSecret = (name: string) => invoke<string[]>("delete_secret", { name });
 /** A trigger changed or fired; `approval` when a run now waits for the user. */
 export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string } }) => void): Promise<UnlistenFn> {
   return listen<{ id?: string; runId?: string; approval?: { title: string; message: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));
@@ -682,6 +687,8 @@ export const upsertMcpServer = (server: {
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
+export const approveMcpServer = (id: string, fingerprint?: string | null) =>
+  invoke<McpServerView>("approve_mcp_server", { id, fingerprint: fingerprint ?? null });
 export const disconnectMcpServer = (id: string) =>
   invoke<void>("disconnect_mcp_server", { id });
 export const setMcpToolDanger = (toolId: string, dangerLevel: number) =>
@@ -893,7 +900,13 @@ export const queueChatMessage = (
 ) => invoke<{ running: boolean; id: string | null }>("queue_chat_message", { chatId, id, text, hidden, mode });
 /** Drop a queued message that hasn't reached the model yet. */
 export const cancelPendingMessage = (chatId: string, id: string) =>
-  invoke<boolean>("cancel_pending_message", { chatId, messageId: id });
+  invoke<boolean>("discard_pending_message", { chatId, pid: id });
+/** The chat's queued and held messages, as every window and the phone see them. */
+export const listPendingMessages = (chatId: string) =>
+  invoke<{ id: string; text: string; mode: PendingMode; held: boolean }[]>("list_pending_messages", { chatId });
+/** Send now on a held message: the backend sends it with the hidden parts it carried. */
+export const sendPendingMessage = (chatId: string, id: string) =>
+  invoke<void>("send_pending_message", { chatId, pid: id });
 
 // Workspace files (0.17.9).
 export const chatWorkingDir = (chatId: string) =>
@@ -1058,6 +1071,13 @@ export interface BoardSnapshotRequest { id: string; boardId: string; page: numbe
 export const resolveBoardSnapshot = (id: string, image: string | null, error: string | null) => invoke<void>("resolve_board_snapshot", { id, image, error });
 export const onBoardSnapshotRequest = (handler: (req: BoardSnapshotRequest) => void): Promise<UnlistenFn> =>
   listen<BoardSnapshotRequest>("board-snapshot-request", (e) => handler(e.payload));
+
+// The speed report (lib/speed.ts).
+export const speedReport = (check: boolean) => invoke<string>("speed_report", { check });
+export const speedLaunch = (at: Record<string, number>) => invoke<void>("speed_launch", { at });
+export const resolveSpeedReport = (id: string, text: string) => invoke<void>("resolve_speed_report", { id, text });
+export const onSpeedReportRequest = (handler: (req: { id: string; check: boolean }) => void): Promise<UnlistenFn> =>
+  listen<{ id: string; check: boolean }>("speed-report-request", (e) => handler(e.payload));
 
 // Settings
 export const getSetting = (key: string) =>

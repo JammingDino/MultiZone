@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { switchSource } from "../src/lib/triggerSwitch.ts";
+import { switchSource, whileClosed } from "../src/lib/triggerSwitch.ts";
 
 const fresh = { name: "", prompt: "NEW EXAMPLE", config: { q: 1 }, steps: [], enabled: true, maxPerHour: 20 };
 test("a prompt and zone the user filled in survive a click on another source", () => {
@@ -11,4 +11,13 @@ test("a prompt and zone the user filled in survive a click on another source", (
 test("an untouched example is replaced by the new source's example", () => {
   const r = switchSource({ name: "x", prompt: "OLD EXAMPLE", zoneId: null, config: {}, steps: [], enabled: true, maxPerHour: 20 }, fresh, "OLD EXAMPLE");
   assert.equal(r.prompt, "NEW EXAMPLE");
+});
+test("what an automation does about MultiZone closing survives a click on another source", () => {
+  const r = switchSource({ name: "x", prompt: "p", zoneId: null, config: {}, steps: [], enabled: true, maxPerHour: 20, carryOn: true, catchUp: 7 }, fresh, "OLD EXAMPLE");
+  assert.deepEqual([r.carryOn, r.catchUp], [true, 7]);
+});
+test("only sources that can look back offer to catch up", () => {
+  for (const k of ["folder", "imap", "gmail", "github"]) assert.ok("catchUp" in whileClosed(k, {}), k);
+  assert.ok("catchUp" in whileClosed("calendar", { mode: "new" }));
+  for (const [k, c] of [["webhook", {}], ["schedule", {}], ["calendar", { mode: "soon" }]]) assert.ok("note" in whileClosed(k, c), k);
 });

@@ -806,7 +806,9 @@ fn start_background(
                     RunState::Failed(e.to_string())
                 }
             };
-            match settle(&chat_id, state, &tx) {
+            let settled = settle(&chat_id, state, &tx);
+            crate::commands::pending::sync_chat(&ctx.db, &chat_id).await;
+            match settled {
                 Some((next, asked)) => {
                     keep_reply(&ctx.db, &chat_id, asked).await;
                     parts = next;

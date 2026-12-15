@@ -1,0 +1,90 @@
+import { useEffect, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
+import * as api from "@/lib/tauri";
+import { errorText } from "@/lib/errors";
+
+/** What `secrets::check_value` asks of a new or changed value. */
+const MIN = 8;
+const tooShort = (v: string) => v.length > 0 && v.trim().length < MIN;
+const hint = (v: string) =>
+  tooShort(v)
+    ? `Use ${MIN} or more characters. An agent can't see a hidden value, but it could find a short one by trying every possibility. Shorter ones saved earlier keep working.`
+    : /^\d+$/.test(v.trim())
+      ? "Only digits: easier to find by trying every possibility. Use a longer one if you can."
+      : null;
+
+/** Settings → Secrets (docs/designs/secrets.md). Values are write-only: nothing here reads one back. */
+export function SecretsTab() {
+  const [names, setNames] = useState<string[]>([]);
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [rename, setRename] = useState("");
+  const [newValue, setNewValue] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listSecrets().then(setNames).catch((e) => setErr(errorText(e)));
+  }, []);
+
+  const run = async (p: Promise<string[]>, after?: () => void) => {
+    try {
+      setNames(await p);
+      setErr(null);
+      after?.();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  const add = () => run(api.addSecret(name, value), () => { setName(""); setValue(""); });
+  const save = (n: string) =>
+    run(api.updateSecret(n, { ...(rename.trim() && rename.trim().toUpperCase() !== n ? { rename } : {}), ...(newValue ? { value: newValue } : {}) }), () => setEditing(null));
+
+  return (
+    <div className="flex flex-col gap-6">
+      <section data-testid="secrets-settings">
+        <h3 className="mb-1 text-sm font-medium">Secrets</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Tokens and passwords an agent can use without seeing them. The model writes <code>&lt;secret:NAME&gt;</code>; the
+          value is filled in when a command, code run, HTTP request, terminal or MCP tool runs, and shows as{" "}
+          <code>&lt;secret:NAME&gt;</code> in every result. A zone uses only the secrets ticked in its settings. Values are
+          kept in the keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed):
+          only tick a secret for zones you trust with it.
+        </p>
+        <ul className="mb-3 space-y-1">
+          {names.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">No secrets yet.</li>}
+          {names.map((n) =>
+            editing === n ? (
+              <li key={n} className="flex flex-wrap items-center gap-2 text-xs">
+                <input className="input w-40 font-mono text-xs" aria-label="New name" value={rename} onChange={(e) => setRename(e.target.value)} />
+                <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" aria-label="New value" placeholder="New value (leave empty to keep)" value={newValue} onChange={(e) => setNewValue(e.target.value)} />
+                <button type="button" className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]" disabled={tooShort(newValue)} onClick={() => void save(n)}>Save</button>
+                <button type="button" className="px-2 py-0.5 text-[var(--color-text-muted)]" onClick={() => setEditing(null)}>Cancel</button>
+                {hint(newValue) && <div className="w-full text-[11px] text-[var(--color-text-muted)]">{hint(newValue)}</div>}
+              </li>
+            ) : (
+              <li key={n} className="flex items-center gap-2 text-xs" data-testid={`secret-${n}`}>
+                <code className="min-w-0 flex-1 truncate">{n}</code>
+                <span className="text-[var(--color-text-muted)]">••••••</span>
+                <button type="button" aria-label={`Edit ${n}`} title="Rename or replace the value" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                  onClick={() => { setEditing(n); setRename(n); setNewValue(""); }}><Pencil size={12} /></button>
+                <button type="button" aria-label={`Delete ${n}`} title="Delete" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#c44)]"
+                  onClick={() => window.confirm(`Delete the secret ${n}? Zones that use it will be refused.`) && void run(api.deleteSecret(n))}><Trash2 size={12} /></button>
+              </li>
+            ),
+          )}
+        </ul>
+        <div className="flex gap-2">
+          <div className="w-44 shrink-0">
+            <input className="input font-mono text-xs" placeholder="GITHUB_TOKEN" aria-label="Secret name" data-testid="secret-name" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" placeholder="Value (8 or more characters)" aria-label="Secret value" data-testid="secret-value"
+            value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !tooShort(value) && void add()} />
+          <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="secret-add" disabled={!name.trim() || !value || tooShort(value)} onClick={() => void add()}>Add</button>
+        </div>
+        {hint(value) && <div className="mt-1 text-[11px] text-[var(--color-text-muted)]" data-testid="secret-hint">{hint(value)}</div>}
+        {err && <div className="mt-1 text-[11px] text-[var(--color-danger,#c44)]">{err}</div>}
+      </section>
+    </div>
+  );
+}

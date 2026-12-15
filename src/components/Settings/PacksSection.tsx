@@ -9,21 +9,21 @@ import { LibrarySourceField } from "../Zones/PackLibrary";
 import { KIND_LABEL, packFileName, packFromText, usePackRequest, type Pack, type PackInstallResult, type PackPreview, type PackSelection } from "@/lib/packs";
 
 type Row = { id: string; name: string };
-type Lists = { skills: Row[]; folders: Row[]; mcp: Row[]; runs: Row[]; boards: Row[] };
-type Key = "zoneIds" | "skillIds" | "skillFolders" | "mcpServerIds" | "savedRunIds" | "boardIds";
+type Lists = { skills: Row[]; folders: Row[]; mcp: Row[]; runs: Row[]; automations: Row[]; boards: Row[] };
+type Key = "zoneIds" | "skillIds" | "skillFolders" | "mcpServerIds" | "savedRunIds" | "triggerIds" | "boardIds";
 
 const button =
   "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50";
 
 /**
- * Settings → Data → Packs: share zones, skills, MCP servers, saved runs and
- * boards as one file, and install one with a preview of what it brings. The
+ * Settings → Data → Packs: share zones, skills, MCP servers, saved runs,
+ * automations and boards as one file, and install one with a preview of what it brings. The
  * same three routes the API has (`/api/packs/*`); keys never go in.
  */
 export function PacksSection() {
   const zones = useApp((s) => s.zones);
   const req = usePackRequest();
-  const [lists, setLists] = useState<Lists>({ skills: [], folders: [], mcp: [], runs: [], boards: [] });
+  const [lists, setLists] = useState<Lists>({ skills: [], folders: [], mcp: [], runs: [], automations: [], boards: [] });
   const [sel, setSel] = useState<PackSelection>({});
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -34,13 +34,14 @@ export function PacksSection() {
 
   useEffect(() => {
     const quiet = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
-    void Promise.all([quiet(api.listSkills()), quiet(api.listSkillPacks()), quiet(api.listMcpServers()), quiet(api.listSavedRuns()), quiet(api.listBoards())]).then(
-      ([skills, folders, mcp, runs, boards]) =>
+    void Promise.all([quiet(api.listSkills()), quiet(api.listSkillPacks()), quiet(api.listMcpServers()), quiet(api.listSavedRuns()), quiet(api.listTriggers()), quiet(api.listBoards())]).then(
+      ([skills, folders, mcp, runs, automations, boards]) =>
         setLists({
           skills: skills.map((s) => ({ id: s.id, name: s.name })),
           folders: folders.map((p) => ({ id: p.name, name: p.name })),
           mcp: mcp.map((m) => ({ id: m.id, name: m.name })),
           runs: runs.map((r) => ({ id: r.id, name: r.name })),
+          automations: automations.map((t) => ({ id: t.id, name: t.name })),
           boards: boards.map((b) => ({ id: b.id, name: b.title })),
         }),
     );
@@ -59,7 +60,7 @@ export function PacksSection() {
   const toggle = (k: Key, id: string) =>
     setSel((s) => ({ ...s, [k]: (s[k] ?? []).includes(id) ? (s[k] ?? []).filter((x) => x !== id) : [...(s[k] ?? []), id] }));
   const setAll = (k: Key, rows: Row[], on: boolean) => setSel((s) => ({ ...s, [k]: on ? rows.map((r) => r.id) : [] }));
-  const count = (["zoneIds", "skillIds", "skillFolders", "mcpServerIds", "savedRunIds", "boardIds"] as Key[]).reduce((n, k) => n + picked(k).length, 0);
+  const count = (["zoneIds", "skillIds", "skillFolders", "mcpServerIds", "savedRunIds", "triggerIds", "boardIds"] as Key[]).reduce((n, k) => n + picked(k).length, 0);
 
   async function share() {
     setBusy(true);
@@ -112,7 +113,7 @@ export function PacksSection() {
     <section id="packs">
       <h3 className="mb-1 flex items-center gap-1.5 text-sm font-medium"><Package size={14} /> Packs</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        Share zones, skills, MCP servers, saved runs and boards as one file a friend can install. API keys, tokens and your folder paths are never put in.
+        Share zones, skills, MCP servers, saved runs, automations and boards as one file a friend can install. API keys, tokens, passwords and your folder paths are never put in.
       </p>
 
       <div className="mb-3 flex flex-col gap-1">
@@ -134,12 +135,13 @@ export function PacksSection() {
             onChange={(e) => setSel((s) => ({ ...s, name: e.target.value }))}
             className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
           />
-          <p className="text-[11px] text-[var(--color-text-muted)]">A zone brings the MCP servers its tools use; a saved run brings its zone.</p>
+          <p className="text-[11px] text-[var(--color-text-muted)]">A zone brings the MCP servers its tools use; a saved run or an automation brings its zones.</p>
           <PickList title="Zones" rows={zones} selected={picked("zoneIds")} onToggle={(id) => toggle("zoneIds", id)} onAll={(on) => setAll("zoneIds", zones, on)} />
           <PickList title="Skills" rows={lists.skills} selected={picked("skillIds")} onToggle={(id) => toggle("skillIds", id)} onAll={(on) => setAll("skillIds", lists.skills, on)} />
           <PickList title="Skill folders" rows={lists.folders} selected={picked("skillFolders")} onToggle={(id) => toggle("skillFolders", id)} onAll={(on) => setAll("skillFolders", lists.folders, on)} />
           <PickList title="MCP servers" rows={lists.mcp} selected={picked("mcpServerIds")} onToggle={(id) => toggle("mcpServerIds", id)} onAll={(on) => setAll("mcpServerIds", lists.mcp, on)} />
           <PickList title="Saved runs" rows={lists.runs} selected={picked("savedRunIds")} onToggle={(id) => toggle("savedRunIds", id)} onAll={(on) => setAll("savedRunIds", lists.runs, on)} />
+          <PickList title="Automations" rows={lists.automations} selected={picked("triggerIds")} onToggle={(id) => toggle("triggerIds", id)} onAll={(on) => setAll("triggerIds", lists.automations, on)} />
           <PickList title="Boards" rows={lists.boards} selected={picked("boardIds")} onToggle={(id) => toggle("boardIds", id)} onAll={(on) => setAll("boardIds", lists.boards, on)} />
         </div>
       )}
@@ -177,7 +179,7 @@ export function PacksSection() {
               </li>
             ))}
           </ul>
-          <div className="text-[var(--color-text-muted)]">Skills arrive switched on; zones use the chat's model.</div>
+          <div className="text-[var(--color-text-muted)]">Skills arrive switched on, automations paused; zones use the chat's model.</div>
           <div className="flex gap-2">
             <button onClick={install} disabled={busy} className={button}>
               {busy ? <Loader2 size={13} className="animate-spin" /> : <Package size={13} />} Install

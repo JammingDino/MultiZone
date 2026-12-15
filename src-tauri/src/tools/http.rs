@@ -119,8 +119,16 @@ pub async fn run(args: &Value, http: &reqwest::Client) -> AppResult<String> {
         Err(e) => return Ok(json!({ "error": format!("failed to read response body: {e}") }).to_string()),
     };
     let truncated = bytes.len() > MAX_BODY_BYTES;
-    let slice = &bytes[..bytes.len().min(MAX_BODY_BYTES)];
-    let body = String::from_utf8_lossy(slice).to_string();
+    // Saved secrets are hidden before the cut, so one split by it can't show half of itself.
+    let window = &bytes[..bytes.len().min(MAX_BODY_BYTES + 8192)];
+    let mut body = crate::secrets::redact_active(&String::from_utf8_lossy(window));
+    if body.len() > MAX_BODY_BYTES {
+        let mut cut = MAX_BODY_BYTES;
+        while !body.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        body.truncate(cut);
+    }
 
     // Hand back parsed JSON when that's what it is — saves the model a parsing
     // step and keeps the result legible in the transcript.

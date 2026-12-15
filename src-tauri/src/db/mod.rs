@@ -8,6 +8,11 @@ use sqlx::SqlitePool;
 use std::path::Path;
 use std::time::Duration;
 
+/// How a transaction that reads before it writes begins. A plain one takes the write lock only at its first
+/// write, and SQLite refuses that at once ("database is locked", no busy timeout) if anything else wrote since
+/// the read; this one waits its turn up front.
+pub const WRITE: &str = "BEGIN IMMEDIATE";
+
 /// `pub(crate)` so tests elsewhere can build a migrated in-memory pool against
 /// the real schema rather than a hand-written approximation of it.
 pub(crate) static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -136,6 +141,9 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
 
     let pool = SqlitePoolOptions::new()
         .max_connections(8)
+        // Each open connection keeps a page cache (up to 2 MB). The default lets an idle one
+        // sit for 10 minutes after a burst; a minute is plenty and reopening costs about a millisecond.
+        .idle_timeout(Duration::from_secs(60))
         .connect_with(options)
         .await?;
 

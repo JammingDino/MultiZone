@@ -64,7 +64,7 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
                     session replay), `@projects` or `@projects:<project id>` (the projects \
                     panel), and `@settings:<page>` (Settings on providers, zones, appearance, \
                     chat, notifications, agents, approvals, schedules, savedRuns, voice, speech, \
-                    skills, mcp, knowledge, memory, remote, api or data). `root` is a tree of \
+                    skills, mcp, secrets, knowledge, memory, remote, api or data). `root` is a tree of \
                     groups (a tab strip: `tabs`, `active`) and splits (`dir` row|col, `sizes` \
                     summing to 1); `floating` holds windows over it, `rect` in fractions of the \
                     column. `focused` is a group id.";
@@ -180,9 +180,9 @@ fn is_overlay(tab: &str) -> bool {
 }
 
 /// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
-const SETTINGS_PAGES: [&str; 21] = [
+const SETTINGS_PAGES: [&str; 22] = [
     "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns",
-    "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data",
+    "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data",
 ];
 
 /// What is wrong with an overlay id that needs an argument: `@replay` without

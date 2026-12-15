@@ -9,7 +9,8 @@
 //!   profile's data folder. A pid only counts as ours if its start time still
 //!   matches, so a pid the system has since handed to something else is never
 //!   touched. A child leading its own process group (a terminal) is killed with
-//!   its group.
+//!   its group. A command an agent is running is recorded too (0.23.9): left
+//!   alone it would carry on beside the one its resumed turn starts.
 //! - Windows: each child joins a job object that kills its members when the job
 //!   is closed, which the system does when the app's process ends for any
 //!   reason. Untested: written from the documented API, not run on Windows.
@@ -29,8 +30,6 @@ fn file() -> &'static OnceLock<PathBuf> {
     &F
 }
 
-// shortcut: a record stays until the next start, however briefly its child lived;
-// fine at a few dozen children a session, prune on track if that ever grows.
 fn live() -> &'static Mutex<Vec<Rec>> {
     static L: OnceLock<Mutex<Vec<Rec>>> = OnceLock::new();
     L.get_or_init(Default::default)
@@ -58,13 +57,28 @@ pub fn track(pid: Option<u32>) {
     windows::assign(pid);
     #[cfg(unix)]
     std::thread::spawn(move || {
-        let (Some(path), Some(start)) = (file().get(), start_time(pid)) else { return };
+        let Some(path) = file().get() else { return };
         let Ok(mut l) = live().lock() else { return };
-        l.push(Rec { pid, start });
+        record(&mut l, pid);
         if let Ok(bytes) = serde_json::to_vec(&*l) {
             let _ = crate::util::atomic::write(path, &bytes);
         }
     });
+}
+
+/// Add `pid`, and drop the records whose process has ended. One `ps` for both.
+#[cfg(unix)]
+fn record(l: &mut Vec<Rec>, pid: u32) {
+    let pids: Vec<String> = l.iter().map(|r| r.pid).chain([pid]).map(|p| p.to_string()).collect();
+    let Ok(out) = std::process::Command::new("ps").args(["-o", "pid=,lstart=", "-p", &pids.join(",")]).output() else { return };
+    let now: Vec<Rec> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (p, start) = line.trim().split_once(' ')?;
+            Some(Rec { pid: p.parse().ok()?, start: start.trim().to_string() })
+        })
+        .collect();
+    *l = now.into_iter().filter(|n| n.pid == pid || l.contains(n)).collect();
 }
 
 #[cfg(unix)]
@@ -72,6 +86,28 @@ fn ps(pid: u32, field: &str) -> Option<String> {
     let out = std::process::Command::new("ps").args(["-o", field, "-p", &pid.to_string()]).output().ok()?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !s.is_empty()).then_some(s)
+}
+
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The app is on its way out: nothing a turn does from here on is to be begun, or kept as a result.
+pub fn quitting() {
+    QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Never returns once the app is quitting: the turn stays where it was, as a crash would leave it.
+pub async fn hold_if_quitting() {
+    if QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// On the way out: whatever is still running goes too, such as the command an agent was in the middle of.
+pub fn stop_all() {
+    let all = live().lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
+    all.iter().for_each(|r| {
+        reap(r);
+    });
 }
 
 #[cfg(unix)]
@@ -196,6 +232,22 @@ mod windows {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// A recorded child matches what the next start will look for, and one that
+    /// has ended is dropped as the next is added.
+    #[test]
+    fn records_the_living_and_drops_the_ended() {
+        let spawn = || std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let (mut a, mut b) = (spawn(), spawn());
+        let mut l = vec![];
+        record(&mut l, a.id());
+        assert_eq!(l, [Rec { pid: a.id(), start: start_time(a.id()).unwrap() }]);
+        let _ = (a.kill(), a.wait());
+        record(&mut l, b.id());
+        assert_eq!(l.iter().map(|r| r.pid).collect::<Vec<_>>(), [b.id()]);
+        assert!(reap(&l[0]));
+        let _ = b.wait();
+    }
 
     /// A live child of ours is reaped; a record whose start time no longer
     /// matches (the pid was reused) is left alone, and so is a dead pid.

@@ -36,6 +36,12 @@ Research, writing, planning, a trip, a purchase decision (`kind: "general"`). Th
 
 Where things live: worktrees under the app's data folder, `goals/<goal id>/goal` (the goal branch) and `goals/<goal id>/item-<n>`. An item's worktree is removed when it is merged or fails; its branch stays.
 
+## If the app closes or crashes (0.23.9)
+
+- A worker cut off mid-turn carries that turn on from its last finished step, in the same chat and worktree. One whose turn had ended goes straight to its merge. It doesn't count as another try.
+- The check runs on the merge before it is committed, so a close during the check leaves the goal branch as it was. A merge that had been committed is recognised, not made twice.
+- Commands an agent was running are stopped by a quit, and after a crash at the next start (macOS and Linux; on Windows they run on), and a git lock they left in a goal's own worktrees is removed, as are worktrees of finished items.
+
 ## The API
 
 All routes take the session token like every other route. Changes emit `goals-changed` `{id, notify?}` on `GET /api/events`.

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 import * as api from "@/lib/tauri";
 import { chatContextEstimate } from "@/lib/tokens";
 import type { AgentUsage, Chat, SessionUsage } from "@/lib/types";
@@ -47,7 +48,7 @@ export function useContextUsage(chatId: string, live: boolean) {
   // Compaction is a property of the chat row, and it changes what the
   // conversation half is worth — so it is read here and handed to the
   // estimator rather than left for the reader to apply in their head.
-  const chat = useApp((s) => s.chats.find((c) => c.id === chatId) ?? null);
+  const chat = useApp((s) => byId(s.chats, chatId) ?? null);
   const summary = chat?.contextSummary ?? null;
   const summaryThrough = chat?.contextSummaryThrough ?? null;
 
@@ -127,7 +128,7 @@ export function useContextUsage(chatId: string, live: boolean) {
   // This session's own ceiling if it has set one, otherwise the global default
   // (0.14.4). `0` is a real answer — unmetered — so only `null` inherits.
   const globalLimit = useApp((s) => s.appSettings.maxSessionTokens);
-  const ownLimit = useApp((s) => s.chats.find((c) => c.id === chatId)?.spendLimit ?? null);
+  const ownLimit = useApp((s) => byId(s.chats, chatId)?.spendLimit ?? null);
   const spendLimit = ownLimit ?? globalLimit;
   const limitSpent = sessionSpent?.totalTokens ?? 0;
   const limitPct = spendLimit > 0 ? Math.min(1, limitSpent / spendLimit) : 0;
@@ -189,10 +190,9 @@ export function hitRate(spent: { inputTokens: number; cachedInputTokens: number 
 }
 
 function sessionMemberIds(chats: Chat[], chatId: string): Set<string> {
-  const byId = new Map(chats.map((c) => [c.id, c]));
   let root = chatId;
   for (let i = 0; i < 64; i++) {
-    const c = byId.get(root);
+    const c = byId(chats, root);
     if (c?.parentChatId && c.initiatedByZoneId) root = c.parentChatId;
     else break;
   }

@@ -78,6 +78,10 @@ fn overlay(zone: &Zone, snap: &Value) -> Option<Zone> {
     for k in ROLE {
         cur[k] = snap[k].clone();
     }
+    // A secret the user has since unticked is gone from old chats too.
+    if let Some(tc) = snap["toolConfig"].as_str() {
+        cur["toolConfig"] = json!(crate::secrets::keep_list(tc, &zone.tool_config));
+    }
     serde_json::from_value(cur).ok()
 }
 
@@ -275,6 +279,16 @@ mod tests {
         sqlx::query("UPDATE zones SET approvals = '{\"shell\":\"ask\",\"edit\":\"ask\"}', updated_at = 3 WHERE id = 'z'")
             .execute(&db).await.unwrap();
         assert_eq!(get(&db, "c1", None).await.unwrap()["changed"], json!(["approvals"]));
+    }
+
+    #[tokio::test]
+    async fn an_old_chat_does_not_keep_a_secret_the_user_unticked() {
+        let db = db().await;
+        keep(&db, true).await;
+        sqlx::query("UPDATE zones SET tool_config = '{\"a\":1,\"secrets\":[\"T\"]}' WHERE id = 'z'").execute(&db).await.unwrap();
+        assert!(turn(&db, "c1").await.tool_config.contains("secrets"));
+        sqlx::query("UPDATE zones SET tool_config = '{\"a\":2}', updated_at = 2 WHERE id = 'z'").execute(&db).await.unwrap();
+        assert_eq!(turn(&db, "c1").await.tool_config, r#"{"a":1}"#);
     }
 
     #[tokio::test]

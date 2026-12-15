@@ -8,7 +8,8 @@ use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 
 pub const EVENTS: &[&str] = &["issue", "pr", "label", "comment"];
-const MAX_PER_POLL: usize = 20;
+/// Of one ordinary poll.
+pub const MAX_PER_POLL: usize = 20;
 
 pub fn base() -> String {
     std::env::var("MULTIZONE_GITHUB_BASE").ok().filter(|b| !b.is_empty()).map(|b| b.trim_end_matches('/').to_string()).unwrap_or_else(|| "https://api.github.com".into())
@@ -83,7 +84,6 @@ pub fn extract(cfg: &Value, items: &[Value], last: Option<i64>) -> (Vec<(String,
         };
         out.push((source, ev));
     }
-    out.truncate(MAX_PER_POLL);
     (out, newest)
 }
 

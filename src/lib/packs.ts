@@ -15,12 +15,13 @@ export interface PackSelection {
   skillFolders?: string[];
   mcpServerIds?: string[];
   savedRunIds?: string[];
+  triggerIds?: string[];
   boardIds?: string[];
 }
 
 export type Pack = { kind: typeof PACK_KIND; version: number; name: string } & Record<string, unknown>;
 
-export type PackItemKind = "zone" | "skill" | "skillFolder" | "mcpServer" | "savedRun" | "board";
+export type PackItemKind = "zone" | "skill" | "skillFolder" | "mcpServer" | "savedRun" | "automation" | "board";
 
 export interface PackPreview {
   name: string;
@@ -65,6 +66,7 @@ export const KIND_LABEL: Record<PackItemKind, string> = {
   skillFolder: "Skill (folder)",
   mcpServer: "MCP server",
   savedRun: "Saved run",
+  automation: "Automation",
   board: "Board",
 };
 

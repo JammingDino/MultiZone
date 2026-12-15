@@ -13,6 +13,9 @@
  * change is a new value.
  */
 
+/** Where this window keeps its tabs (localStorage). */
+export const TAB_LAYOUT_KEY = "ui.tabLayout";
+
 /**
  * A chat's tab id is `chat:<id>`; the new-chat screen is `@home`; a study
  * set popped out of a chat is `study:set:<id>`, and a project's review

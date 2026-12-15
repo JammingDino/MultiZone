@@ -62,8 +62,8 @@ pub async fn list_trigger_runs(
 }
 
 #[tauri::command]
-pub async fn answer_trigger_approval(app: AppHandle, id: String, approve: bool, note: Option<String>) -> AppResult<TriggerRun> {
-    triggers::answer(&app, &id, approve, note).await
+pub async fn answer_trigger_approval(app: AppHandle, id: String, approve: bool, note: Option<String>, again: Option<bool>) -> AppResult<TriggerRun> {
+    triggers::answer(&app, &id, approve, note, again.unwrap_or(false)).await
 }
 
 #[tauri::command]

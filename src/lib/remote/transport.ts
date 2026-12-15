@@ -274,6 +274,32 @@ export function isRemote(): boolean {
   return session !== null || localBrowser;
 }
 
+/**
+ * True when this build can *only* be a remote — a phone or tablet, where there
+ * is no local backend to fall back to.
+ *
+ * User-agent sniffing, rather than a platform plugin, because the question is
+ * not really "what OS is this" — it is "is there a desktop behind this window",
+ * and on every current build those coincide. The `?remote=1` escape hatch is
+ * how this gets developed: a desktop browser pointed at a real instance is the
+ * design's own suggested way to test the transport, and it needs to see the
+ * pairing screen to get one.
+ */
+export function isRemoteShell(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (browserRemoteOrigin()) return true;
+  if (typeof location !== "undefined" && new URLSearchParams(location.search).has("remote")) {
+    return true;
+  }
+  try {
+    if (localStorage.getItem("multizone.forceRemote") === "1") return true;
+  } catch {}
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+/** A phone or another computer's browser that has not been paired: the pairing screen, and nothing behind it to ask. */
+export const needsPairing = () => isRemoteShell() && !isRemote() && !phoneStandalone();
+
 export function currentSession(): RemoteSession | null {
   return session;
 }
@@ -288,6 +314,7 @@ export function useConnection(id: string | null) {
   if (id === null) deactivate();
   else if (!activate(id)) return;
   session = fromSaved();
+  ahead.clear(); // another computer's answers
   closeEventStream();
   if (session) ensureEventStream();
   // Forced rather than left to `setConnectionState`, which is a no-op when the
@@ -422,6 +449,19 @@ async function refreshMac() {
   } catch {}
 }
 
+/** Sign this browser out: revoke its own device token (only that one) on the
+ *  computer, forget it here, and go back to the pairing screen. */
+export async function signOutThisBrowser(): Promise<void> {
+  if (!session) throw new Error("not connected to a computer");
+  const res = await fetch(`${session.baseUrl}/api/devices/${session.deviceId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${session.token}` },
+  });
+  if (!res.ok && res.status !== 401) throw new Error(errorMessage(await readBody(res), res.status));
+  forgetConnection(session.deviceId);
+  useConnection(null);
+}
+
 /** Rename this device on the desktop it is paired with. */
 export async function renameThisDevice(name: string): Promise<void> {
   if (!session) throw new Error("not connected to a computer");
@@ -438,13 +478,33 @@ export async function renameThisDevice(name: string): Promise<void> {
 
 // ─── invoke ──────────────────────────────────────────────────────────────────
 
+/** Reads sent before the app was there to ask for them (`boot.ts`), each handed over once. */
+const ahead = new Map<string, Promise<unknown>>();
+const askedAs = (command: string, args: Record<string, any>) => command + JSON.stringify(args);
+
+/** Sends a read now; the first `invoke` of the same thing in the next few seconds gets this answer. */
+export function readAhead(command: string, args: Record<string, any> = {}) {
+  const key = askedAs(command, args), answer = send(command, args);
+  answer.catch(() => ahead.delete(key)); // asked again instead: a locked chat refused at launch may be unlocked by then
+  ahead.set(key, answer);
+  setTimeout(() => ahead.delete(key), 5000); // past that it may be out of date
+}
+
 /**
  * Call a backend command — over IPC on the desktop, over HTTP on a remote.
  *
  * A drop-in for `@tauri-apps/api/core`'s `invoke`, which is what lets
  * `src/lib/tauri.ts` change two import lines and nothing else.
  */
-export async function invoke<T>(command: string, args: Record<string, any> = {}): Promise<T> {
+export function invoke<T>(command: string, args: Record<string, any> = {}): Promise<T> {
+  if (ahead.size) {
+    const key = askedAs(command, args), answer = ahead.get(key);
+    if (answer) { ahead.delete(key); return answer as Promise<T>; }
+  }
+  return send<T>(command, args);
+}
+
+async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   if (localReady) await localReady;
   if (!session) {
     // The shim above sends commands back here, so falling through to the

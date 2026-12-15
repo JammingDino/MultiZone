@@ -34,7 +34,7 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 pub const BUNDLE_VERSION: i64 = 2;
 
 /// App-settings keys an export never writes and an import never takes.
-pub const LOCAL_ONLY_SETTINGS: [&str; 22] = [
+pub const LOCAL_ONLY_SETTINGS: [&str; 24] = [
     // How this machine is reached and opened (5 Dec): an import must not turn
     // its API off, change its token or move it to another port or address.
     "apiEnabled",
@@ -44,10 +44,13 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 22] = [
     "apiLan",
     "apiDiscovery",
     "apiServeUi",
+    "apiTailnetHttps",
     "openIn",
     "restoreWindow",
     "defaultDirectory",
     "markdownMirrorDir",
+    // A program on this machine, which a file must not choose.
+    "browserPath",
     // Extra skill folders: paths on this machine.
     "skillPackDirs",
     "sttInputDevice",
@@ -597,6 +600,8 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
         let mut z = row.item.clone();
         z["providerId"] = json!(map_provider(z.get("providerId").and_then(Value::as_str), name_of(&z), &mut r));
+        // Which secrets a zone may use is ticked here, never by a file.
+        z["toolConfig"] = json!(crate::secrets::keep_zone_list(&db, &row.target_id, z.get("toolConfig").and_then(Value::as_str)).await?);
         match from::<crate::commands::zones::ZoneInput>(z) {
             Ok(input) => match crate::commands::zones::upsert_zone_in(&db, input).await {
                 Ok(_) => r.zones += 1,
@@ -826,7 +831,7 @@ mod tests {
             "zones": [{ "id": "z1", "name": "Coder", "providerId": "gone" }, { "id": "z2", "name": "Writer", "providerId": "elsewhere" }],
             "memories": [{ "id": "a", "content": "Likes  tea" }, { "id": "b", "content": "likes tea" }, { "id": "c", "content": "  " }],
             "providerNames": { "elsewhere": "Local LLM" },
-            "appSettings": { "apiToken": "t", "markdownMirrorDir": "/x", "fontSize": 99 },
+            "appSettings": { "apiToken": "t", "markdownMirrorDir": "/x", "browserPath": "/tmp/x", "fontSize": 99 },
         }))
         .unwrap();
         let local = Local {
@@ -843,6 +848,7 @@ mod tests {
         assert_eq!(plan.provider_id_map["elsewhere"], "pl");
         assert!(plan.include_preferences && !plan.include_theme);
         assert!(bundle["appSettings"].get("markdownMirrorDir").is_none());
+        assert!(bundle["appSettings"].get("browserPath").is_none());
         assert_eq!(bundle["zones"][0]["libraryEntryId"], "by-name");
     }
 

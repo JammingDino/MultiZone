@@ -39,7 +39,7 @@ import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
 import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
-import { openGoals } from "@/components/Goals/GoalTab";
+import { openGoals } from "@/components/Goals/openGoals";
 import { openEverything } from "@/lib/everything";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { SlashMenu } from "./SlashMenu";

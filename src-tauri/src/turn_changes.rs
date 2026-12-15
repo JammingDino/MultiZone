@@ -22,8 +22,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// A folder with more files than this is listed as far as the cap and marked
-/// truncated: a turn must never stall on a home directory.
-const MAX_FILES: usize = 20_000;
+/// truncated. The 2 s walk budget is what really bounds a scan (30k files
+/// take ~0.3 s); this only caps memory on a home directory.
+const MAX_FILES: usize = 300_000;
+/// A git command that takes longer is killed and the scan is marked partly checked.
+const GIT_LIMIT: Duration = Duration::from_secs(3);
 const WALK_BUDGET: Duration = Duration::from_secs(2);
 /// Per turn. An agent that generated ten thousand files gets the first 500.
 /// A scan slower than this stops the per-tool-call rescans (see `Tracker::slow`).
@@ -104,8 +107,33 @@ fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let out = cmd.output().ok()?;
-    out.status.success().then_some(out.stdout)
+    run_within(cmd, GIT_LIMIT)
+}
+
+/// Run `cmd`, killing it if it takes longer than `limit`; `None` then, or on failure.
+fn run_within(mut cmd: Command, limit: Duration) -> Option<Vec<u8>> {
+    let mut child = cmd.stdout(Stdio::piped()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
+        buf
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    status.success().then_some(out)
 }
 
 fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
@@ -174,8 +202,10 @@ fn scan(root: &Root) -> State {
             let out = git(
                 &root.dir,
                 &["status", "--porcelain=v1", "-z", "-uall", "--no-renames", "--ignore-submodules=all", "--", "."],
-            )
-            .unwrap_or_default();
+            );
+            // None: timed out (or failed); report what we have as partly checked.
+            state.truncated |= out.is_none();
+            let out = out.unwrap_or_default();
             for rec in out.split(|b| *b == 0).filter(|r| r.len() > 3) {
                 let code = &rec[..2];
                 // Untracked dependency / build folders (not in .gitignore) are as noisy as in a snapshot walk.
@@ -437,7 +467,7 @@ pub async fn finish(
     // file itself: the checkpoint holds their pre-turn bytes.
     for f in files.iter_mut().filter(|f| f.added.is_none() && f.change != "created") {
         if let Some(before) = crate::checkpoints::pre_turn_bytes(db, turn_id, &f.path).await {
-            let after = if f.change == "deleted" { None } else { std::fs::read(&f.path).ok() };
+            let after = if f.change == "deleted" { None } else { crate::own_data::read(Path::new(&f.path)).ok() };
             if let Some((a, r)) = line_delta(before.as_deref(), after.as_deref()) {
                 f.added = Some(a);
                 f.removed = Some(r);
@@ -556,7 +586,7 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
             (false, false) => continue,
         };
         let before = crate::checkpoints::pre_turn_bytes(db, turn_id, &path).await;
-        let after = if exists { std::fs::read(&path).ok() } else { None };
+        let after = if exists { crate::own_data::read(Path::new(&path)).ok() } else { None };
         let (added, removed) = match before {
             Some(b) => line_delta(b.as_deref(), after.as_deref()).map_or((None, None), |(a, r)| (Some(a), Some(r))),
             None => (None, None),
@@ -615,7 +645,7 @@ fn final_changes(tr: Tracker) -> (Vec<ChangedFile>, bool) {
             let (mut added, mut removed) = stats.get(&rel).map(|(a, r)| (Some(*a), Some(*r))).unwrap_or((None, None));
             if change == "created" {
                 let small = std::fs::metadata(&abs).is_ok_and(|m| m.len() <= COUNT_LINES_MAX);
-                if let Some(n) = small.then(|| std::fs::read(&abs).ok()).flatten().and_then(|b| text_lines(&b)) {
+                if let Some(n) = small.then(|| crate::own_data::read(&abs).ok()).flatten().and_then(|b| text_lines(&b)) {
                     (added, removed) = (Some(n), Some(0));
                 }
             }
@@ -722,7 +752,7 @@ pub async fn file_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, path: &str
             }
         },
     };
-    let after = if file.change == "deleted" { None } else { tokio::fs::read(path).await.ok() };
+    let after = if file.change == "deleted" { None } else { crate::own_data::read(Path::new(path)).ok() };
     let as_text = |b: &Vec<u8>| (!b.contains(&0)).then(|| String::from_utf8_lossy(b).into_owned());
     let before_text = match &before {
         Some(b) => match as_text(b) {
@@ -1071,5 +1101,56 @@ mod tests {
         let files = finish(&db, "c5", "t5", None).await;
         assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["both.txt"]);
     }
-}
 
+    /// 30k files, plain and in git: a shell-made file, an edit and a delete are all
+    /// seen, with no truncation, and the scan stays fast.
+    #[test]
+    fn a_30k_file_folder_is_scanned_whole() {
+        for git_repo in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = tmp.path();
+            for i in 0..30_000 {
+                write(d, &format!("d{}/f{i}.txt", i % 300), "x\n");
+            }
+            if git_repo {
+                sh(d, &["init", "-q"]);
+                sh(d, &["add", "."]);
+                sh(d, &["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-qm", "i"]);
+            }
+            let root = root_for(d);
+            let t = Instant::now();
+            let a = scan(&root);
+            eprintln!("git={git_repo} scan {:?}", t.elapsed());
+            write(d, "d1/f1.txt", "x\ny\n");
+            std::fs::remove_file(d.join("d2/f2.txt")).unwrap();
+            write(d, "made-by-shell.txt", "new");
+            let t = Instant::now();
+            let b = scan(&root);
+            eprintln!("git={git_repo} rescan {:?}", t.elapsed());
+            assert!(!a.truncated && !b.truncated);
+            let mut got = diff(&root, &a, &b);
+            got.sort();
+            assert_eq!(
+                got,
+                vec![
+                    ("d1/f1.txt".to_string(), "changed"),
+                    ("d2/f2.txt".to_string(), "deleted"),
+                    ("made-by-shell.txt".to_string(), "created"),
+                ]
+            );
+        }
+    }
+
+    /// A command past its limit is killed and gives `None` at once.
+    #[test]
+    fn a_slow_command_is_killed_at_its_limit() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let t = Instant::now();
+        assert!(run_within(cmd, Duration::from_millis(200)).is_none());
+        assert!(t.elapsed() < Duration::from_secs(3));
+        let mut ok = Command::new("echo");
+        ok.arg("hi");
+        assert_eq!(run_within(ok, Duration::from_secs(5)).unwrap(), b"hi\n");
+    }
+}

@@ -478,8 +478,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
    side plus the thread's own 0.75–1.5rem of padding. Narrower than that there
    is nowhere to hang, so the avatar stays in flow and the turn indents as it
    always did. Everything is in rem, so it holds as the UI font size scales. */
+/* MessageThread says when there is room (`data-wide`), not a container query: WebKit restyles everything in a container at
+   each new width, which made a frame of a pane drag beside a long chat 60 ms. Contained all the same, as a container is. */
 .mz-thread {
-  container-type: inline-size;
+  contain: layout;
 }
 /* Turns off screen skip layout and paint. The thread is not virtualised, and
    in a 2000-message chat every forced layout (a diagram measuring its text, a
@@ -492,19 +494,17 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   contain-intrinsic-size: auto 320px;
   overflow-clip-margin: 3rem;
 }
-@container (min-width: 52rem) {
-  .mz-turn-row {
-    margin-left: -2.5rem;
-  }
-  .mz-user-row {
-    margin-right: -2.5rem;
-  }
-  /* Once the avatar is outside the column, the action bar has no avatar column
-     to clear — flush is what keeps it under the rule / the bubble's edge. */
-  .msg-row .mz-actions-inset {
-    padding-left: 0;
-    padding-right: 0;
-  }
+:where(.mz-thread[data-wide]) .mz-turn-row {
+  margin-left: -2.5rem;
+}
+:where(.mz-thread[data-wide]) .mz-user-row {
+  margin-right: -2.5rem;
+}
+/* Once the avatar is outside the column, the action bar has no avatar column
+   to clear — flush is what keeps it under the rule / the bubble's edge. */
+:where(.mz-thread[data-wide]) .msg-row .mz-actions-inset {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 /* ===== Markdown content ===== */
@@ -568,10 +568,12 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .markdown:not(.markdown-part) > *:last-child {
   margin-bottom: 0;
 }
-.markdown-stream > .markdown-part:first-child > *:first-child {
+/* First and last by class, not :first-child/:last-child: "anything inside a last child" made the browser restyle a whole
+   subtree whenever any element stopped being last, which a dialog does to the entire app (scripts/css-cost.test.mjs). */
+.markdown-stream > .markdown-part.markdown-first > *:first-child {
   margin-top: 0;
 }
-.markdown-stream > .markdown-part:last-child > *:last-child {
+.markdown-stream > .markdown-part.markdown-last > *:last-child {
   margin-bottom: 0;
 }
 
@@ -883,6 +885,13 @@ html.translucent .trellis [data-trellis-part="surface"] {
 .trellis [data-trellis-part="surface"] {
   will-change: auto;
 }
+/* A tab behind another stays mounted (its scroll place, its draft), and Trellis
+   only makes it invisible: still styled and laid out on every pane resize and
+   every token it is streamed. This skips all of that until it is shown, and
+   keeps the state. `inert` is what Trellis sets on exactly those surfaces. */
+.trellis [data-trellis-part="surface"][inert] > [data-trellis-part="content"] {
+  content-visibility: hidden;
+}
 html.glass-tinted {
   --mz-pane-tint: color-mix(in srgb, var(--color-accent) 14%, var(--color-bg));
 }
@@ -989,7 +998,7 @@ html.glass .mz-overlay {
   -webkit-backdrop-filter: blur(6px);
 }
 
-/* The shared text field. Settings also injects this rule while it is open; defined here too (in the
+/* The shared text field (Settings' own is at the end of this file; this one sits in the
    components layer, so size utilities still win) for Everything's own search and filter fields,
    which sit in a pane outside Settings and drew no box at all. */
 @layer components {
@@ -1229,9 +1238,13 @@ html.shadows .mz-chrome-cluster {
    background effect sets its own opacity inline, and it arriving mid-splash
    is exactly the assembling the splash is there to hide.
    A sibling selector, not :has(): a :has() whose subject could be any element
-   made every DOM insertion re-check the whole page, ~100ms in a long chat. */
-.mz-splash[data-state="in"] ~ * { opacity: 0 !important; }
-.mz-splash[data-state="out"] ~ * { animation: mz-fade-in 260ms ease-out both; }
+   made every DOM insertion re-check the whole page, ~100ms in a long chat. And a
+   class on its right, not `*`: with that, anything put in before the end of any
+   element, for as long as the app ran, restyled all of that element. */
+.mz-splash[data-state="in"] ~ .mz-behind-splash { opacity: 0 !important; }
+/* A launch that is ready within 200 ms (BootSplash's MARK_AFTER_MS) shows no mark at all. */
+.mz-splash[data-state="in"] { animation: mz-fade-in 120ms 200ms ease-out both; }
+.mz-splash[data-state="out"] ~ .mz-behind-splash { animation: mz-fade-in 260ms ease-out both; }
 .mz-splash[data-state="out"] { animation: mz-fade-in 260ms ease-out reverse both; }
 
 /* A soft pool of the accent behind the mark, so it reads as lit rather than
@@ -1242,7 +1255,7 @@ html.shadows .mz-chrome-cluster {
   height: 22rem;
   border-radius: 50%;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--color-accent) 26%, transparent), transparent);
-  animation: mz-splash-halo 700ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: mz-splash-halo 700ms 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 @keyframes mz-splash-halo { from { opacity: 0; transform: scale(0.7); } }
 
@@ -1252,7 +1265,7 @@ html.shadows .mz-chrome-cluster {
 .mz-splash-tile {
   padding: 1.25rem;
   border-radius: 1.75rem;
-  animation: mz-splash-rise 420ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: mz-splash-rise 420ms 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 @keyframes mz-splash-rise { from { opacity: 0; transform: scale(0.92); } }
 html.glass .mz-splash-tile {
@@ -1272,7 +1285,7 @@ html.glass .mz-splash-tile {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-dasharray: 100 101;
-  animation: mz-splash-draw 480ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation: mz-splash-draw 480ms 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 @keyframes mz-splash-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
 
@@ -1280,7 +1293,7 @@ html.glass .mz-splash-tile {
 .mz-splash-mark path.mz-splash-sheen {
   stroke: color-mix(in srgb, white 75%, var(--color-accent));
   stroke-dasharray: 12 200;
-  animation: mz-splash-sheen 420ms 300ms ease-in-out both;
+  animation: mz-splash-sheen 420ms 500ms ease-in-out both;
 }
 @keyframes mz-splash-sheen {
   0%   { stroke-dashoffset: 12; opacity: 0; }
@@ -1821,8 +1834,9 @@ html.mz-editorial .mz-queue-chip {
 .mz-user-avatar { background: linear-gradient(135deg, var(--mz-deep), var(--mz-deep2)); }
 .mz-user-stack { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; max-width: 100%; }
 /* With a drawer the bubble is at least as wide as one, so a one-word message
-   does not sit on a drawer that sticks out past it. In cqw of the thread
-   (.mz-thread), since a % of this shrink-to-fit column resolves to nothing. */
+   does not sit on a drawer that sticks out past it. In cqw of its own row,
+   since a % of this shrink-to-fit column resolves to nothing. */
+.mz-user-row.has-runs { container-type: inline-size; }
 .mz-user-stack.has-runs { align-items: stretch; min-width: min(20rem, 70cqw); }
 .mz-user-bubble {
   position: relative;
@@ -2081,3 +2095,15 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .bg-\[var\(--color-accent\)\].text-white:hover:not(:disabled) { background-color: var(--color-accent-fill-hover); }
 .text-\[var\(--color-accent\)\], .hover\:text-\[var\(--color-accent\)\]:hover, .markdown a, .markdown .citation-ref,
 .markdown .citation-ref.citation-revealable:hover { color: var(--color-accent-ink); }
+
+/* A board's hold menu: the item the held press has slid to. */
+[data-board-menu] button[data-hot] { background: var(--color-accent-fill); color: var(--color-on-accent); }
+[data-board-menu] button[data-hot] * { color: inherit; }
+[data-board-menu] button[data-hot][aria-pressed] { outline: 2px solid var(--color-accent); outline-offset: 2px; background-clip: padding-box; }
+/* The text field inside Settings, a zone's form and Projects: there it wins over size utilities, as these forms were drawn.
+   Each had a `<style>` of its own, and WebKit restyles the whole app when one is taken away: 100 ms to close Settings. */
+:where(.mz-fields) .input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 8px 12px; background: var(--color-panel); font-size: 13px; outline: none; }
+:where(.mz-fields-zone) .input { padding: 8px 10px; }
+:where(.mz-fields-project) .input { padding: 6px 8px; }
+:where(.mz-fields) .input:focus { border-color: var(--color-accent); }
+:where(.mz-fields-zone, .mz-fields-project) .input:focus { outline: none; }

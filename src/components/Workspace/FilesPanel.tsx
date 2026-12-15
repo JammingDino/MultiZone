@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { formatBytes } from "@/lib/format";
 import type { DirEntry } from "@/lib/types";
 import { ErrorNote } from "@/components/common/ErrorNote";
@@ -56,7 +57,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
   const [root, setRoot] = useState<string | null | undefined>(undefined);
   // The directory follows the chat's project, so moving the chat to another
   // project re-resolves it, as does changing the default directory.
-  const projectId = useApp((s) => s.chats.find((c) => c.id === chatId)?.projectId ?? null);
+  const projectId = useApp((s) => byId(s.chats, chatId)?.projectId ?? null);
   const defaultDir = useApp((s) => s.appSettings.defaultDirectory);
   // Paths handed to the chat (0.19.3). A chat with no project works in its
   // first granted folder, so a grant can move the root too.
@@ -184,8 +185,8 @@ export function FilesPanel({ chatId }: { chatId: string }) {
  */
 function FolderGone() {
   const chatId = useContext(PanelChat);
-  const projectId = useApp((s) => s.chats.find((c) => c.id === chatId)?.projectId ?? null);
-  const own = useApp((s) => !!s.chats.find((c) => c.id === chatId)?.parentChatId);
+  const projectId = useApp((s) => byId(s.chats, chatId)?.projectId ?? null);
+  const own = useApp((s) => !!byId(s.chats, chatId)?.parentChatId);
   return (
     <div className="px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
       <p>This chat's folder no longer exists.</p>

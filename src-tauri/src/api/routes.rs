@@ -70,7 +70,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
@@ -117,16 +117,20 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/schedules", "Create or update a scheduled run"),
     r("DELETE", "/api/schedules/:id", "Delete a scheduled run"),
     r("POST", "/api/schedules/:id/run", "Fire a scheduled run now"),
-    r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar|github, zoneId, projectId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, dailyCapUsd (null: no cap), spentTodayUsd, hookPath (webhooks: POST there, token included), hasPassword (imap, github), nextRunAt (schedule), lastFiredAt, lastError}"),
-    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step), config, steps?, enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default"),
+    r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar|github, zoneId, projectId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, carryOn, catchUp, dailyCapUsd (null: no cap), spentTodayUsd, hookPath (webhooks: POST there, token included), hasPassword (imap, github), nextRunAt (schedule), lastFiredAt, lastError}"),
+    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step), config, steps?, enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), carryOn? (default false: a run that a quit, crash or restart cuts off is failed; true: it goes on from its last finished step when MultiZone starts again, and waits and asks first where something with an effect was half done), catchUp? (default 0: off; n, at most 50: when MultiZone starts again it runs for the newest n of what came while it was closed, the rest is one skipped line in the history; for folder, imap, gmail, github and calendar new; a schedule whose time passed always runs once, and webhook calls are never caught up), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default"),
     r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password"),
     r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger"),
     r("POST", "/api/triggers/:id/fire", "Fire a trigger now, never capped: {event?} fills the prompt's fields → {runId}"),
-    r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped, step, chatId (the run's chat), output (the last answer, cut), error, costMicros (the run's chats), steps: [{type, status: done|failed|skipped|retrying|waiting|approved|rejected, chatId?, output?, message?, condition?: {type, text|question, result}, attempts?: [{chatId, error, costMicros}], costMicros?, at}], waitingFor (an approval's message), queuedFor (\"Waiting for <provider>\" while the run is queued behind other runs on its provider), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
-    r("POST", "/api/trigger-runs/:id/answer", "Answer the approval a run waits on: {approve: true|false, note?} → the run; 409 when it isn't waiting"),
+    r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped|stopped, step, chatId (the run's chat), output (the last answer, cut), error, costMicros (the run's chats), steps: [{type, status: done|failed|skipped|retrying|waiting|approved|rejected|cut_off, carried? (times it went on after MultiZone closed), canRepeat? (cut_off), chatId?, output?, message?, condition?: {type, text|question, result}, attempts?: [{chatId, error, costMicros}], costMicros?, at}], waitingFor (an approval's message, or what was cut off), queuedFor (\"Waiting for <provider>\" while the run is queued behind other runs on its provider), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
+    r("POST", "/api/trigger-runs/:id/answer", "Answer what a run waits on: {approve: true|false, note?} → the run. A step with status cut_off (MultiZone closed in the middle of something that can't simply be repeated; waitingFor says what): approve true goes on without repeating it, with again: true (only where the step says canRepeat) that one call is run again, after its approval if it needs one, and false stops the run. 409 when it isn't waiting. Not for app_control: the answer is the user's"),
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
+    r("GET", "/api/secrets", "Saved secrets for tool runs (docs/designs/secrets.md): their names, never values → [\"GITHUB_TOKEN\", …]. A zone may use those named in its toolConfig `secrets` array (none by default); the model writes `<secret:NAME>` in bash (command or env), execute_code, http_request, terminal_start/terminal_write and MCP tool arguments, the value is filled in when the call runs, and every value (and its base64, URL- and JSON-escaped forms) is shown as `<secret:NAME>` in results. A guest's turn never gets values"),
+    r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 8 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table). Not for app_control: secrets are the user's, in Settings > Secrets"),
+    r("PATCH", "/api/secrets/:name", "Rename and/or replace a secret: {rename?, value? (at least 8 characters)} → the names. A rename follows into every zone's `secrets` list. Not for app_control"),
+    r("DELETE", "/api/secrets/:name", "Forget a secret (and take it off every zone's list) → the names. Not for app_control"),
 
     // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
     r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
@@ -146,7 +150,7 @@ pub const ROUTES: &[RouteDef] = &[
     open("GET", "/guest", "The guest's page (open the share's link): name yourself, then the one shared chat, live"),
     open("POST", "/api/guest/join", "A guest joins with an invite code: {code, name} → 201 {token, guestId, name, chatId, boardId (a shared board's, else null)}. The token works only on /api/guest/… (every other route answers 401)"),
     r("GET", "/api/guest/me", "Guest token only: {chat: {id, title}, me: {id, name}, spentUsd, capUsd, capped, people}"),
-    r("GET", "/api/guest/messages", "Guest token only: the shared chat's user and assistant messages (author: the guest's name, null for the host)"),
+    r("GET", "/api/guest/messages", "Guest token only: the shared chat's user and assistant messages, their text only (author: the guest's name, null for the host); attached files, hidden instructions and tool arguments stay with the host"),
     r("POST", "/api/guest/messages", "Guest token only: say something in the shared chat ({text}); the agent answers in the room → 202. 402 past the guest's daily cap, 409 while the agent is answering, 400 for a /command"),
     r("POST", "/api/guest/typing", "Guest token only: {typing: bool}"),
     r("POST", "/api/guest/key", "Guest token only: {key} the guest's own API key for the provider the chat runs on (GET /api/guest/me says which: keyFor {provider, host}, or keyWhy). Held in memory for the guest's session only, never stored or logged, sent only to that provider; their turns then skip the host's daily cap → {ownKey, keyFor}. 409 when the chat's provider can't take a key (not https)"),
@@ -254,6 +258,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for a perspective zone's request, hunks? to accept only part of a file change}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
     r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
+    r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
+    r("POST", "/api/chats/:id/pending/:pid/send", "Send now on a held message: sent as an ordinary message with the hidden parts it carried (a /skill); 404 if it is not held. Not for app_control: the user held it back"),
+    r("DELETE", "/api/chats/:id/pending/:pid", "Discard a queued or held message"),
     r("GET", "/api/chats/:id/terminals", "The chat's long-lived terminals (the set its agent sees)"),
     r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session ({command?, shell?, cwd?, name?}); without cwd it starts in the chat's folder, as the agent's terminal_start does"),
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
@@ -321,13 +328,14 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
     r("GET", "/api/mcp/servers", "MCP servers with their tools and live status. An agent reads env and header values, and keys in a url or command, as \"(hidden: set)\""),
-    r("POST", "/api/mcp/servers", "Create or update an MCP server. From an agent, a value left as \"(hidden: set)\", or env or headers left out, keeps what is stored, and a new command or url needs its own env and headers (\"{}\" for none)"),
+    r("POST", "/api/mcp/servers", "Create or update an MCP server. A stdio one starts only once the user approves its command in Settings > MCP, and again after any change to it. From an agent, a value left as \"(hidden: set)\", or env or headers left out, keeps what is stored, and a new command or url needs its own env and headers (\"{}\" for none)"),
     r("DELETE", "/api/mcp/servers/:id", "Delete an MCP server"),
     r("POST", "/api/mcp/servers/:id/connect", "Connect and re-read the server's tool list"),
     r("GET", "/api/mcp/servers/:id/resources", "Every resource the server offers"),
     r("POST", "/api/mcp/servers/:id/resources/read", "Read one resource as text. Body: { \"uri\" }"),
     r("GET", "/api/mcp/servers/:id/prompts", "Every prompt template the server offers"),
     r("POST", "/api/mcp/servers/:id/prompts/get", "Expand a prompt. Body: { \"name\", \"arguments\"? }"),
+    r("POST", "/api/mcp/servers/:id/approve", "Approve a stdio server's command as it is now (a new server, or one whose command, arguments or environment changed, does not start until this). Body: { \"fingerprint\"? } from the server's `trust` — if it no longer matches, nothing is approved. Connects it → the server view. Not for app_control: the user approves it in Settings > MCP"),
     r("POST", "/api/mcp/servers/:id/disconnect", "Drop the live connection"),
     r("POST", "/api/mcp/tools/:toolId/danger", "Set an MCP tool's danger level ({dangerLevel: 0 safe, 1 moderate (the default), 2 dangerous}; clamped to 0-2)"),
     r("GET", "/api/mcp/servers/:id/diagnose", "Why a server isn't working: the first check that fails, and what to do"),
@@ -400,7 +408,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
     r("POST", "/api/boards", "Make a board ({title, projectId?, items?, strokes?, paper?, paperColor?, touch?, pressure?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board"),
     r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\", cv? (a straight line or arrow bent: [along, across], where its middle sits as fractions of the chord, e.g. [0.5, 0.2]; [0.5, 0] is straight), hatch? (a closed shape's hatching: true, \"back\" or \"cross\"), hz? (a line's head size: 0.7, 1, 1.4 or 2)} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|resistorBox|capacitor|inductor|diode|dcSource|acSource|currentSource|battery|switch|ground|junction|opamp|and|nand|or|nor|xor|xnor|buffer|not|dff|jkff|srlatch|spring|damper|pin|roller|fixed|mass|pulley, c, x, y, w, h, s? (its label), rot? (radians clockwise about its middle), id?} (a two-terminal part keeps its body its own size and stretches its leads to the width; a wire tied to a part names its terminal in ap/bp) | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, `pages` ([{id, name}], settable on PATCH; [] is one page; every item may carry `pg`, its page's id, none = the first page; dropping a page from the list drops its items; items drawn while recording carry `at`, ms into the sound), `recordingMs` (when a sound is recorded: see /audio), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
-    r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. `baseRev` (the board's updatedAt the change was made from) makes it conditional: 409 (an error starting stale:) when someone saved since, for clients that merge (a shared board's do, by each item's `u`). 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
+    r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. `baseRev` (the board's updatedAt the change was made from) makes it conditional: 409 (an error starting stale:) when someone saved since, for clients that merge (a shared board's do, by each item's `u`). 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 24 MB of items"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (as frames: a named rectangle that Present steps through; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
     r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
@@ -437,9 +445,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/calc", "The boards' units calculator ({text}: a sum a line, `name = sum` keeps a variable, `ans` is the last answer, `#` a comment) → {lines: [{src, out, err?}]}. `5 km + 300 m` is `5.3 km`; `1 h to min` is `60 min`; `F = 2 kN` then `F*3 m` is `6 kN·m`; a wrong unit says so. No temperatures, complex numbers or matrices"),
     r("POST", "/api/boards/:id/tree", "Lay out what hangs off one item as a tree along the connectors (a line or arrow's `a` to `b`): {root: an item's id or its number from board_read, direction?: down|right}. The root stays; each level is a row (or column), parents over their children. Answers {board, moved}; 400 for an unknown root"),
     r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is on that page: {mermaid, page?: 1-based, default the first}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
-    r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is on the page ({page?} 1-based, default the first). Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
+    r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is on the page ({page?} 1-based, default the first). Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 24 MB (a page is about 0.5 MB, so place a few at a time)"),
     r("POST", "/api/boards/:id/snapshot", "A picture of a board as image/png, drawn as the board looks (maths typeset): {page?: 1-based, items?: [\"#3\", \"#7\"] (the numbers board_read prints), around?: text (frames the first item containing it), rect?: {x, y, w, h} in board units (kept to the drawing plus 200), maxPx?: 64-4096, default 1568 on the long edge}. Frame by one of items, around, rect; none frames the whole page. The window draws it, so 409 when none is open (or none answers in 30s); 400 for a frame that matches nothing or an empty page"),
     r("POST", "/api/board-snapshots/:id", "A browser tab or phone answers a board picture the backend asked it to draw (the `board-snapshot-request` event): {image?: PNG data URL, error?: string}. Not for agents; they use POST /api/boards/:id/snapshot"),
+    r("GET", "/api/speed-report", "How fast MultiZone runs on this computer, as {text}: the last launches step by step, the processor, graphics cards, disk and power, each screen's size and scaling, which graphics card draws the window, the screen's measured refresh rate, frame times and how long common actions took. ?check=1 also scrolls the open chat for two seconds to time its frames. No chat content, names or file paths, and nothing is sent anywhere. The window's half is missing, and says so, when none is on screen"),
+    r("POST", "/api/speed-report/:id", "A browser tab answers a speed report the backend asked it to add to (the `speed-report-request` event): {text}. Not for agents; they use GET /api/speed-report"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
@@ -463,7 +473,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in (never for app_read); without it keys are left out and those values blanked, names kept"),
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
-    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
+    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
     r("GET", "/api/library/source", "The library source (docs/PACKS.md → Library): a GitHub repo URL holding index.json and packs → {url} (empty: only the built-in library shows). Change with PUT {url}; an address that isn't a GitHub repo or http(s) folder is refused with 400"),
     r("PUT", "/api/library/source", "Set the library source ({url}; empty clears it) → {url}"),
     r("GET", "/api/library/packs", "Browse the library source → {source, name, packs: [{id, name, description, version, installedVersion (null: not installed), updateAvailable}], error (why it couldn't be read)}"),
@@ -471,18 +481,18 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/library/install", "Install a library pack ({packId}) as POST /api/packs/install does, and remember its source and version → {installed, renamed, failures}. app_control may not install a pack whose zones carry approval rules"),
     r("POST", "/api/library/update/preview", "What updating an installed library pack changes ({packId}) → {name, fromVersion, toVersion, upToDate, items: [{kind, packId, name, status: added|removed|changed, lines (plain sentences: prompt changed, tools added or removed, MCP command or variables), edited (you changed it here too: you choose), deletedHere}], runsCode}"),
     r("POST", "/api/library/update", "Update an installed library pack ({packId, choices?: {\"kind:packId\": \"theirs\"}}): unedited items take the new version, new items install, an item you edited keeps your version unless choices says \"theirs\", items the pack dropped stay → {version, updated, kept, added, removedFromPack, skipped, failures}. Your provider and model, MCP values you filled in, names and on/off are kept"),
-    r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
+    r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs, automations and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, triggerIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
     r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
     r("POST", "/api/packs/link", "Open an install link as the OS does (docs/PACKS.md): {link: \"multizone://install?url=https://…/name.mzpack.json\"} fetches the pack (https only, 8 MB at most) and shows the usual install preview in the window; it installs nothing → {url, preview (as POST /api/packs/preview), pack}. 400 for a link that isn't an install link or an address that isn't https or a pack"),
-    r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. app_control may not install a pack whose zones carry approval rules"),
+    r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, automations paused, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. Its zones get no saved secrets: the user ticks them. app_control may not install a pack whose zones carry approval rules"),
     r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
     // Remote access (0.17.0)
-    r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised"),
+    r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
-    r("GET", "/api/devices", "Every paired device, live and revoked"),
+    r("GET", "/api/devices", "Every paired device, live and revoked. A browser (platform web) unused for 30 days is signed out (revoked); phones stay paired"),
     r("DELETE", "/api/devices/:id", "Revoke a device (?forget=true drops an already-revoked one from the list)"),
     r("POST", "/api/devices/:id", "Rename a device ({name})"),
     r("GET", "/api/pairing", "The pairing code on screen, its QR link, and recent attempts. For an agent the code and link are null here and in the other pairing routes: the user reads them off the screen"),
@@ -610,6 +620,10 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
+    ("secrets::list_secrets", Route("GET /api/secrets")),
+    ("secrets::add_secret", Route("POST /api/secrets")),
+    ("secrets::update_secret", Route("PATCH /api/secrets/:name")),
+    ("secrets::delete_secret", Route("DELETE /api/secrets/:name")),
     ("share::get_chat_share", Route("GET /api/chats/:id/share")),
     ("share::start_chat_share", Route("POST /api/chats/:id/share")),
     ("share::update_chat_share", Route("PATCH /api/chats/:id/share")),
@@ -797,6 +811,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
     ("pending::queue_chat_message", Route("POST /api/chats/:id/queue")),
     ("pending::cancel_pending_message", Route("DELETE /api/chats/:id/queue/:messageId -> removed")),
+    ("pending::list_pending_messages", Route("GET /api/chats/:id/pending")),
+    ("pending::send_pending_message", Route("POST /api/chats/:id/pending/:pid/send")),
+    ("pending::discard_pending_message", Route("DELETE /api/chats/:id/pending/:pid -> removed")),
     ("terminals::list_terminals", Route("GET /api/chats/:id/terminals")),
     ("terminals::start_terminal", Route("POST /api/chats/:id/terminals")),
     ("terminals::read_terminal", Route("GET /api/chats/:id/terminals/:terminalId")),
@@ -862,6 +879,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("mcp::read_mcp_resource", Route("POST /api/mcp/servers/:id/resources/read -> text")),
     ("mcp::list_mcp_prompts", Route("GET /api/mcp/servers/:id/prompts")),
     ("mcp::get_mcp_prompt", Route("POST /api/mcp/servers/:id/prompts/get -> text")),
+    ("mcp::approve_mcp_server", Route("POST /api/mcp/servers/:id/approve")),
     ("mcp::disconnect_mcp_server", Route("POST /api/mcp/servers/:id/disconnect")),
     ("mcp::set_mcp_tool_danger", Route("POST /api/mcp/tools/:toolId/danger")),
     ("connectors::list_connectors", Route("GET /api/connectors")),
@@ -939,6 +957,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
         "answers a request the backend made *of the window*: it hands back page text the webview rasterized, so there is nobody on the other end of it remotely",
     )),
     ("board_snapshot::resolve_board_snapshot", Route("POST /api/board-snapshots/:id")),
+    ("speed::speed_report", Route("GET /api/speed-report -> text")),
+    ("speed::resolve_speed_report", Route("POST /api/speed-report/:id")),
+    ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
     ("window::clear_window_effects", GuiOnly("the window takes its own blur off when its theme turns it off; an agent sets windowBlur and windowTransparent with PATCH /api/theme")),
@@ -1089,26 +1110,38 @@ pub async fn upsert_zone(
     Json(mut body): Json<commands::zones::ZoneInput>,
 ) -> ApiResult<Response> {
     if agent.is_some() {
-        // The zone's own rules stay what they are; a write that leaves them out keeps them.
-        let existing: Option<String> = match body.id.as_deref().filter(|i| !i.trim().is_empty()) {
-            Some(id) => sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
-                .bind(id)
-                .fetch_optional(&st.db)
-                .await
-                .map_err(|e| ApiError(e.into()))?
-                .flatten(),
-            None => None,
-        };
-        if body.approvals.is_some() && !same_rules(body.approvals.as_deref(), existing.as_deref()) {
-            return Err(agent_rules_refused("A zone's approval rules"));
-        }
-        body.approvals = existing;
+        agent_zone_check(&st.db, &mut body).await?;
     }
     if let Some(raw) = body.tools_enabled.as_deref() {
         unknown_tools_check(raw)?;
     }
     zone_fields_check(&st.db, &mut body).await?;
     Ok(Json(commands::zones::upsert_zone(app_state(&st), body).await?).into_response())
+}
+
+/// An agent's zone write: the zone's own rules and the secrets ticked for it stay what they are; a
+/// write that leaves them out keeps them, one that changes them is refused.
+async fn agent_zone_check(db: &sqlx::SqlitePool, body: &mut commands::zones::ZoneInput) -> Result<(), ApiError> {
+    let id = body.id.as_deref().unwrap_or_default();
+    let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| ApiError(e.into()))?
+        .flatten();
+    if body.approvals.is_some() && !same_rules(body.approvals.as_deref(), existing.as_deref()) {
+        return Err(agent_rules_refused("A zone's approval rules"));
+    }
+    body.approvals = existing;
+    let kept = crate::secrets::keep_zone_list(db, id, body.tool_config.as_deref()).await?;
+    let list = |s: &str| serde_json::from_str::<Value>(s).ok().and_then(|v| v.get("secrets").cloned());
+    if body.tool_config.as_deref().and_then(list).is_some_and(|l| Some(l) != list(&kept)) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "which secrets a zone may use is the user's to tick, in the zone's settings under Secrets; send toolConfig without \"secrets\" and the list stays as it is".into(),
+        )));
+    }
+    body.tool_config = Some(kept);
+    Ok(())
 }
 
 /// What the zone editor already holds a zone to, for a write over the API
@@ -2162,6 +2195,7 @@ pub async fn queue_message(
         _ => commands::pending::Mode::Steer,
     };
     let out = commands::pending::queue_chat_message(
+        st.app.clone(),
         app_state(&st),
         id,
         s(&body, "id"),
@@ -2174,9 +2208,24 @@ pub async fn queue_message(
 }
 
 pub async fn cancel_queued(
+    State(st): State<ApiState>,
     Path((chat_id, message_id)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let removed = commands::pending::cancel_pending_message(chat_id, message_id).await?;
+    let removed = commands::pending::cancel_pending_message(app_state(&st), chat_id, message_id).await?;
+    Ok(Json(json!({ "removed": removed })).into_response())
+}
+
+pub async fn list_pending(Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::pending::list_pending_messages(id).await?).into_response())
+}
+
+pub async fn send_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
+    commands::pending::send_pending_message(st.app.clone(), app_state(&st), id, pid).await?;
+    Ok(NO_CONTENT.into_response())
+}
+
+pub async fn discard_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
+    let removed = commands::pending::discard_pending_message(st.app.clone(), app_state(&st), id, pid).await?;
     Ok(Json(json!({ "removed": removed })).into_response())
 }
 
@@ -2795,6 +2844,15 @@ pub async fn get_mcp_prompt(
     Ok(Json(serde_json::json!({ "text": text })).into_response())
 }
 
+pub async fn approve_mcp_server(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> ApiResult<Response> {
+    let fingerprint = body.and_then(|Json(b)| b.get("fingerprint").and_then(Value::as_str).map(str::to_string));
+    Ok(Json(commands::mcp::approve_mcp_server(st.app.clone(), app_state(&st), id, fingerprint).await?).into_response())
+}
+
 pub async fn disconnect_mcp_server(
     State(st): State<ApiState>,
     Path(id): Path<String>,
@@ -3401,6 +3459,16 @@ pub async fn board_snapshot_answer(Path(id): Path<String>, Json(body): Json<Valu
     Ok(Json(json!({})).into_response())
 }
 
+pub async fn speed_report(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let check = q.get("check").is_some_and(|v| v != "0" && v != "false");
+    Ok(Json(json!({ "text": crate::speed::speed_report(st.app.clone(), check).await? })).into_response())
+}
+
+pub async fn speed_report_answer(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    crate::speed::resolve_speed_report(id, body["text"].as_str().unwrap_or("").to_string()).await?;
+    Ok(Json(json!({})).into_response())
+}
+
 pub async fn board_snapshot(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let view = crate::board_snapshot::parse(&body.map(|b| b.0).unwrap_or(Value::Null)).map_err(|e| ApiError(crate::error::AppError::Invalid(e)))?;
@@ -3673,6 +3741,16 @@ fn token_hidden(
     key == "app_settings" && (agent.is_some() || from_device(caller))
 }
 
+/// The names behind `/api/secrets` live in a settings row; dropping one there would delete the secret.
+fn agent_secrets_row_check(agent: &Option<axum::Extension<crate::api::FromAgent>>, key: &str) -> Result<(), ApiError> {
+    if agent.is_some() && key == crate::secrets::NAMES_KEY {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "saving, changing or deleting a secret is the user's to do, in Settings → Secrets".into(),
+        )));
+    }
+    Ok(())
+}
+
 fn token_patch_check(hidden: bool, body: &Value) -> Result<(), ApiError> {
     if hidden && body.get(API_TOKEN).is_some() {
         return Err(ApiError(crate::error::AppError::Invalid(
@@ -3738,6 +3816,7 @@ pub async fn set_setting(
     caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
+    agent_secrets_row_check(&agent, &key)?;
     let mut value = required(&body, "value")?;
     if token_hidden(&key, &agent, &caller) {
         let stored = commands::settings::get_setting(app_state(&st), key.clone()).await?;
@@ -3779,6 +3858,7 @@ pub async fn delete_setting(
     Path(key): Path<String>,
     agent: Option<axum::Extension<crate::api::FromAgent>>,
 ) -> ApiResult<StatusCode> {
+    agent_secrets_row_check(&agent, &key)?;
     if agent.is_some() && key == "app_settings" {
         return Err(ApiError(crate::error::AppError::Invalid(
             "app_control cannot reset all of app_settings; PATCH the fields to change instead".into(),
@@ -3814,6 +3894,17 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     let current: Value = raw.as_deref().and_then(|r| serde_json::from_str(r).ok()).unwrap_or(Value::Null);
     if RULE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k) != Some(v))) {
         return Err(agent_rules_refused("Approval settings"));
+    }
+    tailnet_on_refused(incoming, &current)?;
+    Ok(())
+}
+
+/// Putting the app on the tailnet is the user's call; switching it off is not risky.
+fn tailnet_on_refused(incoming: &serde_json::Map<String, Value>, current: &Value) -> Result<(), ApiError> {
+    if incoming.get("apiTailnetHttps") == Some(&Value::Bool(true)) && current.get("apiTailnetHttps") != Some(&Value::Bool(true)) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "serving MultiZone to your Tailscale devices is the user's to switch on, in Settings → Phone & remote; app_control may only switch it off".into(),
+        )));
     }
     Ok(())
 }
@@ -3984,6 +4075,7 @@ pub async fn patch_setting(
     caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    agent_secrets_row_check(&agent, &key)?;
     let hidden = token_hidden(&key, &agent, &caller);
     token_patch_check(hidden, &body)?;
     let mut patch = match body {
@@ -4303,6 +4395,7 @@ pub async fn pair(
     State(st): State<ApiState>,
     agent: Option<axum::Extension<crate::api::FromAgent>>,
     connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     if agent.is_some() {
@@ -4313,7 +4406,7 @@ pub async fn pair(
     let code = required(&body, "code")?;
     let name = s(&body, "name").unwrap_or_default();
     let platform = s(&body, "platform").unwrap_or_default();
-    let address = connect.map(|ci| ci.0.ip().to_string());
+    let address = crate::remote::tailnet::caller(connect.map(|ci| ci.0.ip()), &headers);
 
     let grant = crate::remote::pairing::redeem(
         &st.db,
@@ -4349,9 +4442,10 @@ pub async fn pair(
 pub async fn pair_request(
     State(st): State<ApiState>,
     connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    let address = connect.map(|ci| ci.0.ip().to_string()).unwrap_or_else(|| "unknown".into());
+    let address = crate::remote::tailnet::caller(connect.map(|ci| ci.0.ip()), &headers).unwrap_or_else(|| "unknown".into());
     let requester = crate::remote::pairing::Requester {
         name: crate::remote::pairing::clean_display_name(&s(&body, "name").unwrap_or_default()),
         platform: s(&body, "platform").unwrap_or_else(|| "other".into()),
@@ -4628,6 +4722,15 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_agent_may_switch_tailnet_https_off_but_never_on() {
+        let w = |v: bool| json!({ "apiTailnetHttps": v }).as_object().cloned().unwrap();
+        assert!(tailnet_on_refused(&w(true), &json!({ "apiTailnetHttps": false })).is_err());
+        assert!(tailnet_on_refused(&w(true), &json!({})).is_err());
+        assert!(tailnet_on_refused(&w(false), &json!({ "apiTailnetHttps": true })).is_ok());
+        assert!(tailnet_on_refused(&w(true), &json!({ "apiTailnetHttps": true })).is_ok());
+    }
+
     #[tokio::test]
     async fn a_zone_written_over_the_api_is_held_to_the_editors_limits() {
         let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -4653,6 +4756,33 @@ mod tests {
         let mut ok = zone(json!({ "name": " Tidy ", "temperature": 0.7, "accentColor": "#2C5", "icon": " ", "toolConfig": "{}", "fallbackZoneId": "z2" }));
         assert!(zone_fields_check(&db, &mut ok).await.is_ok());
         assert_eq!((ok.name.as_str(), ok.accent_color.as_deref(), ok.icon.as_deref()), ("Tidy", Some("#22cc55"), None));
+    }
+
+    /// Security review 2: an agent edits a zone, but never ticks a secret for it.
+    #[tokio::test]
+    async fn an_agent_edits_a_zone_without_touching_its_secrets_or_rules() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, approvals, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"secrets\":[\"MINE\"]}', '{\"a\":1}', 0, 0)")
+            .execute(&db).await.unwrap();
+        let write = |id: &str, tc: Option<&str>| {
+            let mut z: commands::zones::ZoneInput = serde_json::from_value(json!({ "id": id, "name": "Z", "model": "m", "toolConfig": tc })).unwrap();
+            let db = db.clone();
+            async move { agent_zone_check(&db, &mut z).await.map(|_| (serde_json::from_str::<Value>(z.tool_config.as_deref().unwrap()).unwrap(), z.approvals)) }
+        };
+        for (id, tc) in [("z", r#"{"secrets":["MINE","GITHUB_TOKEN"]}"#), ("z", r#"{"secrets":[]}"#), ("new", r#"{"secrets":["GITHUB_TOKEN"]}"#)] {
+            let why = write(id, Some(tc)).await.unwrap_err().0.to_string();
+            assert!(why.contains("the user's to tick"), "{why}");
+        }
+        let (tc, rules) = write("z", Some(r#"{"read_only":true}"#)).await.ok().unwrap();
+        assert_eq!((tc, rules.as_deref()), (json!({"read_only": true, "secrets": ["MINE"]}), Some(r#"{"a":1}"#)));
+        assert_eq!(write("z", Some(r#"{"secrets":["MINE"]}"#)).await.ok().unwrap().0, json!({"secrets": ["MINE"]}), "sent back as read");
+        assert_eq!(write("z", None).await.ok().unwrap().0, json!({"secrets": ["MINE"]}));
+        assert_eq!(write("new", None).await.ok().unwrap().0, json!({}));
+        // Nor through the settings row that holds their names.
+        let agent = Some(axum::Extension(crate::api::FromAgent));
+        assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());
+        assert!(agent_secrets_row_check(&None, "user_secrets").is_ok() && agent_secrets_row_check(&agent, "theme").is_ok());
     }
 
     #[test]
@@ -5061,7 +5191,8 @@ pub async fn list_trigger_runs(State(st): State<ApiState>, Query(q): Query<std::
 pub async fn answer_trigger_approval(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let approve = body["approve"].as_bool().ok_or_else(|| invalid("'approve' (true or false) is required".into()))?;
     let note = body["note"].as_str().map(String::from);
-    Ok(Json(commands::triggers::answer_trigger_approval(st.app.clone(), id, approve, note).await?).into_response())
+    let again = body["again"].as_bool();
+    Ok(Json(commands::triggers::answer_trigger_approval(st.app.clone(), id, approve, note, again).await?).into_response())
 }
 
 pub async fn google_status(State(st): State<ApiState>) -> ApiResult<Response> {
@@ -5077,6 +5208,24 @@ pub async fn google_connect(State(st): State<ApiState>, Json(body): Json<Value>)
 pub async fn google_disconnect(State(st): State<ApiState>) -> ApiResult<StatusCode> {
     commands::triggers::google_disconnect(app_state(&st)).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn list_secrets(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::names(&app_state(&st).db).await).into_response())
+}
+
+pub async fn add_secret(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let name = body["name"].as_str().ok_or_else(|| invalid("'name' is required".into()))?;
+    let value = body["value"].as_str().ok_or_else(|| invalid("'value' is required".into()))?;
+    Ok(Json(crate::secrets::add(&app_state(&st).db, name, value).await?).into_response())
+}
+
+pub async fn update_secret(State(st): State<ApiState>, Path(name): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::update(&app_state(&st).db, &name, body["rename"].as_str(), body["value"].as_str()).await?).into_response())
+}
+
+pub async fn delete_secret(State(st): State<ApiState>, Path(name): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::remove(&app_state(&st).db, &name).await?).into_response())
 }
 
 /// `POST /api/hooks/:id?token=…` — no bearer token: the hook's own token is

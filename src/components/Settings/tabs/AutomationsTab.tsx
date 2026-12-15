@@ -1,6 +1,6 @@
-import { switchSource } from "../../../lib/triggerSwitch";
+import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
@@ -135,6 +135,7 @@ export function AutomationsTab() {
   const set = (patch: Partial<TriggerInput>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const setConfig = (patch: Record<string, any>) => setDraft((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
   const kind = draft && KINDS.find((k) => k.id === draft.kind);
+  const closed = draft && whileClosed(draft.kind, draft.config);
 
   return (
     <div className="flex flex-col gap-6">
@@ -149,17 +150,24 @@ export function AutomationsTab() {
       {waiting.length > 0 && (
         <section className="rounded border border-[var(--color-accent)] p-3">
           <h3 className="mb-1 text-sm font-medium">Waiting for you</h3>
-          <p className="mb-2 text-xs text-[var(--color-text-muted)]">These runs stopped at an approval step.</p>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">These runs go on when you answer.</p>
           <ul className="flex flex-col gap-2">
             {waiting.map((r) => (
               <li key={r.id} className="rounded border border-[var(--color-border)] p-2">
                 <div className="text-sm font-medium">{r.triggerName}</div>
                 <div className="text-[11px] text-[var(--color-text-muted)]">{when(r.firedAt)} · {r.source}</div>
                 <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{r.waitingFor}</div>
-                <div className="mt-2 flex gap-2">
-                  <button className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {cutOff(r) ? (
+                    <>
+                      <button className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't carry on"))}><Play size={14} /> {cutOff(r)!.canRepeat ? "Carry on without repeating it" : "Carry on"}</button>
+                      {cutOff(r)!.canRepeat && <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, true, undefined, true).catch(reportError("Couldn't run it again"))}><RotateCcw size={14} /> Run it again</button>}
+                    </>
+                  ) : (
+                    <button className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
+                  )}
                   <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, false).catch(reportError("Couldn't stop the run"))}><X size={14} /> Stop here</button>
-                  {r.chatId && <button className={BTN} onClick={() => openChat(r.chatId)}><ExternalLink size={14} /> Open the chat</button>}
+                  {r.chatId && <button className={BTN} onClick={() => openChat(cutOff(r)?.chatId ?? r.chatId)}><ExternalLink size={14} /> Open the chat</button>}
                 </div>
               </li>
             ))}
@@ -170,7 +178,7 @@ export function AutomationsTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Automations</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.
+          Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running; each one can be set to carry on and catch up when it starts again.
         </p>
         {!draft && (
           <div className="flex gap-2">
@@ -377,6 +385,29 @@ export function AutomationsTab() {
           <Field label="At most this many runs an hour">
             <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
           </Field>
+          {closed && (
+            <div className="mb-2" data-while-closed>
+              <div className="mb-1 text-xs font-medium">If MultiZone closes</div>
+              <ToggleRow
+                label="Carry on a run that was cut off"
+                description="After a quit, a crash or a restart it goes on from its last finished step. If it was in the middle of a command, a file change or anything else that can't simply be repeated, it waits and asks you. Off: the run is marked failed."
+                checked={!!draft.carryOn}
+                onChange={(v) => set({ carryOn: v })}
+              />
+              {"catchUp" in closed ? (
+                <>
+                  <ToggleRow label="Catch up on what it missed" description={closed.catchUp} checked={(draft.catchUp ?? 0) > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
+                  {(draft.catchUp ?? 0) > 0 && (
+                    <Field label="Catch up on at most (1 to 50)">
+                      <input type="number" min={1} max={50} className={INPUT} value={draft.catchUp} onChange={(e) => set({ catchUp: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} />
+                    </Field>
+                  )}
+                </>
+              ) : (
+                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{closed.note}</p>
+              )}
+            </div>
+          )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
           <div className="mt-3 flex gap-2">
             <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white disabled:opacity-50">Save</button>
@@ -409,7 +440,7 @@ export function AutomationsTab() {
                     {t.enabled ? <Pause size={14} /> : <Check size={14} />}
                   </button>
                   <button title="Run history" onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
-                  <button title="Edit" onClick={() => setDraft({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd })} className={ICON}><Pencil size={14} /></button>
+                  <button title="Edit" onClick={() => setDraft({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp })} className={ICON}><Pencil size={14} /></button>
                   <button title="Delete" onClick={() => setAskDelete(t)} className={ICON}><Trash2 size={14} /></button>
                 </div>
                 {history?.id === t.id && (
@@ -423,7 +454,7 @@ export function AutomationsTab() {
                             <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
                             {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
                             {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
-                            {r.error && <span className="block text-[var(--color-danger)]">{r.error}</span>}
+                            {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger)]"}`}>{r.error}</span>}
                           </span>
                           {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>chat</button>}
                         </div>
@@ -431,8 +462,10 @@ export function AutomationsTab() {
                           {r.steps.map((st, i) => (
                             <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
                               <span className="shrink-0 text-[var(--color-text-muted)]">step {i + 1}</span>
-                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger)]" : st.status === "skipped" ? "text-amber-500" : ""}`}>{st.status}</span>
+                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status.replace("_", " ")}</span>
                               <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
+                                {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
+                                {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
                                 {st.condition && <span>{conditionText(st.condition)} → {st.condition.result ? "yes" : "no"}</span>}
                                 {(st.attempts?.length ?? 0) > 1 || st.status === "retrying" ? <span>{st.condition ? " · " : ""}{st.attempts?.length} {st.attempts?.length === 1 ? "try" : "tries"}{st.status === "retrying" && st.retryAt ? `, next ${when(st.retryAt)}` : ""}</span> : null}
                                 {st.costMicros ? <span>{st.condition || (st.attempts?.length ?? 0) > 1 ? " · " : ""}${(st.costMicros / 1e6).toFixed(2)}</span> : null}
@@ -454,6 +487,12 @@ export function AutomationsTab() {
       <GoogleSection />
     </div>
   );
+}
+
+/** The step a close cut off in the middle of something, when that is what a waiting run asks about. */
+function cutOff(r: TriggerRun) {
+  const last = r.steps[r.steps.length - 1];
+  return last?.status === "cut_off" ? last : undefined;
 }
 
 function conditionText(c: NonNullable<TriggerRun["steps"][number]["condition"]>): string {

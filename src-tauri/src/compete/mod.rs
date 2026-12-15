@@ -96,6 +96,9 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
     if dest.exists() {
         return Err(AppError::Invalid(format!("{} already exists", dest.display())));
     }
+    if let Some(why) = crate::own_data::refuse_tree(src) {
+        return Err(AppError::Invalid(why));
+    }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -123,7 +126,9 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
                 if let Some(p) = to.parent() {
                     std::fs::create_dir_all(p)?;
                 }
-                std::fs::copy(src.join(rel), to)?;
+                if crate::own_data::refuse(&src.join(rel)).is_none() {
+                    std::fs::copy(src.join(rel), to)?;
+                }
             }
             "worktree"
         } else {
@@ -244,6 +249,8 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration) -> TestRun {
         Err(e) => return TestRun { exit_code: Some(-1), tail: format!("could not start: {e}"), ..Default::default() },
     };
     let pid = child.id();
+    #[cfg(unix)]
+    crate::util::children::track(pid);
     match tokio::time::timeout(limit, child.wait_with_output()).await {
         Ok(Ok(out)) => {
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

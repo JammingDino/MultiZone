@@ -353,11 +353,42 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "boards",
     "tabLabel": "Boards",
+    "heading": "One finger",
+    "description": "On every board, at once. Two fingers always pan and zoom, a pen always draws, and a resting palm does nothing. The same switch is in a board's zoom bar on a touch screen.",
+    "keywords": [
+      "Draws, or pans once you use a pen",
+      "Until a pen has touched a board on this device, a finger draws.",
+      "A pen still draws."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Panels",
+    "description": "Each folds away by the handle on its edge, on the board. Ctrl+\\ (Cmd+\\ on a Mac) clears them all, and brings them back.",
+    "keywords": [
+      "Clear the board",
+      "No panels at all: only the board, and one small button to bring them back.",
+      "Tools",
+      "Down the left side.",
+      "Colour and style",
+      "On the right side. Starts folded on a phone, where it would cover the board.",
+      "Actions",
+      "Undo, send to a chat, share, export and the rest, along the top.",
+      "Zoom and pages",
+      "Along the bottom.",
+      "Control size: automatic",
+      "Bigger on a large screen with small pixels, such as 4K at 100%."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
     "heading": "Right click",
     "description": "What the right mouse button does on a board, and a pen's barrel button. The middle button always pans, and the pen's eraser end always erases.",
     "keywords": [
       "Open a menu",
-      "As in the original: click for a menu that suits what is under it (group, delete, colour, size, pen setups), drag to draw a selection.",
+      "Click for a menu that suits what is under it, or hold, slide to an item and let go on it. Drag at once to draw a selection.",
       "Erase",
       "Drag over drawing to rub it out, whatever tool is out.",
       "Pan",
@@ -366,9 +397,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Drag a box around items.",
       "Nothing",
       "Hold for the menu",
-      "On touch, holding a finger still on the board opens the same menu there, since a phone has no right button. A ring fills while you hold.",
+      "Hold a finger still on the board and the same menu opens there. Slide to an item and let go to pick it, or let go at once and tap. A ring fills while you hold.",
       "Hold the pen for the menu",
-      "A pen held still where it landed opens the menu too. Holding still at the end of a stroke is the shape snap, never the menu.",
+      "A pen held still where it landed opens the menu too, and slides to an item the same way. Holding still at the end of a stroke is the shape snap, never the menu.",
       "Hold for",
       "Keep the tool",
       "After drawing a shape, the tool stays in hand and nothing is selected. Off, what you drew is selected and the select tool comes out."
@@ -406,6 +437,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Least",
       "Hold to snap to a shape",
       "Off",
+      "Fast ink",
+      "The line under the pen goes to the screen ahead of the rest of the page. Turn it off if the line flickers as you write.",
       "Scribble to erase",
       "Scrubbing over drawing rubs it out."
     ]
@@ -494,11 +527,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Plain",
       "Lined",
       "Grid",
-      "Dots",
-      "One finger draws",
-      "Two fingers pan and zoom.",
-      "One finger pans",
-      "A pen still draws."
+      "Dots"
     ]
   },
   {
@@ -596,6 +625,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Repair malformed tool calls",
       "Fix broken JSON, a misspelled tool name or a number sent as text before the call runs. The fix is shown on the tool's result.",
+      "Run tool calls written as text",
+      "For small local models that write a tool call in their reply instead of making it. Off by default: a call the model only quotes from a web page, a file, an email or a guest looks the same and would run too. Approvals and the zone's tools still apply.",
       "Tell the model what failed",
       "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay.",
       "Stop a looping reply",
@@ -836,14 +867,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Waiting for you",
-    "description": "These runs stopped at an approval step.",
+    "description": "These runs go on when you answer.",
     "keywords": []
   },
   {
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Automations",
-    "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.",
+    "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running; each one can be set to carry on and catch up when it starts again.",
     "keywords": [
       "New automation",
       "A new Gmail message gets a draft reply for you to approve",
@@ -1224,6 +1255,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "secrets",
+    "tabLabel": "Secrets",
+    "heading": "Secrets",
+    "description": "Tokens and passwords an agent can use without seeing them. The model writes <secret:NAME>; the value is filled in when a command, code run, HTTP request, terminal or MCP tool runs, and shows as <secret:NAME> in every result. A zone uses only the secrets ticked in its settings. Values are kept in the keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick a secret for zones you trust with it.",
+    "keywords": [
+      "No secrets yet.",
+      "GITHUB_TOKEN",
+      "Value (8 or more characters)",
+      "Add"
+    ]
+  },
+  {
     "tab": "knowledge",
     "tabLabel": "Knowledge",
     "heading": "Knowledge",
@@ -1364,7 +1407,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Paired with as.",
     "keywords": [
       "Switch computer",
-      "This device stays paired."
+      "This device stays paired.",
+      "Sign out",
+      "Signs this browser out; it has to pair again. Other devices are not touched."
     ]
   },
   {
@@ -1390,6 +1435,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Announcing as",
       "_multizone._tcp",
       "Reachable at"
+    ]
+  },
+  {
+    "tab": "remote",
+    "tabLabel": "Phone & remote",
+    "heading": "Web app over Tailscale",
+    "description": "Open MultiZone in a browser on any of your devices on Tailscale, at a secure https address where the microphone, copy buttons and install as an app work.",
+    "keywords": [
+      "Serve the web app over Tailscale HTTPS",
+      "Change this on the computer itself.",
+      "Only devices on your Tailscale network can reach it, never the public internet. Each browser still has to be paired, and one unused for 30 days is signed out.",
+      "Asking Tailscale…",
+      "Open this in a browser on a device signed in to your Tailscale, then pair it below:"
     ]
   },
   {
@@ -1557,6 +1615,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
+    "heading": "Speed report",
+    "description": "How fast MultiZone starts and draws on this computer, with its processor, graphics card and screens, as text to copy. It scrolls the open chat for two seconds to time it. It holds no chats, names or file paths, and nothing is sent anywhere.",
+    "keywords": [
+      "Measuring…",
+      "Make a speed report",
+      "Copied",
+      "Copy"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
     "heading": "Database",
     "description": "Deleted chats leave free space inside the file. Compacting (SQLite VACUUM) gives it back to the disk. It only runs while no chat is working.",
     "keywords": [
@@ -1652,13 +1722,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Packs",
-    "description": "Share zones, skills, MCP servers, saved runs and boards as one file a friend can install. API keys, tokens and your folder paths are never put in.",
+    "description": "Share zones, skills, MCP servers, saved runs, automations and boards as one file a friend can install. API keys, tokens, passwords and your folder paths are never put in.",
     "keywords": [
       "Library",
       "A GitHub repo of packs (yours or a friend’s). Its packs appear in the zone library, with updates. Leave empty for none.",
       "Choose what to share",
       "Pack name (optional)",
-      "A zone brings the MCP servers its tools use; a saved run brings its zone.",
+      "A zone brings the MCP servers its tools use; a saved run or an automation brings its zones.",
       "Zones",
       "zoneIds",
       "Skills",
@@ -1668,12 +1738,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "mcpServerIds",
       "Saved runs",
       "savedRunIds",
+      "Automations",
+      "triggerIds",
       "Boards",
       "boardIds",
       "Save pack…",
       "Install a pack…",
       "Install “",
-      "Skills arrive switched on; zones use the chat's model.",
+      "Skills arrive switched on, automations paused; zones use the chat's model.",
       "Install",
       "Cancel",
       "Installed",

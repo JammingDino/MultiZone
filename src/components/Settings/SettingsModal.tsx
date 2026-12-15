@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, ChartColumn } from "lucide-react";
+import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, ChartColumn, KeyRound } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -11,10 +11,12 @@ import { NavGroup, NavItem, NavRail } from "@/components/common/NavRail";
 import { ApiTab } from "./tabs/ApiTab";
 import { AppearanceTab } from "./tabs/AppearanceTab";
 import { AgentsTab, ApprovalsTab, ChatTab } from "./tabs/ChatTab";
+import { finish } from "@/lib/speed";
 import { DataTab } from "./tabs/DataTab";
 import { UsageTab } from "./tabs/UsageTab";
 import { KnowledgeTab } from "./tabs/KnowledgeTab";
 import { McpTab } from "./tabs/McpTab";
+import { SecretsTab } from "./tabs/SecretsTab";
 import { MemoryTab } from "./tabs/MemoryTab";
 import { NotificationsTab } from "./tabs/NotificationsTab";
 import { BoardsTab } from "./tabs/BoardsTab";
@@ -30,9 +32,9 @@ import { ZoneLibrary } from "@/components/Zones/ZoneLibrary";
 import { useSettingsSearch } from "./SettingsSearch";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 
-type Tab = "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
+type Tab = "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "secrets" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
 
-const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data"];
+const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data"];
 /** On the phone (0.24) "Phone & remote" comes first: it holds "Connect to my
  *  computer". On its own, a phone has no MCP servers or schedules to set up. */
 const PHONE = isPhoneApp();
@@ -42,7 +44,7 @@ const PHONE_ALONE = phoneStandalone();
  * names the screen the user actually clicked. */
 const TAB_LABELS: Record<Tab, string> = {
   providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", boards: "Boards", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", automations: "Automations", savedRuns: "Saved runs",
-  voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP",
+  voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP", secrets: "Secrets",
   knowledge: "Knowledge", memory: "Memory", remote: "Phone & remote", api: "API", usage: "Usage", data: "Data",
 };
 
@@ -146,6 +148,7 @@ export function SettingsView() {
 
 /** The rail and the page on screen, for the dialog and the tab alike. */
 function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch> }) {
+  useEffect(() => finish("Open Settings"), []);
   // In the store, so "edit this zone" from anywhere can land on Zones.
   const stored = useApp((s) => s.settingsTab);
   const tab: Tab = isTab(stored) ? stored : "providers";
@@ -188,6 +191,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavItem active={tab === "knowledge"} icon={<Library size={14} />} label="Knowledge" onClick={() => setTab("knowledge")} />
       <NavItem active={tab === "memory"} icon={<Brain size={14} />} label="Memory" onClick={() => setTab("memory")} />
       {!PHONE_ALONE && <NavItem active={tab === "mcp"} icon={<Plug size={14} />} label="MCP" onClick={() => setTab("mcp")} />}
+      {!PHONE_ALONE && <NavItem active={tab === "secrets"} icon={<KeyRound size={14} />} label="Secrets" onClick={() => setTab("secrets")} />}
 
       <NavGroup label="System" />
       {/* Its own tab above API (0.17.3): someone connecting a phone is not
@@ -202,13 +206,12 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
   return (
     <>
       <UnsavableWarning />
-      <style>{`.input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 8px 12px; background: var(--color-panel); font-size: 13px; outline: none; } .input:focus { border-color: var(--color-accent); }`}</style>
         {/* A left rail of tabs is 176px the phone does not have (0.17.3). On a
             narrow screen the same buttons become one horizontally scrolling
             strip along the top — the tab list is the one part of Settings that
             has to stay reachable from every panel, and a strip keeps it visible
             without a second navigation concept to learn. */}
-        <div className="mz-rail-host flex min-h-0 flex-1 overflow-hidden narrow:flex-col">
+        <div className="mz-rail-host mz-fields flex min-h-0 flex-1 overflow-hidden narrow:flex-col">
           {search.results ? (
             <>
               {rail()}
@@ -248,6 +251,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
                 {tab === "speech" && <SpeechTab />}
                 {tab === "skills" && <SkillsTab />}
                 {tab === "mcp" && <McpTab />}
+                {tab === "secrets" && <SecretsTab />}
                 {tab === "knowledge" && <KnowledgeTab />}
                 {tab === "memory" && <MemoryTab />}
                 {tab === "remote" && <RemoteTab />}
