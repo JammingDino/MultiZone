@@ -21,10 +21,6 @@ import { tryItems } from "../src/lib/whatsNewTry.ts";
 test("0.23.8 offers each Try it once, including Join a shared board", () => {
   const ids = tryItems("0.23.8").map((t) => t.id);
   assert.equal(new Set(ids).size, ids.length);
-  assert.ok(ids.includes("join"));
+  for (const id of ["join", "secrets", "mcp", "speed"]) assert.ok(ids.includes(id), id);
   assert.deepEqual(tryItems("0.0.0"), []);
-});
-
-test("0.23.9 offers Secrets and MCP approval", () => {
-  assert.deepEqual(tryItems("0.23.9").map((t) => t.id), ["secrets", "mcp"]);
 });
