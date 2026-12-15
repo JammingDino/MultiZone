@@ -10,6 +10,8 @@ import type { View, Box } from "@/lib/board";
 export interface Source {
   /** Paint everything in `box` (board units). The context is already clipped and scaled to `scale` pixels a unit. */
   paint(ctx: CanvasRenderingContext2D, box: Box, scale: number, quick?: boolean): void;
+  /** Get ready, for up to `ms`, what painting anywhere in `box` will need; true when all is. */
+  ready?(box: Box, ms: number): boolean;
   /** Paint only what was just added on top (see `Change`). */
   paintAdded(ctx: CanvasRenderingContext2D, box: Box, scale: number): void;
 }
@@ -235,9 +237,10 @@ export class BoardTiles {
     const go = () => {
       const s = this.show;
       if (!s) return;
-      let done = this.fill(s, this.cells(s.r, v, dpr, W, H, 1), 3);
+      const x0 = -v.x / v.z, y0 = -v.y / v.z, w = W / dpr / v.z, h = H / dpr / v.z;
+      let done = this.fill(s, this.cells(s.r, v, dpr, W, H, 1), 3) && this.src.ready?.([x0 - w, y0 - h, x0 + 2 * w, y0 + 2 * h], 3) !== false;
       if (done) {
-        const x0 = -v.x / v.z, y0 = -v.y / v.z, w = W / dpr / v.z, h = H / dpr / v.z, b = this.wideAt?.box;
+        const b = this.wideAt?.box;
         const fits = this.wide && drifted(this.wide.r * WIDE, v.z * dpr) < 1.5 && b && x0 - w / 2 >= b[0] && y0 - h / 2 >= b[1] && x0 + w * 1.5 <= b[2] && y0 + h * 1.5 <= b[3];
         if (!fits) { give(this.wide); this.wide = { r: (v.z * dpr) / WIDE, tiles: new Map() }; this.wideAt = { box: [x0 - w, y0 - h, x0 + 2 * w, y0 + 2 * h] }; }
         const q = this.wideAt!.box, c = SIDE / this.wide!.r;

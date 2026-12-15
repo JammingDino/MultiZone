@@ -1,6 +1,6 @@
-import { bounds, inlineTex, shiftOf, type Box, type Units, type View } from "@/lib/board";
-import type { BoardItem, BoardMath } from "@/lib/types";
-import { detail, dotColour, dotsFor, inkBox, oldInk, paintItem, paintJunctions, paperFill, startLabels } from "./paint";
+import { bounds, inlineTex, shiftOf, widthAt, type Box, type Units, type View } from "@/lib/board";
+import type { BoardItem, BoardMath, BoardStroke } from "@/lib/types";
+import { detail, dotColour, dotsFor, inkBox, oldInk, outline, paintItem, paintJunctions, paperFill, startLabels } from "./paint";
 import { BoardTiles, type Change, type Source } from "./tiles";
 
 const boxes = new WeakMap<BoardItem, Box>();
@@ -21,6 +21,14 @@ export const boxOf = (items: BoardItem[]): Box | null => {
 };
 
 const reach = (it: BoardItem) => inkBox(it, itemBox(it));
+/** A stroke's reach into `at`, a little generous: no list made and nothing kept, which is what a board's first picture waited for. */
+function strokeReach(s: BoardStroke, at: Float64Array, k: number) {
+  const p = s.p;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i + 2 < p.length; i += 3) { const x = p[i], y = p[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const m = widthAt(s.w, 1) / 2 + s.w * 2 + 1; // as `inkBox` has it
+  at[k] = x0 - m; at[k + 1] = y0 - m; at[k + 2] = x1 + m; at[k + 3] = y1 + m;
+}
 const SHADE = 10; // device px past an item's ink: a note's shadow, and the softness of an edge
 
 const texOf = new WeakMap<BoardItem[], [number, BoardMath][]>();
@@ -74,6 +82,20 @@ export class Scene implements Source {
     detail.scale = Infinity;
     detail.quick = false;
   }
+  private upto = 0; // how far `ready` has come, in the items as they are
+  /** The outlines a zoom or a pan from here will want: the first picture is drawn without them. */
+  ready(box: Box, ms: number) {
+    const { items } = this.now, t0 = performance.now();
+    oldInk.smooth = this.now.smooth;
+    for (let i = this.upto; i < items.length; i++) {
+      const it = items[i];
+      if (it.t !== "stroke" || it.e || !this.sees(i, box)) continue;
+      outline((shiftOf(it)?.of ?? it) as BoardStroke);
+      if (performance.now() - t0 > ms) { this.upto = i + 1; return false; }
+    }
+    this.upto = 0;
+    return true;
+  }
   paintAdded(g: CanvasRenderingContext2D, at: Box, scale: number) {
     const m = SHADE / scale, box: Box = [at[0] - m, at[1] - m, at[2] + m, at[3] + m];
     this.begin(scale);
@@ -121,8 +143,13 @@ export class Scene implements Source {
   draw(ctx: CanvasRenderingContext2D, look: Look, v: View, dpr: number, W: number, H: number, end?: View) {
     this.now = look;
     if (!this.was || this.was.items !== look.items) {
-      const l = look.items, at = this.at.length >= l.length * 4 ? this.at : (this.at = new Float64Array(l.length * 6));
-      for (let i = 0, k = 0; i < l.length; i++) { const b = reach(l[i]); at[k++] = b[0]; at[k++] = b[1]; at[k++] = b[2]; at[k++] = b[3]; }
+      const l = look.items, was0 = this.at, at = this.at.length >= l.length * 4 ? this.at : (this.at = new Float64Array(l.length * 6));
+      const had = at === was0 ? this.was?.items : undefined;
+      for (let i = 0; i < l.length; i++) {
+        const it = l[i], k = i * 4;
+        if (it.t === "stroke" && !shiftOf(it)) { if (it !== had?.[i]) strokeReach(it, at, k); }
+        else { const b = reach(it); at[k] = b[0]; at[k + 1] = b[1]; at[k + 2] = b[2]; at[k + 3] = b[3]; }
+      }
       this.hidden = new Set(mathsIn(l).filter(([i]) => l[i].t !== "note").map(([i]) => i));
     }
     if (this.was && (this.was.ink !== look.ink || this.was.key !== look.key)) this.clear();

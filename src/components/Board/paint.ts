@@ -120,6 +120,18 @@ export function chisel(out: PathSink, p: number[], w: number) {
   }
 }
 
+const made = (s: BoardStroke, thin: boolean) => { const c = paths.get(s); return c?.smooth === oldInk.smooth ? c[thin ? "thin" : "full"] : undefined; };
+/** A stroke's outline, or its centre line when it is too thin to have one: made once and kept. */
+export function outline(s: BoardStroke, thin = false): Path2D {
+  let path = made(s, thin);
+  if (path) return path;
+  const p = steady(s), c = paths.get(s), keep = c?.smooth === oldInk.smooth ? c : { smooth: oldInk.smooth };
+  path = new Path2D();
+  if (thin) centre(path, p); else if (s.nib === "chisel") chisel(path, p, s.w); else strokeOutline(path, p, s.w);
+  paths.set(s, { ...keep, [thin ? "thin" : "full"]: path });
+  return path;
+}
+
 export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string) {
   ctx.strokeStyle = ctx.fillStyle = s.c === "ink" ? ink : s.c;
   if (typeof CanvasRenderingContext2D === "undefined" || !(ctx instanceof CanvasRenderingContext2D)) { // an export's context takes the same outline, piece by piece
@@ -132,21 +144,13 @@ export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string
   }
   const from = shiftOf(s), base = (from?.of ?? s) as BoardStroke; // a stroke that was only moved keeps the outline it had
   const thin = s.e || s.w * detail.scale < THIN_PX;
-  let c = paths.get(base);
-  if (!c || c.smooth !== oldInk.smooth) paths.set(base, (c = { smooth: oldInk.smooth }));
-  let path = thin ? c.thin : c.full;
-  if (!path && detail.quick && !thin && s.nib !== "chisel" && s.p.length >= 6 && ctx.globalAlpha === 1 && isLight(ctx.fillStyle as string) !== null) { // see-through ink would darken where its runs meet
+  if (detail.quick && !thin && !made(base, false) && s.nib !== "chisel" && s.p.length >= 6 && ctx.globalAlpha === 1 && isLight(ctx.fillStyle as string) !== null) { // see-through ink would darken where its runs meet
     if (from) ctx.translate(from.dx, from.dy);
     strokeQuick(ctx, steady(base), s.w, detail.scale);
     if (from) ctx.translate(-from.dx, -from.dy);
     return;
   }
-  if (!path) {
-    path = new Path2D();
-    const p = steady(base);
-    if (thin) centre(path, p); else if (s.nib === "chisel") chisel(path, p, s.w); else strokeOutline(path, p, s.w);
-    if (thin) c.thin = path; else c.full = path;
-  }
+  const path = outline(base, thin);
   if (from) ctx.translate(from.dx, from.dy);
   if (thin) { // one path at one width, so see-through ink does not darken where it crosses itself
     if (s.e) ctx.globalAlpha = 0.4;
