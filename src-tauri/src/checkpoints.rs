@@ -117,7 +117,7 @@ fn snapshot(path: &Path) -> Snapshot {
             meta.len()
         ));
     }
-    let bytes = match std::fs::read(path) {
+    let bytes = match crate::own_data::read(path) {
         Ok(b) => b,
         Err(e) => return Snapshot::Unstorable(format!("could not be read: {e}")),
     };

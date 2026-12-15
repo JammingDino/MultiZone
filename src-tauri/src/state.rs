@@ -44,6 +44,7 @@ impl AppState {
             .map_err(|e| crate::error::AppError::Other(format!("app data dir: {e}")))?;
 
         std::fs::create_dir_all(&app_data_dir)?;
+        crate::own_data::init(app);
 
         let attachments_dir = app_data_dir.join("attachments");
         std::fs::create_dir_all(&attachments_dir)?;

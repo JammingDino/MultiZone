@@ -1,0 +1,379 @@
+//! MultiZone's own files that hold credentials, and the one check that keeps
+//! agents off them: the database, the settings backup, the logs (a failed
+//! request quotes its address, key included), the agent browser's profiles and
+//! the window's own storage.
+//!
+//! Every way an agent's tool opens a path it chose asks here: the file tools
+//! (`filesystem::checked_path`), what is read on its behalf (checkpoints, diffs,
+//! skills, knowledge, instructions: [`read`]), `app_read`/`app_control`
+//! ([`named_in`]), the agent browser's uploads and `file:` pages, and the macOS
+//! shell sandbox ([`seatbelt`]). The rest of the data folder (attachments,
+//! plans, skills, worktrees) stays open to them. The window, scripts and paired
+//! devices don't pass here. A shell outside the sandbox can't be stopped.
+
+use serde_json::Value;
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// How the names of the files start, in the data folder, each profile's and the backup's. A prefix: `-wal`, `-shm`, a copy beside it.
+const NAMES: [&str; 2] = ["multizone.db", "settings-backup.json"];
+
+#[derive(Default)]
+struct Places {
+    /// The app's data folder, with `profiles/` in it.
+    base: PathBuf,
+    backup_dir: PathBuf,
+    /// Folders held whole.
+    whole: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+static PLACES: OnceLock<Places> = OnceLock::new();
+
+pub fn init(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let p = app.path();
+    let Ok(base) = p.app_data_dir() else { return };
+    let mut whole: Vec<PathBuf> = p.app_local_data_dir().map(|d| d.join("EBWebView")).into_iter().collect();
+    if let Ok(home) = p.home_dir() {
+        whole.push(home.join("Library/WebKit").join(&app.config().identifier));
+    }
+    let tmp = std::env::temp_dir();
+    let _ = PLACES.set(Places {
+        backup_dir: p.data_dir().unwrap_or_else(|_| base.clone()).join("MultiZone"),
+        base,
+        whole,
+        files: vec![tmp.join("multizone.log"), tmp.join("multizone_crash.txt")],
+    });
+}
+
+/// What a path is, whatever it is spelled as: a link, a `..`, another letter case or `/.vol/…` end at the same inode.
+#[cfg(unix)]
+fn id(p: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+// shortcut: a hard link made beforehand is missed here; compare file indexes if std gains them.
+#[cfg(not(unix))]
+fn id(p: &Path) -> Option<PathBuf> {
+    p.canonicalize().ok()
+}
+
+#[cfg(unix)]
+type Id = (u64, u64);
+#[cfg(not(unix))]
+type Id = PathBuf;
+
+/// The files as they are on disk now. Take one for a whole walk.
+#[derive(Default)]
+pub struct Held {
+    files: HashSet<Id>,
+    /// Folders where a file by one of [`NAMES`] is held, even one not made yet.
+    dirs: HashSet<Id>,
+    whole: HashSet<Id>,
+    real: Vec<PathBuf>,
+}
+
+fn named(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| {
+        let n = n.to_string_lossy().to_lowercase();
+        NAMES.iter().any(|x| n.starts_with(x))
+    })
+}
+
+fn list(d: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path())
+}
+
+pub fn held() -> Held {
+    PLACES.get().map(held_in).unwrap_or_default()
+}
+
+fn held_in(places: &Places) -> Held {
+    let mut h = Held::default();
+    let mut dirs = vec![places.base.clone(), places.backup_dir.clone()];
+    dirs.extend(list(&places.base.join("profiles")));
+    let mut add = |set: &mut HashSet<Id>, p: &Path| {
+        if let Some(i) = id(p) {
+            set.insert(i);
+            h.real.extend(p.canonicalize());
+        }
+    };
+    let (mut files, mut whole, mut in_dirs) = (HashSet::new(), HashSet::new(), HashSet::new());
+    for d in &dirs {
+        in_dirs.extend(id(d));
+        list(d).filter(|p| named(p)).for_each(|p| add(&mut files, &p));
+        add(&mut whole, &d.join("browser-profiles"));
+    }
+    places.files.iter().for_each(|p| add(&mut files, p));
+    places.whole.iter().for_each(|p| add(&mut whole, p));
+    (h.files, h.whole, h.dirs) = (files, whole, in_dirs);
+    h
+}
+
+impl Held {
+    /// Is this path, however it is spelled, one of the files or inside a held folder? One that doesn't exist yet is judged by where it would be.
+    pub fn has(&self, path: &Path) -> bool {
+        if id(path).is_some_and(|i| self.files.contains(&i)) {
+            return true;
+        }
+        let real = real(path);
+        // The app's own open files, the database among them.
+        real.starts_with("/dev/fd")
+            || real.ancestors().any(|a| id(a).is_some_and(|i| self.whole.contains(&i)))
+            || named(&real) && real.parent().and_then(id).is_some_and(|i| self.dirs.contains(&i))
+    }
+
+    /// [`Held::has`] for the many files of a walk that stays out of the folders [`Held::whole`] says.
+    pub fn has_file(&self, path: &Path) -> bool {
+        if path.is_symlink() {
+            return self.has(path);
+        }
+        (cfg!(unix) || named(path)) && id(path).is_some_and(|i| self.files.contains(&i))
+    }
+
+    /// Is this very folder held whole?
+    pub fn whole(&self, dir: &Path) -> bool {
+        id(dir).is_some_and(|i| self.whole.contains(&i))
+    }
+
+    /// Does this folder have any of them in it?
+    pub fn within(&self, dir: &Path) -> bool {
+        let dir = real(dir);
+        self.real.iter().any(|r| r.starts_with(&dir))
+    }
+}
+
+/// The path with its links and `..` resolved, whether or not it exists yet.
+pub fn real(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    path.ancestors()
+        .find_map(|a| Some((a.canonicalize().ok()?, path.strip_prefix(a).ok()?)))
+        .map_or_else(|| path.clone(), |(mut a, rest)| {
+            // Nothing below `a` exists yet, so a `..` there is taken back by name: `new/../x` is `x` once `new` is made.
+            for c in rest.components() {
+                match c {
+                    std::path::Component::ParentDir => drop(a.pop()),
+                    c => a.push(c),
+                }
+            }
+            a
+        })
+}
+
+fn why(path: &str) -> String {
+    format!(
+        "{path} is one of MultiZone's own files that hold saved keys (its database, settings backup, logs or browser storage), \
+         so agents can't open, change, move or copy it. Read the app's own data with `app_read` (start at /api/routes), which leaves \
+         the keys out; if you need more than that, ask the user to look in the app"
+    )
+}
+
+/// Why an agent may not touch this path, if it may not.
+pub fn refuse(path: &Path) -> Option<String> {
+    held().has(path).then(|| why(&path.to_string_lossy()))
+}
+
+/// [`refuse`], and a folder that has one of the files in it: for a move, a delete or a copy of the whole.
+pub fn refuse_tree(path: &Path) -> Option<String> {
+    let h = held();
+    (h.has(path) || h.within(path)).then(|| why(&path.to_string_lossy()))
+}
+
+/// `std::fs::read` for something read on an agent's behalf.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    match refuse(path) {
+        Some(w) => Err(io::Error::new(io::ErrorKind::PermissionDenied, w)),
+        None => std::fs::read(path),
+    }
+}
+
+/// The first string in `v` that names one of the files as a path, `~/` path or `file:` address.
+pub fn named_in(v: &Value) -> Option<String> {
+    fn find(h: &Held, home: &Path, v: &Value) -> Option<String> {
+        match v {
+            Value::String(s) => {
+                let t = s.trim();
+                let p = file_url(t).unwrap_or_else(|| t.strip_prefix('~').map_or_else(|| t.into(), |r| home.join(r.trim_start_matches(['/', '\\']))));
+                (!t.is_empty() && h.has(&p)).then(|| why(t))
+            }
+            Value::Array(a) => a.iter().find_map(|x| find(h, home, x)),
+            Value::Object(o) => o.values().find_map(|x| find(h, home, x)),
+            _ => None,
+        }
+    }
+    find(&held(), &std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default(), v)
+}
+
+/// The file a `file:` address opens, `view-source:` or not.
+pub fn file_url(url: &str) -> Option<PathBuf> {
+    let url = url.trim();
+    let url = url.get(..12).filter(|p| p.eq_ignore_ascii_case("view-source:")).map_or(url, |_| &url[12..]);
+    reqwest::Url::parse(url).ok().filter(|u| u.scheme() == "file")?.to_file_path().ok()
+}
+
+/// Seatbelt rules denying the same files, to go after every `allow` in a profile (the last rule that matches wins).
+pub fn seatbelt() -> String {
+    PLACES.get().map(seatbelt_for).unwrap_or_default()
+}
+
+fn seatbelt_for(p: &Places) -> String {
+    // Seatbelt sees real paths, in the letter case they have on disk.
+    let esc = |s: &str| s.chars().flat_map(|c| (!c.is_alphanumeric() && !"/ -_".contains(c)).then_some('\\').into_iter().chain([c])).collect::<String>();
+    let re = |d: &Path| esc(&real(d).to_string_lossy());
+    let names = NAMES.map(esc).join("|");
+    let (base, backup) = (re(&p.base), re(&p.backup_dir));
+    let mut rules = vec![
+        format!("^{base}/(profiles/[^/]+/)?({names})"),
+        format!("^{base}/(profiles/[^/]+/)?browser-profiles(/|$)"),
+        format!("^{backup}/({names})"),
+    ];
+    rules.extend(p.files.iter().map(|f| format!("^{}$", re(f))));
+    rules.extend(p.whole.iter().map(|d| format!("^{}(/|$)", re(d))));
+    let mut out = String::from("(deny file-read-data file-write*\n");
+    for r in rules {
+        out.push_str(&format!("  (regex #\"{r}\")\n"));
+    }
+    out.push_str(")\n");
+    // Moving a folder above them would take them out from under those names.
+    out.push_str(&format!("(deny file-write-unlink\n  (regex #\"^{base}/profiles(/[^/]+)?$\")\n"));
+    let mut seen = HashSet::new();
+    for d in [&p.base, &p.backup_dir].map(|d| real(d)) {
+        for a in d.ancestors().filter(|a| a.parent().is_some()) {
+            if seen.insert(a.to_path_buf()) {
+                out.push_str(&format!("  (literal {})\n", crate::sandbox::quote(&a.to_string_lossy())));
+            }
+        }
+    }
+    out.push_str(")\n");
+    out
+}
+
+/// A data folder for tests, filled like the real one and kept shut like it. Every held file says `sk-own-data`.
+#[cfg(test)]
+pub fn test_folder() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let root = tempfile::tempdir().unwrap().keep().canonicalize().unwrap();
+        let data = root.join("App Support (1)+").join("com.multizone.desktop");
+        for f in [
+            "multizone.db", "multizone.db-wal", "profiles/w1/multizone.db", "profiles/w1/settings-backup.json", "profiles/w1/browser-profiles/zone-1/Cookies",
+            "browser-profiles/run-1/Cookies", "../MultiZone/settings-backup.json", "../WebKit/localstorage.sqlite3", "../tmp/multizone.log",
+        ] {
+            let p = data.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "{\"apiKey\": \"sk-own-data\"}").unwrap();
+        }
+        for f in ["attachments/c1/notes.txt", "attachments/c1/settings-backup.json", "plans/p.md", "skills/s/SKILL.md", "compete/r/a/main.rs", "goals/g/README.md", "zone_library/z.json", "models-dev.json"] {
+            let p = data.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "fine").unwrap();
+        }
+        let up = data.parent().unwrap();
+        let _ = PLACES.set(Places { base: data.clone(), backup_dir: up.join("MultiZone"), whole: vec![up.join("WebKit")], files: vec![up.join("tmp/multizone.log")] });
+        data
+    })
+    .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const HELD: [&str; 9] = [
+        "multizone.db", "multizone.db-wal", "profiles/w1/multizone.db", "profiles/w1/settings-backup.json", "profiles/w1/browser-profiles/zone-1/Cookies",
+        "browser-profiles/run-1/Cookies", "../MultiZone/settings-backup.json", "../WebKit/localstorage.sqlite3", "../tmp/multizone.log",
+    ];
+    const OPEN: [&str; 8] = ["attachments/c1/notes.txt", "attachments/c1/settings-backup.json", "plans/p.md", "skills/s/SKILL.md", "compete/r/a/main.rs", "goals/g/README.md", "zone_library/z.json", "models-dev.json"];
+
+    #[test]
+    fn the_files_with_keys_are_held_however_they_are_spelled_and_the_rest_is_open() {
+        let d = test_folder();
+        for f in HELD {
+            assert!(refuse(&d.join(f)).is_some_and(|w| w.contains("app_read")), "{f}");
+            assert_eq!(read(&d.join(f)).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{f}");
+        }
+        for f in OPEN {
+            assert!(refuse(&d.join(f)).is_none() && read(&d.join(f)).is_ok(), "{f}");
+        }
+        assert!(refuse(&d).is_none(), "the folder itself can be listed");
+        assert!(refuse_tree(&d).is_some() && refuse_tree(d.parent().unwrap()).is_some() && refuse_tree(&d.join("profiles")).is_some(), "but not moved or deleted");
+        assert!(refuse_tree(&d.join("attachments")).is_none());
+        // By another route, and before it exists.
+        for f in ["plans/../multizone.db", "./multizone.db", "multizone.db-shm", "multizone.db-journal", "profiles/w1/multizone.db-wal", "not-yet/../multizone.db", "not-yet/deeper/../../settings-backup.json.tmp"] {
+            assert!(refuse(&d.join(f)).is_some(), "{f}");
+        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(elsewhere.path().join("multizone.db"), "someone's project").unwrap();
+        assert!(refuse(&elsewhere.path().join("multizone.db")).is_none(), "the name alone is not it");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, MetadataExt};
+            let e = |n: &str| elsewhere.path().join(n);
+            symlink(d.join("multizone.db"), e("notes.md")).unwrap();
+            symlink(e("notes.md"), e("again.md")).unwrap();
+            symlink(&d, e("docs")).unwrap();
+            std::fs::hard_link(d.join("profiles/w1/settings-backup.json"), e("hard.json")).unwrap();
+            for f in ["notes.md", "again.md", "docs/multizone.db", "docs/multizone.db-shm", "docs/browser-profiles/run-1/Cookies", "hard.json"] {
+                assert!(refuse(&e(f)).is_some(), "{f}");
+            }
+            assert!(refuse(&e("docs/plans/p.md")).is_none());
+            let h = held();
+            assert!(h.has_file(&e("again.md")) && h.has_file(&e("hard.json")) && !h.has_file(&d.join("plans/p.md")));
+            if d.join("MULTIZONE.DB").exists() {
+                assert!(refuse(&d.join("MULTIZONE.DB")).is_some() && refuse(&d.join("Profiles/W1/MultiZone.db-SHM")).is_some(), "a volume that ignores case");
+            }
+            if cfg!(target_os = "macos") {
+                let m = std::fs::metadata(d.join("multizone.db")).unwrap();
+                assert!(refuse(Path::new(&format!("/.vol/{}/{}", m.dev(), m.ino()))).is_some(), "by inode");
+                assert!(refuse(&Path::new("/System/Volumes/Data").join(d.strip_prefix("/").unwrap()).join("multizone.db-shm")).is_some(), "by its volume");
+            }
+            assert!(refuse(Path::new("/dev/fd/3")).is_some(), "the app's own open files");
+        }
+    }
+
+    #[test]
+    fn a_request_that_names_one_is_found_at_any_depth() {
+        let d = test_folder();
+        let db = d.join("multizone.db").to_string_lossy().into_owned();
+        let url = reqwest::Url::from_file_path(&db).unwrap().to_string();
+        for v in [json!([db]), json!({ "a": [{ "path": format!(" {db} ") }] }), json!(url), json!(format!("View-Source:{url}")), json!(url.replace("file:///", "file://localhost/"))] {
+            assert!(named_in(&v).is_some(), "{v}");
+        }
+        for v in [json!({ "path": d.join("plans/p.md") }), json!(""), json!("the multizone.db file"), json!("https://example.com/multizone.db"), json!("ünï"), json!(null)] {
+            assert!(named_in(&v).is_none(), "{v}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sandboxed_shell_cannot_read_copy_link_or_move_them() {
+        let d = test_folder();
+        let out = tempfile::tempdir().unwrap();
+        // Everything round it writable, as if the user had allowed the folder above.
+        let profile = crate::sandbox::profile(&[d.parent().unwrap().to_path_buf(), out.path().canonicalize().unwrap()]);
+        let sh = |script: &str| {
+            let o = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", script]).current_dir(&d).env("OUT", out.path()).output().unwrap();
+            (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+        };
+        let (ok, text) = sh("cat plans/p.md && echo x > plans/new.md && ls -l multizone.db");
+        assert!(ok, "the rest works: {text}");
+        for f in HELD {
+            let (ok, text) = sh(&format!("cat '{f}'"));
+            assert!(!ok && !text.contains("sk-own-data"), "{f}: {text}");
+        }
+        for s in [
+            "cat MULTIZONE.DB", "cat plans/../multizone.db", "cp -c multizone.db \"$OUT/a\" && cat \"$OUT/a\"", "ln multizone.db \"$OUT/b\" && cat \"$OUT/b\"",
+            "ln -s \"$PWD/multizone.db\" \"$OUT/c\"; cat \"$OUT/c\"", "mv multizone.db \"$OUT/d\" && cat \"$OUT/d\"", "echo x >> multizone.db", "rm multizone.db",
+            "cd .. && mv com.multizone.desktop moved && cat moved/multizone.db", "cd .. && mv MultiZone m2 && cat m2/settings-backup.json", "mv profiles p2 && cat p2/w1/multizone.db",
+            "mv profiles/w1 w1 && cat w1/multizone.db", "cat /.vol/$(stat -f %d/%i multizone.db)", "cat \"/System/Volumes/Data$PWD/multizone.db\"", "cat browser-profiles/*/Cookies", "mv browser-profiles bp && cat bp/*/Cookies",
+        ] {
+            let (ok, text) = sh(s);
+            assert!(!ok && !text.contains("sk-own-data"), "{s}: {text}");
+        }
+        assert!(d.join("multizone.db").exists());
+    }
+}

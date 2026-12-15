@@ -226,6 +226,14 @@ async fn call(
             .to_string());
     }
 
+    // A path in the query or the body that names one of the app's own files with keys in it, whatever the route does with it.
+    let query = reqwest::Url::parse(&format!("http://app{path}"))
+        .map(|u| u.query_pairs().map(|(_, v)| Value::String(v.into_owned())).collect())
+        .unwrap_or_default();
+    if let Some(why) = crate::own_data::named_in(&json!([Value::Array(query), &body])) {
+        return Ok(json!({ "error": why }).to_string());
+    }
+
     let (status, raw) =
         match crate::api::call_in_process(sink.app().clone(), ctx, method, path, body).await {
             Ok(out) => out,

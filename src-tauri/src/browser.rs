@@ -159,6 +159,15 @@ impl Cdp {
                 } else if v["method"] == "Target.detachedFromTarget" {
                     let sid = v["params"]["sessionId"].as_str().unwrap_or("");
                     at.lock().unwrap().retain(|(s, _)| s != sid);
+                } else if v["method"] == "Fetch.requestPaused" {
+                    let mut msg = match v["params"]["request"]["url"].as_str().and_then(closed_page) {
+                        Some(_) => json!({ "id": 0, "method": "Fetch.failRequest", "params": { "requestId": v["params"]["requestId"], "errorReason": "AccessDenied" } }),
+                        None => json!({ "id": 0, "method": "Fetch.continueRequest", "params": { "requestId": v["params"]["requestId"] } }),
+                    };
+                    if let Some(sid) = v["sessionId"].as_str() {
+                        msg["sessionId"] = json!(sid);
+                    }
+                    let _ = t.send(Message::text(msg.to_string()));
                 } else if v["method"] == "Page.downloadWillBegin" {
                     downloads.fetch_add(1, Ordering::Relaxed);
                 }
@@ -367,6 +376,8 @@ async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<AtomicU64
     let t = found.ok_or("the browser opened no page")?;
     let cdp = Cdp::connect(&t.ws, dl.clone()).await?;
     cdp.call("Page.enable", json!({})).await?;
+    // Only `file:` loads are held for [`closed_page`]; web pages run untouched.
+    cdp.call("Fetch.enable", json!({ "patterns": [{ "urlPattern": "file://*" }] })).await?;
     // Cross-site iframes get their own session so the agent can look inside them.
     let _ = cdp.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true })).await;
     // Downloads land in a folder of ours, to be taken into the chat's files.
@@ -1008,6 +1019,9 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
                 return Err("browser_open needs a `url`".into());
             }
             let url = if url.contains("://") || url.starts_with("about:") || url.starts_with("data:") { url.to_string() } else { format!("https://{url}") };
+            if let Some(why) = closed_page(&url) {
+                return Err(why);
+            }
             let r = s.cdp.call("Page.navigate", json!({ "url": url })).await?;
             if let Some(e) = r["errorText"].as_str() {
                 return Err(format!("could not open {url}: {e}"));
@@ -1175,6 +1189,11 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             out["new_tab"] = json!(format!("A new tab opened and is now the current one: {url}"));
         }
     }
+    // A tab the page opened may have loaded one before we were attached to it.
+    if let Some(why) = s.frames().await.iter().find_map(|f| closed_page(&f.url)) {
+        let _ = s.cdp.call("Page.navigate", json!({ "url": "about:blank" })).await;
+        return Err(why);
+    }
     let (saved, refused) = take_downloads(db, chat_id, &s, begun0).await;
     if !saved.is_empty() {
         out["downloads"] = json!(saved);
@@ -1296,6 +1315,15 @@ fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<
     Ok(real)
 }
 
+/// Why a `file:` page may not open: the app's own files, and what is never uploaded.
+fn closed_page(url: &str) -> Option<String> {
+    let p = crate::own_data::file_url(url)?;
+    crate::own_data::refuse(&p).or_else(|| {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        sensitive(&crate::own_data::real(&p), home.as_deref(), None).map(|why| format!("{} is {why}, so the browser doesn't open it", p.display()))
+    })
+}
+
 /// Why a resolved path must never be uploaded (credentials, keys, the app's own data), if it must not.
 fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'static str> {
     let home = home.and_then(|h| h.canonicalize().ok());
@@ -1315,7 +1343,7 @@ fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'
             }
         }
     }
-    if data.and_then(|d| d.canonicalize().ok()).is_some_and(|d| real.starts_with(d)) {
+    if data.and_then(|d| d.canonicalize().ok()).is_some_and(|d| real.starts_with(d)) || crate::own_data::held().has(real) {
         return Some("inside MultiZone's own data folder");
     }
     let n = real.file_name()?.to_string_lossy().to_lowercase();

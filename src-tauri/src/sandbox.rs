@@ -144,17 +144,18 @@ fn git_dirs(project: &Path) -> Vec<PathBuf> {
 }
 
 /// A Seatbelt string literal.
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Allow everything but writing outside `roots`.
+/// Allow everything but writing outside `roots`, and reading MultiZone's own files with keys in them.
 pub fn profile(roots: &[PathBuf]) -> String {
     let mut p = String::from("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n");
     for r in roots {
         p.push_str(&format!("  (subpath {})\n", quote(&r.to_string_lossy())));
     }
     p.push_str(")\n");
+    p.push_str(&crate::own_data::seatbelt());
     p
 }
 

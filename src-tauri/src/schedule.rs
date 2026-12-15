@@ -261,6 +261,9 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<bool> {
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         crate::usage_history::restore(&app.state::<AppState>().db).await;
+        if let Err(e) = note_cut_off(&app.state::<AppState>().db).await {
+            tracing::warn!("naming the scheduled runs cut off by the last close: {e}");
+        }
         loop {
             crate::usage_history::sample(&app.state::<AppState>().db).await;
             if let Err(e) = tick(&app).await {
@@ -269,6 +272,18 @@ pub fn start(app: AppHandle) {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
         }
     });
+}
+
+/// A run the app closed in the middle of says so, as a failed one does; its chat still offers to carry on.
+async fn note_cut_off(db: &SqlitePool) -> AppResult<()> {
+    let rows: Vec<(String, String, Option<i64>)> =
+        sqlx::query_as("SELECT id, last_chat_id, last_run_at FROM scheduled_runs WHERE target != 'chat' AND last_chat_id IS NOT NULL").fetch_all(db).await?;
+    for (id, chat, last) in rows {
+        if let Some(i) = crate::commands::messages::resume::interrupted_turn(db, &chat).await.filter(|i| i.reason == "crash" && i.at > last.unwrap_or(0)) {
+            sqlx::query("UPDATE scheduled_runs SET last_run_at = ?1, last_error = 'The app closed during this run. Open its chat to carry on.' WHERE id = ?2").bind(i.at).bind(&id).execute(db).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn tick(app: &AppHandle) -> AppResult<()> {
@@ -481,6 +496,30 @@ async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cut off, carried on since, and finished: only the first is news, and only once.
+    #[tokio::test]
+    async fn a_run_the_app_closed_on_says_so() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, ended) in [("cut", false), ("fine", true)] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(id).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?1, 'user', 'go', 5)").bind(id).execute(&db).await.unwrap();
+            crate::events::record(&db, id, Some(id), None, "turn_start", "", None).await;
+            if ended {
+                crate::events::record(&db, id, Some(id), None, "turn_end", "", None).await;
+            }
+            let run = upsert(&db, ScheduleInput { name: id.into(), prompt: "p".into(), repeat: Some("interval".into()), interval_minutes: Some(60), ..Default::default() }).await.unwrap();
+            sqlx::query("UPDATE scheduled_runs SET id = ?1, last_chat_id = ?1, last_run_at = 5 WHERE id = ?2").bind(id).bind(&run.id).execute(&db).await.unwrap();
+        }
+        note_cut_off(&db).await.unwrap();
+        let err = |id: &'static str| { let db = db.clone(); async move { get(&db, id).await.unwrap().unwrap().last_error } };
+        assert!(err("cut").await.unwrap().contains("app closed"));
+        assert_eq!(err("fine").await, None);
+        sqlx::query("UPDATE scheduled_runs SET last_error = NULL").execute(&db).await.unwrap();
+        note_cut_off(&db).await.unwrap();
+        assert_eq!(err("cut").await, None, "said once");
+    }
 
     #[tokio::test]
     async fn a_switched_off_run_has_no_next_run_but_keeps_its_one_time() {

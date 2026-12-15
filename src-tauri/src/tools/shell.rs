@@ -249,6 +249,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
         }).to_string());
     };
 
+    #[cfg(unix)] // on Windows the job would also end, at a plain quit, what a finished command left running
+    crate::util::children::track(child.id());
     let mut group = Group(child.id());
     // Read the pipes as the command runs, so a timeout still returns what it
     // printed (a test runner's last lines say how far it got).

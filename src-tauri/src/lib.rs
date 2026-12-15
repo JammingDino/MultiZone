@@ -57,6 +57,7 @@ mod runs;
 mod schedule;
 mod triggers;
 mod google;
+mod own_data;
 mod secret_store;
 mod secrets;
 mod goals;
@@ -507,6 +508,7 @@ pub fn run() {
                     tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
                 }
                 local_stt::shutdown();
+                util::children::stop_all();
                 // A public link must not outlive the app.
                 remote::funnel::off_on_exit();
                 // Nor the web app's tailnet address: only the serve config the app added.

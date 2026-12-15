@@ -3,8 +3,9 @@
 //! The debouncer only says "this path changed", so created vs changed is told
 //! from a list of the files that were there: a path not on it is new. A run's
 //! own writes into its folder would fire it again, so events that arrive while
-//! a run of the same trigger is going are dropped. shortcut: that also drops a
-//! file someone else drops in mid-run; track the run's own writes if it matters.
+//! a run of the same trigger is going don't fire it. A new file the file tools
+//! didn't write is recorded as skipped, so one dropped in mid-run isn't lost
+//! without a word. shortcut: one a run's shell command wrote is listed too.
 
 use crate::state::AppState;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -94,7 +95,9 @@ fn watch(app: &AppHandle, id: &str, c: &serde_json::Value) -> Result<Debouncer<R
     let events: Vec<String> = serde_json::from_value(c["events"].clone()).unwrap_or_default();
     let (on_create, on_change) = (events.is_empty() || events.iter().any(|e| e == "created"), events.is_empty() || events.iter().any(|e| e == "changed"));
     let debounce = Duration::from_millis(c["debounceMs"].as_u64().unwrap_or(2000));
+    let started = std::time::Instant::now();
     let known = Arc::new(Mutex::new(list_files(&root, recursive)));
+    let mut missed: HashSet<PathBuf> = HashSet::new();
     let (app, id, base) = (app.clone(), id.to_string(), root.clone());
     let mut debouncer = new_debouncer(debounce, move |res: DebounceEventResult| {
         let Ok(events) = res else { return };
@@ -105,9 +108,19 @@ fn watch(app: &AppHandle, id: &str, c: &serde_json::Value) -> Result<Debouncer<R
             if !path.is_file() || (!recursive && path.parent() != Some(base.as_path())) || !wanted(&set, &base, &path) {
                 continue;
             }
-            let created = known.lock().map(|mut k| k.insert(path.clone())).unwrap_or(false);
-            if (created && !on_create) || (!created && !on_change) || super::busy(&id) {
+            // One let go by mid-run is still new the next time it is saved.
+            let created = known.lock().map(|mut k| k.insert(path.clone())).unwrap_or(false) || missed.contains(&path);
+            if (created && !on_create) || (!created && !on_change) {
                 continue;
+            }
+            let busy = super::busy(&id);
+            if busy && (!created || !crate::tools::filesystem::writers_since(&path, started).is_empty()) {
+                continue;
+            }
+            if !busy {
+                missed.remove(&path);
+            } else if !missed.insert(path.clone()) {
+                continue; // said already
             }
             let what = if created { "created" } else { "changed" };
             let event = json!({
@@ -119,7 +132,10 @@ fn watch(app: &AppHandle, id: &str, c: &serde_json::Value) -> Result<Debouncer<R
             let source = format!("a file was {what}: {}", path.display());
             let (app, id) = (app.clone(), id.clone());
             tauri::async_runtime::spawn(async move {
-                let _ = super::fire(&app, &id, source, event, false).await;
+                match busy {
+                    true => super::skip(&app, &id, source, event, "Skipped: the file came while this automation was already running, which never sets itself off. Save the file again to run it.").await,
+                    false => drop(super::fire(&app, &id, source, event, false).await),
+                }
             });
         }
     })
