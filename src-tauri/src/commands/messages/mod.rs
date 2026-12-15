@@ -4412,6 +4412,9 @@ async fn run_participant_turn_inner(
                     diff,
                 });
 
+                if let Some(run) = &journal {
+                    crate::triggers::restart::waits(&ctx.db, run, true).await?;
+                }
                 let result = match timeout_secs {
                     Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
                         Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
@@ -4421,6 +4424,9 @@ async fn run_participant_turn_inner(
                 };
 
                 ctx.tool_approvals.lock().await.remove(&approval_key);
+                if let Some(run) = &journal {
+                    crate::triggers::restart::waits(&ctx.db, run, false).await?;
+                }
                 result
             } else {
                 ApprovalAnswer { approved: true, hunks: None, unanswered: false }

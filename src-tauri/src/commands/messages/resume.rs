@@ -258,7 +258,7 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
 }
 
 /// The provider named by the chat's latest queue event, when it is still waiting (`queued` with no `queue_done` after it).
-async fn queued_provider(db: &SqlitePool, chat_id: &str) -> Option<String> {
+pub async fn queued_provider(db: &SqlitePool, chat_id: &str) -> Option<String> {
     let (kind, label): (String, String) = sqlx::query_as("SELECT kind, label FROM session_events WHERE chat_id = ?1 AND kind IN ('queued', 'queue_done') ORDER BY created_at DESC, rowid DESC LIMIT 1")
         .bind(chat_id)
         .fetch_optional(db)

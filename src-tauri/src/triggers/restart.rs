@@ -31,6 +31,15 @@ pub async fn begin_call(db: &SqlitePool, run_id: &str, chat_id: &str, message_id
     Ok(())
 }
 
+/// Note that the run only waits for the user to approve a call, or no longer does. However often the app closes
+/// meanwhile, that is no sign that the step is what closes it.
+pub async fn waits(db: &SqlitePool, run_id: &str, waits: bool) -> AppResult<()> {
+    sqlx::query("UPDATE trigger_runs SET in_call = ?1 WHERE id = ?2").bind(waits.then_some(WAITS)).bind(run_id).execute(db).await?;
+    Ok(())
+}
+
+const WAITS: &str = r#"{"waits":true}"#;
+
 /// The noted call, if it has no result: it may have happened, or half of it.
 async fn half_done(db: &SqlitePool, run: &RunRow, chat_id: &str) -> AppResult<Option<Value>> {
     let Some(call) = run.in_call.as_deref().and_then(|c| serde_json::from_str::<Value>(c).ok()).filter(|c| c["chatId"] == *chat_id) else { return Ok(None) };
@@ -186,7 +195,13 @@ pub async fn pick_up(db: &SqlitePool, run: &RunRow) -> AppResult<bool> {
         Some(c) if left_at(db, &c).await? == Left::Mid => question(db, run, &c).await?,
         _ => None,
     };
-    if ask.is_none() && run.resumes >= MAX_PICK_UPS {
+    // Closed while it waited, for an approval or for its turn at the provider: it did nothing that could close the app.
+    let queued = match cut_off_chat(&step) {
+        Some(c) => resume::queued_provider(db, &c).await.is_some(),
+        None => false,
+    };
+    let waited = queued || run.in_call.as_deref() == Some(WAITS);
+    if ask.is_none() && !waited && run.resumes >= MAX_PICK_UPS {
         ask = Some((format!("MultiZone closed {} times while this step ran, so it isn't picked up by itself any more. Something in it may be what closes MultiZone.", run.resumes + 1), false));
     }
     let go = ask.is_none();
@@ -204,7 +219,7 @@ pub async fn pick_up(db: &SqlitePool, run: &RunRow) -> AppResult<bool> {
     sqlx::query("UPDATE trigger_runs SET status = ?1, steps_log = ?2, resumes = resumes + ?3 WHERE id = ?4 AND status = 'running'")
         .bind(if go { "running" } else { "waiting" })
         .bind(Value::Array(log).to_string())
-        .bind(go as i64)
+        .bind((go && !waited) as i64)
         .bind(&run.id)
         .execute(db)
         .await?;
@@ -327,6 +342,19 @@ mod tests {
         let r = run(&db).await;
         assert_eq!((r.status.as_str(), &step(&r)["canRepeat"]), ("waiting", &json!(false)));
         assert_eq!(r.cost_micros, 120_000, "what the cut-off step spent is booked once, however often it is picked up");
+    }
+
+    #[tokio::test]
+    async fn a_card_that_waits_for_days_is_not_a_crash_loop() {
+        let db = cut_mid_call().await;
+        waits(&db, "r", true).await.unwrap();
+        for _ in 0..10 {
+            assert!(pick_up(&db, &run(&db).await).await.unwrap());
+        }
+        waits(&db, "r", false).await.unwrap();
+        crate::events::record(&db, "c", Some("t1"), None, "queued", "Waiting for P", None).await;
+        assert!(pick_up(&db, &run(&db).await).await.unwrap());
+        assert_eq!((run(&db).await.resumes, run(&db).await.in_call), (0, None), "nor is one that waits for its turn");
     }
 
     #[tokio::test]

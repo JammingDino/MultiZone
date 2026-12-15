@@ -108,7 +108,11 @@ const sql = (q, write) => { const r = spawnSync("sqlite3", [...(write ? [] : ["-
 const T = {};
 async function setup() {
   const must = async (...a) => (await api(...a)) ?? (() => { throw new Error("setup: " + a[0]); })();
+  // The window of a new profile writes its first settings a moment after the start, the default folder (~/Downloads) among them.
+  await sleep(4000);
   await must("/settings/app_settings", "PATCH", { defaultDirectory: W + "project", autoApproveLevel: "all" });
+  await sleep(1500);
+  if (JSON.parse((await must("/settings/app_settings")).value).defaultDirectory !== W + "project") throw new Error("setup: the default folder is not the scratch one");
   const p = await must("/providers", "POST", { name: "Mock", baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKey: null, defaultModel: "mock", createdAt: 0, maxParallel: 2 });
   const zone = async (name, extra = {}) => (await must("/zones", "POST", { name, providerId: p.id, model: "mock", toolsEnabled: JSON.stringify(["file_system", "shell_exec"]), toolConfig: "{}", ...extra })).id;
   const work = await zone("Worker"), asks = await zone("Asks", { approvals: JSON.stringify({ categories: { shell: false } }) });
@@ -274,7 +278,7 @@ for (const [t, w] of taken) {
 }
 const clocks = runs.filter((r) => r.name === "clock"), dues = clocks.map((r) => JSON.parse(r.event).scheduledFor);
 if (new Set(dues).size !== dues.length) bad("a scheduled time ran twice", dues.length - new Set(dues).size);
-for (const t of Object.keys(l).filter((k) => /^K\d+-x$/.test(k))) if (l[t] > 1) bad("a scheduled run's command ran twice", t);
+for (const t of Object.keys(l).filter((k) => /^K\d+-x$/.test(k))) if (l[t] > 1 + (again[t] ?? 0)) bad("a scheduled run's command ran twice", t);
 if (most > 2) bad("more requests at once than the provider allows", most);
 const report = { ends: Object.values(kills).reduce((a, b) => a + b, 0), ofThemQuits: quits, kills, events: taken.size, runs: runs.length, effects, lost, twice, listedAsSkipped: listed, answers, clockRuns: clocks.length, missedMerged: clocks.reduce((a, r) => a + (JSON.parse(r.event).missed ?? 0), 0), requestsAtOnce: most, requests, carriedOn: runs.filter((r) => r.steps_log.includes('"carried":') && /"carried":[1-9]/.test(r.steps_log)).length, floodRan: after - before, problems };
 writeFileSync(W + "report.json", JSON.stringify(report, null, 1));
