@@ -17,7 +17,8 @@ export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) =
 /** Make a board and open it, named for renaming at once. */
 export async function newBoard(title = "Untitled board", projectId?: string): Promise<string> {
   const b = await api.createBoard(title, projectId);
-  await useApp.getState().loadBoards();
+  // Open at once: the list comes by itself, with the change it was told of.
+  useApp.setState((s) => ({ boards: [b, ...s.boards.filter((x) => x.id !== b.id)] }));
   openBoard(b.id);
   return b.id;
 }
