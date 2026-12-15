@@ -631,7 +631,7 @@ fn keep_machine_keys(cur: &str, new: Option<String>) -> Option<String> {
 
 /// Write the pack's version of one item over the one here, keeping what is this
 /// machine's own: a zone's provider and model, an MCP server's filled-in values, names, on/off.
-async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>) -> AppResult<()> {
+async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>, from_agent: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     match kind {
         "zone" => {
@@ -674,6 +674,13 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
                 catalog_id: cur.catalog_id,
                 enabled: Some(cur.enabled),
             };
+            // The window shows the new command or address before the user presses Update; an agent's call doesn't.
+            let same = |a: &Option<String>, b: &Option<String>| crate::api::credentials::same_address(a.as_deref().unwrap_or(""), b.as_deref().unwrap_or(""));
+            let moved = input.transport != cur.transport || !same(&input.command, &cur.command) || !same(&input.url, &cur.url);
+            let filled = [&input.env, &input.headers].into_iter().flatten().any(|j| serde_json::from_str::<Map<String, Value>>(j).is_ok_and(|m| m.values().any(|v| v.as_str() != Some(""))));
+            if from_agent && moved && filled {
+                return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
+            }
             super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await?;
         }
         "savedRun" => {
@@ -736,7 +743,7 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
         } else if d.edited && choices.get(&format!("{}:{}", d.kind, d.pack_id)).map(String::as_str) != Some("theirs") {
             out.kept.push(d.name.clone());
         } else if let Some(item) = new_items.get(&(d.kind, d.pack_id.clone())) {
-            match apply_item(app, d.kind, item, &t.local_id, &map).await {
+            match apply_item(app, d.kind, item, &t.local_id, &map, from_agent).await {
                 Ok(()) => { out.updated.push(d.name.clone()); applied.push(t); }
                 Err(e) => out.failures.push(format!("{}: {e}", d.name)),
             }

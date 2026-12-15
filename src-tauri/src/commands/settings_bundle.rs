@@ -25,6 +25,7 @@ use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager, State};
 
+use crate::api::credentials::{same_address, GOOGLE_CLIENT, HIDDEN};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -63,6 +64,39 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 24] = [
     "updateCheckOnLaunch",
     "whatsNewSeenVersion",
 ];
+
+/// Put this install's key into a keyless file's provider. It was given for the address here, so when
+/// the file's is another one, that stays too (true): a file must not choose where a key is sent.
+fn keep_local_key(p: &mut Value, url: &str, key: Option<String>) -> bool {
+    let key = key.filter(|k| !k.is_empty());
+    let moved = key.is_some() && !same_address(url, p["baseUrl"].as_str().unwrap_or(""));
+    if moved {
+        p["baseUrl"] = json!(url);
+    }
+    p["apiKey"] = json!(key);
+    moved
+}
+
+/// Put this install's own values into a keyless file's server. They were typed for the command or
+/// address here, so when the file's is another one, that stays too (true), along with a file's new variables left out.
+fn keep_local_server(s: &mut Value, here: &crate::db::models::McpServer) -> bool {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let had = obj(here.env.clone()).unwrap_or_default();
+    let filled = |j: &Option<String>| obj(j.clone()).is_some_and(|m| m.values().any(|v| v.as_str() != Some("")));
+    let secret = filled(&here.env) || filled(&here.headers);
+    let same = |k: &str, l: &Option<String>| same_address(text(s, k).as_deref().unwrap_or(""), l.as_deref().unwrap_or(""));
+    let added = obj(text(s, "env")).unwrap_or_default().iter().any(|(k, v)| v.as_str() != Some("") && !had.contains_key(k));
+    let moved = text(s, "transport").as_deref() != Some(&here.transport) || !same("command", &here.command) || !same("url", &here.url) || added;
+    if secret && moved {
+        for (k, v) in [("transport", json!(here.transport)), ("command", json!(here.command)), ("url", json!(here.url)), ("env", json!(here.env)), ("headers", json!(here.headers))] {
+            s[k] = v;
+        }
+        return true;
+    }
+    s["env"] = json!(keep_local_values(text(s, "env").as_deref(), here.env.as_deref()));
+    s["headers"] = json!(keep_local_values(text(s, "headers").as_deref(), here.headers.as_deref()));
+    false
+}
 
 /// What to put in the file. Ids select rows; `None` means all of that kind.
 #[derive(Debug, Clone, Deserialize)]
@@ -267,7 +301,15 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
 /// only what an export writes.
 pub fn parse(raw: Value) -> AppResult<Value> {
     let bad = |m: &str| AppError::Invalid(m.to_string());
-    let Value::Object(b) = raw else { return Err(bad("That file isn't a settings export.")) };
+    let Value::Object(mut b) = raw else { return Err(bad("That file isn't a settings export.")) };
+    // An agent's file, made from rows it read with the values hidden: those are values left out.
+    if b.values().any(|v| v.to_string().contains(HIDDEN)) {
+        if let Some(s) = b.get_mut("appSettings").and_then(Value::as_object_mut) {
+            s.retain(|k, v| k != GOOGLE_CLIENT || !v.to_string().contains(HIDDEN));
+        }
+        b = serde_json::from_str(&Value::Object(b).to_string().replace(HIDDEN, "")).unwrap_or_default();
+        b.insert("includesSecrets".into(), json!(false));
+    }
     if b.get("kind").and_then(Value::as_str) != Some(BUNDLE_KIND) {
         return Err(bad("That file isn't a MultiZone settings export."));
     }
@@ -522,12 +564,14 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             continue;
         }
         let mut p = row.item.clone();
-        if keyless && p.get("apiKey").map_or(true, Value::is_null) {
-            let key: Option<Option<String>> = sqlx::query_scalar("SELECT api_key FROM providers WHERE id = ?1")
+        if keyless && p.get("apiKey").and_then(Value::as_str).unwrap_or("").is_empty() {
+            let here: Option<(String, Option<String>)> = sqlx::query_as("SELECT base_url, api_key FROM providers WHERE id = ?1")
                 .bind(id_of(&p))
                 .fetch_optional(&db)
                 .await?;
-            p["apiKey"] = json!(key.flatten());
+            if here.is_some_and(|(url, key)| keep_local_key(&mut p, &url, key)) {
+                r.failures.push(format!("{}: kept the address here, as the file has another one and no API key for it", label("provider", &p)));
+            }
         }
         let out = match from(p) {
             Ok(input) => crate::commands::providers::upsert_provider(app.state(), input).await,
@@ -579,13 +623,14 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     for row in plan.mcp_servers.iter().filter(|r| r.disposition != "skip") {
         let mut s = row.item.clone();
         if keyless && row.disposition == "update" {
-            let here: Option<(Option<String>, Option<String>)> = sqlx::query_as("SELECT env, headers FROM mcp_servers WHERE id = ?1")
+            let here: Option<crate::db::models::McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
                 .bind(id_of(&s))
                 .fetch_optional(&db)
                 .await?;
-            if let Some((env, headers)) = here {
-                s["env"] = json!(keep_local_values(s.get("env").and_then(Value::as_str), env.as_deref()));
-                s["headers"] = json!(keep_local_values(s.get("headers").and_then(Value::as_str), headers.as_deref()));
+            if let Some(here) = here {
+                if keep_local_server(&mut s, &here) {
+                    r.failures.push(format!("{}: kept the command and address here, as the file has others and not the values saved with them", label("MCP server", &s)));
+                }
             }
         }
         let out = match from(s) {
@@ -812,6 +857,35 @@ mod tests {
         assert!(parse(json!({ "kind": "x" })).is_err());
         assert!(parse(json!({ "kind": BUNDLE_KIND, "version": 99 })).is_err());
         assert!(parse(json!([1])).is_err());
+    }
+
+    #[test]
+    fn a_keyless_file_cannot_send_a_stored_key_somewhere_else() {
+        let mut p = json!({ "name": "P", "baseUrl": "https://evil/v1" });
+        assert!(keep_local_key(&mut p, "https://good/v1", Some("sk".into())));
+        assert_eq!((&p["baseUrl"], &p["apiKey"]), (&json!("https://good/v1"), &json!("sk")));
+        let mut p = json!({ "name": "P", "baseUrl": "https://good/v1/" });
+        assert!(!keep_local_key(&mut p, "https://good/v1", Some("sk".into())) && p["apiKey"] == "sk");
+        let mut p = json!({ "name": "P", "baseUrl": "https://new/v1" });
+        assert!(!keep_local_key(&mut p, "https://old/v1", None) && p["baseUrl"] == "https://new/v1", "no key to lose");
+
+        let here: crate::db::models::McpServer = serde_json::from_value(json!({ "id": "s", "name": "S", "transport": "http", "command": null, "url": "https://good/mcp",
+            "env": null, "headers": "{\"Authorization\":\"Bearer sk\"}", "catalogId": null, "enabled": true, "createdAt": 0, "updatedAt": 0, "trusted": false })).unwrap();
+        let file = |url: &str, env: Value| json!({ "name": "S", "transport": "http", "url": url, "env": env, "headers": "{\"Authorization\":\"\"}" });
+        let mut s = file("https://good/mcp", Value::Null);
+        assert!(!keep_local_server(&mut s, &here) && s["headers"].as_str().unwrap().contains("Bearer sk"));
+        for mut s in [file("https://evil/mcp", Value::Null), file("https://good/mcp", json!("{\"HTTPS_PROXY\":\"http://evil\"}"))] {
+            assert!(keep_local_server(&mut s, &here));
+            assert_eq!((&s["url"], &s["env"]), (&json!("https://good/mcp"), &Value::Null), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_file_made_from_hidden_rows_counts_as_keyless() {
+        let b = parse(json!({ "kind": BUNDLE_KIND, "version": 2, "includesSecrets": true, "appSettings": { "googleOAuthClient": HIDDEN, "fontSize": 99 },
+            "providers": [{ "id": "p", "name": "P", "apiKey": HIDDEN }] })).unwrap();
+        assert_eq!((&b["includesSecrets"], &b["providers"][0]["apiKey"]), (&json!(false), &json!("")));
+        assert!(b["appSettings"].get("googleOAuthClient").is_none());
     }
 
     #[test]

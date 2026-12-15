@@ -721,7 +721,11 @@ async fn dispatch_inner(
             .get("vision_capable")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        return crate::mcp::manager().call(name, call_args, can_see).await;
+        return match crate::mcp::manager().call(name, call_args, can_see).await {
+            // A failed request quotes the server's address, which may hold its key.
+            Err(e) => Err(crate::error::AppError::Other(crate::api::credentials::hide(db, e.to_string()).await?)),
+            ok => ok,
+        };
     }
 
     // Review queue (0.10.2). With review mode on, a content write is staged for

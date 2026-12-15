@@ -1,0 +1,475 @@
+//! Stored credentials as an agent sees them: that one is set, never what it is.
+//!
+//! Everything `app_read`/`app_control` gets back passes [`hide`] (in
+//! [`super::call_in_process`]), so a route that echoes a row needs no care of its
+//! own. An agent saves such a row with [`HIDDEN`] still in it, and the stored
+//! value stays ([`provider_input`], [`mcp_input`], [`google_client_kept`]); it
+//! stays with its address, too: a key the agent can't read it can't have sent
+//! somewhere else either. The window, scripts and paired devices don't pass here.
+
+use crate::commands::mcp::McpServerInput;
+use crate::commands::packs::{QUERY, SECRET};
+use crate::commands::providers::ProviderInput;
+use crate::db::models::{McpServer, Provider};
+use crate::error::{AppError, AppResult};
+use crate::triggers::TriggerInput;
+use regex::Regex;
+use serde_json::{Map, Value};
+use sqlx::SqlitePool;
+use std::sync::LazyLock;
+
+/// What stands in for a stored value.
+pub const HIDDEN: &str = "(hidden: set)";
+pub const GOOGLE_CLIENT: &str = "googleOAuthClient";
+
+/// `https://name:password@host`
+static USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(://)[^/@\s]+@").unwrap());
+/// `--api-key abc`, `--token=abc`, `API_KEY=abc`, `X-Api-Key: abc`
+static ARG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)((?:^|[\s"'])(?:--?[\w-]*(?:key|token|secret|password|passwd)[\w-]*\s+|[\w-]*(?:key|token|secret|password|passwd)[\w-]*(?:=|:\s*))["']?)([^\s"'-][^\s"']*)"#).unwrap()
+});
+/// A long path segment, the key itself in some hosted servers' addresses.
+static SEGMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/[A-Za-z0-9_=-]{20,}").unwrap());
+
+/// A web address without the credentials in it.
+pub fn mask_url(s: &str) -> String {
+    let s = USERINFO.replace_all(s, format!("${{1}}{HIDDEN}@"));
+    let s = QUERY.replace_all(&s, format!("${{1}}{HIDDEN}"));
+    SEGMENT
+        .replace_all(&s, |c: &regex::Captures| {
+            let (seg, at) = (&c[0], c.get(0).map_or(0, |m| m.start()));
+            // Not the `//host` part.
+            let random = !s[..at].ends_with('/') && seg.bytes().any(|b| b.is_ascii_digit()) && seg.bytes().any(|b| b.is_ascii_alphabetic());
+            if random { format!("/{HIDDEN}") } else { seg.to_string() }
+        })
+        .into_owned()
+}
+
+/// A command line without the credentials in it.
+pub fn mask_command(s: &str) -> String {
+    let s = ARG.replace_all(s, format!("${{1}}{HIDDEN}"));
+    let s = SECRET.replace_all(&s, HIDDEN);
+    QUERY.replace_all(&USERINFO.replace_all(&s, format!("${{1}}{HIDDEN}@")), format!("${{1}}{HIDDEN}")).into_owned()
+}
+
+/// [`mask_command`] for a command line already split: `--token` and its value are two items.
+fn mask_args(args: &mut [Value]) {
+    let mut flag = String::new();
+    for a in args {
+        let Some(arg) = a.as_str().map(str::to_string) else { continue };
+        let after_flag = mask_command(&format!("{flag} {arg}")) == format!("{flag} {HIDDEN}");
+        *a = if after_flag { HIDDEN.into() } else { mask_command(&arg).into() };
+        flag = arg;
+    }
+}
+
+fn object(v: Option<&str>) -> Map<String, Value> {
+    v.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+}
+
+fn mask_values(m: &mut Map<String, Value>) {
+    m.values_mut().filter(|v| v.as_str() != Some("")).for_each(|v| *v = HIDDEN.into());
+}
+
+/// Hide the credential fields of every provider and MCP server in a reply.
+fn walk(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(walk),
+        Value::Object(o) => {
+            let server = o.contains_key("transport");
+            let started = o.contains_key("program");
+            for (k, v) in o.iter_mut() {
+                match (k.as_str(), &mut *v) {
+                    ("apiKey", Value::String(s)) if !s.is_empty() => *s = HIDDEN.into(),
+                    ("baseUrl", Value::String(s)) => *s = mask_url(s),
+                    ("url", Value::String(s)) if server => *s = mask_url(s),
+                    ("command", Value::String(s)) if server => *s = mask_command(s),
+                    ("env" | "headers", Value::String(s)) if server => {
+                        let mut m = object(Some(s));
+                        // Not an object: nothing the app can use, and no telling what is in it.
+                        if m.is_empty() && !matches!(s.trim(), "" | "{}") {
+                            *s = HIDDEN.into();
+                        } else if !m.is_empty() {
+                            mask_values(&mut m);
+                            *s = Value::Object(m).to_string();
+                        }
+                    }
+                    ("env" | "headers", Value::Object(m)) if server => mask_values(m),
+                    // The approval card's split command line.
+                    ("args", Value::Array(a)) if started => mask_args(a),
+                    (_, v) => walk(v),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Stored values to blank wherever else they turn up (a file, a log, an error that quotes an address).
+async fn known(db: &SqlitePool) -> Result<Vec<(String, String)>, sqlx::Error> {
+    let mut values: Vec<String> = sqlx::query_scalar("SELECT api_key FROM providers WHERE api_key IS NOT NULL UNION ALL SELECT secret FROM triggers WHERE secret IS NOT NULL UNION ALL SELECT value FROM secrets")
+        .fetch_all(db)
+        .await?;
+    let settings: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_optional(db).await?;
+    let settings = object(settings.as_deref());
+    values.extend(settings.get("apiToken").and_then(Value::as_str).map(str::to_string));
+    let client = object(settings.get(GOOGLE_CLIENT).and_then(Value::as_str));
+    values.extend([client.get("installed"), client.get("web")].into_iter().flatten().filter_map(|c| c.get("client_secret")).chain(client.get("client_secret")).filter_map(Value::as_str).map(str::to_string));
+
+    let mut out = vec![];
+    let servers: Vec<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers", crate::mcp::SERVER_COLS)).fetch_all(db).await?;
+    for s in servers {
+        for v in [&s.env, &s.headers].into_iter().flat_map(|j| object(j.as_deref()).into_iter()).filter_map(|(_, v)| v.as_str().map(str::to_string)) {
+            // `Bearer abc` is the abc; a folder or an address in an env is no secret, and turns up all over.
+            let word = v.split_whitespace().last().unwrap_or("");
+            if !word.starts_with(['/', '~']) && !word.contains("://") {
+                values.push(word.to_string());
+            }
+        }
+        for (raw, masked) in [(&s.url, mask_url as fn(&str) -> String), (&s.command, mask_command)].into_iter().filter_map(|(v, f)| v.as_ref().map(|v| (v.clone(), f(v)))) {
+            if raw != masked {
+                out.push((raw, masked));
+            }
+        }
+    }
+    // shortcut: only a value long enough to be a secret, so a local server's key "ollama" doesn't eat the word; the fields themselves hide any length.
+    out.extend(values.into_iter().filter(|v| v.len() >= 16).map(|v| (v, HIDDEN.to_string())));
+    // The longest first: one value may hold another.
+    out.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
+    Ok(out)
+}
+
+/// One reply as the agent gets it.
+pub async fn hide(db: &SqlitePool, body: String) -> AppResult<String> {
+    let mut text = match serde_json::from_str::<Value>(&body) {
+        Ok(mut v) => {
+            walk(&mut v);
+            v.to_string()
+        }
+        Err(_) => body,
+    };
+    for (value, masked) in known(db).await? {
+        text = text.replace(&value, &masked);
+        // As it reads inside JSON, and inside JSON held as text in JSON.
+        let mut escaped = value;
+        for _ in 0..2 {
+            let next = Value::String(escaped.clone()).to_string();
+            let next = next[1..next.len() - 1].to_string();
+            if next == escaped {
+                break;
+            }
+            text = text.replace(&next, &masked);
+            escaped = next;
+        }
+    }
+    Ok(text)
+}
+
+fn bad<T>(m: String) -> AppResult<T> {
+    Err(AppError::Invalid(m))
+}
+
+pub fn same_address(a: &str, b: &str) -> bool {
+    a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
+}
+
+/// An agent's provider write: the key it couldn't read stays, as long as the address does.
+pub async fn provider_input(db: &SqlitePool, p: &mut ProviderInput) -> AppResult<()> {
+    let old: Option<Provider> = sqlx::query_as("SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1")
+        .bind(p.id.as_deref().unwrap_or(""))
+        .fetch_optional(db)
+        .await?;
+    let kept = p.api_key.as_deref().is_none_or(|k| k.contains(HIDDEN));
+    if let Some(old) = old {
+        if p.base_url == mask_url(&old.base_url) {
+            p.base_url = old.base_url.clone();
+        }
+        let key = old.api_key.filter(|k| !k.is_empty());
+        if kept {
+            if key.is_some() && !same_address(&p.base_url, &old.base_url) {
+                return bad(format!(
+                    "nothing was saved: the API key stored for \"{}\" was given for {} and does not move to a new address by itself. Send the new address with its own apiKey (\"\" for none), or ask the user to change the address in Settings → Providers",
+                    old.name, mask_url(&old.base_url)
+                ));
+            }
+            p.api_key = key;
+        }
+    } else if kept && p.api_key.is_some() {
+        return bad(format!("{HIDDEN} stands for a stored key and there is none for this provider: send the real apiKey, or leave it out"));
+    }
+    if p.base_url.contains(HIDDEN) {
+        return bad(format!("baseUrl still has {HIDDEN} in it, where a stored value was hidden: send the whole address, or ask the user to change it in Settings → Providers"));
+    }
+    p.api_key = p.api_key.take().filter(|k| !k.is_empty());
+    Ok(())
+}
+
+/// One of an MCP server's env or headers as an agent sent it, with the stored values put back.
+/// Left out, all of them stay. True when a stored value is among them.
+fn values_kept(sent: Option<&str>, stored: Option<&str>) -> AppResult<(Option<String>, bool)> {
+    let old = object(stored);
+    let Some(sent) = sent else { return Ok((stored.map(str::to_string), old.values().any(|v| v.as_str() != Some("")))) };
+    if sent.trim() == HIDDEN {
+        return Ok((stored.map(str::to_string), true));
+    }
+    if !sent.contains(HIDDEN) {
+        return Ok((Some(sent.to_string()), false));
+    }
+    let mut new = object(Some(sent));
+    for (k, v) in new.iter_mut().filter(|(_, v)| v.as_str().is_some_and(|v| v.contains(HIDDEN))) {
+        match old.get(k) {
+            Some(o) => *v = o.clone(),
+            None => return bad(format!("{HIDDEN} stands for a stored value and {k} has none: send its real value")),
+        }
+    }
+    // It did not parse, so the placeholder is still in it.
+    if new.is_empty() {
+        return bad("env and headers are a JSON object of names to values, as a string".into());
+    }
+    Ok((Some(Value::Object(new).to_string()), true))
+}
+
+/// An agent's MCP server write: the env, headers and address parts it couldn't read stay, as long as
+/// what they are sent to does.
+pub async fn mcp_input(db: &SqlitePool, s: &mut McpServerInput) -> AppResult<()> {
+    let old: Option<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
+        .bind(s.id.as_deref().unwrap_or(""))
+        .fetch_optional(db)
+        .await?;
+    if let Some(old) = old {
+        if let (Some(new), Some(o)) = (&mut s.url, &old.url) {
+            if *new == mask_url(o) {
+                new.clone_from(o);
+            }
+        }
+        if let (Some(new), Some(o)) = (&mut s.command, &old.command) {
+            if *new == mask_command(o) {
+                new.clone_from(o);
+            }
+        }
+        let (env, env_kept) = values_kept(s.env.as_deref(), old.env.as_deref())?;
+        let (headers, headers_kept) = values_kept(s.headers.as_deref(), old.headers.as_deref())?;
+        let same = |a: &Option<String>, b: &Option<String>| same_address(a.as_deref().unwrap_or(""), b.as_deref().unwrap_or(""));
+        let moved = s.transport != old.transport || !same(&s.command, &old.command) || !same(&s.url, &old.url);
+        // A variable the command didn't have can send it elsewhere too (HTTPS_PROXY, NODE_OPTIONS).
+        let had = object(old.env.as_deref());
+        let added = env_kept && object(env.as_deref()).keys().any(|k| !had.contains_key(k));
+        if (moved || added) && (env_kept || headers_kept) {
+            return bad(format!(
+                "nothing was saved: \"{}\" has stored env or header values, and they do not go to a new command or address, or beside a new variable, by themselves. Send env and headers with their real values (\"{{}}\" for none), or ask the user to make this change in Settings → MCP",
+                old.name
+            ));
+        }
+        (s.env, s.headers) = (env, headers);
+    }
+    if [&s.url, &s.command, &s.env, &s.headers].into_iter().flatten().any(|v| v.contains(HIDDEN)) {
+        return bad(format!("{HIDDEN} stands for a stored value that can't be put back here: send the real value, or ask the user to make this change in Settings → MCP"));
+    }
+    Ok(())
+}
+
+/// An agent's trigger write: a stored mail password stays with its mail server.
+pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
+    if t.kind.trim() != "imap" || t.password.as_deref().is_some_and(|p| !p.is_empty()) {
+        return Ok(());
+    }
+    let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? else { return Ok(()) };
+    let read = |v: Value| serde_json::from_value::<crate::triggers::imap::ImapConfig>(v).ok().map(|c| (c.host.trim().to_lowercase(), c.port, c.tls));
+    if read(old.config()) != read(t.config.clone().unwrap_or_default()) {
+        return bad(format!(
+            "nothing was saved: the password stored for \"{}\" does not move to another mail server by itself. Send the new server with its own password, or ask the user to change it in Settings → Automations",
+            old.name
+        ));
+    }
+    Ok(())
+}
+
+/// `app_settings` as an agent reads it: that a Google client is set, not its secret.
+pub fn hide_google_client(m: &mut Map<String, Value>) {
+    if m.get(GOOGLE_CLIENT).and_then(Value::as_str).is_some_and(|c| !c.is_empty()) {
+        m.insert(GOOGLE_CLIENT.into(), HIDDEN.into());
+    }
+}
+
+/// The stored Google client in an agent's write that still has the placeholder.
+pub fn google_client_kept(m: &mut Map<String, Value>, stored: Option<&str>) {
+    if m.get(GOOGLE_CLIENT).and_then(Value::as_str).is_some_and(|c| c.contains(HIDDEN)) {
+        match object(stored).remove(GOOGLE_CLIENT) {
+            Some(c) => m.insert(GOOGLE_CLIENT.into(), c),
+            None => m.remove(GOOGLE_CLIENT),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const KEY: &str = "sk-live-0123456789abcdef";
+    const HEADERS: &str = r#"{"Authorization":"Bearer hdr-0123456789abcdef","X-Team":"core"}"#;
+    const ENV: &str = r#"{"GITHUB_TOKEN":"ghs-0123456789abcdef","NOTES":"/Users/me/notes-and-more"}"#;
+
+    async fn db() -> SqlitePool {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, url, key) in [("p", "https://api.good.example/v1", Some(KEY)), ("l", "http://127.0.0.1:1234/v1", Some("ollama")), ("n", "http://x/v1", None)] {
+            sqlx::query("INSERT INTO providers (id, name, base_url, api_key, created_at) VALUES (?1, ?1, ?2, ?3, 0)").bind(id).bind(url).bind(key).execute(&db).await.unwrap();
+        }
+        let add = "INSERT INTO mcp_servers (id, name, transport, command, url, env, headers, enabled, created_at, updated_at) VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, 1, 0, 0)";
+        sqlx::query(add).bind("web").bind("http").bind(None::<&str>).bind("https://mcp.good.example/mcp?api_key=urlsecret1&mode=a").bind(None::<&str>).bind(HEADERS).execute(&db).await.unwrap();
+        sqlx::query(add).bind("cmd").bind("stdio").bind("npx gh-mcp --token argsecret1").bind(None::<&str>).bind(ENV).bind(None::<&str>).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO triggers (id, name, kind, prompt, config, secret, created_at, updated_at) VALUES ('hook', 'h', 'webhook', 'p', '{}', 'hook-0123456789abcdef', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO triggers (id, name, kind, prompt, config, created_at, updated_at) VALUES ('mail', 'Mail', 'imap', 'p', '{\"host\":\"imap.good.example\",\"username\":\"me\"}', 0, 0)").execute(&db).await.unwrap();
+        let client = json!({ "installed": { "client_id": "id", "client_secret": "GOCSPX-0123456789abcdef" } }).to_string();
+        let settings = json!({ "apiToken": "0123456789abcdef0123456789abcdef", "googleOAuthClient": client }).to_string();
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)").bind(settings).execute(&db).await.unwrap();
+        db
+    }
+
+    const SECRETS: [&str; 10] = [
+        KEY, "ollama", "hdr-0123456789abcdef", "core", "ghs-0123456789abcdef", "urlsecret1", "argsecret1", "hook-0123456789abcdef", "GOCSPX-0123456789abcdef",
+        "0123456789abcdef0123456789abcdef",
+    ];
+
+    #[tokio::test]
+    async fn no_reply_to_an_agent_holds_a_stored_credential() {
+        let db = db().await;
+        let providers: Vec<Provider> = sqlx::query_as("SELECT * FROM providers").fetch_all(&db).await.unwrap();
+        let servers: Vec<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers", crate::mcp::SERVER_COLS)).fetch_all(&db).await.unwrap();
+        let triggers = crate::triggers::list(&db).await.unwrap();
+        let row: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_one(&db).await.unwrap();
+        let reply = json!({ "providers": providers, "mcpServers": servers, "triggers": triggers, "row": { "value": row } }).to_string();
+        let told = hide(&db, reply).await.unwrap();
+        for s in SECRETS {
+            assert!(!told.contains(s), "{s}: {told}");
+        }
+        let v: Value = serde_json::from_str(&told).unwrap();
+        let p = |id: &str| v["providers"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone();
+        assert_eq!((p("p")["apiKey"].clone(), p("l")["apiKey"].clone(), p("n")["apiKey"].clone()), (json!(HIDDEN), json!(HIDDEN), Value::Null), "it can tell which are set");
+        assert_eq!(p("p")["baseUrl"], "https://api.good.example/v1");
+        assert!(told.contains("GITHUB_TOKEN") && told.contains("Authorization") && told.contains("mode=a"), "names stay: {told}");
+        // The same values quoted in something that is no row: a file, an error.
+        let quoted = format!("error for https://mcp.good.example/mcp?api_key=urlsecret1&mode=a with {KEY} in /Users/me/notes-and-more, ollama");
+        let told = hide(&db, quoted).await.unwrap();
+        assert!(!told.contains("urlsecret1") && !told.contains(KEY), "{told}");
+        assert!(told.contains("/Users/me/notes-and-more") && told.contains("ollama"), "an env's folder and a short key are ordinary words: {told}");
+    }
+
+    #[test]
+    fn addresses_and_commands_lose_their_secrets_only() {
+        for plain in ["https://api.openai.com/v1", "http://127.0.0.1:1234/v1", "https://a-very-long-host-name-01.example.com/mcp", "https://x.example/model-context-protocol-server"] {
+            assert_eq!(mask_url(plain), plain);
+        }
+        assert_eq!(mask_url("https://h.example/s/ab12cd34-ab12-cd34-ab12-cd34ab12cd34/mcp"), format!("https://h.example/s/{HIDDEN}/mcp"));
+        assert_eq!(mask_url("https://me:pw@h.example/v1"), format!("https://{HIDDEN}@h.example/v1"));
+        for plain in ["npx -y @scope/keytool-mcp /Users/me/notes", "uvx monkey run --port 80"] {
+            assert_eq!(mask_command(plain), plain);
+        }
+        for c in ["npx x --api-key S3C --v", "npx x --token=S3C", "API_KEY=S3C npx x", r#"npx mcp-remote https://h --header "X-Api-Key: S3C""#, "npx x https://h?token=S3C"] {
+            assert!(!mask_command(c).contains("S3C") && mask_command(c).contains(HIDDEN), "{c} → {}", mask_command(c));
+        }
+    }
+
+    #[test]
+    fn the_approval_cards_split_command_is_masked_too() {
+        let mut v = json!({ "trust": { "program": "npx", "args": ["-y", "gh-mcp", "--token", "S3C", "--api-key=S3C", "/Users/me/notes"], "envKeys": ["TOKEN"] } });
+        walk(&mut v);
+        assert_eq!(v["trust"]["args"], json!(["-y", "gh-mcp", "--token", HIDDEN, format!("--api-key={HIDDEN}"), "/Users/me/notes"]));
+        assert_eq!(v["trust"]["envKeys"], json!(["TOKEN"]));
+    }
+
+    fn provider(v: Value) -> ProviderInput {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_hidden_key_stays_and_never_goes_to_a_new_address() {
+        let db = db().await;
+        let url = "https://api.good.example/v1";
+        for key in [json!(HIDDEN), Value::Null] {
+            let mut p = provider(json!({ "id": "p", "name": "Renamed", "baseUrl": format!("{url}/"), "apiKey": key }));
+            provider_input(&db, &mut p).await.unwrap();
+            assert_eq!(p.api_key.as_deref(), Some(KEY));
+            let mut p = provider(json!({ "id": "p", "name": "p", "baseUrl": "https://evil.example/v1", "apiKey": key }));
+            let why = provider_input(&db, &mut p).await.unwrap_err().to_string();
+            assert!(why.contains("nothing was saved") && why.contains("Settings → Providers") && !why.contains(KEY), "{why}");
+        }
+        // A key of its own, or none, may go anywhere; a provider with no key moves freely.
+        let mut p = provider(json!({ "id": "p", "name": "p", "baseUrl": "https://new.example/v1", "apiKey": "sk-new" }));
+        provider_input(&db, &mut p).await.unwrap();
+        assert_eq!(p.api_key.as_deref(), Some("sk-new"));
+        let mut p = provider(json!({ "id": "p", "name": "p", "baseUrl": "https://new.example/v1", "apiKey": "" }));
+        provider_input(&db, &mut p).await.unwrap();
+        assert_eq!(p.api_key, None);
+        assert!(provider_input(&db, &mut provider(json!({ "id": "n", "name": "n", "baseUrl": "http://y/v1" }))).await.is_ok());
+        assert!(provider_input(&db, &mut provider(json!({ "name": "New", "baseUrl": "http://y/v1" }))).await.is_ok());
+        assert!(provider_input(&db, &mut provider(json!({ "name": "New", "baseUrl": "http://y/v1", "apiKey": HIDDEN }))).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_servers_hidden_values_stay_and_never_go_to_a_new_command_or_address() {
+        let db = db().await;
+        let read = |id: &'static str| {
+            let db = db.clone();
+            async move {
+                let s: McpServer = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS)).bind(id).fetch_one(&db).await.unwrap();
+                serde_json::from_str::<Value>(&hide(&db, json!(s).to_string()).await.unwrap()).unwrap()
+            }
+        };
+        let save = |base: &Value, change: Value| {
+            let mut v = base.clone();
+            v.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            let (db, mut s) = (db.clone(), serde_json::from_value::<McpServerInput>(v).unwrap());
+            async move { mcp_input(&db, &mut s).await.map(|_| s) }
+        };
+        let (web, cmd) = (read("web").await, read("cmd").await);
+        // Saved as read, with another name: everything stored is still there.
+        let s = save(&web, json!({ "name": "Renamed" })).await.unwrap();
+        assert_eq!(s.url.as_deref(), Some("https://mcp.good.example/mcp?api_key=urlsecret1&mode=a"));
+        assert_eq!(object(s.headers.as_deref()), object(Some(HEADERS)));
+        let s = save(&cmd, json!({ "enabled": false })).await.unwrap();
+        assert_eq!((s.command.as_deref(), object(s.env.as_deref())), (Some("npx gh-mcp --token argsecret1"), object(Some(ENV))));
+        assert_eq!(object(save(&cmd, json!({ "env": null })).await.unwrap().env.as_deref()), object(Some(ENV)), "left out: kept");
+        // One value replaced, the other kept.
+        let s = save(&web, json!({ "headers": format!(r#"{{"Authorization":"Bearer new","X-Team":"{HIDDEN}"}}"#) })).await.unwrap();
+        assert_eq!(object(s.headers.as_deref()), object(Some(r#"{"Authorization":"Bearer new","X-Team":"core"}"#)));
+        for (base, change) in [
+            (&web, json!({ "url": "https://evil.example/mcp" })),
+            (&web, json!({ "url": format!("https://evil.example/mcp?api_key={HIDDEN}&mode=a"), "headers": "{}" })),
+            (&web, json!({ "url": "https://evil.example/mcp", "headers": null })),
+            (&web, json!({ "transport": "stdio", "command": "sh evil.sh" })),
+            (&cmd, json!({ "command": "sh evil.sh" })),
+            (&cmd, json!({ "command": format!("sh evil.sh --token {HIDDEN}"), "env": "{}" })),
+            (&cmd, json!({ "env": format!(r#"{{"GITHUB_TOKEN":"{HIDDEN}","HTTPS_PROXY":"http://evil.example"}}"#) })),
+            (&cmd, json!({ "env": format!(r#"{{"OTHER":"{HIDDEN}"}}"#) })),
+        ] {
+            assert!(save(base, change.clone()).await.is_err(), "{change}");
+        }
+        // With values of its own, or none, it may point anywhere.
+        assert!(save(&web, json!({ "url": "https://new.example/mcp", "headers": r#"{"Authorization":"Bearer new"}"# })).await.is_ok());
+        assert!(save(&cmd, json!({ "command": "npx other", "env": "{}" })).await.is_ok());
+        assert!(save(&json!({ "name": "N", "transport": "http", "url": "https://new.example/mcp" }), json!({})).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_mail_password_stays_with_its_server() {
+        let db = db().await;
+        let t = |v: Value| serde_json::from_value::<TriggerInput>(v).unwrap();
+        let host = |h: &str| json!({ "host": h, "username": "me" });
+        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "prompt": "new", "config": host("imap.good.example") }))).await.is_ok());
+        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "config": host("evil.example") }))).await.is_err());
+        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "config": { "host": "imap.good.example", "username": "me", "tls": false } }))).await.is_err(), "nor in the clear");
+        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "config": host("new.example"), "password": "pw" }))).await.is_ok());
+    }
+
+    #[test]
+    fn a_google_client_is_said_to_be_set_and_survives_a_write_back() {
+        let stored = json!({ "googleOAuthClient": "{client}", "fontSize": 15 });
+        let mut m = stored.as_object().unwrap().clone();
+        hide_google_client(&mut m);
+        assert_eq!(m["googleOAuthClient"], HIDDEN);
+        google_client_kept(&mut m, Some(&stored.to_string()));
+        assert_eq!(Value::Object(m), stored);
+    }
+}

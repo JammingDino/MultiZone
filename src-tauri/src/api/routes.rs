@@ -65,8 +65,8 @@ pub const ROUTES: &[RouteDef] = &[
     open("POST", "/api/hooks/:id", "A trigger's webhook: no bearer token, its own ?token= (or X-Hook-Token header) instead. The body (up to 1 MB) is the event: {{body}} the text, {{json.field}} when it is JSON. Answers only this computer, the network and Tailscale unless the trigger's config.public is on → 202 {runId}; 404 for a wrong id or token"),
 
     // Providers & zones
-    r("GET", "/api/providers", "Configured model providers"),
-    r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued"),
+    r("GET", "/api/providers", "Configured model providers. An agent reads a set apiKey as \"(hidden: set)\""),
+    r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. From an agent, apiKey left out or \"(hidden: set)\" keeps the stored key (\"\" clears it), and a new baseUrl needs its own apiKey. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued"),
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),
@@ -327,8 +327,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/memories/map", "The memory topic map this chat's system prompt carries ({text, tokens}; text null when there is none): app and project top-level topics made before the chat started"),
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
-    r("GET", "/api/mcp/servers", "MCP servers with their tools and live status"),
-    r("POST", "/api/mcp/servers", "Create or update an MCP server. A stdio one starts only once the user approves its command in Settings > MCP, and again after any change to it"),
+    r("GET", "/api/mcp/servers", "MCP servers with their tools and live status. An agent reads env and header values, and keys in a url or command, as \"(hidden: set)\""),
+    r("POST", "/api/mcp/servers", "Create or update an MCP server. A stdio one starts only once the user approves its command in Settings > MCP, and again after any change to it. From an agent, a value left as \"(hidden: set)\", or env or headers left out, keeps what is stored, and a new command or url needs its own env and headers (\"{}\" for none)"),
     r("DELETE", "/api/mcp/servers/:id", "Delete an MCP server"),
     r("POST", "/api/mcp/servers/:id/connect", "Connect and re-read the server's tool list"),
     r("GET", "/api/mcp/servers/:id/resources", "Every resource the server offers"),
@@ -468,7 +468,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/usage/nudge/dismiss", "Hide a CLI's unused-plan nudge until its weekly reset: {cli} → {cli, snoozedUntil (s)}"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
-    r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in; without it keys are left out and those values blanked, names kept"),
+    r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in (never for app_read); without it keys are left out and those values blanked, names kept"),
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
     r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
@@ -1065,8 +1065,12 @@ pub async fn list_providers(State(st): State<ApiState>) -> ApiResult<Response> {
 
 pub async fn upsert_provider(
     State(st): State<ApiState>,
-    Json(body): Json<commands::providers::ProviderInput>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(mut body): Json<commands::providers::ProviderInput>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::api::credentials::provider_input(&st.db, &mut body).await?;
+    }
     Ok(Json(commands::providers::upsert_provider(app_state(&st), body).await?).into_response())
 }
 
@@ -2773,8 +2777,12 @@ pub async fn list_mcp_servers(State(st): State<ApiState>) -> ApiResult<Response>
 
 pub async fn upsert_mcp_server(
     State(st): State<ApiState>,
-    Json(body): Json<commands::mcp::McpServerInput>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(mut body): Json<commands::mcp::McpServerInput>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::api::credentials::mcp_input(&st.db, &mut body).await?;
+    }
     Ok(Json(commands::mcp::upsert_mcp_server(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
@@ -3737,14 +3745,19 @@ fn token_patch_check(hidden: bool, body: &Value) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn without_api_token(raw: &str) -> String {
+/// A row that holds a JSON object, edited; anything else as it is.
+fn edit_row(raw: &str, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) -> String {
     match serde_json::from_str::<Value>(raw) {
         Ok(Value::Object(mut m)) => {
-            m.remove(API_TOKEN);
+            edit(&mut m);
             Value::Object(m).to_string()
         }
         _ => raw.to_string(),
     }
+}
+
+fn without_api_token(raw: &str) -> String {
+    edit_row(raw, |m| drop(m.remove(API_TOKEN)))
 }
 
 /// A device's or an agent's whole `app_settings` row, with the stored token in place of whatever it sent.
@@ -3772,6 +3785,9 @@ pub async fn get_setting(
     if token_hidden(&key, &agent, &caller) {
         value = value.as_deref().map(without_api_token);
     }
+    if agent.is_some() && key == "app_settings" {
+        value = value.map(|v| edit_row(&v, crate::api::credentials::hide_google_client));
+    }
     Ok(Json(json!({ "key": key, "value": value })).into_response())
 }
 
@@ -3790,6 +3806,9 @@ pub async fn set_setting(
     if token_hidden(&key, &agent, &caller) {
         let stored = commands::settings::get_setting(app_state(&st), key.clone()).await?;
         value = with_stored_api_token(&value, stored.as_deref());
+        if agent.is_some() {
+            value = edit_row(&value, |m| crate::api::credentials::google_client_kept(m, stored.as_deref()));
+        }
     }
     match serde_json::from_str::<Value>(&value) {
         Ok(Value::Object(whole)) => commands::settings::check_kinds(&key, &whole)?,
@@ -3881,23 +3900,29 @@ fn same_rules(a: Option<&str>, b: Option<&str>) -> bool {
     parse(a) == parse(b)
 }
 
-/// `GET /api/settings/export?includeKeys=`: the whole setup, keys only when asked.
+/// `GET /api/settings/export?includeKeys=`: the whole setup, keys only when asked, and never for an agent.
 pub async fn export_settings(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let include_secrets = q.get("includeKeys").is_some_and(|v| v == "true" || v == "1");
+    let include_secrets = agent.is_none() && q.get("includeKeys").is_some_and(|v| v == "true" || v == "1");
     let sel = commands::settings_bundle::ExportSelection { include_secrets, ..Default::default() };
     let app = &st.app;
     Ok(Json(commands::settings_bundle::build(&st.db, &sel, Some(app.package_info().version.to_string())).await?).into_response())
 }
 
 /// `POST /api/settings/export {selection}`: the window's export, by its selection.
-pub async fn export_settings_selected(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
-    let sel = match body.get("selection").filter(|s| !s.is_null()) {
+pub async fn export_settings_selected(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let mut sel: commands::settings_bundle::ExportSelection = match body.get("selection").filter(|s| !s.is_null()) {
         Some(s) => serde_json::from_value(s.clone()).map_err(|e| ApiError(crate::error::AppError::Invalid(e.to_string())))?,
         None => Default::default(),
     };
+    sel.include_secrets &= agent.is_none();
     let app = &st.app;
     Ok(Json(commands::settings_bundle::build(&st.db, &sel, Some(app.package_info().version.to_string())).await?).into_response())
 }
@@ -4038,7 +4063,7 @@ pub async fn patch_setting(
     agent_secrets_row_check(&agent, &key)?;
     let hidden = token_hidden(&key, &agent, &caller);
     token_patch_check(hidden, &body)?;
-    let patch = match body {
+    let mut patch = match body {
         Value::Object(map) => map,
         _ => {
             return Err(ApiError(crate::error::AppError::Invalid(
@@ -4048,6 +4073,8 @@ pub async fn patch_setting(
     };
     commands::settings::check_kinds(&key, &patch)?;
     if agent.is_some() && key == "app_settings" {
+        // Left out of the patch, a stored value stays.
+        crate::api::credentials::google_client_kept(&mut patch, None);
         if let Some(v) = patch.get(crate::chat_lock::IDLE_KEY) {
             agent_idle_check(Some(v))?;
         }
@@ -4059,6 +4086,9 @@ pub async fn patch_setting(
     if hidden {
         if let Some(m) = value.as_object_mut() {
             m.remove(API_TOKEN);
+            if agent.is_some() {
+                crate::api::credentials::hide_google_client(m);
+            }
         }
     }
     Ok(Json(json!({ "key": key, "value": value })).into_response())
@@ -5111,8 +5141,15 @@ pub async fn list_triggers(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::triggers::list_triggers(app_state(&st)).await?).into_response())
 }
 
-pub async fn upsert_trigger(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn upsert_trigger(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
     let t = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
+    if agent.is_some() {
+        crate::api::credentials::trigger_input(&st.db, &t).await?;
+    }
     Ok(Json(commands::triggers::upsert_trigger(st.app.clone(), app_state(&st), t).await?).into_response())
 }
 

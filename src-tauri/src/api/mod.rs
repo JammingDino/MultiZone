@@ -37,6 +37,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, RwLock};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
+pub mod credentials;
 pub mod events;
 pub mod routes;
 
@@ -244,23 +245,7 @@ pub(crate) async fn call_in_process(
                  every path this build serves and what each one accepts."
             ))
         })?;
-    let api_token: Option<String> =
-        sqlx::query_scalar("SELECT json_extract(value, '$.apiToken') FROM settings WHERE key = 'app_settings'")
-            .fetch_optional(&ctx.db)
-            .await
-            .ok()
-            .flatten();
-    Ok((status, hide_token(String::from_utf8_lossy(&bytes).into_owned(), api_token.as_deref())))
-}
-
-/// The handlers already leave the static token out for an agent; this catches a route that
-/// echoes it some other way (`/api/fs/file` on the settings backup or the database).
-/// shortcut: only a token long enough to be one (the app's are 32 characters), so a hand-set "t" doesn't eat every t.
-fn hide_token(body: String, token: Option<&str>) -> String {
-    match token {
-        Some(t) if t.len() >= 16 => body.replace(t, "(hidden API token)"),
-        _ => body,
-    }
+    Ok((status, credentials::hide(&ctx.db, String::from_utf8_lossy(&bytes).into_owned()).await?))
 }
 
 /// Set on a request [`call_in_process`] makes for `app_control` — a model, not
@@ -1711,17 +1696,6 @@ mod tests {
         assert_eq!((st.as_u16(), &b[..]), (200, &br#"{"a":1}"#[..]));
         let (st, b) = read(app().oneshot(call("GET", "")).await.unwrap()).await;
         assert_eq!((st.as_u16(), &b[..]), (405, &br#"{"error":"method not allowed"}"#[..]));
-    }
-
-    #[test]
-    fn the_api_token_is_taken_out_of_whatever_an_agent_is_sent() {
-        use super::hide_token;
-        let token = "0123456789abcdef0123456789abcdef";
-        let file = format!(r#"{{"content":"{{\"apiToken\":\"{token}\"}}"}}"#);
-        assert!(!hide_token(file.clone(), Some(token)).contains(token));
-        assert_eq!(hide_token(file.clone(), None), file);
-        assert_eq!(hide_token(file.clone(), Some("")), file);
-        assert_eq!(hide_token(file.clone(), Some("t")), file);
     }
 
     /// An id that matches no row is a 404, not a 500.
