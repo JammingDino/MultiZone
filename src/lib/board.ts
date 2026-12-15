@@ -272,6 +272,14 @@ export function within(it: BoardItem, x: number, y: number, r: number): boolean 
   return x >= x0 - r && x <= x1 + r && y >= y0 - r && y <= y1 + r;
 }
 
+const milli = (n: number) => Math.round(n * 1000) / 1000;
+/** A stroke's points put elsewhere by `X` and `Y` (its pressures kept), to a thousandth of a unit as they were drawn: a moved line must not take twice the room in the save. */
+export function strokeTo(p: number[], X: (x: number, y: number) => number, Y: (x: number, y: number) => number): number[] {
+  const to = new Array<number>(p.length);
+  for (let i = 0; i < p.length; i += 3) { to[i] = milli(X(p[i], p[i + 1])); to[i + 1] = milli(Y(p[i], p[i + 1])); to[i + 2] = p[i + 2]; }
+  return to;
+}
+
 /** The items left after rubbing out the part of each stroke within r of (x, y) (other items go whole); the same array when nothing was touched. */
 export function erasePart(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
   let changed = false;
@@ -284,7 +292,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
     let run: number[] = [];
     const flush = () => { if (run.length >= 6) { const { id: _id, ...rest } = s as typeof s & { id?: string }; out.push({ ...rest, p: run }); } run = []; };
     const keep = (px: number, py: number, pp: number) => {
-      if (Math.hypot(px - x, py - y) > reach) run.push(px, py, pp); else flush();
+      if (Math.hypot(px - x, py - y) > reach) run.push(milli(px), milli(py), milli(pp)); else flush();
     };
     for (let i = 0; i + 2 < s.p.length; i += 3) {
       if (i + 5 < s.p.length) { // points along a long segment too, so a cut can land anywhere on it
@@ -307,7 +315,7 @@ export function eraseAt(items: BoardItem[], x: number, y: number, r: number): Bo
 /** The item moved by (dx, dy). */
 export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {
-    case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? n + dx : i % 3 === 1 ? n + dy : n)) };
+    case "stroke": return { ...it, p: strokeTo(it.p, (x) => x + dx, (_, y) => y + dy) };
     case "shape": case "dim": case "ruler": return withPts({ ...it, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy }, (x, y) => [x + dx, y + dy]);
     case "angle": return { ...it, x: it.x + dx, y: it.y + dy, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
     default: return { ...it, x: it.x + dx, y: it.y + dy };
@@ -322,7 +330,7 @@ export const withPts = <T extends BoardItem>(it: T, f: (x: number, y: number) =>
 export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy: number): BoardItem {
   const X = (x: number) => ox + (x - ox) * sx, Y = (y: number) => oy + (y - oy) * sy, m = (Math.abs(sx) + Math.abs(sy)) / 2;
   switch (it.t) {
-    case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
+    case "stroke": return { ...it, w: it.w * m, p: strokeTo(it.p, X, (_, y) => Y(y)) };
     case "shape": {
       if (!it.rot) return withPts({ ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way
       // a turned box: its middle moves with the scale; each of its own sides stretches by how much the scale stretches that direction (exact at quarter turns)

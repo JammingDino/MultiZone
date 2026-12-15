@@ -85,6 +85,8 @@ type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "f
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
 /** Tools drawn a corner at a time (press, drag, lift; tap the last point or Enter to finish): the polyline, and measuring a path or an area. */
 const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
+/** Tools whose first drag is not yet the thing drawn, or is only a reading. */
+const TWO_STEP: string[] = [...POLY_TOOLS, "angle", "arc", "measure", "node"];
 /** A straight line or arrow (not a connector's elbow or a polyline): selected, it shows its two ends and no box, as the original's. */
 const bareLine = (it: BoardItem | undefined) => it?.t === "shape" && (it.k === "line" || it.k === "arrow") && !it.r && !it.pts;
 /** Tools whose points land on the ends, corners, middles and edges of what is near (Settings: Snap to points), as the original's shape, dimension and measure tools. */
@@ -186,6 +188,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [meta, setMeta] = useState<Meta>(META);
   const [find, setFind] = useState<{ q: string; n: number; hits: Hit[] } | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
+  const editNow = useRef<Edit | null>(null); // the words being typed, until they are on the board
+  editNow.current = edit;
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
   /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
@@ -609,7 +613,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
     if (live.current) { live.current.save(); return Promise.resolve(); }
-    return api.updateBoard(boardId, { items: allItems(), pages: pagesRef.current }, SOURCE).catch((e) => setState(plainError(e)));
+    return api.updateBoard(boardId, { items: allItems(), pages: pagesRef.current }, SOURCE).then(() => setState((s) => (s === "loading" ? s : "ready")), (e) => { // still only here: say so, and try again
+      setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open.`);
+      if (!saveTimer.current) saveTimer.current = window.setTimeout(save, 5000);
+    });
   }, [boardId]);
   /** Take a whole board's items and pages (a load, or a server change): the page in front stays in front when it still exists. */
   const setAll = (items: BoardItem[], pgs?: BoardPage[]) => {
@@ -710,6 +717,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return () => {
       alive = false;
       void un.then((f) => f());
+      wrapUpRef.current(); // the tab closed with the pen still down, or words half typed: those too
       if (saveTimer.current) save();
     };
   }, [boardId, redraw, save]);
@@ -788,6 +796,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Bring page `i` to the front: the one leaving keeps its items and its view; undo starts afresh. */
   const goPage = (i: number, fit = false) => {
     if (i < 0 || i >= pagesRef.current.length || i === cur.current) return;
+    wrapUpRef.current();
     if (recAt.current !== null) { // a recording replays its page changes
       const at = Math.round(performance.now() - recAt.current);
       if (!recEvents.current.length) recEvents.current.push({ at: 0, k: "page", id: pagesRef.current[cur.current].id });
@@ -817,6 +826,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** Change the page list (and what is on the pages) and save it at once. */
   const setPageList = (ps: BoardPage[], order: number[], to: number) => {
+    wrapUpRef.current();
     lists.current[cur.current] = strokes.current;
     views.current[cur.current] = view.current;
     const old = lists.current, oldViews = views.current;
@@ -876,6 +886,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Present mode: the page full-window, fitted large; the view it left is put back. */
   const startPresent = (page?: number) => {
     if (presenting.current) { if (page !== undefined) goPage(page, true); return; }
+    wrapUpRef.current();
     preView.current = view.current;
     presenting.current = true;
     trail.current = [];
@@ -1103,7 +1114,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const finishEdit = (ed: Edit | null) => {
-    if (!ed) return;
+    if (!ed || !editNow.current) return; // none, or on the board already
+    editNow.current = null;
     setEdit(null);
     editIdx.current = -1;
     const ctx = canvasRef.current?.getContext("2d");
@@ -1813,7 +1825,52 @@ export function BoardTab({ boardId }: { boardId: string }) {
     else { setNote(back ? "Nothing to undo" : "Nothing to redo"); redraw(); }
   };
 
+  /** The line under the pen goes on the board as it is. Not for the few points a finger leaves before a pinch or a swipe of the system's. */
+  const keepLine = () => {
+    const s = draft.current, shape = snap.current;
+    if (!s || gesture.current !== "draw") return;
+    let long = 0;
+    for (let i = 3; i + 2 < s.p.length; i += 3) long += Math.hypot(s.p[i] - s.p[i - 3], s.p[i + 1] - s.p[i - 2]);
+    draft.current = snap.current = null;
+    if (s.p.length < 6 || (ptrKind.current === "touch" && (performance.now() - drawnFrom.current < 300 || long * view.current.z < 24))) return;
+    if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), relaxPx(prefs.current.boardSmoothing ?? 0.5) / view.current.z);
+    if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
+    commit([...strokes.current, shape ?? s]);
+  };
+  const drawnFrom = useRef(0); // when the line under the pen was begun
+  /** The pointer is gone and its lift never came (another page, another window, a dialog). What it was doing ends where it was. */
+  const letGo = () => {
+    const g = gesture.current;
+    if (!pointers.current.size && !g) return;
+    clearHoldMenu(); stopHold();
+    if (g === "draw") keepLine();
+    else if (g === "erase") { const after = strokes.current; strokes.current = eraseBase.current; noteErased(eraseBase.current, after); commit(after); }
+    else if (g === "shape" && shapeDraft.current && !TWO_STEP.includes(tool)) {
+      const s = shapeDraft.current, [x0, y0, x1, y1] = bounds(s);
+      if (Math.hypot(x1 - x0, y1 - y0) * view.current.z > 8) commit(s.t === "frame" ? [s, ...strokes.current] : [...strokes.current, s]);
+    }
+    else if ((g === "move" || g === "resize" || g === "crop") && drag.current) { const after = strokes.current, keep = sel.current; strokes.current = drag.current.dupBase ?? eraseBase.current; if (drag.current.moved || g === "crop") { commit(after); sel.current = keep; setSelN(keep.length); } }
+    draft.current = snap.current = null;
+    if (!anglePend.current && !arcPend.current && !polyPend.current) shapeDraft.current = null;
+    marquee.current = null;
+    rightAt.current = null;
+    guides.current = []; gaps.current = [];
+    pointers.current.clear(); palms.current.clear();
+    gesture.current = null;
+    setGrabbing(false);
+    redraw();
+  };
+  /** Before another page, presenting or the tab's end takes the board: whatever is half done is done here, on the page it was begun on. */
+  const wrapUp = () => {
+    letGo();
+    finishEdit(editNow.current);
+    if (polyPend.current) finishPoly();
+  };
+  const wrapUpRef = useRef(wrapUp);
+  wrapUpRef.current = wrapUp;
+
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType !== "touch" && pointers.current.has(e.pointerId) && (e.buttons & (e.buttons - 1)) === 0) letGo(); // pressed again with no lift between
     setCtx(null);
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
     if (e.pointerType === "pen") penAt.current = performance.now();
@@ -1856,7 +1913,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ptrKind.current = e.pointerType;
     if (e.pointerType === "touch" && pointers.current.size >= 2) {
       clearHoldMenu();
-      // A second finger: the stroke the first one started was the start of a pinch.
+      keepLine(); // a second finger: the dot the first one left was the start of a pinch; a line it had drawn stays
       draft.current = snap.current = null;
       marquee.current = null;
       stopHold();
@@ -2012,6 +2069,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       gesture.current = "draw";
       const hl = tl === "highlighter";
       draft.current = newStroke(hl);
+      drawnFrom.current = performance.now();
       raw.current = [];
       snap.current = null;
       edge.current = null;
@@ -2163,7 +2221,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (snap.current) return; // snapped: the shape stays as it is until the pen lifts
       const pen = e.pointerType === "pen";
       // A pen reports far more points than frames; keep them all for a smooth line.
-      for (const c of e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]) addPoint(draft.current, c, pen);
+      const all = e.nativeEvent.getCoalescedEvents?.() ?? [];
+      for (const c of all.length ? all : [e.nativeEvent]) addPoint(draft.current, c, pen);
       if (Math.hypot(p.x - holdAt.current.x, p.y - holdAt.current.y) > HOLD_SLOP) { holdAt.current = p; if (!draft.current.e) startHold(); }
       redraw();
     }
@@ -2190,13 +2249,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (pointers.current.size > 0) return;
     gesture.current = null;
     stopHold();
-    if (g === "draw" && draft.current) {
+    if (g === "draw" && e.type === "pointercancel") { gesture.current = g; keepLine(); gesture.current = null; redraw(); } // taken by the system: what was drawn stays
+    else if (g === "draw" && draft.current) {
       const s = draft.current, shape = snap.current;
       draft.current = snap.current = null;
       if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), relaxPx(prefs.current.boardSmoothing ?? 0.5) / view.current.z); // steady the line as the original does, close the low-pass's lag
       if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
-      if (e.type === "pointercancel") redraw();
-      else if (shape) {
+      if (shape) {
         const all = [...strokes.current, shape];
         commit(bindEnds(all, all.length - 1, 8 / view.current.z));
         if (shape.t === "shape") toast(`Snapped to ${shape.k === "poly" ? (shape.n === 3 ? "a triangle" : "a polygon") : shape.k === "rect" ? "a rectangle" : shape.k === "ellipse" ? "an ellipse" : `a${shape.k === "arrow" ? "n" : ""} ${shape.k}`}.`); // what it recognised
@@ -2534,6 +2593,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onLostPointerCapture={(e) => { if (pointers.current.has(e.pointerId) && e.pointerType !== "touch") letGo(); }}
         onPointerLeave={() => { hoverAt.current = null; if (snapMark.current && !pointers.current.size) { snapMark.current = null; redraw(); } if ((presenting.current && !swipe.current) || tool === "laser" || tool === "eraser") { laser.current = null; redraw(); } }}
         onContextMenu={onContextMenu}
         onDoubleClick={onDoubleClick}
@@ -3077,7 +3137,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         />
       )}
       {state !== "ready" && (
-        <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">
+        <p role={state === "loading" ? undefined : "alert"} className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">
           {state === "loading" ? "Loading the board…" : state}
         </p>
       )}

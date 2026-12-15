@@ -176,6 +176,7 @@ export class LiveSync {
       while (this.wantPull || this.wantSave) {
         if (this.wantPull) { this.wantPull = false; await this.merge(); }
         if (this.wantSave) {
+          await this.handsOff();
           this.wantSave = false;
           const { items, pages } = this.io.local();
           const ids = withIds(items);
@@ -200,6 +201,9 @@ export class LiveSync {
     }
   }
 
+  /** A drag or a line begun while the host was being asked ends first: it would put back the board as it was when it began, without what others drew. */
+  private async handsOff() { while (!this.io.idle()) await new Promise((ok) => setTimeout(ok, 50)); }
+
   /** Edits wait for the host: kept (the window stores them), and tried again until it answers. */
   private wait() {
     this.offline = true;
@@ -223,6 +227,7 @@ export class LiveSync {
   private async merge() {
     const t = await this.io.get();
     if (t.rev < this.rev) return;
+    await this.handsOff();
     const { items, pages } = this.io.local();
     const merged = merge3(this.base, withIds(items), t.items);
     const mergedPages = mergePages(this.basePages, pages, t.pages);
