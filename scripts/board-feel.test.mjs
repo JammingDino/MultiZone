@@ -79,3 +79,11 @@ test("a text box with a width wraps to it, and keeps it in proportion when resiz
   assert.equal(scaleItem(t, 2, 1, 0, 0).w, 100);
   assert.equal(cleanItems([{ ...t, w: -5 }]).length, 0, "a bad width is refused");
 });
+
+test("the laser trail is in board units: the same on the page at any zoom, 12 px thinning to 2 on screen at 100%", async () => {
+  const { laserWidth } = await import("../src/lib/boardFeel.ts");
+  assert.equal(laserWidth(1, 1), 12);
+  assert.equal(laserWidth(0, 1), 2);
+  assert.equal(laserWidth(1, 2) * 2, laserWidth(1, 1), "zoomed in 2x, half the board units");
+  assert.equal(laserWidth(0.5, 4) * 4, laserWidth(0.5, 1));
+});

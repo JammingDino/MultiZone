@@ -53,3 +53,6 @@ export function inkPressure(kind: string, p: number, curve: (p: number) => numbe
   if (kind === "touch") return p > 0 && p !== 0.5 ? p : FINGER;
   return 0.5;
 }
+
+/** The laser trail's width in board units: 12 px thinning to 2 as it fades (k is 1 fresh, 0 gone), so it scales with the zoom as Workings'. */
+export const laserWidth = (k: number, zoom: number): number => (10 * k + 2) / zoom;

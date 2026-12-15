@@ -71,6 +71,5 @@ Each matches Workings because the user asked for parity. A user of MultiZone may
 
 ## Left (small)
 
-- **Laser trail in board units** (Workings keeps it on the board as you zoom); ours is in screen pixels. Not noticeable
-  while the laser is in use.
+- **Laser trail in board units:** done. The trail points and width are in board units (`laserWidth`), so it scales with the zoom as Workings'.
 - **Not checked:** a real pen or touch screen (CDP pen and touch only), the native window, WebKit.

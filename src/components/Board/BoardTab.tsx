@@ -40,7 +40,7 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3 } from "@/lib/graph";
-import { inkPressure, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, type Tap } from "@/lib/boardFeel";
+import { inkPressure, laserWidth, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -277,7 +277,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const presentTool = useRef<"laser" | "ink">("laser");
   const [laserOn, setLaserOn] = useState(true);
   const laser = useRef<Pt | null>(null);
-  const laserTrail = useRef<[number, number, number][]>([]); // where the laser went while pressed, screen px and when
+  const laserTrail = useRef<[number, number, number][]>([]); // where the laser went while pressed, in board units and when
   const trail = useRef<{ pts: [number, number][]; end: number }[]>([]);
   const swipe = useRef<Pt | null>(null);
   const preView = useRef<View | null>(null);
@@ -531,8 +531,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.globalAlpha = 1;
     const lt = (laserTrail.current = laserTrail.current.filter((q) => now - q[2] < LASER_LIFE));
     if (lt.length > 1) { // the original's trail: red, thinning and fading behind the laser
-      ctx.save(); ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#ff3b30";
-      for (let i = 1; i < lt.length; i++) { const k = 1 - (now - lt[i][2]) / LASER_LIFE; ctx.globalAlpha = k; ctx.lineWidth = 10 * k + 2; ctx.beginPath(); ctx.moveTo(lt[i - 1][0], lt[i - 1][1]); ctx.lineTo(lt[i][0], lt[i][1]); ctx.stroke(); }
+      const v = view.current;
+      ctx.save(); ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y); ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#ff3b30"; // board units: it zooms with the page, as Workings'
+      for (let i = 1; i < lt.length; i++) { const k = 1 - (now - lt[i][2]) / LASER_LIFE; ctx.globalAlpha = k; ctx.lineWidth = laserWidth(k, v.z); ctx.beginPath(); ctx.moveTo(lt[i - 1][0], lt[i - 1][1]); ctx.lineTo(lt[i][0], lt[i][1]); ctx.stroke(); }
       ctx.restore();
     }
     const l = laser.current;
@@ -1749,7 +1750,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (s && presentTool.current === "laser" && e.pointerType !== "mouse" && Math.abs(p.x - s.x) > 60 && Math.abs(p.y - s.y) < Math.abs(p.x - s.x) / 2) presentStep(p.x < s.x ? 1 : -1);
     }
     laser.current = kind === "up" && e.pointerType !== "mouse" ? null : p;
-    if (presentTool.current === "laser" && kind !== "up" && swipe.current) laserTrail.current.push([p.x, p.y, performance.now()]);
+    if (presentTool.current === "laser" && kind !== "up" && swipe.current) laserTrail.current.push([...toBoard(view.current, p.x, p.y), performance.now()]);
     redraw();
   };
 
@@ -1848,7 +1849,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (pointers.current.size > 1) { clearHoldMenu(); return; }
     const holdable = (e.pointerType === "touch" || (e.pointerType === "pen" && prefs.current.boardHoldPen !== false)) && prefs.current.boardHoldMenu !== false;
     if (holdable && e.button === 0 && !spaceRef.current && tool !== "eraser" && tool !== "pan" && (e.buttons & 32) === 0 && !(e.pointerType === "touch" && metaRef.current.touch === "pan" && tool !== "select" && tool !== "lasso")) armHoldMenu(e);
-    if (tool === "laser" && e.button !== 1 && !spaceRef.current) { laser.current = at(e); laserTrail.current.push([laser.current.x, laser.current.y, performance.now()]); redraw(); return; } // a pointer to show with, nothing is drawn
+    if (tool === "laser" && e.button !== 1 && !spaceRef.current) { laser.current = at(e); laserTrail.current.push([...toBoard(view.current, laser.current.x, laser.current.y), performance.now()]); redraw(); return; } // a pointer to show with, nothing is drawn
     const pen = e.pointerType === "pen";
     const [bx, by] = board(at(e));
     // The right button, or a pen's barrel button, does what Settings → Boards says; the middle button pans.
@@ -2054,7 +2055,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (ot && ot.id === e.pointerId && Math.hypot(at(e).x - ot.x, at(e).y - ot.y) > tapSlop(e.pointerType)) ot.moved = true;
     sendCursor(at(e));
     if (presenting.current) { presentPointer(e, "move"); return; }
-    if (tool === "laser") { laser.current = at(e); if (pointers.current.has(e.pointerId)) laserTrail.current.push([laser.current.x, laser.current.y, performance.now()]); redraw(); }
+    if (tool === "laser") { laser.current = at(e); if (pointers.current.has(e.pointerId)) laserTrail.current.push([...toBoard(view.current, laser.current.x, laser.current.y), performance.now()]); redraw(); }
     const last = pointers.current.get(e.pointerId);
     if (tool === "eraser" && e.pointerType !== "touch") { hoverAt.current = last ? null : at(e); if (!last) redraw(); }
     if (!last) {
