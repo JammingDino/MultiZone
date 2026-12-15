@@ -5,6 +5,7 @@ import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import type { Message } from "@/lib/types";
 import { UserMessage, BotTurnView } from "@/components/Message/Message";
+import { ActionsReady } from "@/components/Message/MessageActions";
 import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
 import { groupThread, type RenderUnit } from "@/lib/grouping";
@@ -405,11 +406,13 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
               </button>
             </div>
           )}
-          {units.slice(start).map((unit, j) => {
-            const i = start + j;
-            const key = unit.type === "user" ? unit.message.id : `bot-${i}`;
-            return <Row key={key} unit={unit} isLatest={i === lastBotIdx} columnsMode={columnsMode} />;
-          })}
+          <ActionsReady value={pageMounted}>
+            {units.slice(start).map((unit, j) => {
+              const i = start + j;
+              const key = unit.type === "user" ? unit.message.id : `bot-${i}`;
+              return <Row key={key} unit={unit} isLatest={i === lastBotIdx} columnsMode={columnsMode} />;
+            })}
+          </ActionsReady>
           {/* Each participant's live status renders inside its own response
               block (see `Message.tsx`), so in a side-by-side turn the numbers
               sit in the column of the zone they describe. */}

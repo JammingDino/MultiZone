@@ -3,6 +3,7 @@ import { ArrowLeft, Hand, Undo2, X } from "lucide-react";
 import { browserClose, browserInput, browserTakeOver, browserView, onBrowserChanged, type BrowserInput, type BrowserView } from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
+import { useInFront } from "@/lib/paneChat";
 
 /** The page is 1280 px wide (browser.rs WIDTH); a click on the picture is scaled to it. */
 const PAGE_WIDTH = 1280;
@@ -30,8 +31,11 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
     }
   }
 
+  useEffect(() => setView(null), [chatId]);
+  // Behind another tab of its pane nobody is watching; it reads again when shown.
+  const inFront = useInFront();
   useEffect(() => {
-    setView(null);
+    if (!inFront) return;
     void refresh();
     const t = window.setInterval(() => void refresh(), 1000);
     const un = onBrowserChanged((id) => id === chatId && void refresh());
@@ -40,7 +44,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
       void un.then((f) => f());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId]);
+  }, [chatId, inFront]);
 
   const send = (input: BrowserInput) => browserInput(chatId, input).then(refresh).catch(reportError);
   const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError);
