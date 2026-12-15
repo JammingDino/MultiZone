@@ -26,11 +26,11 @@ import {
   HOME_TAB, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
+  TAB_LAYOUT_KEY,
 } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
-const TAB_LAYOUT_KEY = "ui.tabLayout";
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
 // layout saved before that has neither, so they are docked once, open or not
 // as the old switches had them; after that the layout alone says.

@@ -46,7 +46,7 @@ const markShown = () => { shown = true; try { sessionStorage.setItem(SHOWN_KEY, 
  * nobody should ever be made to watch this twice.
  */
 export function BootSplash() {
-  const [state, setState] = useState<"in" | "out" | "gone">(() => (shown ? "gone" : "in"));
+  const [state, setState] = useState<"in" | "out" | "gone">(() => (shown || ready(useApp.getState()) ? "gone" : "in")); // main.tsx mounts the app with its data as a rule
 
   const appReady = useApp(ready);
   const since = useRef(performance.now());

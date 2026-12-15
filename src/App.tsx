@@ -136,7 +136,7 @@ export default function App() {
   useEffect(() => {
     if (!providersLoaded || !appSettingsLoaded) return;
     markInteractive();
-    warmParts();
+    window.setTimeout(warmParts, 600); // once the first screen has had the machine to itself
   }, [providersLoaded, appSettingsLoaded]);
 
   // App-wide keyboard shortcuts (new chat, settings, sidebar, navigation, …).

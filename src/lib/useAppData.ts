@@ -10,6 +10,30 @@ import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { notifyWaiting } from "@/lib/notify";
 
+let primed = false;
+
+/** `main.tsx` asks before the app is mounted, so the first mount doesn't. Every later one does: pairing with another computer mounts it again. */
+export function primeAppData(): Promise<unknown> {
+  primed = true;
+  return loadAppData();
+}
+
+/** Asks for everything the first screen draws; settles when it is all in or has failed. */
+function loadAppData(): Promise<unknown> {
+  const s = useApp.getState();
+  // Runs a crash or an outage interrupted, marked in the list (0.22.0).
+  void s.loadInterruptedRuns();
+  void s.refreshSkills();
+  // Tool calls and the context panel name MCP servers, so the list is needed
+  // from the start rather than only once Settings → MCP has been opened.
+  s.refreshMcpServers().catch(() => {});
+  return Promise.allSettled([
+    s.refreshProviders(), s.refreshZones(), s.refreshChats(), s.refreshProjects(), s.refreshTags(),
+    s.loadThemeFromBackend(), s.loadDefaultZone(), s.loadAppSettings(), loadUiRow(api),
+    s.activeChatId ? s.loadMessages(s.activeChatId) : null,
+  ]);
+}
+
 /**
  * Loads the app's lists and settings once, and keeps them current. It lives in
  * the shell, not the sidebar: a hidden sidebar is unmounted on a wide window,
@@ -17,22 +41,8 @@ import { notifyWaiting } from "@/lib/notify";
  */
 export function useAppData() {
   useEffect(() => {
-    const s = useApp.getState();
-    s.refreshProviders();
-    s.refreshZones();
-    s.refreshChats();
-    // Runs a crash or an outage interrupted, marked in the list (0.22.0).
-    void s.loadInterruptedRuns();
-    s.refreshProjects();
-    s.refreshTags();
-    s.refreshSkills();
-    s.loadThemeFromBackend();
-    s.loadDefaultZone();
-    s.loadAppSettings();
-    void loadUiRow(api);
-    // Tool calls and the context panel name MCP servers, so the list is needed
-    // from the start rather than only once Settings → MCP has been opened.
-    s.refreshMcpServers().catch(() => {});
+    if (primed) primed = false;
+    else void loadAppData();
   }, []);
 
   // Catch up when the screen comes back: events that fell in the gap are gone, so a finished answer must be read

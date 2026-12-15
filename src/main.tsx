@@ -8,6 +8,8 @@ import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
 import { imeEnter } from "./lib/keyboard";
 import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
+import { needsPairing } from "./lib/remote/transport";
+import { primeAppData } from "./lib/useAppData";
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
@@ -37,7 +39,10 @@ if (phoneStandalone() && "__TAURI_INTERNALS__" in window) {
 // First mark of the launch: the bundle has parsed and React is about to mount.
 mark("bundle parsed");
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+/** The app waits this long for what it draws (asked for since boot.ts, so mostly here already) and is drawn once, not again for each list that arrives; past it, it mounts and the launch cover takes over. */
+const WAIT_MS = 250;
+
+const mount = () => ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     {/* The last resort. A throw that reaches here used to leave a blank
         window with nothing to go on; now it leaves the error and a retry. */}
@@ -47,3 +52,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     </ErrorBoundary>
   </React.StrictMode>
 );
+
+// A phone or browser still to be paired has no backend to wait for.
+if (isQuickWindow() || needsPairing()) mount();
+else void Promise.race([primeAppData(), new Promise((r) => setTimeout(r, WAIT_MS))]).then(mount);
