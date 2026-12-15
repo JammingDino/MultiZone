@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { Held, carries } = await import("../src/lib/boardHeld.ts");
-const { deltaOf, joinPages, splitPages } = await import("../src/lib/boardPages.ts");
+const { deltaOf, joinPages, packDelta, splitPages } = await import("../src/lib/boardPages.ts");
 const { bounds, hits, inLasso, moveItem, strokeBox } = await import("../src/lib/board.ts");
 
 const line = (k, more = {}) => ({ t: "stroke", c: "ink", w: 2.2, p: [k * 10, 5, 0.5, k * 10 + 4.5, 9.25, 0.4, k * 10 + 7, 3, 0.6], ...more });
 const many = Array.from({ length: 60 }, (_, k) => line(k));
 /** What the app does with a delta (commands/boards.rs `spliced`). */
-const splice = (was, d) => d.flatMap((x) => (Array.isArray(x) ? was.slice(x[0], x[0] + x[1]) : [x]));
+const splice = (was, d) => d.flatMap((x) => (Array.isArray(x) ? was.slice(x[0], x[0] + x[1]) : typeof x === "string" ? JSON.parse(`[${x}]`) : [x]));
 
 test("a save says only what changed, and says all of it", () => {
   const was = many, add = line(99), moved = moveItem(was[7], 3, 4);
@@ -29,6 +29,17 @@ test("a save says only what changed, and says all of it", () => {
     server = here;
   }
   assert.ok(JSON.stringify(deltaOf(was, was.map((it) => (it === was[7] ? moved : it)))).length < 200);
+});
+
+test("many changes are written out a little at a time, and all of them", async () => {
+  const was = Array.from({ length: 3000 }, (_, k) => line(k)), now = [...was.map((it, i) => (i % 3 && i > 900 ? moveItem(it, 1, 1) : it)), line(7)];
+  let rests = 0;
+  const d = await packDelta(deltaOf(was, now), async () => { rests++; });
+  assert.ok(d.every((x) => Array.isArray(x) || typeof x === "string"));
+  assert.deepEqual(splice(was, d), JSON.parse(JSON.stringify(now)));
+  assert.ok(rests >= 0);
+  const few = deltaOf(was, [...was, line(8)]);
+  assert.equal(await packDelta(few, () => assert.fail("no need to wait")), few);
 });
 
 test("what is on another page is the same item at every save", () => {

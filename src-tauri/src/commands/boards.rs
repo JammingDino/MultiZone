@@ -160,11 +160,13 @@ pub(crate) fn fits_shared(len: usize) -> AppResult<()> {
 }
 
 /// `itemsDelta`: the new list in order, `[start, count]` for a run of the items as they are and an object for one as it is
-/// now. A full board is many MB and a pen stroke one item, so this is what an open tab sends; only with the `baseRev` it counts from.
+/// now (or a text: several of them as JSON, with commas between, written out beforehand). A full board is many MB and a pen stroke one item, so this is what an open tab sends; only with the `baseRev` it counts from.
 fn spliced(current: &str, delta: &Value) -> AppResult<String> {
     use serde_json::value::RawValue;
     let bad = || AppError::Invalid("itemsDelta must be an array of [start, count] (a run of the board's items at baseRev) and {t, ...} items".into());
     let had: Vec<&RawValue> = serde_json::from_str(current).map_err(|_| bad())?; // each as it was written: nothing is read and written again
+    #[derive(serde::Deserialize)]
+    struct Typed { #[allow(dead_code)] t: String }
     let mut out: Vec<std::borrow::Cow<str>> = Vec::with_capacity(had.len() + 1);
     for d in delta.as_array().ok_or_else(bad)? {
         match d {
@@ -173,6 +175,10 @@ fn spliced(current: &str, delta: &Value) -> AppResult<String> {
                 let (from, n) = (at(0)?, at(1)?);
                 let run = had.get(from..from.checked_add(n).ok_or_else(bad)?).ok_or_else(bad)?;
                 out.extend(run.iter().map(|i| i.get().into()));
+            }
+            Value::String(text) => {
+                serde_json::from_str::<Vec<Typed>>(&format!("[{text}]")).map_err(|_| bad())?;
+                if !text.trim().is_empty() { out.push(text.as_str().into()); }
             }
             it if it.get("t").is_some_and(Value::is_string) => out.push(it.to_string().into()),
             _ => return Err(bad()),
@@ -890,11 +896,14 @@ mod tests {
         // Anything that doesn't fit is refused and changes nothing.
         let rev = r.updated_at;
         assert!(matches!(update(&pool, &b.id, &json!({ "itemsDelta": [[0, 1]], "baseRev": b.updated_at })).await, Err(AppError::Conflict(_))), "counted from a board that has moved on");
-        for bad in [json!([[0, 5]]), json!([[4, 1]]), json!([[0]]), json!([[0, 1, 2]]), json!([[-1, 1]]), json!([[u64::MAX, 2]]), json!(["a"]), json!([{ "s": "no type" }]), json!("x"), json!({})] {
+        for bad in [json!([[0, 5]]), json!([[4, 1]]), json!([[0]]), json!([[0, 1, 2]]), json!([[-1, 1]]), json!([[u64::MAX, 2]]), json!(["a"]), json!(["{\"t\":\"note\"}],[1"]), json!(["{\"s\":1}"]), json!(["{\"t\":\"note\"},"]), json!([{ "s": "no type" }]), json!("x"), json!({})] {
             assert!(matches!(update(&pool, &b.id, &json!({ "itemsDelta": bad, "baseRev": rev })).await, Err(AppError::Invalid(_))), "{bad}");
         }
         assert!(update(&pool, &b.id, &json!({ "itemsDelta": [] })).await.is_err(), "from no revision");
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap().as_array().unwrap().len(), 4);
+        // Many at once come as text.
+        let rev = update(&pool, &b.id, &json!({ "itemsDelta": ["", [0, 1], "{\"t\":\"note\",\"s\":\"x, ]\"},{\"t\":\"note\",\"s\":\"y\"}", [3, 1]], "baseRev": rev })).await.unwrap().updated_at;
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap(), json!([n("c"), n("x, ]"), n("y"), b.items.as_ref().unwrap()[1]]));
         update(&pool, &b.id, &json!({ "itemsDelta": [], "baseRev": rev })).await.unwrap();
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap(), json!([]));
     }

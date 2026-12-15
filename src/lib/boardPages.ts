@@ -55,6 +55,22 @@ export function deltaOf(was: BoardItem[], now: BoardItem[]): ([number, number] |
   return out;
 }
 
+const MANY = 100, SLICE_MS = 2;
+/** A delta ready to send. Many items written out in one go would hold a frame (30 ms for 10,000 strokes): that is done as text, a little at a time, with `rest` between. */
+export async function packDelta(d: ReturnType<typeof deltaOf>, rest: () => Promise<void>): Promise<([number, number] | BoardItem | string)[]> {
+  if (d.reduce((n, x) => n + (Array.isArray(x) ? 0 : 1), 0) < MANY) return d;
+  const out: ([number, number] | string)[] = [];
+  let t0 = performance.now(), text: string[] = [];
+  const close = () => { if (text.length) out.push(text.join(",")); text = []; };
+  for (const x of d) {
+    if (Array.isArray(x)) { close(); out.push(x); continue; }
+    text.push(JSON.stringify(x));
+    if (performance.now() - t0 > SLICE_MS) { await rest(); t0 = performance.now(); }
+  }
+  close();
+  return out;
+}
+
 /** What the sound has reached at `ms`: items made later are not there yet, and a stroke in progress is drawn as far as it had got. */
 export function replayAt(items: BoardItem[], ms: number): BoardItem[] {
   return items.flatMap((it) => {

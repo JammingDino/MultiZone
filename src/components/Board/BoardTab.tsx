@@ -35,7 +35,7 @@ import { MOD } from "@/lib/shortcuts";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
-import { deltaOf, joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
+import { deltaOf, joinPages, newPageId, normPages, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { Held, carries } from "@/lib/boardHeld";
 import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
@@ -702,12 +702,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     toast("What wasn't saved before is back on the board.");
     saveSoon();
   };
+  /** A frame's worth of room in a long job; none when the tab is closing, as there may not be another. */
+  const breather = () => (closed.current || document.hidden ? Promise.resolve() : new Promise<void>((ok) => window.setTimeout(ok, 0)));
   /** Send what changed, not a board of many MB for every line drawn; all of it when that was not understood. */
   const put = async (items: BoardItem[], pages: BoardPage[]): Promise<Board> => {
     const { wire, rev } = agreed.current;
     let had: Board | null = null;
     if (wire) try {
-      had = await api.updateBoard(boardId, { itemsDelta: deltaOf(wire, items), pages, baseRev: rev }, SOURCE);
+      had = await api.updateBoard(boardId, { itemsDelta: await packDelta(deltaOf(wire, items), breather), pages, baseRev: rev }, SOURCE);
       if (!had.items) return had;
     } catch (e) { if (isStale(e)) throw e; }
     return api.updateBoard(boardId, { items, pages, baseRev: had?.updatedAt ?? rev }, SOURCE);
