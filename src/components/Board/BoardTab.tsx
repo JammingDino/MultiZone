@@ -32,6 +32,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { useBoardOptions } from "@/components/Sidebar/BoardOptions";
 import { phoneNow } from "@/lib/mobileLayout";
 import { MOD } from "@/lib/shortcuts";
+import { boardTime } from "@/lib/speed";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
@@ -351,6 +352,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     el.style.transform = `translate(${Math.round(x / k)}px,${Math.round(y / k)}px)`;
     el.style.visibility = "visible";
   };
+  const paced = useRef<{ v: View; kind: "Zooming" | "Panning" | null; at: number }>({ v: { x: 0, y: 0, z: 0 }, kind: null, at: 0 });
   const asleep = useRef(false), wake = useRef(() => {}); // behind another tab for a while: no pixels are kept
   const draw = useCallback(() => {
     const cv = canvasRef.current;
@@ -384,6 +386,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     const dpr = window.devicePixelRatio || 1, whole = (n: number) => Math.round(n * dpr) / dpr;
     const v: View = { x: whole(view.current.x), y: whole(view.current.y), z: view.current.z }; // painted on whole pixels, so nothing softens as it is moved
+    const p = paced.current, kind = v.z !== p.v.z ? "Zooming" : v.x !== p.v.x || v.y !== p.v.y ? "Panning" : null; // for the speed report: from one frame of a move to the next
+    if (kind && kind === p.kind && now - p.at < 100) boardTime(kind, now - p.at);
+    paced.current = { v, kind, at: now };
     const th = (theme.current ??= readTheme(cv, metaRef.current.paperColor)), { ink, accent } = th;
     oldInk.smooth = prefs.current.boardSmoothing ?? 0.5;
     paperFill.c = metaRef.current.paperColor || th.bg;
@@ -1198,11 +1203,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     onCalm();
     calm.addEventListener("change", onCalm);
     // A pen reports faster than the screen refreshes: its ink goes on as each report comes, on the canvas of its own.
+    let beat = 0; // when the last frame of the line under way began, for the speed report
+    const pace = () => { const t = performance.now(); if (gesture.current !== "draw" || pointers.current.size !== 1) { beat = 0; return; } boardTime("Drawing", t - beat); beat = t; requestAnimationFrame(pace); };
     const onRaw = (e: Event) => {
       const q = e as PointerEvent, s = draft.current;
       if (gesture.current !== "draw" || !s || s.e || s.o || snap.current || !pointers.current.has(q.pointerId) || q.timeStamp <= penTime.current) return;
       takePoints.current(q, q.pointerType);
-      if (performance.now() - inkedAt.current > 2) { inkedAt.current = performance.now(); paintInk(); }
+      if (performance.now() - inkedAt.current > 2) { inkedAt.current = performance.now(); paintInk(); boardTime("Pen to ink", performance.now() - q.timeStamp); if (!beat) { beat = performance.now(); requestAnimationFrame(pace); } }
     };
     cv.addEventListener("pointerrawupdate", onRaw);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });

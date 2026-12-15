@@ -32,6 +32,19 @@ export function quantile(list: number[], q: number): number {
   return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : 0;
 }
 
+/** What boards felt like, by what was going on: the last thousand times of each, and how many there were. */
+const RING = 1000;
+const boards = new Map<string, { ms: number[]; n: number; worst: number }>();
+/** `kind`: "Drawing", "Panning" or "Zooming", from one frame to the next; or "Pen to ink", from the pen's report to its line being painted. */
+export function boardTime(kind: "Drawing" | "Panning" | "Zooming" | "Pen to ink", ms: number) {
+  let b = boards.get(kind);
+  if (!b) boards.set(kind, (b = { ms: [], n: 0, worst: 0 }));
+  b.ms[b.n++ % RING] = ms;
+  if (ms > b.worst) b.worst = ms;
+}
+/** "Drawing: 8.3 ms a frame median, 8.4 ms 95th percentile, 21 ms worst, 1200 frames", one a line. */
+export const boardLines = (): string[] => [...boards].map(([kind, b]) => { const pen = kind === "Pen to ink"; return `${kind}: ${ms(quantile(b.ms, 0.5))}${pen ? "" : " a frame"} median, ${ms(quantile(b.ms, 0.95))} 95th percentile, ${ms(b.worst)} worst, ${b.n} ${pen ? "reports" : "frames"}`; });
+
 type Slow = { n: number; worst: number };
 const slow = { frames: { n: 0, worst: 0 } as Slow, keydown: { n: 0, worst: 0 } as Slow, click: { n: 0, worst: 0 } as Slow };
 /** Which script ran in slow frames, by file and place (the app's own code), and for how long in all. */
@@ -139,6 +152,7 @@ export async function windowReport(check: boolean): Promise<string> {
     "",
     "Actions since the page opened",
     ...(taken.size ? actionLines(taken) : ["none yet"]).map((l) => `  ${l}`),
+    ...(boards.size ? ["", "Boards since the page opened", ...boardLines().map((l) => `  ${l}`)] : []),
     "",
   ].join("\n");
 }
