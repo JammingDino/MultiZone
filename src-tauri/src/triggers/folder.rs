@@ -517,7 +517,7 @@ async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<PathBuf>, roo
                 missed = true;
                 skip.push((what, BUSY.to_string()));
             } else if run.len() >= *room {
-                names.push(what.0);
+                names.push(f.path.display().to_string());
             } else if worked_on(db, id, &f, w.debounce).await {
                 missed = true;
                 skip.push((what, OWN.to_string()));

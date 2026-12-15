@@ -1,5 +1,5 @@
 //! Packs (sharing phase 1, docs/PACKS.md): zones, skills, MCP servers, saved
-//! runs and boards in one JSON file a friend can install.
+//! runs, automations and boards in one JSON file a friend can install.
 //!
 //! - An export never carries keys, tokens, secrets or paths under someone's
 //!   home folder: MCP env and header values are blanked (names kept, so the
@@ -20,7 +20,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -31,7 +31,7 @@ pub const PACK_VERSION: i64 = 1;
 const MAX_SKILL_FILES: usize = 100;
 
 /// What to put in a pack, by id (folder skills by name). A zone brings the MCP
-/// servers its tools use; a saved run brings its zone.
+/// servers its tools use; a saved run and an automation bring their zones.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PackSelection {
@@ -42,6 +42,7 @@ pub struct PackSelection {
     pub skill_folders: Vec<String>,
     pub mcp_server_ids: Vec<String>,
     pub saved_run_ids: Vec<String>,
+    pub trigger_ids: Vec<String>,
     pub board_ids: Vec<String>,
 }
 
@@ -172,6 +173,16 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
             zone_ids.push(z);
         }
     }
+    let mut automations = Vec::new();
+    for id in &sel.trigger_ids {
+        let t = crate::triggers::get_row(db, id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))?;
+        automations.push(crate::triggers::for_pack(&t));
+    }
+    for z in automations.iter().flat_map(crate::triggers::zones_of) {
+        if !zone_ids.contains(&z) {
+            zone_ids.push(z);
+        }
+    }
     let zones: Vec<crate::db::models::Zone> =
         sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let zones: Vec<_> = zones.into_iter().filter(|z| zone_ids.contains(&z.id)).collect();
@@ -239,7 +250,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         boards.push(json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
                             "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages }));
     }
-    let first = zones.first().or(skills.first()).or(folders.first()).or(saved_runs.first()).or(servers.first());
+    let first = zones.first().or(skills.first()).or(folders.first()).or(saved_runs.first()).or(automations.first()).or(servers.first());
     let fallback = first
         .map(|v| str_of(v, "name").to_string())
         .or(boards.first().map(|b| str_of(b, "title").to_string()))
@@ -256,6 +267,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         "skillFolders": folders,
         "mcpServers": servers,
         "savedRuns": saved_runs,
+        "automations": automations,
         "boards": boards,
     });
     scrub(&mut pack);
@@ -264,7 +276,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
 
 // ─── Install ─────────────────────────────────────────────────────────────────
 
-const LISTS: [&str; 6] = ["zones", "skills", "skillFolders", "mcpServers", "savedRuns", "boards"];
+const LISTS: [&str; 7] = ["zones", "skills", "skillFolders", "mcpServers", "savedRuns", "automations", "boards"];
 
 /// `{pack: …}` or the pack itself; refuses what is not a pack this build reads.
 pub fn parse(raw: Value) -> AppResult<Value> {
@@ -291,7 +303,7 @@ pub fn parse(raw: Value) -> AppResult<Value> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewItem {
-    /// zone | skill | skillFolder | mcpServer | savedRun | board
+    /// zone | skill | skillFolder | mcpServer | savedRun | automation | board
     pub kind: &'static str,
     pub name: String,
     /// The name it installs under: `name`, or a renamed one when that is taken here.
@@ -325,6 +337,7 @@ pub struct Taken {
     pub skills: HashSet<String>,
     pub mcp_servers: HashSet<String>,
     pub saved_runs: HashSet<String>,
+    pub automations: HashSet<String>,
     pub boards: HashSet<String>,
 }
 
@@ -339,6 +352,7 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
         skills,
         mcp_servers: names("SELECT name FROM mcp_servers").await?,
         saved_runs: names("SELECT name FROM saved_runs").await?,
+        automations: names("SELECT name FROM triggers").await?,
         boards: names("SELECT title FROM boards").await?,
     })
 }
@@ -398,6 +412,21 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         let name = str_of(&r, "name").to_string();
         let detail = short(str_of(&r, "template"), 160);
         items.push(PreviewItem { kind: "savedRun", install_as: unique_name(&name, &mut t.saved_runs, false), name, detail, needs: vec![], scripts: vec![] });
+    }
+    for a in list("automations") {
+        let name = str_of(&a, "name").to_string();
+        let when = match str_of(&a, "kind") {
+            "folder" => format!("when a file lands in {} (choose your folder)", a["config"]["path"].as_str().unwrap_or("a folder")),
+            "webhook" => "when its webhook is called (it gets an address of its own)".into(),
+            "schedule" => "on a schedule".into(),
+            "imap" => "on new email (add your address and app password)".into(),
+            "gmail" => "on new Gmail (connect Google in Settings → Automations)".into(),
+            "calendar" => "on calendar events (connect Google in Settings → Automations)".into(),
+            "github" => format!("on GitHub {} (add your token)", a["config"]["repo"].as_str().unwrap_or("")),
+            other => format!("on {other}"),
+        };
+        let detail = format!("runs by itself {when} · arrives paused: look it over, then switch it on · {}", short(str_of(&a, "prompt"), 160));
+        items.push(PreviewItem { kind: "automation", install_as: unique_name(&name, &mut t.automations, false), name, detail, needs: vec![], scripts: vec![] });
     }
     for b in list("boards") {
         let name = str_of(&b, "title").to_string();
@@ -608,6 +637,16 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
         match super::runs::upsert_saved_run(app.state(), input).await {
             Ok(run) => out.installed.push(Installed { pack_id: pid(&r), kind: "savedRun", id: run.id, name }),
             Err(e) => out.failures.push(format!("saved run \"{name}\": {e}")),
+        }
+    }
+    for a in list("automations") {
+        let name = next();
+        match crate::triggers::from_pack(&db, &a, &name, &zone_map).await {
+            Ok(id) => {
+                let _ = app.emit("triggers-changed", json!({ "id": id }));
+                out.installed.push(Installed { pack_id: pid(&a), kind: "automation", id, name });
+            }
+            Err(e) => out.failures.push(format!("automation \"{name}\": {e}")),
         }
     }
     for b in list("boards") {

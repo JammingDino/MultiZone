@@ -2,13 +2,13 @@
 
 *Sharing phase 1 (docs/designs/sharing-and-platforms.md), 12 Dec 2026, w3.*
 
-A pack is one JSON file (`name.mzpack.json`) holding any mix of zones, skills, folder skills, MCP servers, saved runs and boards. Send it to a friend; they install it in one step.
+A pack is one JSON file (`name.mzpack.json`) holding any mix of zones, skills, folder skills, MCP servers, saved runs, automations and boards. Send it to a friend; they install it in one step.
 
 ## Make one
 
 - **Settings → Data → Packs → Choose what to share**, then **Save pack…**.
 - Or from where the thing lives: a zone's right-click menu (**Share as a pack…**), a board's menu (**Share as a pack…**), or the palette (**Share or install a pack…**).
-- A zone brings the MCP servers its tools use; a saved run brings its zone.
+- A zone brings the MCP servers its tools use; a saved run or an automation brings its zones.
 
 ## What never goes in
 
@@ -16,6 +16,7 @@ A pack is one JSON file (`name.mzpack.json`) holding any mix of zones, skills, f
 - Paths in your home folder: `/Users/you/…`, `/home/you/…`, `C:\Users\you\…` become `~/…`.
 - A zone's provider and model (it follows the friend's chat model), its fallback zone and library link.
 - Board sound recordings and project links.
+- An automation's webhook address, app password, token, email address, calendar, project and run history.
 
 Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home_paths`).
 
@@ -23,14 +24,14 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 
 - **Settings → Data → Packs → Install a pack…**, or drop the file on the zone library (Add zones → file or link).
 - A preview lists every item, what it is, the name it installs under, env names to fill in, and a warning box for anything that runs code here: an MCP server that starts a program, a folder skill's scripts.
-- Nothing blocks on a prompt (your decision of 12 Dec): **Install** installs it all. Skills arrive switched on; MCP servers are on and connect.
+- Nothing blocks on a prompt (your decision of 12 Dec): **Install** installs it all. Skills arrive switched on; MCP servers are on and connect. **Automations arrive paused**, a webhook closed to the internet: choose your own folder, address or token in Settings → Automations, then switch it on. Everything else it was set to (steps, caps, retries, what it does if MultiZone closes) comes along.
 - **Name clashes**: a name you already have gets " (2)", " (3)", … (a skill `name-2`, since it is typed as `/name`). Every install mints new ids, so nothing you have is overwritten and installing twice gives two copies.
 
 ## Over the API
 
 | Route | |
 | --- | --- |
-| `POST /api/packs/export` | `{selection: {name?, zoneIds, skillIds, skillFolders, mcpServerIds, savedRunIds, boardIds}}` → the pack |
+| `POST /api/packs/export` | `{selection: {name?, zoneIds, skillIds, skillFolders, mcpServerIds, savedRunIds, triggerIds, boardIds}}` → the pack |
 | `POST /api/packs/preview` | `{pack}` → items with `installAs`, `needs`, `scripts`; `runsCode`; `renamed` |
 | `POST /api/packs/install` | `{pack}` → `{installed: [{kind, id, name}], renamed, failures}` |
 
@@ -55,7 +56,7 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 - Its packs list in the zone library beside the curated zones. **Install** shows the same preview as any pack, then installs; nothing blocks on a prompt.
 - Where each pack came from, its version and what it installed are remembered (table `library_installs`, migration 160).
 - When the repo has a newer version the card says **Update available**. The update screen lists what changed per item: prompt changed (before and after), tools added or removed, an MCP server's command or address, variables to fill in, a skill's files. Added and removed items are named; a part that runs code (an MCP server that starts a program, a skill script) is called out.
-- **Update** takes the new version of everything you did not change. An item you also edited here asks which to keep (**Keep mine**, the default, or **Take the new one**). New items install; items the pack dropped stay where they are; one you deleted stays deleted. Your zone's provider and model, MCP values you filled in, names and on/off are never overwritten. Boards are not updated in place (the old one stays).
+- **Update** takes the new version of everything you did not change. An item you also edited here asks which to keep (**Keep mine**, the default, or **Take the new one**). New items install; items the pack dropped stay where they are; one you deleted stays deleted. Your zone's provider and model, MCP values you filled in, names and on/off are never overwritten. Boards and automations are not updated in place (the old one stays).
 
 ### Over the API
 

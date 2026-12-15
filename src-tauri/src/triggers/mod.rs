@@ -173,6 +173,9 @@ pub struct TriggerInput {
     /// Webhooks: make a new token (the old URL stops working).
     #[serde(default)]
     pub new_token: bool,
+    /// From a pack: it may lack what its maker could not send (a folder here, an address, a password). Never from outside.
+    #[serde(skip)]
+    pub unfinished: bool,
 }
 
 /// The most a trigger may catch up on at once.
@@ -259,7 +262,10 @@ fn check_steps(steps: &[Value]) -> AppResult<()> {
 
 pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> {
     let kind = input.kind.trim().to_string();
-    let config = check_config(&kind, input.config.as_ref().unwrap_or(&json!({})))?;
+    let config = match check_config(&kind, input.config.as_ref().unwrap_or(&json!({}))) {
+        Err(_) if input.unfinished && KINDS.contains(&&kind[..]) => input.config.clone().unwrap_or_else(|| json!({})),
+        c => c?,
+    };
     let steps = input.steps.clone().unwrap_or_default();
     check_steps(&steps)?;
     let prompt = input.prompt.trim().to_string();
@@ -282,7 +288,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     }
     let id = crate::commands::id_or_new(input.id.clone());
     let password = input.password.clone().filter(|p| !p.is_empty());
-    if matches!(&kind[..], "imap" | "github") && password.is_none() && crate::secret_store::get(db, &password_key(&id)).await?.is_none() {
+    if matches!(&kind[..], "imap" | "github") && password.is_none() && !input.unfinished && crate::secret_store::get(db, &password_key(&id)).await?.is_none() {
         return Err(bad(if kind == "imap" { "An email trigger needs the app password (password)." } else { "A GitHub trigger needs a token (password)." }));
     }
     let secret = match (&kind[..], &old) {
@@ -338,6 +344,42 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .execute(db)
     .await?;
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
+}
+
+/// A trigger as a pack carries it (docs/PACKS.md): no webhook address, password, account or history.
+pub fn for_pack(t: &Row) -> Value {
+    let mut config = t.config();
+    if let Some(c) = config.as_object_mut() {
+        c.remove("username");
+        if c.get("calendarId").is_some_and(|c| c != "primary") {
+            c.remove("calendarId");
+        }
+    }
+    json!({ "id": t.id, "name": t.name, "kind": t.kind, "zoneId": t.zone_id, "prompt": t.prompt, "config": config, "steps": t.steps(), "maxPerHour": t.max_per_hour,
+        "retries": t.retries, "backoffSeconds": t.backoff_seconds, "dailyCapUsd": t.daily_cap_micros.map(|c| c as f64 / 1e6), "carryOn": t.carry_on, "catchUp": t.catch_up })
+}
+
+/// The zones it runs: its own and its steps'.
+pub fn zones_of(t: &Value) -> Vec<String> {
+    let steps = t["steps"].as_array().into_iter().flatten();
+    std::iter::once(t).chain(steps).filter_map(|s| s["zoneId"].as_str().map(String::from)).collect()
+}
+
+/// Make one that came in a pack, under `name`, its zones being those the pack made. It arrives paused, and a webhook
+/// closed to the internet: what runs by itself here is the user's to switch on.
+pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::collections::HashMap<String, String>) -> AppResult<String> {
+    let mut v = v.clone();
+    let here = |z: &Value| json!(z.as_str().and_then(|z| zones.get(z)));
+    v["zoneId"] = here(&v["zoneId"]);
+    for s in v["steps"].as_array_mut().into_iter().flatten().filter(|s| s.is_object()) {
+        s["zoneId"] = here(&s["zoneId"]);
+    }
+    if v["kind"] == "webhook" {
+        v["config"] = json!({ "public": false });
+    }
+    let input: TriggerInput = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
+    let input = TriggerInput { id: None, name: name.into(), project_id: None, enabled: Some(false), password: None, unfinished: true, ..input };
+    Ok(upsert(db, input).await?.id)
 }
 
 pub async fn get_row(db: &SqlitePool, id: &str) -> AppResult<Option<Row>> {
@@ -1007,7 +1049,9 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
         _ => {
             let at = now_ts();
             let ov = TurnOverride { replay: true, ..step_turn(t, run) };
-            crate::commands::messages::resume::run_resume_owned_as(EngineCtx::from_state(&state), StreamSink::tauri(app.clone()), chat.clone(), ov).await?;
+            if let Err(e) = crate::commands::messages::resume::run_resume_owned_as(EngineCtx::from_state(&state), StreamSink::tauri(app.clone()), chat.clone(), ov).await {
+                return Ok((chat, String::new(), Some(e.to_string())));
+            }
             at
         }
     };
@@ -1068,7 +1112,10 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: prompt.to_string() }];
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
-    run_send_entry(&ctx, &sink, &chat.id, parts, step_turn(t, run)).await?;
+    // With its chat: what it spent before it failed counts towards the day's cap.
+    if let Err(e) = run_send_entry(&ctx, &sink, &chat.id, parts, step_turn(t, run)).await {
+        return Ok((chat.id, String::new(), Some(e.to_string())));
+    }
     outcome(&state.db, chat.id, start).await
 }
 
@@ -1729,5 +1776,37 @@ mod tests {
         assert_eq!((t.name.as_str(), t.carry_on, t.catch_up), ("Old", false, 0));
         let r = run_row(&db, "r").await.unwrap();
         assert_eq!((r.status.as_str(), r.resumes, r.in_call), ("waiting", 0, None));
+    }
+
+    /// Shared and installed: the settings come along, the account, address and zone ids don't, and nothing starts by itself.
+    #[tokio::test]
+    async fn an_automation_travels_in_a_pack_and_arrives_paused() {
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for z in ["z1", "z2"] {
+            sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES (?1, ?1, 'm', 0, 0)").bind(z).execute(&db).await.unwrap();
+        }
+        let steps = vec![json!({ "type": "approval" }), json!({ "type": "run", "prompt": "q", "zoneId": "z1" })];
+        let mail = TriggerInput { name: "Bank".into(), kind: "imap".into(), zone_id: Some("z1".into()), prompt: "p".into(), config: Some(json!({ "host": "h", "username": "ann@example.com", "from": "bank" })),
+            steps: Some(steps), carry_on: Some(true), catch_up: Some(7), password: Some("pw".into()), ..Default::default() };
+        let hook = TriggerInput { name: "Hook".into(), kind: "webhook".into(), prompt: "p".into(), config: Some(json!({ "public": true })), ..Default::default() };
+        let ids = vec![upsert(&db, mail).await.unwrap().id, upsert(&db, hook).await.unwrap().id];
+        let token = get_row(&db, &ids[1]).await.unwrap().unwrap().secret.unwrap();
+        let sel = crate::commands::packs::PackSelection { trigger_ids: ids, ..Default::default() };
+        let pack = crate::commands::packs::parse(crate::commands::packs::build(&db, &sel, None).await.unwrap()).unwrap();
+        let text = pack.to_string();
+        assert!(!text.contains("ann@example.com") && !text.contains(&token), "{text}");
+        assert_eq!(pack["zones"].as_array().unwrap().len(), 1, "it brings its zone");
+        let seen = crate::commands::packs::preview_against(&pack, &crate::commands::packs::taken(&db).await.unwrap());
+        assert!(seen.items.iter().any(|i| i.kind == "automation" && i.install_as == "Bank (2)" && i.detail.contains("arrives paused")));
+
+        let made = from_pack(&db, &pack["automations"][0], "Bank (2)", &[("z1".to_string(), "z2".to_string())].into()).await.unwrap();
+        let t = get(&db, &made).await.unwrap().unwrap();
+        assert_eq!((t.enabled, t.carry_on, t.catch_up, t.has_password, t.zone_id.as_deref()), (false, true, 7, false, Some("z2")));
+        assert_eq!((t.steps[1]["zoneId"].as_str(), t.config["from"].as_str()), (Some("z2"), Some("bank")));
+        let made = from_pack(&db, &pack["automations"][1], "Hook (2)", &Default::default()).await.unwrap();
+        let t = get(&db, &made).await.unwrap().unwrap();
+        assert_eq!((t.enabled, &t.config["public"]), (false, &json!(false)), "not open to the internet unless the user opens it");
     }
 }

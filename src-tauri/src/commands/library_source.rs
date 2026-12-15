@@ -135,12 +135,13 @@ pub fn parse_index(v: &Value) -> AppResult<Index> {
 
 // ─── Fingerprints and the diff (pure) ────────────────────────────────────────
 
-const KINDS: [(&str, &str); 6] = [
+const KINDS: [(&str, &str); 7] = [
     ("mcpServer", "mcpServers"),
     ("zone", "zones"),
     ("skill", "skills"),
     ("skillFolder", "skillFolders"),
     ("savedRun", "savedRuns"),
+    ("automation", "automations"),
     ("board", "boards"),
 ];
 
@@ -166,6 +167,7 @@ fn norm(kind: &str, v: &Value) -> Map<String, Value> {
         "mcpServer" => &["transport", "command", "url"],
         "savedRun" => &["description", "template", "params"],
         "skillFolder" => &["description", "files"],
+        "automation" => &["kind", "prompt", "config", "steps", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp"],
         "board" => &["items", "pages", "paper"],
         _ => &[],
     };
@@ -706,7 +708,7 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
                 std::fs::write(path, text.as_str().unwrap_or_default())?;
             }
         }
-        _ => return Err(AppError::Invalid("Boards aren't updated in place; the old one stays.".into())),
+        _ => return Err(AppError::Invalid("Boards and automations aren't updated in place; the old one stays.".into())),
     }
     Ok(())
 }
