@@ -885,10 +885,14 @@ html.translucent .trellis [data-trellis-part="surface"] {
 .trellis [data-trellis-part="surface"] {
   will-change: auto;
 }
-/* A tab behind another stays mounted (its scroll place, its draft), and Trellis
-   only makes it invisible: still styled and laid out on every pane resize and
-   every token it is streamed. This skips all of that until it is shown, and
-   keeps the state. `inert` is what Trellis sets on exactly those surfaces. */
+/* A tab behind another stays mounted (its scroll place, its draft), but is
+   skipped until it is shown: not styled, laid out, drawn, focusable or read out.
+   `data-behind` is ours (scripts/trellis-patch.ts): what Trellis does itself is
+   inherited by every element inside, so each switch restyled both whole chats. */
+.trellis [data-trellis-part="surface"][data-behind] {
+  clip-path: inset(50%) !important;
+}
+.trellis [data-trellis-part="surface"][data-behind] > [data-trellis-part="content"],
 .trellis [data-trellis-part="surface"][inert] > [data-trellis-part="content"] {
   content-visibility: hidden;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
@@ -65,9 +65,8 @@ const STREAM_DRAIN_MS = 16;
 const NO_APPROVALS: PendingApproval[] = [];
 const NO_MESSAGES: Message[] = [];
 
-export function ChatPanel() {
-  const narrow = useIsNarrow();
-  const Columns = narrow ? MobileTiles : Tiles;
+/** Draws nothing: on its own so that a change to the layout (every chat switch) does not draw the whole column again. */
+function LayoutReport({ narrow }: { narrow: boolean }) {
   // The backend keeps the last layout for GET /api/layout (0.21.0), and which of
   // its panels are folded behind their toggles at phone width. Here, not in
   // Tiles: at phone width Tiles is not mounted.
@@ -90,6 +89,34 @@ export function ChatPanel() {
     const t = window.setTimeout(() => void api.reportLayout(tabLayout, folded).catch(() => {}), 300);
     return () => window.clearTimeout(t);
   }, [tabLayout, narrow, sidebarOut, workspaceOut, loaded]);
+  return null;
+}
+
+// Outside the component: the tiles draw every open tab again when either of these changes.
+const renderBar = (tab: string) => {
+  const id = chatOf(tab);
+  return id ? <ChatBar chatId={id} /> : null;
+};
+const renderTab = (tab: string) => {
+  const id = chatOf(tab);
+  // A locked chat's pane is its unlock screen until it is opened (0.20).
+  if (id) return <LockGate chatId={id}><ChatPane chatId={id} /></LockGate>;
+  if (isStudyTab(tab)) return <StudyTab tab={tab} />;
+  // A chat's plan is the chat's: behind the same unlock screen.
+  if (planOf(tab)) return <LockGate chatId={planOf(tab)!}><PlanTab tab={tab} /></LockGate>;
+  if (boardOf(tab)) return <BoardTab key={tab} boardId={boardOf(tab)!} />;
+  if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
+  if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
+  return (
+    <div className="mz-view-in flex min-h-0 flex-1 flex-col">
+      <HomeScreen />
+    </div>
+  );
+};
+
+export function ChatPanel() {
+  const narrow = useIsNarrow();
+  const Columns = narrow ? MobileTiles : Tiles;
   const {
     settingsOpen,
     projectsPanelOpen,
@@ -315,30 +342,13 @@ export function ChatPanel() {
 
   return (
     <main className="relative flex h-full min-w-0 flex-1 flex-col">
+      <LayoutReport narrow={narrow} />
       {/* Chats, files, study sets and the new-chat screen, as tabs that tile the column
           (0.18.3) — as many as you like, side by side or stacked. On a phone,
           the same tabs one at a time (0.21). */}
       <Columns
-        renderBar={(tab) => {
-          const id = chatOf(tab);
-          return id ? <ChatBar chatId={id} /> : null;
-        }}
-        renderTab={(tab) => {
-          const id = chatOf(tab);
-          // A locked chat's pane is its unlock screen until it is opened (0.20).
-          if (id) return <LockGate chatId={id}><ChatPane chatId={id} /></LockGate>;
-          if (isStudyTab(tab)) return <StudyTab tab={tab} />;
-          // A chat's plan is the chat's: behind the same unlock screen.
-          if (planOf(tab)) return <LockGate chatId={planOf(tab)!}><PlanTab tab={tab} /></LockGate>;
-          if (boardOf(tab)) return <BoardTab key={tab} boardId={boardOf(tab)!} />;
-          if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
-          if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
-          return (
-            <div className="mz-view-in flex min-h-0 flex-1 flex-col">
-              <HomeScreen />
-            </div>
-          );
-        }}
+        renderBar={renderBar}
+        renderTab={renderTab}
       />
       {replayChatId && (
         <ReplayView chatId={replayChatId} onClose={closeReplay} />
@@ -356,7 +366,7 @@ export function ChatPanel() {
  * tab bar (0.21.0): the things read every message, one click away, without a
  * second row under the tabs. The rest is in the pane's ⋯ menu.
  */
-function ChatBar({ chatId }: { chatId: string }) {
+const ChatBar = memo(function ChatBar({ chatId }: { chatId: string }) {
   const chat = useApp((s) => byId(s.chats, chatId));
   const routing = useApp((s) => s.routingByChat[chatId] ?? null);
   const noZones = useApp((s) => s.zones.length === 0);
@@ -382,7 +392,7 @@ function ChatBar({ chatId }: { chatId: string }) {
       {narrow && <WorkspaceToggle />}
     </>
   );
-}
+});
 
 /**
  * One chat, as a tab in the main column's tiles (0.18.3): its
@@ -400,9 +410,6 @@ function ChatPane({ chatId }: { chatId: string }) {
       respondApproval: s.respondApproval,
     })),
   );
-  // The focused pane's chat is the active one — the one shortcuts, the
-  // workspace panel and approvals from elsewhere are about.
-  const isActive = useApp((s) => s.activeChatId === chatId);
   useRevealBrowser(chatId);
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
@@ -448,7 +455,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   //
   // Read only in the active pane, and only while something waits: every pane following the whole chat list, layout and
   // approvals redrew every open tab on each change to any of them.
-  const waiting = useApp((s) => isActive && Object.values(s.pendingApprovalByChat).some((l) => l?.length));
+  const waiting = useApp((s) => s.activeChatId === chatId && Object.values(s.pendingApprovalByChat).some((l) => l?.length));
   const pendingApprovalByChat = useApp((s) => (waiting ? s.pendingApprovalByChat : null));
   const tabLayout = useApp((s) => (waiting ? s.tabLayout : null));
   const chats = useApp((s) => (waiting ? s.chats : null));
@@ -525,7 +532,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   // composer's measured height so its last message can still scroll clear.
   // Anything else in that slot — an approval, a question, a banner — keeps
   // the old stacked layout, where nothing sits on top of it.
-  const showElsewhere = isActive && elsewhereApprovals.length > 0;
+  const showElsewhere = elsewhereApprovals.length > 0;
   const floatComposer =
     !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
   const [composerEl, setComposerEl] = useState<HTMLDivElement | null>(null);

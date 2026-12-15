@@ -28,6 +28,7 @@ import {
   parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
 } from "@/lib/tabLayout";
+import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
@@ -1635,6 +1636,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     });
     if (!id || get().messagesByChat[id]) speed.finish(timed);
     if (id) {
+      // A chat already read is shown first: asking for it again, and taking the answers in, was part of every switch.
+      if (get().messagesByChat[id]) {
+        await new Promise<void>((r) => void afterPaint(r));
+        if (get().activeChatId !== id) return; // on to another already; coming back reads it
+      }
       // Always refresh from the DB on entry so the view reflects persisted
       // state (e.g. primary + perspective answers) even if the in-memory cache
       // drifted while streaming in the background. Skip the reload only while a
