@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 // A canvas that only remembers: enough to check what is painted, laid down and kept.
-let made = 0;
+let made = 0, clock = 0;
+performance.now = () => clock; // a frame is 4 ms, and painting takes no time
 const context = (c) => ({ canvas: c, setTransform() {}, clearRect() {}, save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, drawImage(...a) { (c.laid ??= []).push(a); } });
 globalThis.document = { createElement: () => { made++; const c = { width: 0, height: 0 }; c.getContext = () => (c.g ??= context(c)); return c; } };
 globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
@@ -12,7 +13,7 @@ const { zoomAt } = await import("../src/lib/board.ts");
 const set = () => {
   const painted = [], added = [], asked = { n: 0 }, main = { width: 1600, height: 1000 }, ctx = context(main);
   const t = new BoardTiles({ paint: (_g, box, r) => painted.push({ box, r }), paintAdded: (_g, box, r) => added.push({ box, r }) }, () => asked.n++);
-  const frame = (v, ch = null, end) => { painted.length = added.length = 0; main.laid = []; t.draw(ctx, v, 1, 1600, 1000, ch, end); return main.laid; };
+  const frame = (v, ch = null, end) => { clock += 4; painted.length = added.length = 0; main.laid = []; t.draw(ctx, v, 1, 1600, 1000, ch, end); return main.laid; };
   /** The laid tiles cover the whole view, with no gap and no overlap. */
   const whole = (laid) => {
     let area = 0;

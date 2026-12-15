@@ -17,7 +17,8 @@ export interface Source {
 export interface Change { all?: boolean; dirty: Box[]; added: Box[] }
 
 const SIDE = 512; // device px
-const STEP = 1.2; // how far a zoom may stretch the tiles before a sharper set is begun
+const REST = 50; // ms without a change of zoom before the sharp set for it is begun
+const STEP = 1.25; // how far a zoom may stretch the tiles before a sharper set is begun
 const WIDE = 3; // the far set: this many views across and down, at 1 / WIDE of the sharpness, for what a fast zoom out uncovers
 const JUMP = 8; // past this the old tiles are no use even for a moment
 const KEEP = 80; // tiles kept for reuse: about 80 MB, a 4K view of them
@@ -27,6 +28,7 @@ interface Tile { c: HTMLCanvasElement; g: CanvasRenderingContext2D; st: State }
 interface Level { r: number; tiles: Map<string, Tile> }
 type Cells = [number, number, number, number]; // first column, first row, last column, last row
 
+let flush: CanvasRenderingContext2D | null = null;
 const spare: Tile[] = []; // shared by every open board
 let open = 0;
 function take(): Tile {
@@ -48,6 +50,7 @@ export class BoardTiles {
   private wide: Level | null = null;
   private wideAt: { box: Box } | null = null;
   private lastZ = 0;
+  private turned = 0; // when the zoom last changed
   private idle = 0;
   private src: Source;
   private again: () => void;
@@ -122,7 +125,10 @@ export class BoardTiles {
     let n = 0;
     for (const [i, j] of need) {
       if (n && performance.now() - t0 > ms) return false;
-      this.paintTile(l, i, j);
+      // Its strokes are turned into pixels only when it is first laid down: have that done here, so it counts.
+      flush ??= document.createElement("canvas").getContext("2d")!;
+      flush.drawImage(this.paintTile(l, i, j).c, 0, 0, 1, 1, 0, 0, 1, 1);
+      flush.canvas.width = 1; // let go of the tile again
       n++;
     }
     return true;
@@ -156,8 +162,9 @@ export class BoardTiles {
   /** One frame: `ctx` is the whole board's canvas (W by H device px), its transform left as the identity. `end`: the view a glide is on its way to. */
   draw(ctx: CanvasRenderingContext2D, v: View, dpr: number, W: number, H: number, ch: Change | null, end: View = v) {
     if (!W || !H) return;
-    const r = v.z * dpr, still = this.lastZ === v.z, gliding = end.z !== v.z;
-    this.lastZ = v.z;
+    const r = v.z * dpr, gliding = end.z !== v.z, now = performance.now();
+    if (this.lastZ !== v.z) { this.lastZ = v.z; this.turned = now; }
+    const still = now - this.turned > REST; // between two moves of a pinch there are frames where nothing moved: those are not the end of it
     const near = (a: number) => Math.abs(a / r - 1) < 1e-6, drift = (a: number) => Math.max(a / r, r / a);
     if (ch) this.apply(ch, this.show && this.cells(this.show.r, v, dpr, W, H));
     let more = false;
@@ -165,13 +172,13 @@ export class BoardTiles {
     if (near(this.show.r)) {
       if (this.next) { give(this.next); this.next = null; }
       const at = this.cells(this.show.r, v, dpr, W, H), first = !this.show.tiles.size;
-      more = !this.fill(this.show, at, first ? 24 : 2.5);
+      more = !this.fill(this.show, at, first ? 24 : 2);
       if (!more) this.trim(this.show, at);
     } else {
       const aim = end.z * dpr; // a glide's sharp set is painted for where it will stop, so it is ready when it gets there
       if (this.next && (gliding ? Math.abs(this.next.r / aim - 1) > 1e-6 : drift(this.next.r) > STEP)) { give(this.next); this.next = null; }
       if (!this.next && (still || gliding || drift(this.show.r) > STEP)) this.next = { r: aim, tiles: new Map() };
-      const ms = still ? 5 : 2.5;
+      const ms = still ? 2.5 : 1.5;
       if (this.next && (!gliding || this.fill(this.next, this.cells(aim, end, dpr, W, H), ms)) && (!gliding || drift(aim) < STEP) && this.fill(this.next, this.cells(this.next.r, v, dpr, W, H), ms)) { // all of it at once: no patchwork of sharp and soft
         give(this.show);
         this.show = this.next;

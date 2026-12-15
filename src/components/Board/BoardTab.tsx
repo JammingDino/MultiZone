@@ -1011,6 +1011,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     cv.addEventListener("pointerrawupdate", onRaw);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
     cv.addEventListener("wheel", onWheel, { passive: false });
+    // Over a panel the wheel still moves the board, and Ctrl still zooms it (not the page), unless the panel has its own to scroll.
+    const layer = layerRef.current, onOver = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) for (let el = e.target as HTMLElement | null; el && el !== layer; el = el.parentElement) if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible") return;
+      onWheel(e);
+    };
+    layer?.addEventListener("wheel", onOver, { passive: false });
     cv.addEventListener("gesturestart", onGesture);
     cv.addEventListener("gesturechange", onGesture);
     return () => {
@@ -1019,7 +1025,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       mo.disconnect();
       calm.removeEventListener("change", onCalm);
       cv.removeEventListener("pointerrawupdate", onRaw);
-      cv.removeEventListener("wheel", onWheel);
+      cv.removeEventListener("wheel", onWheel); layer?.removeEventListener("wheel", onOver);
       cv.removeEventListener("gesturestart", onGesture);
       cv.removeEventListener("gesturechange", onGesture);
       cancelAnimationFrame(frame.current);
@@ -2844,7 +2850,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {up && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} className="right-0 top-1/2 -mt-6" />}
       {panelOpen && (
-        <div className={`absolute right-2 top-14 z-10 flex items-center ${padOn ? "bottom-32" : "bottom-14"}`}>
+        <div className={`absolute right-2 z-10 flex items-center ${padOn ? "inset-y-32" : "inset-y-14"}`}>
         <div className="relative flex max-h-full min-h-0">
         <EdgeTab side="right" what="style panel" open onToggle={() => foldPanel(false)} className="right-full top-1/2 -mt-6" />
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
