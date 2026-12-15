@@ -24,7 +24,12 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   ctx.setLineDash(dashFor(s.dash, s.w));
   ctx.beginPath();
   const [x0, y0, x1, y1] = [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
-  if (s.k === "rect") { if (s.rr) ctx.roundRect(x0, y0, x1 - x0, y1 - y0, Math.min(s.rr, (x1 - x0) / 2, (y1 - y0) / 2)); else ctx.rect(x0, y0, x1 - x0, y1 - y0); }
+  const R = detail.scale, path = s.k === "line" || s.k === "arrow" ? connectorPath(s) : null, solid = ctx.globalAlpha;
+  // Upright and level lines fill whole screen pixels: straddling two, a thin one is grey and soft on a screen at 100%.
+  const even = !s.rot && s.w * R < 8 && (path ? path.every((v, i) => i < 2 || Math.abs(v - path[i - 2]) * R < 0.5 || Math.abs(path[i ^ 1] - path[(i ^ 1) - 2]) * R < 0.5) : s.k === "rect");
+  const px = even ? Math.max(1, Math.round(s.w * R)) : 0, to = (v: number) => (px ? (Math.round(v * R - px / 2) + px / 2) / R : v);
+  if (px) ctx.lineWidth = px / R;
+  if (s.k === "rect") { const [a, b, w, h] = [to(x0), to(y0), to(x1) - to(x0), to(y1) - to(y0)]; if (s.rr) ctx.roundRect(a, b, w, h, Math.min(s.rr, w / 2, h / 2)); else ctx.rect(a, b, w, h); }
   else if (s.k === "ellipse") ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0, 0, 2 * Math.PI);
   else if (s.k === "diamond") {
     const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
@@ -34,14 +39,17 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, x = cx + Math.cos(a) * (x1 - x0) / 2, y = cy + Math.sin(a) * (y1 - y0) / 2; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
     ctx.closePath();
   } else {
-    const p = connectorPath(s);
-    ctx.moveTo(p[0], p[1]);
-    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+    const p = path!;
+    ctx.moveTo(to(p[0]), to(p[1]));
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(to(p[i]), to(p[i + 1]));
     const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3 * Math.max(1, s.hz ?? 1), (12 + s.w * 3) * (s.hz ?? 1)), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
     heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
   if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = fillOf(s.f, ink); ctx.fill(); }
+  if (px) ctx.globalAlpha = solid * Math.min(1, Math.max(0.35, s.w * R)); // under a pixel it fades, not thins
   ctx.stroke();
+  ctx.globalAlpha = solid;
+  if (px) ctx.lineWidth = s.w;
   ctx.setLineDash([]);
   for (const [kind, x, y, a, h] of heads) { // the heads, each its own path so a filled one does not fill the line
     if (kind === "none") continue;
