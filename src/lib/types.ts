@@ -1375,6 +1375,12 @@ export interface AppSettings {
    * on, so a browser can open it by IP and pair like a phone. Read per request.
    */
   apiServeUi: boolean;
+  /**
+   * Serve the web app to your own Tailscale devices at an https `…ts.net`
+   * address, through `tailscale serve` (tailnet only, never Funnel). Applied
+   * at once while the API server is listening (`remote::tailnet`). Off by default.
+   */
+  apiTailnetHttps: boolean;
   /** A phone on its own syncs chats with its paired computer (phase B). On by default. */
   phoneSync: boolean;
   /**
@@ -2126,6 +2132,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   apiBindAddress: "",
   apiDiscovery: true,
   apiServeUi: false,
+  apiTailnetHttps: false,
   phoneSync: true,
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
@@ -2804,6 +2811,9 @@ export interface RemoteStatus {
   interfaces: NetworkInterface[];
   /** False on a machine whose only address is loopback. */
   lanAvailable: boolean;
+  /** The web app's https address on the tailnet while Tailscale serves it, and why not when that failed. */
+  tailnetUrl: string | null;
+  tailnetError: string | null;
 }
 
 /** A device that has been through pairing. The token is never here — the

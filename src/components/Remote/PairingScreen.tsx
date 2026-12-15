@@ -66,6 +66,9 @@ function defaultDeviceName(): string {
 }
 
 function platform(): string {
+  // A browser that loaded the UI from the desktop is the web app, whatever it runs on:
+  // the desktop signs a browser out after 30 days unused (`platform = 'web'`), never a phone app.
+  if (browserRemoteOrigin()) return "web";
   const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
   if (/Android/i.test(ua)) return "android";
   if (/iPhone|iPad|iPod/i.test(ua)) return "ios";

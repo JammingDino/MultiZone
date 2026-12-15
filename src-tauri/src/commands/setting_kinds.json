@@ -9,6 +9,7 @@
  "apiLan": "boolean",
  "apiPort": "number",
  "apiServeUi": "boolean",
+ "apiTailnetHttps": "boolean",
  "apiToken": "string",
  "approvals": "object",
  "audioOverrides": "object",

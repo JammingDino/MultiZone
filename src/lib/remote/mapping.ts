@@ -194,7 +194,8 @@ export function normalizeBaseUrl(input: string): string {
   if (!s) throw new Error("enter the desktop's address");
   if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
   const url = new URL(s);
-  if (!url.port) url.port = "8765";
+  // An https address (the web app over Tailscale, `https://<name>.ts.net`) is on 443, which a URL leaves out.
+  if (!url.port && url.protocol === "http:") url.port = "8765";
   return `${url.protocol}//${url.host}`;
 }
 

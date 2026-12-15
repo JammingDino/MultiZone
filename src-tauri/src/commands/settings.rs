@@ -187,6 +187,8 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
         crate::tray::sync(&state.db).await;
         crate::quick::sync(app, &state.db).await;
         crate::chat_lock::sync_idle(&state.db).await;
+        // `apiTailnetHttps`, applied at once (a no-op unless it or the API's address changed).
+        crate::remote::tailnet::sync(&state.db).await;
     }
     // Mirror user-facing preferences to the installer-safe backup so they survive
     // a version update that clears the per-app data dir. Best-effort — a failed

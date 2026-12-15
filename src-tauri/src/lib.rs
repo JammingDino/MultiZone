@@ -301,6 +301,8 @@ pub fn run() {
                 util::children::init(&dir);
                 // A public link (Tailscale Funnel) the last run left on when it died.
                 remote::funnel::clean_up_after_crash(&dir);
+                // And the web app's tailnet address (`tailscale serve`), likewise.
+                remote::tailnet::clean_up_after_crash(&dir);
             }
             tauri::async_runtime::block_on(async move {
                 // `setup()` runs after the window exists, so panicking here shows
@@ -507,6 +509,8 @@ pub fn run() {
                 local_stt::shutdown();
                 // A public link must not outlive the app.
                 remote::funnel::off_on_exit();
+                // Nor the web app's tailnet address: only the serve config the app added.
+                remote::tailnet::off_on_exit();
             }
         });
 }

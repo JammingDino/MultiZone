@@ -835,9 +835,8 @@ fn bearer(req: &axum::extract::Request) -> Option<&str> {
 /// socket — so every use of this is "record it if we have it" rather than a
 /// check that would reject the app's own tool for not having an IP.
 fn peer_address(req: &axum::extract::Request) -> Option<String> {
-    req.extensions()
-        .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip().to_string())
+    let peer = req.extensions().get::<axum::extract::ConnectInfo<SocketAddr>>().map(|ci| ci.0.ip());
+    crate::remote::tailnet::caller(peer, req.headers())
 }
 
 /// Two credentials now, not one (0.17.0).

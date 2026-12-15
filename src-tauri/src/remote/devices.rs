@@ -124,30 +124,58 @@ pub async fn register(
     Ok(MintedDevice { device, token })
 }
 
+/// A browser (`platform = 'web'`, the web app) unused this long is signed out
+/// (web app phase 1): a tab left paired on a machine you no longer use. Phones
+/// and other apps stay paired until revoked.
+pub const BROWSER_IDLE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// A working token, with the cutoff for browsers bound as `?2`.
+const LIVE: &str = "revoked_at IS NULL AND NOT (platform = 'web' AND COALESCE(last_seen_at, created_at) < ?2)";
+
 /// Resolve a presented bearer token to a live device, or `None`.
 ///
 /// The lookup is by hash of what the caller sent, so the query's timing depends
 /// on a value the caller already knows and leaks nothing about the stored one.
 pub async fn authenticate(db: &SqlitePool, token: &str) -> Option<PairedDevice> {
+    authenticate_at(db, token, now_ts()).await
+}
+
+async fn authenticate_at(db: &SqlitePool, token: &str, now: i64) -> Option<PairedDevice> {
     if token.trim().is_empty() {
         return None;
     }
     sqlx::query_as::<_, PairedDevice>(&format!(
         "SELECT {DEVICE_COLS} FROM paired_devices
-         WHERE token_hash = ?1 AND revoked_at IS NULL"
+         WHERE token_hash = ?1 AND {LIVE}"
     ))
     .bind(hash_token(token))
+    .bind(now - BROWSER_IDLE_MS)
     .fetch_optional(db)
     .await
     .ok()
     .flatten()
 }
 
+/// Mark browsers past [`BROWSER_IDLE_MS`] revoked, so the device list shows
+/// them signed out. Their tokens already stopped working ([`LIVE`]).
+async fn sign_out_idle_browsers(db: &SqlitePool, now: i64) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE paired_devices SET revoked_at = ?1
+         WHERE platform = 'web' AND revoked_at IS NULL AND COALESCE(last_seen_at, created_at) < ?2",
+    )
+    .bind(now)
+    .bind(now - BROWSER_IDLE_MS)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Whether device `id` still holds a working token: paired and not revoked.
 /// For a stream that outlives the request that authenticated it.
 pub async fn is_live(db: &SqlitePool, id: &str) -> bool {
-    sqlx::query_scalar::<_, i64>("SELECT 1 FROM paired_devices WHERE id = ?1 AND revoked_at IS NULL")
+    sqlx::query_scalar::<_, i64>(&format!("SELECT 1 FROM paired_devices WHERE id = ?1 AND {LIVE}"))
         .bind(id)
+        .bind(now_ts() - BROWSER_IDLE_MS)
         .fetch_optional(db)
         .await
         .ok()
@@ -179,6 +207,7 @@ pub async fn touch(db: &SqlitePool, device: &PairedDevice, address: Option<&str>
 }
 
 pub async fn list(db: &SqlitePool) -> AppResult<Vec<PairedDevice>> {
+    sign_out_idle_browsers(db, now_ts()).await?;
     Ok(sqlx::query_as::<_, PairedDevice>(&format!(
         "SELECT {DEVICE_COLS} FROM paired_devices ORDER BY revoked_at IS NOT NULL, created_at DESC"
     ))
@@ -294,6 +323,29 @@ mod tests {
         assert!(matches!(rename(&db, "d", "  \t ").await, Err(AppError::Invalid(_))));
         assert_eq!(list(&db).await.unwrap()[0].name, "Phone");
         assert_eq!(rename(&db, "d", " Tablet ").await.unwrap().name, "Tablet");
+    }
+
+    #[tokio::test]
+    async fn a_browser_unused_for_30_days_is_signed_out_but_a_phone_is_not() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let web = register(&db, "Chrome", "web", None).await.unwrap();
+        let phone = register(&db, "Pixel", "android", None).await.unwrap();
+        let t0 = web.device.created_at;
+        let day = 24 * 60 * 60 * 1000;
+        assert!(authenticate_at(&db, &web.token, t0 + 29 * day).await.is_some(), "29 days: still in");
+        assert!(authenticate_at(&db, &web.token, t0 + 31 * day).await.is_none(), "31 days unused: out");
+        assert!(authenticate_at(&db, &phone.token, t0 + 400 * day).await.is_some(), "a phone stays paired");
+        // Use counts from the last time it was seen, not from pairing.
+        sqlx::query("UPDATE paired_devices SET last_seen_at = ?1 WHERE id = ?2").bind(t0 + 20 * day).bind(&web.device.id).execute(&db).await.unwrap();
+        assert!(authenticate_at(&db, &web.token, t0 + 45 * day).await.is_some());
+        assert!(authenticate_at(&db, &web.token, t0 + 51 * day).await.is_none());
+        // The list shows it signed out, and is_live agrees.
+        sign_out_idle_browsers(&db, t0 + 51 * day).await.unwrap();
+        let rows = list(&db).await.unwrap();
+        assert!(rows.iter().find(|d| d.id == web.device.id).unwrap().revoked_at.is_some());
+        assert!(rows.iter().find(|d| d.id == phone.device.id).unwrap().revoked_at.is_none());
+        assert!(!is_live(&db, &web.device.id).await);
     }
 
     #[test]

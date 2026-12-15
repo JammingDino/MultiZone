@@ -185,7 +185,8 @@ pub async fn lan_host_check(req: Request, next: Next) -> Response {
         return next.run(req).await;
     }
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok());
-    if !lan_host_allowed(host, machine_name(), crate::commands::remote::mdns_instance()) {
+    // Its own `…ts.net` name too, while `tailscale serve` points it here (`remote::tailnet`).
+    if !lan_host_allowed(host, machine_name(), crate::commands::remote::mdns_instance()) && !crate::remote::tailnet::is_host(host) {
         return (StatusCode::MISDIRECTED_REQUEST, "wrong host").into_response();
     }
     next.run(req).await
@@ -366,17 +367,18 @@ fn ui_csp(page: &[u8]) -> String {
 }
 
 /// Whether the network API serves the UI for `path` (0.21): only with the LAN
-/// bind and `apiServeUi` both on, and never for an `/api/` path — so
+/// bind and `apiServeUi` both on, or to a request for its Tailscale HTTPS
+/// address (`tailnet`, while that is on), and never for an `/api/` path — so
 /// `/api/local/*`, which only the loopback listener mounts, cannot land here.
-pub fn network_serves_ui(settings: &Value, path: &str) -> bool {
+pub fn network_serves_ui(settings: &Value, tailnet: bool, path: &str) -> bool {
     let on = |k: &str| settings.get(k).and_then(Value::as_bool).unwrap_or(false);
-    on("apiLan") && on("apiServeUi") && path != "/api" && !path.starts_with("/api/")
+    (tailnet || on("apiLan") && on("apiServeUi")) && path != "/api" && !path.starts_with("/api/")
 }
 
 /// The network router's fallback: the same files as the loopback listener's
 /// [`asset`], when the user has asked for them. Read per request, so a PATCH of
 /// `app_settings` applies without restarting the server.
-pub async fn network_asset(State(st): State<ApiState>, uri: Uri) -> Response {
+pub async fn network_asset(State(st): State<ApiState>, headers: axum::http::HeaderMap, uri: Uri) -> Response {
     let raw: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
             .fetch_optional(&st.db)
@@ -387,7 +389,8 @@ pub async fn network_asset(State(st): State<ApiState>, uri: Uri) -> Response {
     // A shared board's guest page is a page of the app's build: its scripts come from /assets/ while a board is shared.
     let guest_assets = (uri.path().starts_with("/assets/") || uri.path() == "/pdf.worker.min.mjs")
         && sqlx::query_scalar::<_, i64>("SELECT 1 FROM chat_shares WHERE board_id IS NOT NULL AND ended_at IS NULL LIMIT 1").fetch_optional(&st.db).await.ok().flatten().is_some();
-    if !guest_assets && !network_serves_ui(&settings, uri.path()) {
+    let tailnet = crate::remote::tailnet::is_host(headers.get(header::HOST).and_then(|h| h.to_str().ok()));
+    if !guest_assets && !network_serves_ui(&settings, tailnet, uri.path()) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such route" }))).into_response();
     }
     asset(State(st), uri).await
@@ -630,14 +633,18 @@ mod tests {
     #[test]
     fn the_network_serves_the_ui_only_with_both_switches_and_never_an_api_path() {
         let both = json!({ "apiLan": true, "apiServeUi": true });
-        assert!(network_serves_ui(&both, "/"));
-        assert!(network_serves_ui(&both, "/assets/index-abc.js"));
+        assert!(network_serves_ui(&both, false, "/"));
+        assert!(network_serves_ui(&both, false, "/assets/index-abc.js"));
         for off in [json!({}), json!({ "apiLan": true }), json!({ "apiServeUi": true }), json!({ "apiLan": false, "apiServeUi": true }), Value::Null] {
-            assert!(!network_serves_ui(&off, "/"), "{off}");
+            assert!(!network_serves_ui(&off, false, "/"), "{off}");
         }
         for p in ["/api/local/invoke", "/api/local/login", "/api/local", "/api", "/api/anything"] {
-            assert!(!network_serves_ui(&both, p), "{p}");
+            assert!(!network_serves_ui(&both, false, p), "{p}");
+            assert!(!network_serves_ui(&Value::Null, true, p), "tailnet {p}");
         }
+        // Its Tailscale HTTPS address serves the UI on its own switch.
+        assert!(network_serves_ui(&Value::Null, true, "/"));
+        assert!(network_serves_ui(&Value::Null, true, "/manifest.json"));
     }
 
     #[test]

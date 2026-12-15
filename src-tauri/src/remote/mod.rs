@@ -27,5 +27,6 @@ pub mod discovery;
 pub mod local;
 pub mod pairing;
 pub mod share;
+pub mod tailnet;
 
 pub use devices::DeviceAuth;

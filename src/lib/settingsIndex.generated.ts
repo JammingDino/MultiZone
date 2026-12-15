@@ -1375,7 +1375,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Paired with as.",
     "keywords": [
       "Switch computer",
-      "This device stays paired."
+      "This device stays paired.",
+      "Sign out",
+      "Signs this browser out; it has to pair again. Other devices are not touched."
     ]
   },
   {
@@ -1401,6 +1403,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Announcing as",
       "_multizone._tcp",
       "Reachable at"
+    ]
+  },
+  {
+    "tab": "remote",
+    "tabLabel": "Phone & remote",
+    "heading": "Web app over Tailscale",
+    "description": "Open MultiZone in a browser on any of your devices on Tailscale, at a secure https address where the microphone, copy buttons and install as an app work.",
+    "keywords": [
+      "Serve the web app over Tailscale HTTPS",
+      "Change this on the computer itself.",
+      "Only devices on your Tailscale network can reach it, never the public internet. Each browser still has to be paired, and one unused for 30 days is signed out.",
+      "Asking Tailscale…",
+      "Open this in a browser on a device signed in to your Tailscale, then pair it below:"
     ]
   },
   {

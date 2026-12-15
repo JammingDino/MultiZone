@@ -6,6 +6,9 @@
          screen; the window takes its icon from tauri.conf instead. -->
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Install as an app, for the web app over Tailscale HTTPS (a browser
+         offers it only on https; docs/designs/web-app.md). -->
+    <link rel="manifest" href="/manifest.json" />
     <!-- `viewport-fit=cover` so the app reaches under a phone's notch and home
          indicator; the safe-area insets in styles.css keep content out of them.
          Zoom is disabled because a double-tap on a chat bubble should select a
