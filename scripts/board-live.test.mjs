@@ -2,7 +2,7 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveSync, isStale, isUnreachable, merge3, mergePages, withIds } from "../src/lib/boardLive.ts";
+import { LiveSync, isStale, isUnreachable, merge3, mergePages, mergePlain, withIds } from "../src/lib/boardLive.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
 const ink = (u, x) => ({ t: "stroke", u, c: "ink", w: 2, p: [x, 0, 0.5, x + 10, 10, 0.5] });
@@ -219,4 +219,35 @@ test("a save that timed out but landed on the host leaves nothing waiting: the o
   await wait(120);
   assert.equal(ed.sync.offline, false);
   assert.equal(server.rev, 2, "nothing sent twice");
+});
+
+test("a board that is not shared: what an agent and the user did at the same time both stay", () => {
+  const box = (x) => ({ t: "shape", k: "rect", c: "ink", w: 2, x1: x, y1: 0, x2: x + 10, y2: 10 }), note = (x) => ({ t: "note", x, y: 0, w: 9, h: 9, s: "a", bg: "#fff" });
+  const [a, b, c] = [box(0), box(20), box(40)], line = { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5] };
+  // theirs comes back from the database: other objects, fields in another order
+  const back = (l) => JSON.parse(JSON.stringify(l)).map((i) => Object.fromEntries(Object.entries(i).reverse()));
+  const plain = (l) => JSON.parse(JSON.stringify(l.map((i) => Object.fromEntries(Object.entries(i).sort()))));
+  const is = (got, want) => assert.deepEqual(plain(got), plain(want));
+  is(mergePlain([a, b], [a, b, line], back([a, b, note(1)])), [a, b, line, note(1)]); // both added
+  is(mergePlain([a, b, c], [a, c], back([a, b, c, note(1)])), [a, c, note(1)]); // I took one away
+  is(mergePlain([a, b, c], [a, b, c, line], back([a, c])), [a, c, line]); // they did
+  is(mergePlain([a, b], [box(5), b], back([a, b, note(1)])), [box(5), b, note(1)]); // I moved one
+  is(mergePlain([a, b], [box(5), b], back([box(7), b])), [box(5), b, box(7)]); // both moved it: neither is lost
+  is(mergePlain([a, a], [a, a, a], back([a, a])), [a, a, a]); // twins are counted, not folded
+  is(mergePlain([a, a], [a, a], back([a])), [a]);
+});
+
+test("a drag begun while the host is being asked ends before the two boards are put together", async () => {
+  const mine = { t: "note", u: "m", x: 0, y: 0, w: 9, h: 9, s: "mine", bg: "#fff" }, theirs = { ...mine, u: "t", s: "theirs" };
+  const server = { items: [mine, theirs], pages: [], rev: 2 }, ed = { items: [mine], pages: [] };
+  let busy = false;
+  const sync = new LiveSync({
+    get: async () => { busy = true; const before = ed.items; setTimeout(() => { ed.items = before.map((i) => ({ ...i, x: 50 })); busy = false; sync.save(); }, 80); return { ...server }; },
+    put: async (items, pages, rev) => { assert.equal(rev, server.rev); Object.assign(server, { items, pages, rev: rev + 1 }); return server.rev; },
+    local: () => ed, apply: (items, pages) => Object.assign(ed, { items, pages }), idle: () => !busy,
+  });
+  sync.reset([mine], [], 1);
+  sync.pull();
+  await new Promise((ok) => setTimeout(ok, 350));
+  assert.deepEqual(server.items.map((i) => [i.s, i.x]), [["mine", 50], ["theirs", 0]]);
 });

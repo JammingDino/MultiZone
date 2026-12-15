@@ -45,8 +45,12 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+const strokeBoxes = new WeakMap<BoardStroke, Box>(); // a stroke on a board never changes: an edit is a new one
 /** Whether a circle of radius r at (x, y) touches the stroke's line or its width. */
 export function touches(s: BoardStroke, x: number, y: number, r: number): boolean {
+  let b = strokeBoxes.get(s);
+  if (!b) strokeBoxes.set(s, (b = bounds({ ...s, t: "stroke" })));
+  if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
   const p = s.p;
   for (let i = 0; i + 2 < p.length; i += 3) {
     const j = i + 3 < p.length ? i + 3 : i; // a one-point stroke is a dot
@@ -286,6 +290,14 @@ export function within(it: BoardItem, x: number, y: number, r: number): boolean 
   return x >= x0 - r && x <= x1 + r && y >= y0 - r && y <= y1 + r;
 }
 
+const milli = (n: number) => Math.round(n * 1000) / 1000;
+/** A stroke's points put elsewhere by `X` and `Y` (its pressures kept), to a thousandth of a unit as they were drawn: a moved line must not take three times the room in the save. */
+export function strokeTo(p: number[], X: (x: number, y: number) => number, Y: (x: number, y: number) => number): number[] {
+  const to = new Array<number>(p.length); // a plain loop: every point of every chosen line goes through here each time the hand moves
+  for (let i = 0; i < p.length; i += 3) { to[i] = milli(X(p[i], p[i + 1])); to[i + 1] = milli(Y(p[i], p[i + 1])); to[i + 2] = p[i + 2]; }
+  return to;
+}
+
 /** The items left after rubbing out the part of each stroke within r of (x, y) (other items go whole); the same array when nothing was touched. */
 export function erasePart(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
   let changed = false;
@@ -298,7 +310,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
     let run: number[] = [];
     const flush = () => { if (run.length >= 6) { const { id: _id, ...rest } = s as typeof s & { id?: string }; out.push({ ...rest, p: run }); } run = []; };
     const keep = (px: number, py: number, pp: number) => {
-      if (Math.hypot(px - x, py - y) > reach) run.push(px, py, pp); else flush();
+      if (Math.hypot(px - x, py - y) > reach) run.push(milli(px), milli(py), milli(pp)); else flush();
     };
     for (let i = 0; i + 2 < s.p.length; i += 3) {
       if (i + 5 < s.p.length) { // points along a long segment too, so a cut can land anywhere on it
@@ -318,10 +330,18 @@ export function eraseAt(items: BoardItem[], x: number, y: number, r: number): Bo
   return left.length === items.length ? items : left;
 }
 
+/** Strokes that are another one moved, and how far: what was worked out for the first (its outline) still fits. */
+const shifts = new WeakMap<BoardItem, { of: BoardItem; dx: number; dy: number }>();
+export const shiftOf = (it: BoardItem | BoardStroke) => shifts.get(it as BoardItem);
 /** The item moved by (dx, dy). */
 export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {
-    case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? n + dx : i % 3 === 1 ? n + dy : n)) };
+    case "stroke": {
+      const was = shifts.get(it), of = was?.of ?? it, mx = dx + (was?.dx ?? 0), my = dy + (was?.dy ?? 0); // from where it was drawn, so many small moves don't drift
+      const to: BoardItem = { ...it, p: strokeTo((of as BoardStroke).p, (x) => x + mx, (_, y) => y + my) };
+      shifts.set(to, { of, dx: mx, dy: my });
+      return to;
+    }
     case "shape": case "dim": case "ruler": return withPts({ ...it, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy }, (x, y) => [x + dx, y + dy]);
     case "angle": return { ...it, x: it.x + dx, y: it.y + dy, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
     default: return { ...it, x: it.x + dx, y: it.y + dy };
@@ -336,7 +356,7 @@ export const withPts = <T extends BoardItem>(it: T, f: (x: number, y: number) =>
 export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy: number): BoardItem {
   const X = (x: number) => ox + (x - ox) * sx, Y = (y: number) => oy + (y - oy) * sy, m = (Math.abs(sx) + Math.abs(sy)) / 2;
   switch (it.t) {
-    case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
+    case "stroke": return { ...it, w: it.w * m, p: strokeTo(it.p, X, (_, y) => Y(y)) };
     case "shape": {
       // a shape keeps its line weight, as the original's (only ink, drawn by hand, grows thicker with it)
       if (!it.rot) return withPts({ ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way
@@ -549,6 +569,7 @@ const sidePoint = (it: BoardItem, tx: number, ty: number) => unturned(it, tx, ty
  * The same array when nothing moved, so nothing saves.
  */
 export function relink(items: BoardItem[]): BoardItem[] {
+  const unsized = (it?: BoardItem) => { const tex = it && (it.t === "math" ? it : it.t === "text" ? inlineTex(it) : null); return !!tex && !mathSizes.has(mathKey(tex)); }; // maths not typeset yet (a board just opened): what is tied to it stays where it was left, as its size is a guess
   let ids: Map<string, BoardItem> | null = null;
   let out = items;
   items.forEach((it, i) => {
@@ -557,8 +578,8 @@ export function relink(items: BoardItem[]): BoardItem[] {
       const n = { ...it }, A = it.ar && ids.get(it.ar[0]), B = it.br && ids.get(it.br[0]);
       if (it.ar && !A) delete n.ar;
       if (it.br && !B) delete n.br;
-      if (A) [n.x1, n.y1] = placeOn(A, it.ar![1], it.ar![2]);
-      if (B) [n.x2, n.y2] = placeOn(B, it.br![1], it.br![2]);
+      if (A && !unsized(A)) [n.x1, n.y1] = placeOn(A, it.ar![1], it.ar![2]);
+      if (B && !unsized(B)) [n.x2, n.y2] = placeOn(B, it.br![1], it.br![2]);
       if (n.ar !== it.ar || n.br !== it.br || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
         if (out === items) out = [...items];
         out[i] = n;
@@ -567,10 +588,11 @@ export function relink(items: BoardItem[]): BoardItem[] {
     }
     if (it.t !== "shape" || !(it.a || it.b)) return;
     ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
-    const A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
+    let A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
     const n: BoardShape = { ...it };
     if (it.a && !A) { delete n.a; delete n.af; }
     if (it.b && !B) { delete n.b; delete n.bf; }
+    if (unsized(A) || unsized(B)) A = B = undefined;
     const [ca, cb] = [A ? centre(geom(A)) : [it.x1, it.y1], B ? centre(geom(B)) : [it.x2, it.y2]];
     const at = it.r === "elbow" ? sidePoint : edgePoint, p = it.pts, L = p ? p.length : 0;
     // a polyline or moment leaves each end toward its next point; a wire sits on the terminal it was tied to

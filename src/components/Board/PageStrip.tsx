@@ -11,6 +11,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
   onGo: (i: number) => void; onAdd: () => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void;
   onReorder: (from: number, to: number) => void; /** page i as a small picture's URL (revoked when the list closes) */ thumb: (i: number) => Promise<string | null>;
 }) {
+  const many = pages.length > 1; // one page has nowhere to go and nothing to move
   const [list, setList] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [sure, setSure] = useState(false);
@@ -21,7 +22,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
       className={`pointer-events-auto absolute bottom-2 ${right ? "right-2 max-w-[calc(100%-26rem)]" : "left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2"} flex items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-sm`}>
       {list && <PagesList pages={pages} cur={cur} thumb={thumb} onReorder={onReorder} onGo={(i) => { setList(false); onGo(i); }} onClose={() => setList(false)} />}
       <button type="button" aria-label="Pages list" title="All pages, small: click one to go there, drag its grip to move it" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList size={14} /></button>
-      <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft size={14} /></button>
+      {many && <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft size={14} /></button>}
       <div role="tablist" aria-label="Board pages" className="flex min-w-0 gap-0.5 overflow-x-auto">
         {pages.map((p, i) => i === cur && renaming ? (
           <input key={p.id} autoFocus aria-label="Page name" defaultValue={p.name} placeholder={`Page ${i + 1}`} maxLength={100}
@@ -32,10 +33,11 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
             className={`max-w-32 shrink-0 truncate rounded px-2 py-0.5 ${i === cur ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{pageName(p, i)}</button>
         ))}
       </div>
-      <button type="button" aria-label="Next page" title="Next page" disabled={cur === pages.length - 1} onClick={() => onGo(cur + 1)} className={btn}><ChevronRight size={14} /></button>
+      {many && <button type="button" aria-label="Next page" title="Next page" disabled={cur === pages.length - 1} onClick={() => onGo(cur + 1)} className={btn}><ChevronRight size={14} /></button>}
       <button type="button" aria-label="Add a page" title="Add a page after this one" onClick={onAdd} className={btn}><Plus size={14} /></button>
       <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" aria-hidden />
       <button type="button" aria-label="Rename page" title="Rename this page (or double-click its name)" onClick={() => setRenaming(true)} className={btn}><Pencil size={13} /></button>
+      {many && <>
       <button type="button" aria-label="Move page earlier" title="Move this page earlier" disabled={cur === 0} onClick={() => onMove(-1)} className={btn}><MoveLeft size={13} /></button>
       <button type="button" aria-label="Move page later" title="Move this page later" disabled={cur === pages.length - 1} onClick={() => onMove(1)} className={btn}><MoveRight size={13} /></button>
       {sure ? (
@@ -43,6 +45,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
       ) : (
         <button type="button" aria-label="Delete page" title="Delete this page" disabled={pages.length < 2} onClick={() => (hasItems ? setSure(true) : onDelete())} className={btn}><Trash2 size={13} /></button>
       )}
+      </>}
     </div>
   );
 }

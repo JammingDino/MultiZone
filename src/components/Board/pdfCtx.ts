@@ -4,15 +4,16 @@
 import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { paintItem, paintJunctions, paintPaper, paperFill, startLabels } from "./paint";
+import { paintItem, paintJunctions, paintPaper, paperFill, picturesIn, startLabels } from "./paint";
 import { SvgCtx } from "./svgCtx";
 
 const f2 = (v: number) => +v.toFixed(2);
 const PT = 0.75; // points in a board unit (a CSS px)
 type M = [number, number, number, number, number, number];
 const mul = (m: M, n: M): M => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
-/** A word in the PDF's WinAnsi encoding: Latin-1 as it is, a few signs swapped, anything else a "?". */
-const winAnsi = (t: string) => t.replace(/[−–]/g, "-").replace(/Ω/g, "Ohm").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, "...").replace(/[^\x20-\x7e\xa0-\xff]/g, "?").replace(/[\\()]/g, (c) => `\\${c}`).replace(/[\xa0-\xff]/g, (c) => `\\${c.charCodeAt(0).toString(8)}`);
+const FOREIGN = /[^\x20-\x7e\xa0-\xff\u2212\u2013\u2018\u2019\u201c\u201d\u2026]/; // what the PDF's own fonts have no letter for
+/** A word in the PDF's WinAnsi encoding: Latin-1 as it is, a few signs swapped (the rest is drawn as a picture, see `fillText`). */
+const winAnsi = (t: string) => t.replace(/[−–]/g, "-").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, "...").replace(/[^\x20-\x7e\xa0-\xff]/g, "?").replace(/[\\()]/g, (c) => `\\${c}`).replace(/[\xa0-\xff]/g, (c) => `\\${c.charCodeAt(0).toString(8)}`);
 
 interface Img { w: number; h: number; rgb: Uint8Array; alpha: Uint8Array | null }
 
@@ -71,6 +72,13 @@ class PdfCtx extends SvgCtx {
     const w = this.measureText(t).width, al = this.s.textAlign, bl = this.s.textBaseline;
     const dx = al === "center" ? -w / 2 : al === "right" || al === "end" ? -w : 0;
     const dy = bl === "top" || bl === "hanging" ? size * 0.8 : bl === "middle" ? size * 0.32 : bl === "bottom" || bl === "ideographic" ? -size * 0.22 : 0;
+    if (FOREIGN.test(t)) { // 漢字, Ω, an emoji: set by the window's own fonts and put in as a picture, as it is on the board
+      const k = (this.k * this.dpi) / 72, pad = size * 0.3, W = w + 2 * pad, H = size * 1.8, p = document.createElement("canvas"), g = p.getContext("2d")!;
+      p.width = Math.max(1, Math.min(4096, Math.ceil(W * k))); p.height = Math.max(1, Math.min(4096, Math.ceil(H * k)));
+      g.scale(p.width / W, p.height / H); g.font = this.s.font; g.fillStyle = this.s.fillStyle; g.fillText(t, pad, size * 1.3);
+      this.drawImage(p, x + dx - pad, y + dy - size * 1.3, W, H);
+      return;
+    }
     const m = mul(mul([1, 0, 0, -1, 0, this.H], this.s.m as M), [size, 0, 0, -size, x + dx, y + dy]);
     this.ops.push(`q ${this.gs(c[1] * this.s.globalAlpha)}${c[0]} rg BT /${font.replace(/-/g, "")} 1 Tf ${m.map((v) => +v.toFixed(4)).join(" ")} Tm (${winAnsi(t)}) Tj ET Q`);
   }
@@ -101,6 +109,7 @@ export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; ba
   const pagesId = 2, kids: number[] = [];
   objs.push("<< /Type /Catalog /Pages 2 0 R >>", ""); // 1, and 2 filled in at the end
   for (const s of sheets) {
+    await picturesIn(s.items);
     const [bw, bh] = [(s.box[2] - s.box[0]) * PT, (s.box[3] - s.box[1]) * PT];
     const [W, H] = s.paper ?? [bw, bh], z = s.paper ? Math.min((W - 36) / bw, (H - 36) / bh) : 1; // a fitted drawing keeps half an inch round it
     const ctx = new PdfCtx(H, look.dpi ?? 200), c = ctx as unknown as CanvasRenderingContext2D, k = PT * z;

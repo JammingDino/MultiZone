@@ -111,6 +111,15 @@ test("the eraser takes a shape by its outline, and a note or text anywhere on it
   assert.equal(B.eraseAt([stroke, rect, note], 350, 350, 1).length, 2);
 });
 
+test("a line moved, turned, scaled or half rubbed out takes no more room in the save than it did", async () => {
+  const { turnItems, rotateAbout } = await import("../src/lib/boardStyle.ts");
+  const line = { t: "stroke", c: "ink", w: 2, p: Array.from({ length: 60 }, (_, i) => [+(i * 1.237).toFixed(3), +(Math.sin(i) * 9).toFixed(3), 0.52]).flat() }, size = JSON.stringify(line).length;
+  let far = line;
+  for (let i = 0; i < 200; i++) far = B.moveItem(far, 1 / 3, -1 / 7);
+  far.p.forEach((n, i) => i % 3 < 2 && assert.ok(Math.abs(n - line.p[i] - (i % 3 ? -200 / 7 : 200 / 3)) < 0.002, "and 200 small moves don't drift"));
+  for (const it of [far, B.scaleItem(line, 1.37, 1.37, 3, 4), rotateAbout(line, 1, 2, 0.3), turnItems([line], [0])[0], ...B.erasePart([line], 30, 0, 12)]) assert.ok(JSON.stringify(it).length < size * 1.25, `${JSON.stringify(it).length} from ${size}`);
+});
+
 test("moving and resizing a selection: strokes, shapes, notes and text all follow", () => {
   const m = B.moveItem(stroke, 5, -5);
   assert.deepEqual(m.p, [15, 5, 0.5, 55, 5, 0.5]);
@@ -679,4 +688,14 @@ test("a pasted copy of a notebook's item is not the notebook's to redraw", () =>
   assert.equal("nb" in copy, false);
   assert.notEqual(copy.id, "nb1-0");
   assert.equal(items[0].nb, "nb1", "the original stays the notebook's");
+});
+
+test("a connector on typeset maths stays where it was left until the maths has a size", async () => {
+  const { relink, mathSizes, mathKey } = await import("../src/lib/board.ts");
+  const maths = { t: "math", id: "m", c: "ink", x: 0, y: 0, size: 30, s: "\\frac{a}{b}" }, line = { t: "shape", k: "arrow", c: "ink", w: 2, a: "m", x1: 20, y1: 10, x2: 300, y2: 10 }, l = [maths, line];
+  assert.equal(relink(l), l);
+  assert.equal("a" in relink([line])[0], false, "and lets go of maths that is gone");
+  mathSizes.set(mathKey(maths), [20, 40]);
+  assert.ok(Math.abs(relink(l)[1].x1 - 20) < 8 && relink(l) !== l);
+  mathSizes.clear();
 });

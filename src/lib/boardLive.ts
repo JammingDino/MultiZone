@@ -25,7 +25,7 @@ export function withIds(items: BoardItem[]): BoardItem[] {
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 /** The same items, by reference: cheap on a board of pictures; a false "changed" only costs a save. */
-const sameList = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+export const sameList = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** One item changed by both sides: each field I changed is mine, every other field is theirs. */
 export function mergeItem(base: BoardItem, mine: BoardItem, theirs: BoardItem): BoardItem {
@@ -74,6 +74,24 @@ export function merge3(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]
   // I changed the drawing order of what we both still have (bring to front): that order is mine, whatever they added around it.
   const common = (l: BoardItem[]) => l.filter((i) => i.u && B.has(i.u) && M.has(i.u) && T.has(i.u)).map((i) => i.u!);
   return same(common(mine), common(base)) ? out : reorder(out, (i) => i.u, common(mine));
+}
+
+/** An item as text, whatever order its fields are kept in (the app's database keeps its own). */
+const keyOf = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+const tally = (keys: string[]) => { const m = new Map<string, number>(); for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1); return m; };
+const take = (m: Map<string, number>, k: string) => { const n = m.get(k) ?? 0; if (n) m.set(k, n - 1); return n > 0; };
+
+/**
+ * The same three-way merge for a board that is not shared, whose items carry no `u` and are told apart by what they hold:
+ * another window or an agent saved while this one was being drawn on. What either side added stays, what either took away
+ * goes; an item both changed is kept both ways, so no work is lost. Mine keep their order, with theirs on top.
+ */
+export function mergePlain(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]): BoardItem[] {
+  const B = base.map(keyOf), T = theirs.map(keyOf), left = tally(T), known = tally(B);
+  const gone = tally(B.filter((k) => !take(left, k))); // what they took away, or changed
+  const out = mine.filter((it) => !take(gone, keyOf(it)));
+  theirs.forEach((it, i) => { if (!take(known, T[i]!)) out.push(it); });
+  return out;
 }
 
 /** The common ids' slots filled in `order`'s sequence: a change of order I made carries over; other items keep their places. */
@@ -176,6 +194,7 @@ export class LiveSync {
       while (this.wantPull || this.wantSave) {
         if (this.wantPull) { this.wantPull = false; await this.merge(); }
         if (this.wantSave) {
+          await this.handsOff();
           this.wantSave = false;
           const { items, pages } = this.io.local();
           const ids = withIds(items);
@@ -200,6 +219,9 @@ export class LiveSync {
     }
   }
 
+  /** A drag or a line begun while the host was being asked ends first: it would put back the board as it was when it began, without what others drew. */
+  private async handsOff() { while (!this.io.idle()) await new Promise((ok) => setTimeout(ok, 50)); }
+
   /** Edits wait for the host: kept (the window stores them), and tried again until it answers. */
   private wait() {
     this.offline = true;
@@ -223,6 +245,7 @@ export class LiveSync {
   private async merge() {
     const t = await this.io.get();
     if (t.rev < this.rev) return;
+    await this.handsOff();
     const { items, pages } = this.io.local();
     const merged = merge3(this.base, withIds(items), t.items);
     const mergedPages = mergePages(this.basePages, pages, t.pages);

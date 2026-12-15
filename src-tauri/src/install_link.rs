@@ -40,7 +40,7 @@ pub async fn open(app: &AppHandle, link: &str) -> AppResult<Value> {
     }
     let bytes = res.bytes().await.map_err(|e| AppError::Other(format!("Couldn't read the pack: {e}")))?;
     if bytes.len() > MAX_PACK {
-        return Err(AppError::Invalid("That pack is too big.".into()));
+        return Err(AppError::Invalid(format!("That pack is {:.1} MB, and a link can bring in {} MB. Download the file and import it instead.", bytes.len() as f64 / 1048576.0, MAX_PACK >> 20)));
     }
     let pack: Value = serde_json::from_slice(&bytes).map_err(|_| AppError::Invalid("That address is not a pack.".into()))?;
     let pack = crate::commands::packs::parse(pack)?;

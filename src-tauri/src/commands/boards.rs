@@ -10,7 +10,10 @@ use tauri::{AppHandle, Emitter, State};
 
 /// shortcut: a board's strokes are rewritten whole on every save; past ~5 MB
 /// that gets slow, so split strokes into rows of their own when boards grow.
-const MAX_STROKES_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_STROKES_BYTES: usize = 24 << 20;
+/// A shared board holds less: a friend's app from before 0.23.9 can't keep its copy of a bigger one, and would stop following it.
+/// shortcut: for everyone on the share, whatever their version; raise it when apps that old are gone.
+const SHARED_BYTES: usize = 8 << 20;
 
 /// A save whose `baseRev` is no longer the board's `updatedAt` (HTTP 409); the window and guest page look for "stale:".
 pub const STALE: &str = "stale: the board changed since you read it; read it again, merge, and save";
@@ -93,8 +96,10 @@ fn board(r: Row, with_items: bool) -> Board {
 const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1)";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
+    // Without the items: reading every board's ink and pictures to throw them away took half a second on a real library.
+    let cols = COLS.replacen(" items,", " '[]',", 1);
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT {COLS} FROM boards WHERE ?1 IS NULL OR project_id = ?1 ORDER BY updated_at DESC"
+        "SELECT {cols} FROM boards WHERE ?1 IS NULL OR project_id = ?1 ORDER BY updated_at DESC"
     ))
     .bind(project_id)
     .fetch_all(db)
@@ -138,9 +143,17 @@ pub(crate) fn items_text(items: &Value) -> AppResult<String> {
     }
     let text = items.to_string();
     if text.len() > MAX_STROKES_BYTES {
-        return Err(AppError::Invalid(format!("items are {} bytes; a board holds at most {MAX_STROKES_BYTES}", text.len())));
+        return Err(AppError::Invalid(format!("this board is full: its items are {:.1} MB and a board holds {} MB; move some to another board, or delete a picture", text.len() as f64 / 1048576.0, MAX_STROKES_BYTES >> 20)));
     }
     Ok(text)
+}
+
+/// Refuses items a shared board has no room for.
+pub(crate) fn fits_shared(len: usize) -> AppResult<()> {
+    if len > SHARED_BYTES {
+        return Err(AppError::Invalid(format!("this board is {:.1} MB and a shared board holds {} MB, so that friends with an older app can open it too; move some to another board, or take out a picture", len as f64 / 1048576.0, SHARED_BYTES >> 20)));
+    }
+    Ok(())
 }
 
 /// What a write means for the item list: `items` replaces it; an old client's
@@ -205,12 +218,11 @@ pub(crate) fn pages_text(body: &Value) -> AppResult<Option<String>> {
 pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let title = clean_title(body.get("title").and_then(Value::as_str).unwrap_or(""))?;
     let items = merged_items("[]", body)?.unwrap_or_else(|| "[]".into());
-    // A new board starts as Settings → Boards says (boardPaper, boardTouch, boardPaperColor).
+    // A new board starts as Settings → Boards says (boardPaper, boardPaperColor). What one finger does is read live from there.
     let app = crate::limit_resume::app_setting(db, "boardPaper").await;
     let pick = |v: Value, ok: &[&str], d: &str| v.as_str().filter(|s| ok.contains(s)).unwrap_or(d).to_string();
     let paper = one_of(body, "paper", PAPERS)?.unwrap_or_else(|| pick(app, PAPERS, "dots"));
-    let touch_default = pick(crate::limit_resume::app_setting(db, "boardTouch").await, TOUCH, "draw");
-    let touch = one_of(body, "touch", TOUCH)?.unwrap_or(touch_default);
+    let touch = one_of(body, "touch", TOUCH)?.unwrap_or_else(|| "draw".into());
     let pressure = one_of(body, "pressure", PRESSURE)?.unwrap_or_else(|| "normal".into());
     let colour_default = crate::limit_resume::app_setting(db, "boardPaperColor").await;
     let colour = body.get("paperColor").and_then(Value::as_str).or(colour_default.as_str()).unwrap_or("").chars().take(64).collect::<String>();
@@ -269,6 +281,8 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
             let mut v: Vec<Value> = serde_json::from_str(&t).unwrap_or_default();
             if crate::remote::share::with_ids(&mut v) { Value::Array(v).to_string() } else { t }
         });
+        let now = items.as_ref().map_or(0, String::len);
+        if now > current.len() { fits_shared(now)?; } // one that is over already may still be made smaller
     }
     if let (Some(p), None) = (&pages, &items) {
         // Pages written without items: what sat on a page that is gone goes with it.
@@ -429,6 +443,7 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
     let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
     let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
     let items = unshelve_images(db, id, &items).await?;
+    if crate::remote::share::board_shared(db, id).await { fits_shared(items.len())?; }
     let cur: (String, String) = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
     snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
     sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;
@@ -809,6 +824,10 @@ mod tests {
         for bad in [json!("x"), json!([1, null, "a"]), json!([{ "s": "no type" }]), json!([{ "t": 5 }])] {
             assert!(items_text(&bad).is_err(), "{bad}");
         }
+        let words = |n: usize| items_text(&json!([{ "t": "note", "s": "a".repeat(n) }]));
+        assert!(words(20 << 20).is_ok());
+        assert!(words(MAX_STROKES_BYTES).unwrap_err().to_string().contains("this board is full"));
+        assert!(MAX_STROKES_BYTES < crate::api::BOARD_BODY, "a full board still fits in a request");
     }
 
     async fn pool() -> SqlitePool {

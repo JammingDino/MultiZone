@@ -56,3 +56,28 @@ export function inkPressure(kind: string, p: number, curve: (p: number) => numbe
 
 /** The laser trail's width in board units: 12 px thinning to 2 as it fades (k is 1 fresh, 0 gone), so it scales with the zoom as Workings'. */
 export const laserWidth = (k: number, zoom: number): number => (10 * k + 2) / zoom;
+
+const LEAD_MS = 10, LEAD_PX = 28;
+/**
+ * Where the pen will be when this frame is seen: its last samples (`[x, y, ms]`, screen px, oldest first) carried on for a few ms. None while it is
+ * slow, turning or pulling up, where a guess would overshoot. Null: draw to where the pen is.
+ */
+export function penAhead(s: [number, number, number][]): [number, number] | null {
+  const n = s.length;
+  if (n < 4) return null;
+  const c = s[n - 1];
+  let i = n - 2;
+  while (i > 0 && c[2] - s[i][2] < 24) i--;
+  const a = s[i], m = s[(i + n - 1) >> 1], t1 = m[2] - a[2], t2 = c[2] - m[2];
+  if (t1 <= 0 || t2 <= 0 || t1 + t2 > 80) return null;
+  const [ux, uy, vx, vy] = [(m[0] - a[0]) / t1, (m[1] - a[1]) / t1, (c[0] - m[0]) / t2, (c[1] - m[1]) / t2], u = Math.hypot(ux, uy), v = Math.hypot(vx, vy);
+  if (v < 0.15 || u < 1e-6) return null;
+  const turn = (ux * vx + uy * vy) / (u * v);
+  if (turn < 0.85) return null;
+  const sure = ((turn - 0.85) / 0.15) * Math.min(1, v / u), far = Math.min(LEAD_PX, v * LEAD_MS * sure); // slowing down: lead less
+  return far < 0.5 ? null : [c[0] + (vx / v) * far, c[1] + (vy / v) * far];
+}
+
+/** The blunt end of a pen: X2 (bit 32 of `buttons`, also while it only hovers) or button 5 on the press. */
+export const isEraserEnd = (e: { pointerType: string; button: number; buttons: number }): boolean =>
+  e.pointerType === "eraser" || (e.pointerType === "pen" && ((e.buttons & 32) !== 0 || e.button === 5));

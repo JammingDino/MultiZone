@@ -26,6 +26,11 @@ export interface StripHost {
   stroke(): Stroke;
   /** Whether a finger writes in the strip (else it slides the box), as the board's One finger setting says. */
   touchWrites(): boolean;
+  /** Whether this pointer rubs out (the eraser in hand, or the pen's eraser end), and the rubbing: board units, `px` as in `add`. */
+  rubs(e: ReactPointerEvent): boolean;
+  rubAt(x: number, y: number, px: number): void;
+  rubTo(x: number, y: number, px: number): void;
+  rubEnd(): void;
   /** The pressure to record for this sample (0-1). */
   pressure(e: ReactPointerEvent): number;
   /** Finish and keep a stroke written in the strip; `px` is a screen pixel in board units at the strip's size. */
@@ -44,6 +49,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
   const cvRef = useRef<HTMLCanvasElement>(null);
   const live = useRef<{ id: number; s: Stroke } | null>(null);
   const slide = useRef<{ id: number; x: number; y: number; bx: number; by: number } | null>(null);
+  const rubbing = useRef<number | null>(null);
   const [mag, setMag] = useState(box.current?.mag ?? 3);
   const under = useRef<{ bmp: HTMLCanvasElement; items: BoardItem[]; key: string } | null>(null);
 
@@ -74,7 +80,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
     ctx.drawImage(c.bmp, 0, 0);
     ctx.setTransform(b.mag * d, 0, 0, b.mag * d, -b.x * b.mag * d, -b.y * b.mag * d);
     ctx.lineCap = ctx.lineJoin = "round";
-    if (live.current?.s.p.length) paintItem(ctx, live.current.s, host.ink(), host.units());
+    if (live.current?.s.p.length) paintItem(ctx, { ...live.current.s }, host.ink(), host.units());
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = "#4f6bff12"; ctx.fillRect(W * 0.8, 0, W * 0.2, H); // lift here and the box moves on
   };
@@ -110,8 +116,11 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     if (e.pointerType === "touch" && !host.touchWrites()) { slide.current = { id: e.pointerId, x: e.clientX, y: e.clientY, bx: box.current!.x, by: box.current!.y }; return; }
-    if (e.button > 0 || live.current) return;
-    const s = host.stroke(), [x, y] = toBoard(e);
+    if (live.current || rubbing.current !== null) return;
+    const [x, y] = toBoard(e);
+    if (host.rubs(e)) { rubbing.current = e.pointerId; host.rubAt(x, y, 1 / box.current!.mag); paint(); return; }
+    if (e.button > 0) return;
+    const s = host.stroke();
     s.p = [x, y, host.pressure(e)];
     live.current = { id: e.pointerId, s };
     paint();
@@ -119,6 +128,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const sl = slide.current, b = box.current!;
     if (sl && e.pointerId === sl.id) { b.x = sl.bx - (e.clientX - sl.x) / b.mag; b.y = sl.by - (e.clientY - sl.y) / b.mag; paint(); host.redraw(); return; }
+    if (rubbing.current === e.pointerId) { host.rubTo(...toBoard(e), 1 / b.mag); paint(); return; }
     const l = live.current; if (!l || e.pointerId !== l.id) return;
     const evs = e.nativeEvent.getCoalescedEvents?.() ?? [];
     for (const q of evs.length ? evs : [e.nativeEvent]) { const [x, y] = toBoard(q as unknown as ReactPointerEvent); l.s.p.push(x, y, host.pressure(e)); }
@@ -127,6 +137,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const sl = slide.current, b = box.current!;
     if (sl && e.pointerId === sl.id) { slide.current = null; b.lineX = b.x; keepInView(); return; }
+    if (rubbing.current === e.pointerId) { rubbing.current = null; host.rubEnd(); paint(); return; }
     const l = live.current; if (!l || e.pointerId !== l.id) return;
     live.current = null;
     if (e.type !== "pointercancel" && l.s.p.length >= 3) host.add(l.s, 1 / b.mag);

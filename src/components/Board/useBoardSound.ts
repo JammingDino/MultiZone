@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import type { RecEvent } from "@/lib/boardPages";
+import { recordSound } from "@/lib/boardSound";
 
 type Opts = {
   boardId: string;
@@ -33,6 +34,7 @@ export function useBoardSound(o: Opts) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const raf = useRef(0);
   const lastPos = useRef(0);
+  const stopRef = useRef(() => {});
   const { replay, recAt, events, redraw, save, say, boardId, source } = o;
 
   const halt = useCallback(() => {
@@ -50,30 +52,26 @@ export function useBoardSound(o: Opts) {
 
   // A new or removed recording means the cached audio is stale.
   useEffect(() => { audio.current = null; }, [ms, boardId]);
-  useEffect(() => () => { halt(); rec.current?.stream.getTracks().forEach((t) => t.stop()); recAt.current = null; replay.current = null; }, [halt, recAt, replay]);
+  // The tab closed while it records: the sound so far is kept (the recorder's own stop saves it and lets the microphone go).
+  useEffect(() => () => { halt(); stopRef.current(); replay.current = null; }, [halt, replay]);
 
   const start = async () => {
+    let full = false;
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This window cannot record sound.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
-      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-      const chunks: Blob[] = [];
-      r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      r.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
+      const r = recordSound(stream, () => { full = true; stopRef.current(); }, (sound) => {
         const len = Math.max(1, rec.current?.len ?? 1);
         rec.current = null;
         const fr = new FileReader();
         fr.onload = () => {
           save();
-          api.setBoardAudio(boardId, String(fr.result), len, source, events.current).then(() => { setMs(len); say("The sound is saved with the board. Press play to hear it with the drawing."); }).catch((e) => say(plainError(e)));
+          api.setBoardAudio(boardId, String(fr.result), len, source, events.current).then(() => { setMs(len); say(full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing."); }).catch((e) => say(plainError(e)));
         };
-        fr.readAsDataURL(new Blob(chunks, { type: r.mimeType || "audio/webm" }));
-      };
+        fr.readAsDataURL(sound);
+      });
       events.current = [];
       rec.current = { r, stream, len: 0 };
-      r.start();
       recAt.current = performance.now();
       setMode("recording");
     } catch (e) { say(plainError(e)); }
@@ -85,6 +83,7 @@ export function useBoardSound(o: Opts) {
     setMode("idle");
     rec.current.r.stop();
   };
+  stopRef.current = stop;
   const tick = useCallback(() => {
     const a = audio.current;
     if (!a) return;
