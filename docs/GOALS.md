@@ -40,7 +40,7 @@ Where things live: worktrees under the app's data folder, `goals/<goal id>/goal`
 
 - A worker cut off mid-turn carries that turn on from its last finished step, in the same chat and worktree. One whose turn had ended goes straight to its merge. It doesn't count as another try.
 - The check runs on the merge before it is committed, so a close during the check leaves the goal branch as it was. A merge that had been committed is recognised, not made twice.
-- Commands an agent was running are stopped at the next start (macOS and Linux; on Windows they run on), and a git lock they left in a goal's own worktrees is removed, as are worktrees of finished items.
+- Commands an agent was running are stopped by a quit, and after a crash at the next start (macOS and Linux; on Windows they run on), and a git lock they left in a goal's own worktrees is removed, as are worktrees of finished items.
 
 ## The API
 
