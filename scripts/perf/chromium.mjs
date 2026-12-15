@@ -38,6 +38,7 @@ export async function browser({ width, height, scale, cpu = 3 }) {
   await cdp("Page.enable"); await cdp("Runtime.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
   await cdp("Emulation.setCPUThrottlingRate", { rate: cpu });
+  await cdp("Emulation.setFocusEmulationEnabled", { enabled: true }); // a headless page is never the focused one otherwise
   return {
     cdp, on,
     screen: (s) => cdp("Emulation.setDeviceMetricsOverride", { width: s.width, height: s.height, deviceScaleFactor: s.scale, mobile: false }),

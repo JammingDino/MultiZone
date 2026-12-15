@@ -20,7 +20,7 @@
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
 // Run it on an otherwise idle Mac; without --screen the window must stay visible, as a covered one gets no frames.
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync, openSync, writeSync } from "node:fs";
 import { homedir, tmpdir, loadavg } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -208,6 +208,9 @@ const mock = spawn("node", [join(HERE, "../mock-provider.mjs"), "--port", String
 if (opt("fresh") !== undefined || argv.includes("--fresh")) rmSync(DATA, { recursive: true, force: true });
 if (!existsSync(DB) || sql("select count(*) from chats where id like 'pc-%'").trim() === "0") { console.log(`seeding ${PROFILE}…`); await seed(); }
 
+// What the last run's streamed answers added, so every run times the same chats.
+sql("PRAGMA trusted_schema=ON; DELETE FROM messages WHERE chat_id LIKE 'pc-%' AND id NOT LIKE 'pm-%';");
+
 /** Compilers at work: a number taken beside one is not worth quoting. */
 const builders = () => { try { return execFileSync("pgrep", ["-f", "bin/rustc |bin/cargo |vite(\\.js)? build"]).toString().trim().split("\n").length; } catch { return 0; } };
 const raw = { label: LABEL, seed: SEED, load: loadavg(), builders: builders(), at: new Date().toISOString(), screen: SCREEN, cpu: CPU, panes: PANES, startup: [], use: [] };
@@ -223,7 +226,7 @@ if (SCREEN) {
   report(r.uses.flat());
   if (r.useTrace) {
     raw.useWhere = {}; raw.frameWork = {};
-    if (PROFILE_JS) writeFileSync(join(OUT, `${NAME}-trace.json`), JSON.stringify(r.useTrace));
+    if (PROFILE_JS) { const f = openSync(join(OUT, `${NAME}-trace.jsonl`), "w"); r.useTrace.forEach((e) => writeSync(f, JSON.stringify(e) + "\n")); } // too long for one string
     const marks = r.useTrace.filter((e) => e.cat?.includes("blink.user_timing") && e.name.startsWith("mz:"));
     for (const n of new Set(marks.filter((m) => m.name.endsWith(":start")).map((m) => m.name.slice(3, -6)))) {
       const s = marks.filter((m) => m.name === `mz:${n}:start`).at(-1), e = marks.filter((m) => m.name === `mz:${n}:end`).at(-1);

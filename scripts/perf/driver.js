@@ -61,7 +61,7 @@
     thread: () => $$(".mz-thread").find(shown),
     msg: (id) => $$(`[data-msg~="${id}"]`).some((e) => shown(e) || shown(e.firstElementChild)),
     anyMsg: () => $$("[data-msg]").some((e) => shown(e) || shown(e.firstElementChild)),
-    open: (title) => app.rows().find((r) => r.textContent.trim().startsWith(title))?.click(),
+    row: (title) => app.rows().find((r) => r.textContent.trim().startsWith(title)),
     button: (title) => $$("button").find((b) => b.title === title && shown(b)),
     dialog: () => $$('[role="dialog"]').find(shown),
     search: () => $('input[placeholder="Search messages"]'),
@@ -134,18 +134,26 @@
     gapsOut(name, gaps);
   }
 
+  // A row clicked as a hand does it: the button is down for 80 ms, and the time runs from when it comes up.
+  const open = async (title) => {
+    const el = A().row(title), p = (type, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, buttons }));
+    p("pointerdown", 1); await sleep(80);
+    return () => { p("pointerup", 0); el.click(); };
+  };
+  const openStep = async (name, title, done) => step(name, await open(title), done);
+
   async function use() {
     const a = A();
     await until(() => a.sidebar() && a.composer() && !a.covered());
     await sleep(2500);
     const rep = cfg.rep ?? 5;
-    for (const [i, c] of (cfg.small ?? []).entries()) { await step(i ? "open small chat" : "open small chat (first)", () => a.open(c.title), () => a.msg(c.last)); await sleep(350); }
-    for (let r = 0; r < rep; r++) for (const c of (cfg.small ?? []).slice(0, 2)) { await step("back to small chat", () => a.open(c.title), () => a.msg(c.last)); await sleep(250); }
+    for (const [i, c] of (cfg.small ?? []).entries()) { await openStep(i ? "open small chat" : "open small chat (first)", c.title, () => a.msg(c.last)); await sleep(350); }
+    for (let r = 0; r < rep; r++) for (const c of (cfg.small ?? []).slice(0, 2)) { await openStep("back to small chat", c.title, () => a.msg(c.last)); await sleep(250); }
     if (cfg.large) {
-      await step("open large chat (first)", () => a.open(cfg.large.title), () => a.msg(cfg.large.last)); await sleep(1500);
+      await openStep("open large chat (first)", cfg.large.title, () => a.msg(cfg.large.last)); await sleep(1500);
       for (let r = 0; r < rep; r++) {
-        await step("large to small", () => a.open(cfg.small[0].title), () => a.msg(cfg.small[0].last)); await sleep(400);
-        await step("back to large chat", () => a.open(cfg.large.title), () => a.msg(cfg.large.last)); await sleep(700);
+        await openStep("large to small", cfg.small[0].title, () => a.msg(cfg.small[0].last)); await sleep(400);
+        await openStep("back to large chat", cfg.large.title, () => a.msg(cfg.large.last)); await sleep(700);
       }
       await typing("keys, large chat open", 60); clear();
       const t = a.thread(); t.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
@@ -162,7 +170,7 @@
       await step(r ? "open palette" : "open palette (first)", () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })), () => $('[role="dialog"] [role="option"]')); await sleep(250);
       await step("close palette", () => a.dialog().querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), () => !a.dialog()); await sleep(200);
     }
-    for (const [i, b] of (cfg.boards ?? []).entries()) { await step(i ? "open board" : "open board (first)", () => a.open(b), () => a.board()); await sleep(700); }
+    for (const [i, b] of (cfg.boards ?? []).entries()) { await openStep(i ? "open board" : "open board (first)", b, () => a.board()); await sleep(700); }
     if (a.search?.()) {
       const el = a.sidebarScroller(); await scroll("scroll sidebar", el, 60, 400); el.scrollTop = 0;
       for (const q of cfg.queries ?? []) {
@@ -171,11 +179,11 @@
       }
       const s = a.search(); s.focus(); s.select(); document.execCommand("delete"); await sleep(400);
     }
-    a.open(cfg.small[2].title); await until(() => a.msg(cfg.small[2].last)); await sleep(500);
+    (await open(cfg.small[2].title))(); await until(() => a.msg(cfg.small[2].last)); await sleep(500);
     clear(); await typing("keys, small chat", 60); clear();
     await resize("resize pane, small chat");
     if (cfg.large && cfg.stream) {
-      a.open(cfg.large.title); await until(() => a.msg(cfg.large.last)); await sleep(800);
+      (await open(cfg.large.title))(); await until(() => a.msg(cfg.large.last)); await sleep(800);
       const box = a.composer(); box.focus(); type(cfg.stream);
       if (!box.value.includes(cfg.stream)) throw new Error("stream: the prompt did not reach the composer"); await sleep(200);
       await step("send to first token", () => a.send(), () => a.streaming());
