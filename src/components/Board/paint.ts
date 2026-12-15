@@ -612,7 +612,11 @@ function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
   const round = (x: number, y: number, r: number) => also(x - r, y - r, x + r, y + r);
   if (it.t === "shape") {
     const wire = it.k === "line" || it.k === "arrow", size = it.size ?? 15, [x, y] = labelPoint(it);
-    if (wire) { const p = connectorPath(it); for (let i = 0; i < p.length; i += 2) round(p[i], p[i + 1], it.w); by((12 + it.w * 3) * Math.max(1, it.hz ?? 1)); }
+    if (wire) { // turned about its middle, as it is drawn
+      const p = connectorPath(it), [cx, cy, c, s] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)];
+      for (let i = 0; i < p.length; i += 2) { const [dx, dy] = [p[i] - cx, p[i + 1] - cy]; round(cx + dx * c - dy * s, cy + dx * s + dy * c, it.w); }
+      by((12 + it.w * 3) * Math.max(1, it.hz ?? 1));
+    }
     if (it.s) { // centred on its middle; a turned shape's turns with it
       const wide = Math.abs(it.x2 - it.x1), [w, h] = wordsAt(it.s, `${size}px sans-serif`, size, wire ? 160 : wide * (it.k === "rect" ? 0.94 : it.k === "diamond" ? 0.62 : 0.8) || 1);
       const [hw, hh] = [wire ? w + 8 : w / 2, h / 2 + size];
