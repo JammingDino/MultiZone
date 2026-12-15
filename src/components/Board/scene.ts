@@ -1,6 +1,6 @@
 import { bounds, inlineTex, type Box, type Units, type View } from "@/lib/board";
 import type { BoardItem, BoardMath } from "@/lib/types";
-import { detail, dotsFor, paintItem, paintJunctions, startLabels } from "./paint";
+import { detail, dotsFor, inkBox, oldInk, paintItem, paintJunctions, paperFill, startLabels } from "./paint";
 import { BoardTiles, type Change, type Source } from "./tiles";
 
 const boxes = new WeakMap<BoardItem, Box>();
@@ -14,8 +14,9 @@ export const boxOf = (items: BoardItem[]): Box | null => {
   for (const it of items) { const b = itemBox(it); if (!o) o = [...b]; else { o[0] = Math.min(o[0], b[0]); o[1] = Math.min(o[1], b[1]); o[2] = Math.max(o[2], b[2]); o[3] = Math.max(o[3], b[3]); } }
   return o;
 };
-/** How far past its box an item may paint: a nib's width, or a label, an arrow's head, a shadow. */
-const reach = (it: BoardItem): Box => { const b = itemBox(it), m = it.t === "stroke" ? it.w * 2 + 1 : 40; return [b[0] - m, b[1] - m, b[2] + m, b[3] + m]; };
+
+const reach = (it: BoardItem) => inkBox(it, itemBox(it));
+const SHADE = 10; // device px past an item's ink: a note's shadow, and the softness of an edge
 
 const texOf = new WeakMap<BoardItem[], [number, BoardMath][]>();
 /** The items with maths to typeset (a maths item, or words with $…$ in them), by index, found once a list. */
@@ -25,7 +26,7 @@ export const mathsIn = (items: BoardItem[]) => {
   return l;
 };
 
-export interface Look { items: BoardItem[]; ink: string; units: Units; /** anything else the whole picture hangs on */ key: string; /** counts pictures that have loaded */ img: number; /** the item being typed into, drawn by its text box instead */ edit: number; /** a drag is under way: what it changes is lifted out of the tiles and drawn over them */ drag: boolean }
+export interface Look { items: BoardItem[]; ink: string; units: Units; /** the sheet's colour, for a shape filled with "paper", and the Smoothing setting, for ink from before it: tiles are painted between frames too, when another board may have set its own */ paper: string; smooth: number; /** anything else the whole picture hangs on */ key: string; /** counts sharper pages drawn since */ img: number; /** the item being typed into, drawn by its text box instead */ edit: number; /** a drag is under way: what it changes is lifted out of the tiles and drawn over them */ drag: boolean }
 
 /** A board's settled items on tiles: works out what changed since the last frame, so only that is painted again. */
 export class Scene implements Source {
@@ -35,6 +36,7 @@ export class Scene implements Source {
   private hidden = new Set<number>(); // typeset over the canvas instead
   private from = 0; // the first of the items just added on top
   private lifted = new Set<number>();
+  private came = new Set<string>(); // pictures in since the last frame
   private tiles: BoardTiles;
 
   constructor(again: () => void) { this.tiles = new BoardTiles(this, again); }
@@ -42,13 +44,17 @@ export class Scene implements Source {
   /** Another page: nothing of the last one may show while it is painted. */
   clear() { this.tiles.clear(); this.was = null; this.lifted.clear(); }
 
+  /** A picture has loaded; whether it is on this board. */
+  loaded(src: string) { const on = !!this.was?.items.some((it) => it.t === "image" && it.src === src); if (on) this.came.add(src); return on; }
+
   private sees(i: number, b: Box) { const a = this.at, k = i * 4; return a[k] <= b[2] && a[k + 2] >= b[0] && a[k + 1] <= b[3] && a[k + 3] >= b[1]; }
   private item(g: CanvasRenderingContext2D, i: number) { paintItem(g, this.now.items[i], this.now.ink, this.now.units); }
   private shown = (i: number) => i !== this.now.edit && !this.lifted.has(i) && !this.hidden.has(i);
 
-  paint(g: CanvasRenderingContext2D, box: Box, scale: number) {
-    const { items, ink } = this.now;
-    detail.scale = scale;
+  private begin(scale: number) { detail.scale = scale; paperFill.c = this.now.paper; oldInk.smooth = this.now.smooth; }
+  paint(g: CanvasRenderingContext2D, at: Box, scale: number) {
+    const { items, ink } = this.now, m = SHADE / scale, box: Box = [at[0] - m, at[1] - m, at[2] + m, at[3] + m];
+    this.begin(scale);
     startLabels(true);
     const seen: number[] = [];
     for (let i = 0; i < items.length; i++) {
@@ -61,8 +67,9 @@ export class Scene implements Source {
     startLabels(false);
     detail.scale = Infinity;
   }
-  paintAdded(g: CanvasRenderingContext2D, box: Box, scale: number) {
-    detail.scale = scale;
+  paintAdded(g: CanvasRenderingContext2D, at: Box, scale: number) {
+    const m = SHADE / scale, box: Box = [at[0] - m, at[1] - m, at[2] + m, at[3] + m];
+    this.begin(scale);
     for (let i = this.from; i < this.now.items.length; i++) if (this.shown(i) && this.sees(i, box)) this.item(g, i);
     detail.scale = Infinity;
   }
@@ -71,8 +78,9 @@ export class Scene implements Source {
     const w = this.was, n = this.now;
     if (!w) return null;
     const dirty: Box[] = [], added: Box[] = [], a = w.items, b = n.items;
-    if (w.edit !== n.edit) for (const [l, i] of [[a, w.edit], [b, n.edit]] as const) if (l[i]) dirty.push(reach(l[i]));
+    if (a[w.edit] !== b[n.edit]) for (const [l, i] of [[a, w.edit], [b, n.edit]] as const) if (l[i]) dirty.push(reach(l[i]));
     if (!n.drag && this.lifted.size) { for (const i of this.lifted) if (b[i]) dirty.push(reach(b[i])); this.lifted.clear(); }
+    if (this.came.size) { for (const it of b) if (it.t === "image" && this.came.has(it.src)) dirty.push(reach(it)); this.came.clear(); }
     if (a !== b) {
       let p = 0, q = 0;
       const least = Math.min(a.length, b.length);
@@ -82,7 +90,7 @@ export class Scene implements Source {
       if (n.drag && a.length === b.length) {
         gone.forEach((it, k) => { if (it !== come[k] && !this.lifted.has(p + k)) { this.lifted.add(p + k); dirty.push(reach(it)); } });
       } else {
-        if (!gone.length && !q && come.every((it) => it.t !== "dim" && it.t !== "ruler" && !(it.t === "stroke" && it.e))) { this.from = p; for (const it of come) added.push(reach(it)); }
+        if (!gone.length && !q && !dotsFor(b).length && come.every((it) => it.t !== "dim" && it.t !== "ruler" && !(it.t === "stroke" && it.e))) { this.from = p; for (const it of come) added.push(reach(it)); }
         else {
           const A = new Set(gone), B = new Set(come), stay = come.filter((it) => A.has(it));
           for (const it of gone) if (!B.has(it)) dirty.push(reach(it));
@@ -97,7 +105,8 @@ export class Scene implements Source {
         for (const d of [...d0.filter((x) => !h1.has(String(x))), ...d1.filter((x) => !h0.has(String(x)))]) dirty.push([d[0] - 5, d[1] - 5, d[0] + 5, d[1] + 5]);
       }
     }
-    if (w.img !== n.img || dirty.length > 400) return { all: true, dirty: [], added: [] };
+    if (w.img !== n.img) return { all: true, dirty: [], added: [] };
+    if (dirty.length > 400) return { dirty: [dirty.reduce((x, y) => [Math.min(x[0], y[0]), Math.min(x[1], y[1]), Math.max(x[2], y[2]), Math.max(x[3], y[3])])], added }; // as one box, and still at once: what is put down must not be gone for a frame
     return dirty.length || added.length ? { dirty, added } : null;
   }
 
@@ -115,8 +124,9 @@ export class Scene implements Source {
     this.tiles.draw(ctx, v, dpr, W, H, ch, end);
     if (!this.lifted.size) return;
     const r = v.z * dpr, box: Box = [-v.x / v.z, -v.y / v.z, (W / dpr - v.x) / v.z, (H / dpr - v.y) / v.z];
-    ctx.setTransform(r, 0, 0, r, v.x * dpr, v.y * dpr);
-    detail.scale = r;
+    ctx.setTransform(r, 0, 0, r, Math.round(v.x * dpr), Math.round(v.y * dpr)); // where its tiles had it
+    this.begin(r);
+    ctx.lineCap = ctx.lineJoin = "round";
     for (const i of [...this.lifted].sort((x, y) => x - y)) if (i !== look.edit && !this.hidden.has(i) && this.sees(i, box)) this.item(ctx, i);
     detail.scale = Infinity;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

@@ -36,11 +36,11 @@ import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
-import { LiveSync, merge3, mergePages, withIds } from "@/lib/boardLive";
+import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
-import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem, paperFill, setImageLoaded, wrap } from "./paint";
+import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem, paperFill, onImageLoaded, wrap } from "./paint";
 import { Scene, boxOf, itemBox, mathsIn, remeasure } from "./scene";
 import { LiveInk } from "./liveInk";
 import { paintSelection, type Theme } from "./overlay";
@@ -94,7 +94,8 @@ const COLOURS = PEN_COLOURS;
 /** The original's palette on a dark board: the same hues, lighter. */
 const COLOURS_DARK = PEN_COLOURS_DARK;
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
-const SAVE_MS = 400;
+const SAVE_MS = 40; // a change is saved this soon, however fast the next follows; a board slow to save waits 20 times as long as that took
+const SAVE_MAX = 2000;
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
@@ -381,7 +382,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
     paintGrid(ctx, m.paper, v, dpr, cv.width, cv.height, ink);
-    (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, drag: g === "move" || g === "resize" || g === "crop",
+    (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, drag: g === "move" || g === "resize" || g === "crop", paper: paperFill.c, smooth: oldInk.smooth,
       key: `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${dpr}|${cur.current}` }, v, dpr, cv.width, cv.height, view.end);
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
@@ -629,12 +630,39 @@ export function BoardTab({ boardId }: { boardId: string }) {
     lists.current[cur.current] = strokes.current;
     return joinPages(lists.current, pagesRef.current);
   };
-  const save = useCallback(() => {
+  /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
+  const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number }>({ items: [], pages: [], rev: 0 });
+  const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef(0), wanted = useRef(0);
+  const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current;
+  /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
+  const handsOff = async () => { while (!idle()) await new Promise((ok) => window.setTimeout(ok, 100)); };
+  const save = useCallback((): Promise<void> => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
     if (live.current) { live.current.save(); return Promise.resolve(); }
-    return api.updateBoard(boardId, { items: allItems(), pages: pagesRef.current }, SOURCE).catch((e) => setState(plainError(e)));
-  }, [boardId]);
+    const push = async () => { // one at a time, each from the revision the last one left
+      const items = allItems(), pages = pagesRef.current, t0 = performance.now();
+      try {
+        const b = await api.updateBoard(boardId, { items, pages, baseRev: agreed.current.rev }, SOURCE);
+        agreed.current = { items, pages, rev: b.updatedAt };
+        saveMs.current = performance.now() - t0;
+        setState((s) => (s === "loading" ? s : "ready"));
+      } catch (e0) {
+        let e = e0;
+        if (isStale(e)) try { await takeRef.current(); return await push(); } catch (e1) { e = e1; } // someone saved first: theirs with mine, then again
+        setState(plainError(e));
+        if (!saveTimer.current) saveTimer.current = window.setTimeout(save, 5000); // still only here: try again
+      }
+    };
+    return (saving.current = saving.current.then(push));
+  }, [boardId]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest are refs
+  /** Save in a moment; not while the pen is down, when it would cost the line a frame, unless it has been down a while. */
+  const saveSoon = useCallback(() => {
+    if (saveTimer.current) return;
+    wanted.current = performance.now();
+    const go = () => { if (gesture.current && performance.now() - wanted.current < SAVE_MAX) saveTimer.current = window.setTimeout(go, 60); else void save(); };
+    saveTimer.current = window.setTimeout(go, Math.min(SAVE_MAX, Math.max(SAVE_MS, saveMs.current * 20)));
+  }, [save]);
   /** Take a whole board's items and pages (a load, or a server change): the page in front stays in front when it still exists. */
   const setAll = (items: BoardItem[], pgs?: BoardPage[]) => {
     const ps = normPages(pgs);
@@ -646,6 +674,53 @@ export function BoardTab({ boardId }: { boardId: string }) {
     strokes.current = lists.current[cur.current];
     sel.current = [];
     setSelN(0);
+  };
+  /** A whole board as the app has it, in place of what is here. */
+  const setBoardAs = (b: Board) => {
+    setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
+    agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt };
+  };
+  /** The same items and pages with the view, the page in front and the selection kept. */
+  const show = (items: BoardItem[], pages: BoardPage[]) => {
+    const had = sel.current.map((i) => strokes.current[i]).filter(Boolean);
+    const ps = normPages(pages);
+    if (JSON.stringify(ps) !== JSON.stringify(pagesRef.current)) { pagesRef.current = ps; setPages(ps); }
+    lists.current = splitPages(items, ps);
+    cur.current = Math.min(cur.current, ps.length - 1);
+    setCurN(cur.current);
+    strokes.current = lists.current[cur.current];
+    sel.current = had.map((h) => strokes.current.findIndex((it) => it === h || (!!h.u && it.u === h.u))).filter((i) => i >= 0);
+    setSelN(sel.current.length);
+    redraw();
+  };
+  /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save. */
+  const take = (b: Board) => {
+    const theirs = cleanItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
+    if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt };
+    if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
+    show(l ? merge3(was.items, withIds(mine), theirs) : mergePlain(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
+    saveSoon();
+  };
+  /** Read the board again and take it in, once the hand is off it. */
+  const takeNow = async () => {
+    for (;;) {
+      await handsOff();
+      const b = await api.getBoard(boardId);
+      if (!idle()) continue; // picked up the pen meanwhile: read again when it lifts
+      take(b);
+      noteMeta(b);
+      redraw();
+      return;
+    }
+  };
+  const takeRef = useRef(takeNow);
+  takeRef.current = takeNow;
+  const noteMeta = (b: Board) => {
+    sound.setMs(b.recordingMs ?? null);
+    setNotebookId((had) => { if (!had && b.notebookId) setPanel("notebook"); return b.notebookId ?? null; });
+    theme.current = null;
+    metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
+    setMeta(metaRef.current);
   };
   const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, events: recEvents, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
 
@@ -663,27 +738,28 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redo.current = [];
     strokes.current = next;
     setHist({ u: undo.current.length, r: 0 });
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(save, SAVE_MS);
+    saveSoon();
     redraw();
-  }, [save, redraw]);
+  }, [saveSoon, redraw]);
 
+  /** From `was` to `to`; when another window or an agent has changed the board since, only what that step changed. */
+  const mergeStep = (was: BoardItem[], to: BoardItem[]) => (strokes.current === was ? to : mergePlain(was, to, strokes.current));
   const step = useCallback((back: boolean) => {
+    if (gesture.current && gesture.current !== "pinch" && gesture.current !== "pan") return; // a line or a drag under way ends first
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
     to.current.push(ch);
     // Shared: merge the step onto the board as it is now, so others' edits since stay.
-    strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : back ? ch.b : ch.a;
+    strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a);
     sel.current = [];
     setSelN(0);
     setHist({ u: undo.current.length, r: redo.current.length });
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(save, SAVE_MS);
+    saveSoon();
     redraw();
-  }, [save, redraw]);
+  }, [saveSoon, redraw]);
 
-  useEffect(() => { setImageLoaded(() => { imgVer.current++; redraw(); }); }, [redraw]);
+  useEffect(() => onImageLoaded((src) => { if (scene.current?.loaded(src)) redraw(); }), [redraw]);
   useEffect(() => { if (tool !== "measure") setMeasured((m) => { if (m) shapeDraft.current = null; return null; }); }, [tool]);
   useEffect(() => { if (!POLY_TOOLS.includes(tool) && polyPend.current) { if (polyKind.current === "polyline") finishPoly(); else polyPend.current = shapeDraft.current = null; } }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps -- a polyline left half drawn is kept as it stands
 
@@ -695,7 +771,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (!alive) return;
         titleRef.current = b.title;
         noteJoined(b.joined);
-        setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
+        setBoardAs(b);
         if (!viewRestored.current) { // the first load: each page's view as it was left last time
           viewRestored.current = true;
           try {
@@ -704,11 +780,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             if (views.current[cur.current]) view.current = views.current[cur.current];
           } catch { /* nothing kept, or private window */ }
         }
-        sound.setMs(b.recordingMs ?? null);
-        setNotebookId((had) => { if (!had && b.notebookId) setPanel("notebook"); return b.notebookId ?? null; });
-        theme.current = null;
-        metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
-        setMeta(metaRef.current);
+        noteMeta(b);
         undo.current = [];
         redo.current = [];
         setHist({ u: 0, r: 0 });
@@ -730,12 +802,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const un = api.onBoardsChanged(({ id, deleted, source }) => {
       if (id !== boardId || deleted || source === SOURCE) return;
       if (live.current) live.current.pull(); // shared: merge theirs with ours, keep undo
-      else if (!saveTimer.current) void load();
+      else void takeRef.current().catch((e) => alive && setState(plainError(e)));
     });
     return () => {
       alive = false;
       void un.then((f) => f());
-      if (saveTimer.current) save();
+      letGoRef.current(); // the tab closed with the pen still down: its line too
+      if (saveTimer.current) void save();
     };
   }, [boardId, redraw, save]);
 
@@ -748,23 +821,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const here = new Set((sh?.people ?? []).map((p) => p.id));
     for (const id of cursors.current.keys()) if (!on || !here.has(id)) cursors.current.delete(id);
     if (on === !!live.current) { redraw(); return; }
-    if (!on) { live.current = null; redraw(); return; }
+    if (!on) { const l = live.current!; agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = null; redraw(); return; }
     live.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: cleanItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
       put: (items, pages, baseRev) => api.updateBoard(boardId, { items, pages, baseRev }, SOURCE).then((b) => b.updatedAt),
       local: () => ({ items: allItems(), pages: pagesRef.current }),
-      apply: (items, pages) => { // keep the page in front, the view and the selection (by u)
-        const keep = sel.current.map((i) => strokes.current[i]?.u).filter(Boolean);
-        const ps = normPages(pages);
-        if (JSON.stringify(ps) !== JSON.stringify(pagesRef.current)) { pagesRef.current = ps; setPages(ps); }
-        lists.current = splitPages(items, ps);
-        cur.current = Math.min(cur.current, ps.length - 1);
-        strokes.current = lists.current[cur.current];
-        sel.current = keep.map((u) => strokes.current.findIndex((it) => it.u === u)).filter((i) => i >= 0);
-        setSelN(sel.current.length);
-        redraw();
-      },
-      idle: () => !gesture.current && !pointers.current.size && editIdx.current < 0,
+      apply: show,
+      idle,
       error: (e) => setNote(plainError(e)),
       offline: (on, kept) => {
         setOffline(on);
@@ -975,6 +1038,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const checkDpr = () => { if (window.devicePixelRatio !== ratio) onDpr(); }; // the query's event does not always come, so the pointer's first move on the board looks too
     window.addEventListener("resize", checkDpr);
     wrap.addEventListener("pointermove", checkDpr, { passive: true });
+    cv.addEventListener("contextrestored", redraw); // the graphics card was reset: the canvas is empty until it is drawn again
     const at = (e: { clientX: number; clientY: number }): Pt => {
       const r = cv.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -1027,6 +1091,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       mq?.removeEventListener("change", onDpr);
       window.removeEventListener("resize", checkDpr);
       wrap.removeEventListener("pointermove", checkDpr);
+      cv.removeEventListener("contextrestored", redraw);
       mo.disconnect();
       calm.removeEventListener("change", onCalm);
       cv.removeEventListener("pointerrawupdate", onRaw);
@@ -1275,9 +1340,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A Mermaid flowchart becomes boxes and arrows below what is there; the board reloads from the change. */
   const addFlowchart = async (code: string) => {
     try {
-      if (saveTimer.current) save();
+      if (saveTimer.current) await save();
       const r = await api.addFlowchart(boardId, code, cur.current + 1);
-      setAll(cleanItems(r.board.items), r.board.pages);
+      take(r.board);
       setFlow(null);
       setNote(r.notCarriedOver.length ? `Left out of the flowchart: ${r.notCarriedOver.join("; ")}` : null);
       view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
@@ -1289,9 +1354,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!pdf?.path) return;
     setPdf({ ...pdf, busy: true, error: undefined });
     try {
-      if (saveTimer.current) save();
+      if (saveTimer.current) await save();
       const r = await api.addPdfPages(boardId, pdf.path, pdf.pages || "1", cur.current + 1);
-      setAll(cleanItems(r.board.items), r.board.pages);
+      take(r.board);
       const added = strokes.current.filter((i) => i.t === "image").slice(-r.placed.length);
       view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();
@@ -1414,9 +1479,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     try {
       const [items, id] = ensureId(strokes.current, i);
       strokes.current = items;
-      save();
+      await save();
       const r = await api.layoutTree(boardId, id);
-      setAll(cleanItems(r.board.items), r.board.pages);
+      take(r.board);
       sel.current = [];
       setSelN(0);
       setNote(r.moved ? `Laid out ${r.moved} item${r.moved === 1 ? "" : "s"} as a tree.` : "Nothing is connected below that item.");
@@ -1995,7 +2060,43 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   };
 
+  /** The line under the pen goes on the board as it is. Not for the few points a finger leaves before a pinch or a swipe of the system's: true when there was enough of it to be a line. */
+  const keepLine = (): boolean => {
+    const s = draft.current, way = penWay.current, shape = snap.current;
+    if (!s || gesture.current !== "draw") return false;
+    let long = 0;
+    for (let i = 3; i + 2 < s.p.length; i += 3) long += Math.hypot(s.p[i] - s.p[i - 3], s.p[i + 1] - s.p[i - 2]);
+    draft.current = snap.current = null;
+    if (way.length < 2 || (ptrKind.current === "touch" && (performance.now() - drawnFrom.current < 300 || long * view.current.z < 24))) return false;
+    if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), relaxPx(prefs.current.boardSmoothing ?? 0.5) / view.current.z);
+    if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
+    commit([...strokes.current, shape ?? s]);
+    return true;
+  };
+  const drawnFrom = useRef(0); // when the line under the pen was begun
+  /** The pointer is gone and its lift never came (the window lost it: another app came forward, a dialog opened). What it was doing ends where it was. */
+  const letGo = () => {
+    const g = gesture.current;
+    if (!pointers.current.size && !g) return;
+    clearHoldMenu(); stopHold();
+    if (g === "draw") keepLine();
+    else if (g === "erase") rubEnd();
+    else if ((g === "move" || g === "resize" || g === "crop") && drag.current) { const after = strokes.current, keep = sel.current; strokes.current = drag.current.dupBase ?? eraseBase.current; if (drag.current.moved || g === "crop") { commit(after); sel.current = keep; setSelN(keep.length); } }
+    draft.current = snap.current = null;
+    if (!anglePend.current && !arcPend.current && !polyPend.current) shapeDraft.current = null;
+    marquee.current = null;
+    rightAt.current = null;
+    guides.current = []; gaps.current = [];
+    pointers.current.clear(); touchIds.current.clear(); palms.current.clear();
+    gesture.current = null;
+    setGrabbing(false);
+    redraw();
+  };
+  const letGoRef = useRef(letGo);
+  letGoRef.current = letGo;
+
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType !== "touch" && pointers.current.has(e.pointerId) && (e.buttons & (e.buttons - 1)) === 0) letGo(); // pressed again with no lift between
     if (slide.current) return; // another finger while one slides on the menu
     setCtx(null);
     view.current = view.current; // a press catches a board still gliding
@@ -2047,7 +2148,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ptrKind.current = e.pointerType;
     if (e.pointerType === "touch" && pointers.current.size >= 2) {
       clearHoldMenu();
-      // A second finger: the stroke the first one started was the start of a pinch.
+      keepLine(); // a second finger: the dot the first one left was the start of a pinch; a line it had drawn stays
       draft.current = snap.current = null;
       marquee.current = null;
       stopHold();
@@ -2232,6 +2333,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       raw.current = [];
       penWay.current = [];
       penTime.current = e.timeStamp;
+      drawnFrom.current = performance.now();
       snap.current = null;
       edge.current = null;
       if (!hl && prefs.current.boardSnapPoints !== false) for (const it of strokes.current) { // starting at a ruler's edge: draw along it
@@ -2283,6 +2385,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     sendCursor(at(e));
     if (presenting.current) { presentPointer(e, "move"); return; }
     if (tool === "laser") { laser.current = at(e); if (pointers.current.has(e.pointerId)) laserTrail.current.push([...toBoard(view.current, laser.current.x, laser.current.y), performance.now()]); redraw(); }
+    if (e.pointerType !== "touch" && e.buttons === 0 && pointers.current.has(e.pointerId)) letGo();
     const last = pointers.current.get(e.pointerId);
     const rub = isEraserEnd(e);
     if (tool === "eraser" || rub || hoverAt.current?.rub) { hoverAt.current = !last && e.pointerType !== "touch" && (rub || tool === "eraser") ? { ...at(e), rub } : null; if (!last) redraw(); } // the pen's eraser end shows its size before it touches, whatever tool is in hand
@@ -2444,14 +2547,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (pointers.current.size > 0) return;
     gesture.current = null;
     stopHold();
-    if (g === "draw" && draft.current) {
+    if (g === "draw" && e.type === "pointercancel") { gesture.current = g; keepLine(); gesture.current = null; redraw(); } // taken by the system: what was drawn stays
+    else if (g === "draw" && draft.current) {
       const s = draft.current, shape = snap.current;
       draft.current = snap.current = null;
-      if (inkLine.current && !shape && e.type !== "pointercancel") inkLine.current.left = 2; // the line under the pen stays until the board has been seen with it on
+      if (inkLine.current && !shape) inkLine.current.left = 2; // the line under the pen stays until the board has been seen with it on
       if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), relaxPx(prefs.current.boardSmoothing ?? 0.5) / view.current.z); // steady the line as the original does, close the low-pass's lag
       if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
-      if (e.type === "pointercancel") redraw();
-      else if (shape) {
+      if (shape) {
         const all = [...strokes.current, shape];
         commit(bindEnds(all, all.length - 1, 8 / view.current.z));
         if (shape.t === "shape") toast(`Snapped to ${shape.k === "poly" ? (shape.n === 3 ? "a triangle" : "a polygon") : shape.k === "rect" ? "a rectangle" : shape.k === "ellipse" ? "an ellipse" : `a${shape.k === "arrow" ? "n" : ""} ${shape.k}`}.`); // what it recognised
@@ -2815,6 +2918,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
+        onLostPointerCapture={(e) => { if (pointers.current.has(e.pointerId) && e.pointerType !== "touch") letGo(); }}
         onPointerLeave={() => { hoverAt.current = null; if (snapMark.current && !pointers.current.size) { snapMark.current = null; redraw(); } if ((presenting.current && !swipe.current) || tool === "laser" || tool === "eraser") { laser.current = null; redraw(); } }}
         onContextMenu={onContextMenu}
         onDoubleClick={onDoubleClick}
@@ -3171,7 +3275,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {panel === "notebook" && notebookId && <NotebookPanel notebookId={notebookId} boardId={boardId} />}
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
-        setAll(cleanItems(b.items), b.pages);
+        setBoardAs(b);
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });
         setNote("Restored. The board as it was a moment ago is in History too.");
         redraw();

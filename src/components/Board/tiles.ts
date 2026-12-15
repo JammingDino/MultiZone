@@ -17,10 +17,12 @@ export interface Source {
 export interface Change { all?: boolean; dirty: Box[]; added: Box[] }
 
 const SIDE = 512; // device px
+const FIRST = 80; // ms the first picture may take: whole at once, not in patches, but for a very full board
 const REST = 50; // ms without a change of zoom before the sharp set for it is begun
 const STEP = 1.25; // how far a zoom may stretch the tiles before a sharper set is begun
 const WIDE = 3; // the far set: this many views across and down, at 1 / WIDE of the sharpness, for what a fast zoom out uncovers
 const JUMP = 8; // past this the old tiles are no use even for a moment
+const EDGE = 10; // px past a change: a note's shadow is so many px at any zoom, and an edge is soft
 const KEEP = 80; // tiles kept for reuse: about 80 MB, a 4K view of them
 
 type State = 0 | 1 | 2; // never painted, out of date, right
@@ -31,12 +33,15 @@ type Cells = [number, number, number, number]; // first column, first row, last 
 let flush: CanvasRenderingContext2D | null = null;
 const spare: Tile[] = []; // shared by every open board
 let open = 0;
+const lost = new Set<() => void>(); // each open board's way to ask for a frame
 function take(): Tile {
   const t = spare.pop();
   if (t) { t.st = 0; return t; }
-  const c = document.createElement("canvas");
+  const c = document.createElement("canvas"), n: Tile = { c, g: c.getContext("2d")!, st: 0 };
   c.width = c.height = SIDE;
-  return { c, g: c.getContext("2d")!, st: 0 };
+  // The graphics card was reset (sleep, a driver update, a laptop changing cards): the tile is empty now, whatever it held.
+  c.addEventListener("contextrestored", () => { n.st = 0; lost.forEach((f) => f()); });
+  return n;
 }
 function give(l: Level | null) {
   if (!l) return;
@@ -55,12 +60,12 @@ export class BoardTiles {
   private src: Source;
   private again: () => void;
 
-  constructor(src: Source, again: () => void) { this.src = src; this.again = again; open++; }
+  constructor(src: Source, again: () => void) { this.src = src; this.again = again; open++; lost.add(again); }
 
   /** Forget every tile: the next frame paints them from nothing. */
   clear() { window.clearTimeout(this.idle); give(this.show); give(this.next); give(this.wide); this.show = this.next = this.wide = null; }
   /** The board has closed. */
-  free() { this.clear(); if (!--open) { for (const t of spare) t.c.width = t.c.height = 0; spare.length = 0; } }
+  free() { this.clear(); lost.delete(this.again); if (!--open) { for (const t of spare) t.c.width = t.c.height = 0; spare.length = 0; } }
 
   /** The cells of level `r` that the view (device px) looks at. */
   private cells(r: number, v: View, dpr: number, W: number, H: number, ring = 0): Cells {
@@ -98,7 +103,7 @@ export class BoardTiles {
         if (!t.st) continue;
         const [i, j] = id.split(",").map(Number), w = SIDE / l.r, tx = i * w, ty = j * w;
         const part = (b: Box): Box | null => {
-          const x0 = Math.max(0, Math.floor((b[0] - tx) * l.r) - 2), y0 = Math.max(0, Math.floor((b[1] - ty) * l.r) - 2), x1 = Math.min(SIDE, Math.ceil((b[2] - tx) * l.r) + 2), y1 = Math.min(SIDE, Math.ceil((b[3] - ty) * l.r) + 2);
+          const x0 = Math.max(0, Math.floor((b[0] - tx) * l.r) - EDGE), y0 = Math.max(0, Math.floor((b[1] - ty) * l.r) - EDGE), x1 = Math.min(SIDE, Math.ceil((b[2] - tx) * l.r) + EDGE), y1 = Math.min(SIDE, Math.ceil((b[3] - ty) * l.r) + EDGE);
           return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null;
         };
         const hurt = ch.dirty.map(part).filter((b): b is Box => !!b);
@@ -172,7 +177,7 @@ export class BoardTiles {
     if (near(this.show.r)) {
       if (this.next) { give(this.next); this.next = null; }
       const at = this.cells(this.show.r, v, dpr, W, H), first = !this.show.tiles.size;
-      more = !this.fill(this.show, at, first ? 24 : 2);
+      more = !this.fill(this.show, at, first ? FIRST : 2);
       if (!more) this.trim(this.show, at);
     } else {
       const aim = end.z * dpr; // a glide's sharp set is painted for where it will stop, so it is ready when it gets there

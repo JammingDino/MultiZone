@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 
 // A canvas that only remembers: enough to check what is painted, laid down and kept.
 let made = 0, clock = 0;
+const all = []; // every canvas made
 performance.now = () => clock; // a frame is 4 ms, and painting takes no time
 const context = (c) => ({ canvas: c, setTransform() {}, clearRect() {}, save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, drawImage(...a) { (c.laid ??= []).push(a); } });
-globalThis.document = { createElement: () => { made++; const c = { width: 0, height: 0 }; c.getContext = () => (c.g ??= context(c)); return c; } };
+globalThis.document = { createElement: () => { made++; const c = { width: 0, height: 0, addEventListener(k, f) { (c.on ??= {})[k] = f; } }; all.push(c); c.getContext = () => (c.g ??= context(c)); return c; } };
 globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
 const { BoardTiles } = await import("../src/components/Board/tiles.ts");
 const { zoomAt } = await import("../src/lib/board.ts");
@@ -51,7 +52,7 @@ test("a change paints only the part it touched; something added on top is painte
   s.frame(V, { dirty: [[100, 100, 140, 130]], added: [] });
   assert.equal(s.painted.length, 1);
   const b = s.painted[0].box;
-  assert.ok(b[2] - b[0] < 50 && b[3] - b[1] < 40);
+  assert.ok(b[2] - b[0] <= 60 && b[3] - b[1] <= 50);
   s.frame(V, { dirty: [], added: [[700, 300, 720, 310]] });
   assert.equal(s.painted.length, 0);
   assert.equal(s.added.length, 1);
@@ -74,3 +75,16 @@ test("a glide's sharp set is painted for where it will stop", () => {
   s.frame(zoomAt(V, 800, 500, 1.1), null, end);
   assert.ok(s.painted.length > 0 && s.painted.every((p) => p.r === end.z));
 });
+
+test("tiles emptied by a reset of the graphics card are painted again", () => {
+  const s = set();
+  s.settle(V);
+  asks(s);
+  for (const c of all) c.on?.contextrestored?.();
+  assert.ok(s.asked.n > 0, "a frame is asked for");
+  s.frame(V);
+  assert.ok(s.painted.length > 0);
+  s.settle(V);
+  s.whole(s.frame(V));
+});
+const asks = (s) => { s.asked.n = 0; };

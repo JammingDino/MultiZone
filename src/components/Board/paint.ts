@@ -1,4 +1,4 @@
-import { shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { strokeOutline, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
@@ -213,8 +213,9 @@ export const wrap = (ctx: CanvasRenderingContext2D, s: string, width: number): s
 
 /** shortcut: pictures are decoded once and kept for the life of the page; a board of many large photos would want eviction. */
 const images = new Map<string, HTMLImageElement>();
-let onImage: () => void = () => {};
-export const setImageLoaded = (f: () => void) => { onImage = f; };
+const watching = new Set<(src: string) => void>();
+/** Told of each picture as it comes in, by its address; answers how to stop. Every open board listens: the picture may be on any of them. */
+export const onImageLoaded = (f: (src: string) => void) => { watching.add(f); return () => void watching.delete(f); };
 
 /** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
 export const hires = new Map<string, HTMLCanvasElement>();
@@ -226,7 +227,7 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
   let img = images.get(it.src);
   if (!img) {
     img = new Image();
-    img.onload = () => onImage();
+    img.onload = () => watching.forEach((f) => f(it.src));
     img.src = it.src;
     images.set(it.src, img);
   }
@@ -565,6 +566,58 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
+}
+
+let gauge: CanvasRenderingContext2D | null = null; // measures words, paints nothing
+/** The size of these words as they are painted, wrapped to `width` when there is one. */
+function wordsAt(s: string, font: string, size: number, width?: number): [number, number] {
+  gauge ??= document.createElement("canvas").getContext("2d")!;
+  gauge.font = font;
+  const g = gauge, lines = width ? wrap(g, s, width) : s.split("\n");
+  return [Math.max(0, ...lines.map((l) => g.measureText(l).width)), lines.length * size * 1.25];
+}
+const inked = new WeakMap<BoardItem, Box>();
+/**
+ * All the board an item's paint may touch: its box, and what runs past it (words wider than their box, a label, an arrow's
+ * head, a nib). What is kept painted in tiles is laid down and cleared by this, so a paint* function that reaches further
+ * must say so here. `box`: its own box, when it is known already.
+ */
+export function inkBox(it: BoardItem, box?: Box): Box {
+  if (it.t === "stroke") { const b = box ?? bounds(it), m = it.w * 2 + 1; return [b[0] - m, b[1] - m, b[2] + m, b[3] + m]; }
+  let b = inked.get(it);
+  if (!b) inked.set(it, (b = reachOf(it, box ?? bounds(it))));
+  return b;
+}
+function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
+  const out: Box = [...b], by = (m: number) => { out[0] -= m; out[1] -= m; out[2] += m; out[3] += m; };
+  const also = (x0: number, y0: number, x1: number, y1: number) => { out[0] = Math.min(out[0], x0); out[1] = Math.min(out[1], y0); out[2] = Math.max(out[2], x1); out[3] = Math.max(out[3], y1); };
+  const round = (x: number, y: number, r: number) => also(x - r, y - r, x + r, y + r);
+  if (it.t === "shape") {
+    const wire = it.k === "line" || it.k === "arrow", size = it.size ?? 15, [x, y] = labelPoint(it);
+    if (wire) { const p = connectorPath(it); for (let i = 0; i < p.length; i += 2) round(p[i], p[i + 1], it.w); by((12 + it.w * 3) * Math.max(1, it.hz ?? 1)); }
+    if (it.s) { // centred on its middle; a turned shape's turns with it
+      const wide = Math.abs(it.x2 - it.x1), [w, h] = wordsAt(it.s, `${size}px sans-serif`, size, wire ? 160 : wide * (it.k === "rect" ? 0.94 : it.k === "diamond" ? 0.62 : 0.8) || 1);
+      const [hw, hh] = [wire ? w + 8 : w / 2, h / 2 + size];
+      if (it.rot) round((it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2, Math.hypot(hw, hh) + Math.hypot(x - (it.x1 + it.x2) / 2, y - (it.y1 + it.y2) / 2)); else also(x - hw, y - hh, x + hw, y + hh);
+    }
+  } else if (it.t === "text") {
+    const f = `${it.size}px ${it.font === "hand" ? HAND_FONT : "sans-serif"}`;
+    if (it.calc) { // each sum with its answer after it
+      const lines = calcLines(it.s).map((r) => r.src + (r.err ? "  ?" : r.out ? `  = ${r.out}` : "")).join("\n"), [w, h] = wordsAt(lines, f, it.size);
+      also(it.x, it.y, it.x + w, it.y + h);
+    } else { const [w, h] = wordsAt(it.s, f, it.size, it.w); also(it.x - (it.al ? Math.max(0, w - (it.w ?? w)) : 0), it.y, it.x + w, it.y + h); }
+    by(it.size * 0.3); // a slanted or accented letter past its own measure
+  } else if (it.t === "dim" || it.t === "ruler") { // labels step aside for each other, up to eight lines of words
+    const size = it.t === "dim" ? Math.max(10, 12 + it.w) : 12, [w] = wordsAt((it.t === "dim" && it.s) || "\u00d8 0000000.000 mm", `${size}px sans-serif`, size), g = it.t === "dim" ? dimGeometry(it) : null, r = rulerGeometry(it), l = it.t === "dim" && it.k ? dimLeader(it) : null;
+    const [p, q] = g ? [g.p, g.q] : [r.c, r.d];
+    by(16);
+    if (l) also(Math.min(l.s[0], l.s[0] + l.side * (w + 3)), l.t[1] - size, Math.max(l.s[0], l.s[0] + l.side * (w + 3)), l.t[1] + size); else round((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, Math.hypot(w / 2 + 4, 4 + 9 * (size + 2)));
+    if (it.t === "ruler") by(20);
+  } else if (it.t === "angle") round(it.x, it.y, Math.min(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y)) * 0.4 + 18 + 32);
+  else if (it.t === "symbol") { if (it.s) { const [lx, ly] = labelAt(it, SYMBOL_LABEL), [w] = wordsAt(it.s, `${SYMBOL_LABEL}px sans-serif`, SYMBOL_LABEL), [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [x, y] = [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c]; also(x - w / 2, y - SYMBOL_LABEL, x + w / 2, y + SYMBOL_LABEL); } by(4); }
+  else if (it.t === "graph") { const [w, h] = wordsAt(it.fns.map((f) => `y = ${f}`).join("\n"), "600 11px sans-serif", 12); also(it.x, it.y, it.x + 12 + w, it.y + 12 + h); by(60); } // the numbers along its sides
+  else by(it.t === "note" ? 10 : 4);
+  return out;
 }
 
 const dotsOf = new WeakMap<BoardItem[], [number, number][]>(); // worked out once a list: every tile of the board asks
