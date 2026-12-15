@@ -108,6 +108,8 @@ fn control_definition() -> Tool {
 /// - Approving an MCP server's command, and saving, changing or deleting a saved
 ///   secret, are the user's: either would undo the promise its setting makes.
 ///   Adding a server is allowed; it waits in Settings → MCP.
+/// - So is the approval an automation's run waits on, and driving a browser the
+///   user took over: the `browser_*` tools do that, and ask before a submit.
 fn refusal(method: &str, path: &str) -> Option<&'static str> {
     // Judge the path the router will see: the URI parser drops `?query` and `#fragment`.
     let uri = path.parse::<axum::http::Uri>().ok();
@@ -133,6 +135,12 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         ),
         "approval" => {
             Some("a tool approval is the user's answer to give, not the model's")
+        }
+        "answer" if p.starts_with("/api/trigger-runs/") => {
+            Some("an automation that waits for approval waits for the user's answer, not the model's; tell them it is waiting")
+        }
+        "input" if p.ends_with("/browser/input") => {
+            Some("this is the user's own hand on a browser they took over; the `browser_*` tools drive it, and ask before a submit")
         }
         "approve" if p.starts_with("/api/mcp/") => {
             Some("an MCP server's command runs on the user's computer, so only they approve it, in Settings → MCP; tell them it is waiting there")
@@ -283,6 +291,11 @@ mod tests {
         for (m, p) in [("POST", "/api/secrets"), ("PATCH", "/api/secrets/T"), ("DELETE", "/api/secrets/T")] {
             assert!(refusal(m, p).unwrap().contains("Settings → Secrets"), "{m} {p}");
         }
+        // The other two places the user's yes is given: an automation's approval step, a browser submit.
+        assert!(refusal("POST", "/api/trigger-runs/r1/answer").unwrap().contains("the user's answer"));
+        assert!(refusal("POST", "/api/chats/abc/browser/input").unwrap().contains("ask before a submit"));
+        assert!(refusal("POST", "/api/chats/abc/terminals/t1/input").is_none(), "asked about as shell");
+        assert!(refusal("POST", "/api/study/questions/q1/answer").is_none());
         // A message the user is holding back is not the model's to send (12).
         assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
         // Locking itself is allowed.

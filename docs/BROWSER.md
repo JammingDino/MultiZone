@@ -60,7 +60,7 @@ Every step's result carries `url`, `title` and `shot` (the step's stored screens
 
 - `GET /api/chats/:id/browser[?image=false]`: `{open, url, title, takenOver, browser, profile, image}`.
 - `GET /api/chats/:id/browser/steps`, `GET /api/browser/shots/:id` (`{image}`, a JPEG data URL).
-- `POST /api/chats/:id/browser/take-over {on}`; `POST /api/chats/:id/browser/input {input: {kind: click|type|key|scroll|open|back, …}}` (only while taken over).
+- `POST /api/chats/:id/browser/take-over {on}`; `POST /api/chats/:id/browser/input {input: {kind: click|type|key|scroll|open|back, …}}` (only while taken over, and not for `app_control`: it is your hand on the browser, so the agent uses `browser_*`, which ask before a submit).
 - `DELETE /api/chats/:id/browser`: `{closed, profileDeleted}` (`profileDeleted` is false for a zone's kept profile).
 - `GET /api/browser/profiles`: the kept profiles, `[{zoneId, zoneName, path, bytes, inUse}]`; `DELETE /api/browser/profiles/:zoneId`: `{wiped}`.
 - `GET /api/chats/:id/browser` also says `tabs` (how many are open).
