@@ -121,6 +121,8 @@ pub struct Poll {
     pub messages: Vec<(u32, Vec<u8>)>,
     pub uid_validity: u32,
     pub last_uid: u32,
+    /// `poll_newest`: new messages left alone (older than the ones fetched).
+    pub older: usize,
 }
 
 fn bracket_number(lines: &[(String, Vec<u8>)], key: &str) -> Option<u32> {
@@ -138,17 +140,27 @@ pub async fn poll(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, ma
     poll_from(cfg, password, last, max, None).await
 }
 
+/// The newest `max` messages since the bookmark that are `wanted`, oldest first, after a long gap. It looks at no
+/// more than 100, and moves the bookmark past all of them.
+pub async fn poll_newest(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max: usize, wanted: &(dyn Fn(&[u8]) -> bool + Sync)) -> AppResult<Poll> {
+    search(cfg, password, last, max, None, Some(wanted)).await
+}
+
 /// `poll`, but with `backfill` (Everything's mail index) a missing or reset
 /// bookmark fetches the mailbox from the start instead of noting its end:
 /// `Some("")` all of it, `Some("01-Dec-2026")` what arrived since that day.
 pub async fn poll_from(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max: usize, backfill: Option<&str>) -> AppResult<Poll> {
+    search(cfg, password, last, max, backfill, None).await
+}
+
+async fn search(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max: usize, backfill: Option<&str>, newest: Option<&(dyn Fn(&[u8]) -> bool + Sync)>) -> AppResult<Poll> {
     let mut c = Conn::open(cfg).await?;
     c.cmd(&format!("LOGIN {} {}", quote(&cfg.username), quote(password))).await?;
     let folder = cfg.folder.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "INBOX".into());
     let sel = c.cmd(&format!("SELECT {}", quote(&folder))).await?;
     let validity = bracket_number(&sel, "UIDVALIDITY").unwrap_or(0);
     let next = bracket_number(&sel, "UIDNEXT");
-    let mut out = Poll { messages: Vec::new(), uid_validity: validity, last_uid: 0 };
+    let mut out = Poll { messages: Vec::new(), uid_validity: validity, last_uid: 0, older: 0 };
     let resume = match (last, backfill) {
         (Some((v, uid)), _) if v == validity => Some((uid, format!("UID SEARCH UID {}:*", uid + 1))),
         (_, Some("")) => Some((0, "UID SEARCH UID 1:*".to_string())),
@@ -169,6 +181,22 @@ pub async fn poll_from(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)
             // A backfill that found nothing still moves the bookmark to the end.
             if backfill.is_some() && uids.is_empty() {
                 out.last_uid = next.map(|n| n.saturating_sub(1)).unwrap_or(0);
+            }
+            if let Some(wanted) = newest {
+                out.last_uid = uids.last().copied().unwrap_or(uid);
+                let mut left = uids;
+                for _ in 0..100 {
+                    if out.messages.len() >= max {
+                        break;
+                    }
+                    let Some(u) = left.pop() else { break };
+                    let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[])")).await?;
+                    out.messages.extend(got.into_iter().find(|(_, lit)| !lit.is_empty()).filter(|(_, raw)| wanted(raw)).map(|(_, raw)| (u, raw)));
+                }
+                out.older = left.len();
+                out.messages.reverse();
+                let _ = c.cmd("LOGOUT").await;
+                return Ok(out);
             }
             for u in uids.into_iter().take(max) {
                 let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[])")).await?;
@@ -235,5 +263,20 @@ mod tests {
         assert!(bad.contains("bad password"), "{bad}");
         let reset = poll(&cfg(port), "secret", Some((6, 1)), 10).await.unwrap();
         assert!(reset.messages.is_empty(), "a changed UIDVALIDITY re-bookmarks");
+    }
+
+    #[tokio::test]
+    async fn after_a_long_gap_the_newest_mail_is_fetched_first() {
+        let f: fakes::Fake = Default::default();
+        for i in 1..=8 {
+            fakes::add_mail(&f, if i % 2 == 0 { "Bank <b@bank.example>" } else { "Spam <s@example.com>" }, &format!("m{i}"), "x");
+        }
+        let port = fakes::serve_imap(f.clone(), 0).await;
+        let bank = |raw: &[u8]| matches(&crate::triggers::mail::parse(raw), "bank", "");
+        let got = poll_newest(&cfg(port), "secret", Some((7, 1)), 2, &bank).await.unwrap();
+        assert_eq!(got.messages.iter().map(|m| m.0).collect::<Vec<_>>(), [6, 8], "the two newest that match, oldest first");
+        assert_eq!((got.last_uid, got.older), (8, 4), "past all of them: 2 to 5 were not looked at");
+        let none = poll_newest(&cfg(port), "secret", Some((7, 8)), 2, &bank).await.unwrap();
+        assert_eq!((none.messages.len(), none.last_uid, none.older), (0, 8, 0));
     }
 }

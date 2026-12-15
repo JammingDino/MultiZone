@@ -500,6 +500,7 @@ pub fn run() {
                 commands::layout::windows::quitting();
             }
             if let tauri::RunEvent::Exit = event {
+                util::children::quitting();
                 tauri::async_runtime::block_on(tools::terminal::shutdown_all());
                 // The agent's browsers go too, and their throwaway profiles with them.
                 tauri::async_runtime::block_on(browser::close_all());

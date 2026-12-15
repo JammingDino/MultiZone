@@ -88,6 +88,20 @@ fn ps(pid: u32, field: &str) -> Option<String> {
     (out.status.success() && !s.is_empty()).then_some(s)
 }
 
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The app is on its way out: nothing a turn does from here on is to be begun, or kept as a result.
+pub fn quitting() {
+    QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Never returns once the app is quitting: the turn stays where it was, as a crash would leave it.
+pub async fn hold_if_quitting() {
+    if QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// On the way out: whatever is still running goes too, such as the command an agent was in the middle of.
 pub fn stop_all() {
     let all = live().lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();

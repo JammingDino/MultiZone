@@ -245,6 +245,11 @@ pub struct TurnOverride {
     /// A guest in a shared chat sent this message (docs/LIVE_SHARING.md): it is
     /// saved under their name and the turn's cost counts against their cap.
     pub guest: Option<crate::remote::share::GuestRef>,
+    /// The automation run this turn is a step of, when it carries on after a close: each call with an
+    /// effect is noted on the run before it begins (`triggers::restart`).
+    pub journal: Option<String>,
+    /// Begin with the calls the last turn left unanswered, exactly as they were, instead of a new request.
+    pub replay: bool,
 }
 
 impl TurnOverride {
@@ -1271,6 +1276,7 @@ pub async fn send_message(
         sandbox: None,
         autonomous: false,
         guest: None,
+        ..Default::default()
     };
     run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
 }
@@ -2282,6 +2288,9 @@ struct TurnParticipant {
     /// Another zone's `ask_zone` question, when this participant is answering
     /// one in its own lane. Appended to the request, never stored.
     consult_note: Option<String>,
+    /// Carried from [`TurnOverride::journal`] and [`TurnOverride::replay`].
+    journal: Option<String>,
+    replay: bool,
 }
 
 /// Primary-zone wrapper: resolves the turn's mode (override → chat state →
@@ -2331,6 +2340,8 @@ async fn run_agentic_loop(
         unattended: ov.unattended,
         sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous },
         consult_note: ov.note.clone(),
+        journal: ov.journal.clone(),
+        replay: ov.replay,
     };
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
     // An unattended run's browser goes with it, profile and all (docs/BROWSER.md).
@@ -2766,6 +2777,8 @@ async fn run_participant_turn(
     }
     let result =
         run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
+    // What a quit broke off has not ended: the next start finds it as a crash leaves it.
+    crate::util::children::hold_if_quitting().await;
     // Every ending, a stop or an error included, gets its changed files (0.22.1).
     // After `Done`, so the window is told separately to re-read them.
     if let Some(run) = crate::research::end_turn(&ctx.db, &turn_id).await {
@@ -2896,6 +2909,8 @@ async fn run_participant_turn_inner(
         unattended,
         mut sandbox,
         consult_note,
+        journal,
+        replay,
     } = participant;
     let persp = persp_zone_id.as_deref();
     // A sub-agent follows the run that started it; a perspective or consult, its chat's turn.
@@ -3067,8 +3082,10 @@ async fn run_participant_turn_inner(
         }
     }
 
-    if let Some(note) = consult_note {
-        push_system_note(&mut api_messages, note);
+    // The calls a close left unanswered run first; the note follows their results.
+    let mut replay = if replay { resume::unanswered_calls(&ctx.db, chat_id).await? } else { None };
+    if let Some(note) = consult_note.as_ref().filter(|_| replay.is_none()) {
+        push_system_note(&mut api_messages, note.clone());
     }
     if let Some(run) = &research_run {
         push_system_note(&mut api_messages, crate::research::brief(run, crate::research::required(&ctx.db).await));
@@ -3331,17 +3348,20 @@ async fn run_participant_turn_inner(
             );
         }
 
-        let assistant_msg_id = new_id();
+        let replaying = replay.take();
+        let assistant_msg_id = replaying.as_ref().map_or_else(new_id, |(id, _)| id.clone());
         let draft = researching
             && crate::research::would_send_back(&ctx.db, chat_id, research_nudges, research_spent_then, final_step).await;
-        sink.emit_for(
-            chat_id,
-            persp,
-            StreamPayload::AssistantStart {
-                message_id: assistant_msg_id.clone(),
-                draft,
-            },
-        );
+        if replaying.is_none() {
+            sink.emit_for(
+                chat_id,
+                persp,
+                StreamPayload::AssistantStart {
+                    message_id: assistant_msg_id.clone(),
+                    draft,
+                },
+            );
+        }
 
         let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).is_some();
         if cli && crate::remote::share::is_shared(&ctx.db, chat_id).await {
@@ -3366,6 +3386,9 @@ async fn run_participant_turn_inner(
             crate::llm::tokens::measure_request(&req, cpt)
         };
 
+        let mut agg = if let Some((_, calls)) = &replaying {
+            crate::llm::streaming::StreamAggregate { tool_calls: calls.clone(), ..Default::default() }
+        } else {
         // The retry countdown goes to the UI on this participant's own channel,
         // and the stop button comes back the same way: one flag, checked each
         // second, so stopping a retry is the same gesture as stopping a stream.
@@ -3547,7 +3570,7 @@ async fn run_participant_turn_inner(
         let sink_for_emit = sink.clone();
         let chat_id_for_emit = chat_id.to_string();
         let persp_for_emit = persp_zone_id.clone();
-        let mut agg = consume_stream(response, cancel.clone(), parse_inline_think, reply_guard, move |ev| {
+        let agg = consume_stream(response, cancel.clone(), parse_inline_think, reply_guard, move |ev| {
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
@@ -3582,6 +3605,8 @@ async fn run_participant_turn_inner(
         })
         .await?;
         drop(slot);
+        agg
+        };
         // A reply cut off by the reply guard may hold a call whose arguments
         // were still arriving; it is never run.
         if agg.runaway.is_some() {
@@ -3706,16 +3731,18 @@ async fn run_participant_turn_inner(
         // early. Every step of the turn re-sends the whole context, so this is
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
-        crate::llm::tokens::record_request_on(
-            &ctx.db,
-            chat_id,
-            Some(zone.id.as_str()).filter(|z| *z != SIMPLE_ZONE_ID),
-            &provider.id,
-            &zone.model,
-            &measure,
-            agg.usage.as_ref(),
-        )
-        .await;
+        if replaying.is_none() {
+            crate::llm::tokens::record_request_on(
+                &ctx.db,
+                chat_id,
+                Some(zone.id.as_str()).filter(|z| *z != SIMPLE_ZONE_ID),
+                &provider.id,
+                &zone.model,
+                &measure,
+                agg.usage.as_ref(),
+            )
+            .await;
+        }
         last_context_tokens = agg
             .usage
             .as_ref()
@@ -3743,9 +3770,8 @@ async fn run_participant_turn_inner(
         // a long tool run came from. Not conditional on the stall verdict: an
         // empty bubble is noise whether or not we go on to retry. Anything the
         // model did produce — even reasoning alone — is still saved.
-        let skip_persist = agg.content.trim().is_empty()
-            && agg.reasoning.trim().is_empty()
-            && agg.tool_calls.is_empty();
+        let skip_persist = replaying.is_some()
+            || (agg.content.trim().is_empty() && agg.reasoning.trim().is_empty() && agg.tool_calls.is_empty());
         if !skip_persist {
             produced_output = true;
         }
@@ -4447,6 +4473,10 @@ async fn run_participant_turn_inner(
                 let may_write = !crate::plans::allowed_in_plan_mode(&tc.function.name);
                 if may_write {
                     crate::turn_changes::before_tool(&turn_id).await;
+                    crate::util::children::hold_if_quitting().await;
+                    if let Some(run) = &journal {
+                        crate::triggers::restart::begin_call(&ctx.db, run, chat_id, &assistant_msg_id, tc).await?;
+                    }
                 }
                 // A research run's search, reads and notes are served by the run
                 // (0.22.x): charged to its budget, numbered as sources by it, so
@@ -4507,6 +4537,8 @@ async fn run_participant_turn_inner(
                 .unwrap_or_else(|e| {
                     serde_json::json!({ "error": e.to_string() }).to_string()
                 });
+                // A quit kills what a call runs; that is not the call's own result.
+                crate::util::children::hold_if_quitting().await;
                 if may_write {
                     crate::turn_changes::after_tool(&turn_id, &tc.id).await;
                 }
@@ -4743,6 +4775,14 @@ async fn run_participant_turn_inner(
             // The remaining calls of this step are the same loop continuing.
             if runaway.is_some() {
                 break;
+            }
+        }
+
+        // The results go before the note, right behind the calls they answer.
+        if replaying.is_some() {
+            api_messages = build_message_history(&ctx.db, chat_id, &zone, None).await?;
+            if let Some(note) = &consult_note {
+                push_system_note(&mut api_messages, note.clone());
             }
         }
 
@@ -5074,6 +5114,8 @@ async fn run_perspective(
         unattended: false,
         sandbox: Default::default(),
         consult_note: None,
+        journal: None,
+        replay: false,
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
 }
@@ -5101,6 +5143,8 @@ pub fn run_consult<'a>(
             unattended: false,
             sandbox: Default::default(),
             consult_note: Some(note),
+            journal: None,
+            replay: false,
         };
         run_participant_turn(ctx, sink, chat_id, participant, cancel).await
     })

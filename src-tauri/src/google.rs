@@ -464,7 +464,7 @@ fn rfc3339(ms: i64) -> String {
 
 // ─── Trigger pollers ────────────────────────────────────────────────────────
 
-type Found = (Vec<(String, Value)>, Value);
+use crate::triggers::Found;
 
 fn engine(app: &tauri::AppHandle) -> (SqlitePool, reqwest::Client) {
     use tauri::Manager;
@@ -474,27 +474,38 @@ fn engine(app: &tauri::AppHandle) -> (SqlitePool, reqwest::Client) {
 
 /// New Gmail messages matching the trigger's query. The first poll only
 /// notes what is there; later ones fire for ids not seen before.
-pub async fn poll_gmail(app: &tauri::AppHandle, t: &crate::triggers::Row) -> AppResult<Found> {
+///
+/// `newest`: after a long gap, how many to fetch; the rest are only named.
+pub async fn poll_gmail(app: &tauri::AppHandle, t: &crate::triggers::Row, newest: Option<usize>, now: i64) -> AppResult<Found> {
     let (db, http) = engine(app);
     let c = t.config();
     let state: Value = serde_json::from_str(&t.state).unwrap_or_default();
     let query = c["query"].as_str().unwrap_or("").trim().to_string();
-    let found = gmail_search(&db, &http, &format!("{query} newer_than:2d").trim().to_string(), 25).await?;
+    // Two days, or back to the last check when that is longer ago (a month at most).
+    let days = newest.and(state["lastPollAt"].as_i64()).map_or(2, |at| ((now - at) / 86_400_000 + 2).clamp(2, 31));
+    let found = gmail_search(&db, &http, format!("{query} newer_than:{days}d").trim(), if newest.is_some() { 50 } else { 25 }).await?;
     let ids: Vec<String> = found.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
     let seen: Vec<String> = serde_json::from_value(state["seen"].clone()).unwrap_or_default();
-    let mut events = Vec::new();
+    let (mut events, mut left_out) = (Vec::new(), Vec::new());
     if state.get("seen").is_some() {
-        for m in found.iter().filter(|m| !seen.iter().any(|s| Some(s.as_str()) == m["id"].as_str())).take(10) {
+        for (i, m) in found.iter().filter(|m| !seen.iter().any(|s| Some(s.as_str()) == m["id"].as_str())).enumerate() {
+            let name = |m: &Value| format!("new Gmail from {}: \"{}\"", m["from"].as_str().unwrap_or("?"), m["subject"].as_str().unwrap_or(""));
+            if i >= newest.unwrap_or(10) {
+                left_out.push(name(m));
+                continue;
+            }
             let mut full = gmail_message(&db, &http, m["id"].as_str().unwrap_or("")).await?;
             full["snippet"] = m["snippet"].clone();
-            events.push((format!("new Gmail from {}: \"{}\"", full["from"].as_str().unwrap_or("?"), full["subject"].as_str().unwrap_or("")), full));
+            events.push((name(&full), full));
         }
     }
+    // Gmail answers newest first.
+    events.reverse();
     // Kept short: ids older than the last few hundred can't come back into a two-day window.
     let mut keep: Vec<String> = ids.into_iter().chain(seen).collect();
     keep.dedup();
     keep.truncate(300);
-    Ok((events, json!({ "seen": keep })))
+    Ok(Found { events, bookmark: json!({ "seen": keep }), left_out, ..Default::default() })
 }
 
 /// Calendar: `soon` fires once per event when it is within minutesBefore of
@@ -517,7 +528,7 @@ pub async fn poll_calendar(app: &tauri::AppHandle, t: &crate::triggers::Row) -> 
                 }
             }
         }
-        return Ok((events, json!({ "since": now })));
+        return Ok(Found { events, bookmark: json!({ "since": now }), ..Default::default() });
     }
     let before = c["minutesBefore"].as_i64().unwrap_or(15);
     let items = calendar_events(&db, &http, &cal, &[("timeMin", rfc3339(now)), ("timeMax", rfc3339(now + before * 60_000)), ("orderBy", "startTime".into())]).await?;
@@ -532,7 +543,7 @@ pub async fn poll_calendar(app: &tauri::AppHandle, t: &crate::triggers::Row) -> 
         events.push((format!("\"{}\" starts at {}", e["summary"].as_str().unwrap_or(""), e["start"].as_str().unwrap_or("")), e));
     }
     keep.truncate(200);
-    Ok((events, json!({ "fired": keep })))
+    Ok(Found { events, bookmark: json!({ "fired": keep }), ..Default::default() })
 }
 
 // ─── Tools for zones ────────────────────────────────────────────────────────

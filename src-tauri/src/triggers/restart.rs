@@ -1,0 +1,345 @@
+//! Automation runs across a close, a crash or a restart (docs/TRIGGERS.md, "If MultiZone closes").
+//!
+//! Every finished step is on the run's row, and inside a step every answer and tool result is in its chat, so a
+//! run with `carry_on` goes on from there: the same chat, the same try. What may be repeated is decided here:
+//!
+//! - A model request, and a call that only reads, is simply made again.
+//! - A call that can change something (a command, a file write, an MCP tool, a sub-agent, an approved draft or
+//!   comment) is noted on the run before it begins ([`begin_call`]). Noted and unanswered means it may have
+//!   happened: the run waits and asks the user.
+//! - A call that was still waiting for its approval never began. It is put to the user again, word for word.
+//! - A step picked up [`MAX_PICK_UPS`] times without finishing asks too: it may be what closes the app.
+
+use super::{changed, chat_cost_micros, Row, RunRow};
+use crate::commands::messages::resume;
+use crate::commands::{new_id, now_ts};
+use crate::error::AppResult;
+use crate::llm::types::{ContentPart, ToolCall};
+use crate::state::AppState;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use tauri::{AppHandle, Manager};
+
+/// How often one step is picked up by itself before the user is asked.
+pub const MAX_PICK_UPS: i64 = 3;
+
+/// Note a call with an effect before it begins. An error here stops the turn: better not run than not known.
+pub async fn begin_call(db: &SqlitePool, run_id: &str, chat_id: &str, message_id: &str, call: &ToolCall) -> AppResult<()> {
+    let args = crate::events::summarize_args(&call.function.arguments);
+    let note = json!({ "chatId": chat_id, "messageId": message_id, "callId": call.id, "tool": call.function.name, "args": args });
+    sqlx::query("UPDATE trigger_runs SET in_call = ?1 WHERE id = ?2").bind(note.to_string()).bind(run_id).execute(db).await?;
+    Ok(())
+}
+
+/// The noted call, if it has no result: it may have happened, or half of it.
+async fn half_done(db: &SqlitePool, run: &RunRow, chat_id: &str) -> AppResult<Option<Value>> {
+    let Some(call) = run.in_call.as_deref().and_then(|c| serde_json::from_str::<Value>(c).ok()).filter(|c| c["chatId"] == *chat_id) else { return Ok(None) };
+    let open = resume::unanswered_calls(db, chat_id).await?;
+    Ok(open.is_some_and(|(m, calls)| call["messageId"] == *m && calls.iter().any(|c| call["callId"] == *c.id)).then_some(call))
+}
+
+/// Where a close left a step's chat.
+#[derive(Debug, PartialEq)]
+pub enum Left {
+    /// Its turn never began.
+    NotBegun,
+    Mid,
+    /// Its turn had ended; only the run's row was behind. The time the turn began.
+    Over(i64),
+}
+
+pub async fn left_at(db: &SqlitePool, chat_id: &str) -> AppResult<Left> {
+    let last: Option<(String, i64)> = sqlx::query_as(
+        "SELECT turn_id, created_at FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((turn, at)) = last else { return Ok(Left::NotBegun) };
+    // Closed between "resumed" and the turn that resumes it: still cut off.
+    sqlx::query("DELETE FROM session_events WHERE turn_id = ?1 AND kind = 'resumed'").bind(&turn).execute(db).await?;
+    Ok(match resume::interrupted_turn(db, chat_id).await {
+        Some(i) if i.reason == "crash" => Left::Mid,
+        _ => Left::Over(at),
+    })
+}
+
+/// Sub-agents of a step's chat that were cut off too: (chat, turn, title).
+async fn cut_off_helpers(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<(String, String, String)>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE d(id) AS (SELECT ?1 UNION SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id WHERE c.initiated_by_zone_id IS NOT NULL)
+         SELECT id FROM d WHERE id != ?1",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?;
+    let mut out = vec![];
+    for id in ids {
+        if let Some(i) = resume::interrupted_turn(db, &id).await.filter(|i| i.reason == "crash") {
+            out.push((id, i.turn_id, i.chat_title));
+        }
+    }
+    Ok(out)
+}
+
+fn doing(call: &Value) -> String {
+    let (tool, args) = (call["tool"].as_str().unwrap_or("a tool"), &call["args"]);
+    let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
+    let issue = format!("{}#{}", s("repo"), args["issue"]);
+    match tool {
+        "gmail_create_draft" => format!("putting a draft to {} (\"{}\") in Gmail", s("to"), s("subject")),
+        "github_comment" => format!("posting a comment on {issue}"),
+        "github_add_label" => format!("adding the label \"{}\" to {issue}", s("label")),
+        _ if !s("command").is_empty() => format!("running a command:\n\n{}", s("command")),
+        "execute_code" => format!("running code:\n\n{}", s("code")),
+        _ if crate::events::is_file_mutation(tool) => format!("changing a file ({tool}): {}", [s("path"), s("from")].into_iter().find(|p| !p.is_empty()).unwrap_or_default()),
+        _ => format!("using `{tool}`"),
+    }
+}
+
+/// What to ask before this step may go on, and whether "run it again" is an answer. None: nothing was half done.
+async fn question(db: &SqlitePool, run: &RunRow, chat_id: &str) -> AppResult<Option<(String, bool)>> {
+    if let Some(call) = half_done(db, run, chat_id).await? {
+        return Ok(Some((format!("MultiZone closed while this step was {}\n\nIt may have finished, or only partly. Check, then choose.", doing(&call)), true)));
+    }
+    let helpers = cut_off_helpers(db, chat_id).await?;
+    if !helpers.is_empty() {
+        let names: Vec<&str> = helpers.iter().map(|h| h.2.as_str()).collect();
+        return Ok(Some((format!("MultiZone closed while a sub-agent of this step was working ({}). What it had begun may be half done. Check, then choose.", names.join(", ")), false)));
+    }
+    Ok(None)
+}
+
+/// The user's answer to [`question`]: `again` runs the half-done call once more (asking for its approval anew),
+/// else the model is told that the user wants it left as it is.
+pub async fn answered(db: &SqlitePool, run: &RunRow, chat_id: &str, again: bool, note: Option<&str>) -> AppResult<()> {
+    let call = half_done(db, run, chat_id).await?;
+    if let Some(call) = call.filter(|_| !again) {
+        let said = note.filter(|n| !n.trim().is_empty()).map(|n| format!(" The user adds: {}", n.trim())).unwrap_or_default();
+        let text = format!("MultiZone closed while this call ran, so its output is lost. The user was asked, and says to carry on without repeating it: take it as done, and don't call it again.{said}");
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES (?1, ?2, 'tool', ?3, ?4, ?5)")
+            .bind(new_id())
+            .bind(chat_id)
+            .bind(serde_json::to_string(&vec![ContentPart::Text { text }])?)
+            .bind(call["callId"].as_str())
+            .bind(now_ts())
+            .execute(db)
+            .await?;
+    }
+    // Asked about once: the next close asks only about what is cut off then.
+    for (helper, turn, _) in cut_off_helpers(db, chat_id).await? {
+        crate::events::record(db, &helper, Some(&turn), None, "cancelled", "Left where MultiZone closed", None).await;
+    }
+    sqlx::query("UPDATE trigger_runs SET in_call = NULL WHERE id = ?1").bind(&run.id).execute(db).await?;
+    Ok(())
+}
+
+/// Book what the cut-off step had spent so far on the run, so the day's cap knows of it now. `charged` keeps it
+/// from counting twice when the step ends.
+pub async fn charge(db: &SqlitePool, run: &RunRow, step: &mut Value) -> i64 {
+    let tries = step["attempts"].as_array().cloned().unwrap_or_default();
+    let mut spent: i64 = tries.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
+    if let Some(chat) = cut_off_chat(step) {
+        spent += chat_cost_micros(db, &chat).await;
+    }
+    let more = spent - step["charged"].as_i64().unwrap_or(0);
+    step["charged"] = json!(spent);
+    step["costMicros"] = json!(spent);
+    if more != 0 {
+        let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1, steps_log = json_set(steps_log, ?2, json(?3)) WHERE id = ?4")
+            .bind(more)
+            .bind(format!("$[{}]", run.step))
+            .bind(step.to_string())
+            .bind(&run.id)
+            .execute(db)
+            .await;
+    }
+    more
+}
+
+/// The chat of the try a step was on (a finished try is in `attempts`).
+pub fn cut_off_chat(step: &Value) -> Option<String> {
+    let tried = step["attempts"].as_array().is_some_and(|t| t.iter().any(|a| a["chatId"] == step["chatId"]));
+    step["chatId"].as_str().filter(|_| !tried).map(String::from)
+}
+
+/// Is there still something to spend on a step a close left behind? Not when its turn had ended.
+pub async fn has_more(db: &SqlitePool, step: Option<&Value>) -> AppResult<bool> {
+    let Some(step) = step else { return Ok(false) };
+    Ok(match cut_off_chat(step) {
+        Some(c) => !matches!(left_at(db, &c).await?, Left::Over(_)),
+        None => true,
+    })
+}
+
+/// Look at a run the last close cut off. True: carry it on now. False: it waits for the user, and says why.
+pub async fn pick_up(db: &SqlitePool, run: &RunRow) -> AppResult<bool> {
+    let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
+    let at = run.step as usize;
+    log.truncate(at + 1);
+    let begun = log.len() > at;
+    let mut step = if begun { log.remove(at) } else { json!({ "type": "run", "status": "running" }) };
+    if begun {
+        charge(db, run, &mut step).await;
+    }
+    let mut ask = match cut_off_chat(&step) {
+        Some(c) if left_at(db, &c).await? == Left::Mid => question(db, run, &c).await?,
+        _ => None,
+    };
+    if ask.is_none() && run.resumes >= MAX_PICK_UPS {
+        ask = Some((format!("MultiZone closed {} times while this step ran, so it isn't picked up by itself any more. Something in it may be what closes MultiZone.", run.resumes + 1), false));
+    }
+    let go = ask.is_none();
+    if let Some((message, can_repeat)) = ask {
+        step["status"] = json!("cut_off");
+        step["message"] = json!(message);
+        step["canRepeat"] = json!(can_repeat);
+        step["at"] = json!(now_ts());
+    } else if begun {
+        step["carried"] = json!(step["carried"].as_i64().unwrap_or(0) + 1);
+    }
+    if begun || !go {
+        log.push(step);
+    }
+    sqlx::query("UPDATE trigger_runs SET status = ?1, steps_log = ?2, resumes = resumes + ?3 WHERE id = ?4 AND status = 'running'")
+        .bind(if go { "running" } else { "waiting" })
+        .bind(Value::Array(log).to_string())
+        .bind(go as i64)
+        .bind(&run.id)
+        .execute(db)
+        .await?;
+    Ok(go)
+}
+
+/// Tell the user a run waits for an answer about what was half done.
+pub async fn tell(app: &AppHandle, t: &Row, run_id: &str) {
+    let db = &app.state::<AppState>().db;
+    let Ok(run) = super::run_row(db, run_id).await else { return };
+    let log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
+    let title = format!("\"{}\" was cut off and needs you", t.name);
+    let short: String = log.last().and_then(|s| s["message"].as_str()).unwrap_or("").chars().take(200).collect();
+    changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": short } }));
+    if let Some(chat) = &run.chat_id {
+        crate::phone_notify::notify(app, db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
+    }
+}
+
+/// Is this chat a step of a run that carries on (or waits to)? The run takes care of it: the window's list of
+/// interrupted chats leaves it out.
+pub async fn owns(db: &SqlitePool, chat_id: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id WHERE t.carry_on = 1 AND r.status IN ('running', 'waiting') AND instr(r.steps_log, ?1) > 0",
+    )
+    .bind(chat_id)
+    .fetch_one(db)
+    .await
+    .is_ok_and(|n| n > 0)
+}
+
+/// Did the chat's turn fail only because its provider could not be reached at all (no network yet, a model server
+/// on this computer still starting)? Nothing was sent then.
+pub async fn unreachable(db: &SqlitePool, chat_id: &str) -> bool {
+    resume::interrupted_turn(db, chat_id).await.filter(|i| i.reason == "outage").and_then(|i| i.error).is_some_and(|e| e.to_lowercase().contains("couldn't connect"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::triggers::{run_row, upsert, TriggerInput};
+
+    /// A run on step 2, cut off in chat `c` after the model asked for `bash` (call `k`).
+    async fn cut_mid_call() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), carry_on: Some(true), ..Default::default() }).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('c', 1, 1, 70000, 0)").execute(&db).await.unwrap();
+        say(&db, "u", "user", None, None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "", None).await;
+        say(&db, "a", "assistant", Some(json!([call()])), None).await;
+        let log = json!([{ "type": "run", "status": "done", "chatId": "one", "output": "1" }, { "type": "run", "status": "running", "chatId": "c" }]);
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, chat_id, steps_log, cost_micros) VALUES ('r', ?1, 1, 's', '{}', 'running', 1, 'one', ?2, 50000)")
+            .bind(&t.id).bind(log.to_string()).execute(&db).await.unwrap();
+        db
+    }
+
+    fn call() -> ToolCall {
+        serde_json::from_value(json!({ "id": "k", "type": "function", "function": { "name": "bash", "arguments": "{\"command\":\"pay rent\"}" } })).unwrap()
+    }
+
+    async fn say(db: &SqlitePool, id: &str, role: &str, calls: Option<Value>, answers: Option<&str>) {
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, created_at) VALUES (?1, 'c', ?2, '[]', ?3, ?4, ?5)")
+            .bind(id).bind(role).bind(calls.map(|c| c.to_string())).bind(answers).bind(now_ts()).execute(db).await.unwrap();
+    }
+
+    async fn run(db: &SqlitePool) -> RunRow {
+        run_row(db, "r").await.unwrap()
+    }
+
+    fn step(r: &RunRow) -> Value {
+        serde_json::from_str::<Vec<Value>>(&r.steps_log).unwrap().pop().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_command_that_had_begun_is_asked_about_never_repeated() {
+        let db = cut_mid_call().await;
+        begin_call(&db, "r", "c", "a", &call()).await.unwrap();
+        assert!(!pick_up(&db, &run(&db).await).await.unwrap());
+        let r = run(&db).await;
+        let s = step(&r);
+        assert_eq!((r.status.as_str(), &s["status"], &s["canRepeat"]), ("waiting", &json!("cut_off"), &json!(true)));
+        assert!(s["message"].as_str().unwrap().contains("pay rent"), "{s}");
+        assert!(super::super::cut_off(&db, i64::MAX).await.unwrap().is_empty(), "the next start leaves the question alone");
+
+        answered(&db, &r, "c", false, Some("It went through")).await.unwrap();
+        assert!(resume::unanswered_calls(&db, "c").await.unwrap().is_none(), "the call has its answer, so it isn't made again");
+        let told: String = sqlx::query_scalar("SELECT content FROM messages WHERE tool_call_id = 'k'").fetch_one(&db).await.unwrap();
+        assert!(told.contains("don't call it again") && told.contains("It went through"), "{told}");
+        assert!(question(&db, &run(&db).await, "c").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn run_it_again_leaves_the_call_to_be_made() {
+        let db = cut_mid_call().await;
+        begin_call(&db, "r", "c", "a", &call()).await.unwrap();
+        answered(&db, &run(&db).await, "c", true, None).await.unwrap();
+        assert_eq!(resume::unanswered_calls(&db, "c").await.unwrap().unwrap().1.len(), 1);
+        assert!(pick_up(&db, &run(&db).await).await.unwrap(), "said to run it: nothing to ask, even after one more close");
+    }
+
+    #[tokio::test]
+    async fn what_never_began_or_had_ended_carries_on() {
+        let db = cut_mid_call().await;
+        assert!(pick_up(&db, &run(&db).await).await.unwrap(), "asked for, or waiting for its approval, but not begun");
+        assert_eq!(step(&run(&db).await)["carried"], 1);
+        begin_call(&db, "r", "c", "a", &call()).await.unwrap();
+        say(&db, "x", "tool", None, Some("k")).await;
+        assert!(pick_up(&db, &run(&db).await).await.unwrap(), "its result was saved");
+    }
+
+    #[tokio::test]
+    async fn a_step_that_keeps_closing_the_app_ends_in_a_question() {
+        let db = cut_mid_call().await;
+        for _ in 0..MAX_PICK_UPS {
+            assert!(pick_up(&db, &run(&db).await).await.unwrap());
+        }
+        assert!(!pick_up(&db, &run(&db).await).await.unwrap());
+        let r = run(&db).await;
+        assert_eq!((r.status.as_str(), &step(&r)["canRepeat"]), ("waiting", &json!(false)));
+        assert_eq!(r.cost_micros, 120_000, "what the cut-off step spent is booked once, however often it is picked up");
+    }
+
+    #[tokio::test]
+    async fn where_a_close_left_a_turn() {
+        let db = cut_mid_call().await;
+        assert_eq!(left_at(&db, "c").await.unwrap(), Left::Mid);
+        crate::events::record(&db, "c", Some("t1"), None, "resumed", "", None).await;
+        assert_eq!(left_at(&db, "c").await.unwrap(), Left::Mid, "closed again before the resumed turn began");
+        say(&db, "x", "tool", None, Some("k")).await;
+        say(&db, "b", "assistant", None, None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_end", "", None).await;
+        assert!(matches!(left_at(&db, "c").await.unwrap(), Left::Over(_)));
+        sqlx::query("DELETE FROM session_events").execute(&db).await.unwrap();
+        assert_eq!(left_at(&db, "c").await.unwrap(), Left::NotBegun);
+    }
+}

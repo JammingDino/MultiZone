@@ -101,6 +101,30 @@ pub fn is_transient(e: &AppError) -> bool {
     }
 }
 
+/// The calls of the chat's last step that never got a result, with the message they are in: what a close came
+/// between. None when that step was answered whole, or the chat went on after it.
+pub async fn unanswered_calls(db: &SqlitePool, chat_id: &str) -> AppResult<Option<(String, Vec<crate::llm::types::ToolCall>)>> {
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, role, tool_calls, tool_call_id FROM messages WHERE chat_id = ?1 AND zone_id IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 100",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?;
+    let mut answered = std::collections::HashSet::new();
+    for (id, role, calls, answers) in rows {
+        match role.as_str() {
+            "tool" => answered.extend(answers),
+            "assistant" => {
+                let mut calls: Vec<crate::llm::types::ToolCall> = calls.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
+                calls.retain(|c| !answered.contains(&c.id));
+                return Ok((!calls.is_empty()).then_some((id, calls)));
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 /// The text form of [`is_transient`]: an HTTP status if the message carries
 /// one (408, 429 and 5xx are transient), else the wording of a dead socket.
 pub fn transient_message(m: &str) -> bool {
@@ -197,7 +221,7 @@ pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
     let running = ctx.active_streams.read().await;
     let mut out = Vec::new();
     for id in chats.into_iter().filter(|id| !running.contains_key(id)) {
-        if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_some() {
+        if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_some() || crate::triggers::restart::owns(&ctx.db, &id).await {
             continue;
         }
         if let Some(i) = interrupted_turn(&ctx.db, &id).await.filter(|i| i.reason != "stopped") {

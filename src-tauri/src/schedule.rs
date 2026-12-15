@@ -87,9 +87,10 @@ fn parse_time(s: &str) -> Option<NaiveTime> {
 }
 
 fn at_local(date: NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
-    // `earliest` resolves the hour a DST change repeats; a time that does not
-    // exist that day (the hour it skips) yields None and the day is skipped.
-    Local.from_local_datetime(&date.and_time(time)).earliest()
+    // `earliest` resolves the hour a DST change repeats; a time in the hour it
+    // skips runs an hour later, as a clock on the wall would have it, not a day later.
+    let at = date.and_time(time);
+    Local.from_local_datetime(&at).earliest().or_else(|| Local.from_local_datetime(&(at + Duration::hours(1))).earliest())
 }
 
 /// The next firing strictly after `after`, or `None` when the schedule has no
@@ -674,5 +675,20 @@ mod tests {
         assert_eq!(next_after("daily", None, Some("nonsense"), &[], t), None);
         assert_eq!(next_after("interval", Some(1_000_000_000_000), None, &[], t), None);
         assert_eq!(next_after("interval", Some(i64::MAX), None, &[], t), None);
+    }
+
+    /// In a zone with daylight saving, the day it starts has no 02:30 (or whenever it is): that day's run still comes.
+    #[test]
+    fn a_time_the_clocks_skip_still_runs_that_day() {
+        let start = Local.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+        for half_hours in 0..48 {
+            let hhmm = format!("{:02}:{:02}", half_hours / 2, half_hours % 2 * 30);
+            let (mut at, mut days) = (start, 0);
+            while days < 366 {
+                let next = Local.timestamp_millis_opt(next_after("daily", None, Some(&hhmm), &[], at).unwrap()).unwrap();
+                assert!(next > at && (next - at) < Duration::hours(26), "{hhmm}: {at} then {next}");
+                (at, days) = (next, days + 1);
+            }
+        }
     }
 }
