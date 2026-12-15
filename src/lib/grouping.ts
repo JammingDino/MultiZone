@@ -72,6 +72,23 @@ export interface UserUnit {
 
 export type RenderUnit = UserUnit | BotTurn;
 
+/**
+ * What a message's JSON holds, read once per message object. A streamed token regroups the chat, and reading the
+ * whole chat's JSON again each time was most of what a token cost in a long one. The store replaces a message that
+ * changed, never mutates it.
+ */
+function perMessage<V>(read: (m: Message) => V): (m: Message) => V {
+  const seen = new WeakMap<Message, { v: V }>();
+  return (m) => {
+    let hit = seen.get(m);
+    if (!hit) seen.set(m, (hit = { v: read(m) }));
+    return hit.v;
+  };
+}
+const textOf = perMessage((m) => extractText(m.content));
+const draftOf = perMessage((m) => researchDraft(m.content));
+const callsOf = perMessage((m) => parseToolCalls(m.toolCalls));
+
 function extractText(json: string): string {
   try {
     const arr = JSON.parse(json) as ContentPart[];
@@ -176,17 +193,17 @@ function buildBlocks(msgs: Message[]): { blocks: TurnBlock[]; messageIds: string
       // Models routinely emit a couple of newlines alongside a tool call. That
       // renders as nothing, but as a block it would split the turn's steps into
       // two activity rails around an empty gap — so only real prose counts.
-      const text = extractText(m.content);
+      const text = textOf(m);
       if (text.trim()) blocks.push({ kind: "text", text });
       // A draft the research run sent back is a step, folded with the others, not a second answer.
-      const draft = researchDraft(m.content);
+      const draft = draftOf(m);
       if (draft) {
         blocks.push({
           kind: "step",
           step: { kind: "thinking", key: `${m.id}:draft`, text: draft.text, streaming: false, label: draft.label },
         });
       }
-      for (const tc of parseToolCalls(m.toolCalls)) {
+      for (const tc of callsOf(m)) {
         blocks.push({
           kind: "step",
           step: {
@@ -400,26 +417,65 @@ export function groupMessages(
   return units;
 }
 
+/**
+ * `groupMessages`, regrouping only what a token can change. Everything before the chat's last question is settled, so
+ * it is grouped once per message list and handed back as the same units; the last round is grouped each time.
+ */
+export function groupThread(
+  messages: Message[],
+  streaming: StreamingState | undefined,
+  perspectiveStreams: Record<string, StreamingState> = {},
+  zoneOrder: string[] = NO_ORDER,
+): RenderUnit[] {
+  let s = settledOf.get(messages);
+  if (!s || s.zoneOrder !== zoneOrder) {
+    const at = lastRoundStart(messages);
+    s = { zoneOrder, at, head: at > 0 ? groupMessages(messages.slice(0, at), undefined, {}, zoneOrder) : [] };
+    settledOf.set(messages, s);
+  }
+  const round = messages.slice(Math.max(0, s.at));
+  // A zone answering before the round has a reply of its own joins the turn before it, which is in the head: done whole.
+  const joinsHead = Object.keys(perspectiveStreams).length > 0 && !streaming && !round.some((m) => !m.zoneId && m.role !== "user" && m.role !== "system");
+  if (s.at <= 0 || joinsHead) return groupMessages(messages, streaming, perspectiveStreams, zoneOrder);
+  return [...s.head, ...groupMessages(round, streaming, perspectiveStreams, zoneOrder)];
+}
+const NO_ORDER: string[] = [];
+const settledOf = new WeakMap<Message[], { zoneOrder: string[]; at: number; head: RenderUnit[] }>();
+
+/** Index of the chat's last question, or 0 where the rounds can't be told apart by position (a zone's reply dated before it). */
+function lastRoundStart(messages: Message[]): number {
+  let at = messages.length - 1;
+  while (at > 0 && (messages[at].zoneId || messages[at].role !== "user")) at--;
+  if (at <= 0) return 0;
+  const asked = messages[at].createdAt;
+  return messages.every((m, i) => !m.zoneId || (i > at ? m.createdAt >= asked : m.createdAt < asked)) ? at : 0;
+}
+
 /** Tool results attached so far: a result arrives as a tool message, which is not in `messageIds`. */
 const resultCount = (blocks: TurnBlock[]) =>
   blocks.reduce((n, b) => n + (b.kind === "step" && b.step.kind === "tool" && b.step.toolResult ? 1 : 0), 0);
 
+const sameBlocks = (a: TurnBlock[], b: TurnBlock[]) =>
+  a.length === b.length && resultCount(a) === resultCount(b) &&
+  a.every((x, i) => { const y = b[i]; return x.kind !== "text" || (y.kind === "text" && x.text === y.text); });
+
 /**
  * Whether a turn can skip re-rendering (BotTurnView's memo). `groupMessages`
- * rebuilds every `BotTurn` on each call, so reference equality never holds;
- * compare what changes instead: the assistant message ids, the `streaming`
- * reference (new every token, only on the turn generating), and the tool results
- * attached. Without the last, a window that joined mid-turn — no stream state of
+ * rebuilds a `BotTurn` whenever its message list changes, so reference equality
+ * seldom holds; compare what changes instead: the assistant message ids, the
+ * `streaming` reference (new every token, only on the turn generating), the text
+ * (an answer edited in place keeps its id) and the tool results attached. Without the last, a window that joined mid-turn — no stream state of
  * its own, e.g. reloaded while a turn resumed after an approval ran on — kept a
  * step spinning on "Proposing a plan" after its result arrived (4 Dec).
  */
 export function sameBotTurn(a: BotTurn, b: BotTurn): boolean {
+  if (a === b) return true;
   if (a.streaming !== b.streaming || a.zoneId !== b.zoneId) return false;
   if (a.messageIds.length !== b.messageIds.length || a.messageIds.some((id, i) => id !== b.messageIds[i])) return false;
-  if (resultCount(a.blocks) !== resultCount(b.blocks)) return false;
+  if (!sameBlocks(a.blocks, b.blocks)) return false;
   if (a.perspectives.length !== b.perspectives.length) return false;
   return a.perspectives.every((pa, i) => {
     const pb = b.perspectives[i];
-    return pa.lane === pb.lane && pa.messageId === pb.messageId && pa.streaming === pb.streaming && resultCount(pa.blocks) === resultCount(pb.blocks);
+    return pa.lane === pb.lane && pa.messageId === pb.messageId && pa.streaming === pb.streaming && sameBlocks(pa.blocks, pb.blocks);
   });
 }

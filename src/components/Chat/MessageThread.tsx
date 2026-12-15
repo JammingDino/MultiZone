@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, VolumeX } from "lucide-react";
 import { useApp, type StreamingState } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import type { Message } from "@/lib/types";
 import { UserMessage, BotTurnView } from "@/components/Message/Message";
 import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
-import { groupMessages } from "@/lib/grouping";
+import { groupThread, type RenderUnit } from "@/lib/grouping";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
@@ -55,7 +56,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const [jumpShown, setJumpShown] = useState(false);
 
   const units = useMemo(
-    () => groupMessages(messages, streaming, perspectiveStreams, zoneOrder),
+    () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
     [messages, streaming, perspectiveStreams, zoneOrder],
   );
   // Index of the most recent bot turn — regenerate is only offered there so
@@ -145,7 +146,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const ttsConfigured = useApp((s) => !!s.appSettings.ttsProviderId && !!s.appSettings.ttsModel);
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
   const chatZone = useApp((s) => {
-    const zid = s.chats.find((c) => c.id === chatId)?.zoneId ?? null;
+    const zid = byId(s.chats, chatId)?.zoneId ?? null;
     return s.zones.find((z) => z.id === zid);
   });
   const autoSpokenIdRef = useRef<string | null>(null);
@@ -388,33 +389,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           )}
           {units.slice(start).map((unit, j) => {
             const i = start + j;
-            // A bot turn with perspectives spans the full (widened) frame so its
-            // columns can spread; everything else stays at the normal width.
-            const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
-            const notice = unit.type === "user" ? noticeFor(unit.message) : null;
-            const node =
-              unit.type === "user" ? (
-                notice ? (
-                  <SystemNotice text={notice} />
-                ) : (
-                  <UserMessage message={unit.message} />
-                )
-              ) : (
-                <BotTurnView turn={unit} isLatest={i === lastBotIdx} />
-              );
             const key = unit.type === "user" ? unit.message.id : `bot-${i}`;
-            // Anchor for cross-chat search (0.15.0). A bot turn lists every
-            // assistant message it merged, so a hit on any of them finds the
-            // turn that rendered it.
-            const anchor =
-              unit.type === "user" ? unit.message.id : unit.messageIds.join(" ");
-            return spansFull ? (
-              <div key={key} data-msg={anchor}>{node}</div>
-            ) : (
-              <div key={key} data-msg={anchor} className={columnsMode ? "mx-auto w-full max-w-3xl" : "contents"}>
-                {node}
-              </div>
-            );
+            return <Row key={key} unit={unit} isLatest={i === lastBotIdx} columnsMode={columnsMode} />;
           })}
           {/* Each participant's live status renders inside its own response
               block (see `Message.tsx`), so in a side-by-side turn the numbers
@@ -456,6 +432,23 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     </div>
   );
 }
+
+/** One turn of the thread. Memoized: settled turns are the same objects from one token to the next (groupThread). */
+const Row = memo(function Row({ unit, isLatest, columnsMode }: { unit: RenderUnit; isLatest: boolean; columnsMode: boolean }) {
+  // A bot turn with perspectives spans the full (widened) frame so its
+  // columns can spread; everything else stays at the normal width.
+  const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
+  const notice = unit.type === "user" ? noticeFor(unit.message) : null;
+  // Anchor for cross-chat search (0.15.0). A bot turn lists every
+  // assistant message it merged, so a hit on any of them finds the
+  // turn that rendered it.
+  const anchor = unit.type === "user" ? unit.message.id : unit.messageIds.join(" ");
+  return (
+    <div data-msg={anchor} className={spansFull ? undefined : columnsMode ? "mx-auto w-full max-w-3xl" : "contents"}>
+      {unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice text={notice} /> : <UserMessage message={unit.message} />}
+    </div>
+  );
+});
 
 /**
  * The system line a turn the app sent renders as — a plan approval, today.

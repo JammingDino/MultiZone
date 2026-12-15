@@ -46,6 +46,9 @@ import { SkillRuns, useSkillRuns } from "@/components/Chat/SkillRuns";
 import { segments, sentPaths } from "@/lib/promptTokens";
 import { withAgentsCommand } from "@/lib/agentsMode";
 import { redoneKeys } from "@/lib/stepSummary";
+import { byId, indexOfId } from "@/lib/byId";
+
+const NO_MESSAGES: Message[] = [];
 
 /** A long path's last two folders, for a bubble where the whole path would wrap it. */
 function pathTail(p: string): string {
@@ -119,18 +122,20 @@ function parseParts(json: string): ContentPart[] {
   return [{ type: "text", text: json }];
 }
 
+/** The user's message that opened the round a turn belongs to. */
+function roundOpener(messages: Message[] | undefined, firstTurnMsgId: string | undefined): Message | null {
+  if (!messages || !firstTurnMsgId) return null;
+  const at = indexOfId(messages, firstTurnMsgId);
+  for (let i = (at < 0 ? messages.length : at) - 1; i >= 0; i--) if (messages[i].role === "user" && !messages[i].zoneId) return messages[i];
+  return null;
+}
+
 /**
  * File attachments from the primary user message that opened this turn's round,
  * surfaced as citation sources (0.4.1). PDFs rendered as images carry a page
  * count; everything else is named alone.
  */
-function deriveFileSources(messages: Message[], firstTurnMsgId: string | undefined): FileSource[] {
-  if (!firstTurnMsgId) return [];
-  let user: Message | null = null;
-  for (const m of messages) {
-    if (m.id === firstTurnMsgId) break;
-    if (m.role === "user" && !m.zoneId) user = m;
-  }
+function deriveFileSources(user: Message | null): FileSource[] {
   if (!user) return [];
   return parseFileAttachments(parseParts(user.content)).map((p) => ({
     fileName: p.fileName,
@@ -182,7 +187,7 @@ function UserMessageImpl({ message }: { message: Message }) {
   // In a subchat, user-role turns are the owning zone's prompts — render them
   // with that zone's avatar instead of the generic user avatar.
   const subchatZone = useApp((s) => {
-    const chat = s.chats.find((c) => c.id === message.chatId);
+    const chat = byId(s.chats, message.chatId);
     if (!chat?.initiatedByZoneId) return null;
     return s.zones.find((z) => z.id === chat.initiatedByZoneId) ?? null;
   });
@@ -632,7 +637,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
   // Resolve the answering zone early — from the live routing result, else the
   // chat's bound zone — so the avatar/accent show the zone's colours from the
   // first token instead of a generic theme that only "fills in" once saved.
-  const chatZoneId = useApp((s) => s.chats.find((c) => c.id === chatId)?.zoneId ?? null);
+  const chatZoneId = useApp((s) => byId(s.chats, chatId)?.zoneId ?? null);
   const routing = useApp((s) => s.routingByChat[chatId]);
   const resolvedZoneId =
     turn.zoneId ??
@@ -647,17 +652,11 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
 
   // Citation sources for the turn (web_search results + the round's file
   // attachments). Shared with every perspective card in this round.
-  const messages = useApp((s) => s.messagesByChat[chatId]);
-  const fileSources = useMemo(
-    () => deriveFileSources(messages ?? [], turn.messageIds[0]),
-    [messages, turn.messageIds],
-  );
+  const opener = useApp((s) => roundOpener(s.messagesByChat[chatId], turn.messageIds[0]));
+  const fileSources = useMemo(() => deriveFileSources(opener), [opener]);
   // Sources retrieved in earlier turns stay citable for the rest of the chat —
   // a follow-up answer often leans on the search that ran two turns ago.
-  const carriedCitations = useMemo(
-    () => collectCarriedCitations(messages ?? [], turn.messageIds[0]),
-    [messages, turn.messageIds],
-  );
+  const carriedCitations = useApp((s) => collectCarriedCitations(s.messagesByChat[chatId] ?? NO_MESSAGES, turn.messageIds[0]));
   const turnCitations = useMemo(
     () => collectCitations(turn.blocks, fileSources),
     [turn.blocks, fileSources],
@@ -685,7 +684,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
   const lastMsgId = turn.messageIds[turn.messageIds.length - 1] ?? "";
   const finalEdited = useApp((s) =>
     lastMsgId
-      ? s.messagesByChat[chatId]?.find((m) => m.id === lastMsgId)?.edited ?? false
+      ? byId(s.messagesByChat[chatId], lastMsgId)?.edited ?? false
       : false,
   );
 
@@ -965,7 +964,7 @@ function ParticipantCard({
   const editMessage = useApp((s) => s.editMessage);
   const edited = useApp((s) =>
     actionMessageId
-      ? s.messagesByChat[chatId]?.find((m) => m.id === actionMessageId)?.edited ?? false
+      ? byId(s.messagesByChat[chatId], actionMessageId)?.edited ?? false
       : false,
   );
   const zone = useApp((s) => s.zones.find((z) => z.id === zoneId));
