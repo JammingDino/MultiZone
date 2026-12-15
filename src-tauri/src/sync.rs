@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Synced tables, in the order rows are applied (parents first).
 pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "reminders"];
 /// A board row bigger than this (its items, with any pasted images) stays on its device.
-const BOARD_MAX: usize = 32_000_000; // above what a board may hold, so any board that saves also syncs
+const BOARD_MAX: usize = 2 * crate::commands::boards::MAX_STROKES_BYTES + (8 << 20); // a row is JSON in JSON, so its quotes double: any board that saves also syncs
 /// On the phone, the origin of rows written from the computer.
 pub const COMPUTER: &str = "computer";
 const PAGE: i64 = 500;
@@ -1021,8 +1021,9 @@ mod tests {
         sqlx::query("INSERT INTO board_versions (id, board_id, created_at, items) VALUES ('v', 'b', 1, '[]')").execute(&p).await.unwrap();
         sqlx::query("INSERT INTO board_audio (board_id, mime, ms, src, created_at) VALUES ('b', 'audio/webm', 1, 'x', 1)").execute(&p).await.unwrap();
         board(&p, "huge", &"x".repeat(BOARD_MAX + 1), 1).await;
+        board(&p, "full", &"\"".repeat(crate::commands::boards::MAX_STROKES_BYTES), 1).await; // the most a board may hold, all of it doubled on the way
         run(&p, &c, &mut st).await;
-        assert_eq!(ids(&c, "SELECT id FROM boards").await, vec!["b"]);
+        assert_eq!(ids(&c, "SELECT id FROM boards ORDER BY id").await, vec!["b", "full"]);
         assert!(ids(&c, "SELECT id FROM board_versions").await.is_empty());
         assert!(ids(&c, "SELECT board_id FROM board_audio").await.is_empty());
     }

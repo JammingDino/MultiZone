@@ -816,6 +816,10 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     if let Some(s) = active_board(db, board_id).await? {
         return update(db, &s.chat_id, cap_usd, hours, false).await;
     }
+    let mut items: Vec<Value> = board.items.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let named = with_ids(&mut items);
+    let items = Value::Array(items).to_string();
+    crate::commands::boards::fits_shared(items.len())?;
     let room: Option<String> = sqlx::query_scalar(
         "SELECT s.chat_id FROM chat_shares s JOIN chats c ON c.id = s.chat_id WHERE s.board_id = ?1 ORDER BY s.created_at DESC LIMIT 1",
     )
@@ -832,11 +836,10 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     };
     let share = start(db, &chat_id, cap_usd, hours).await?;
     sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
-    let mut items: Vec<Value> = board.items.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    if with_ids(&mut items) {
+    if named {
         sqlx::query("UPDATE boards SET items = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
             .bind(board_id)
-            .bind(Value::Array(items).to_string())
+            .bind(items)
             .bind(now_ts())
             .execute(db)
             .await?;
@@ -1633,6 +1636,24 @@ mod tests {
         let again = start_board(&db, "b", None, None).await.unwrap();
         assert_eq!(again.chat_id, share.chat_id, "the room chat is used again");
         assert_ne!(again.id, share.id);
+    }
+
+    #[tokio::test]
+    async fn a_shared_board_holds_what_an_older_app_can_keep_a_copy_of() {
+        let db = board_db().await;
+        let note = |mb: usize| json!([{ "t": "note", "s": "a".repeat(mb << 20) }]);
+        let put = |id: &'static str, mb: usize| { let (db, b) = (db.clone(), json!({ "items": note(mb) })); async move { crate::commands::boards::update(&db, id, &b).await } };
+        put("private", 12).await.unwrap();
+        let e = start_board(&db, "private", None, None).await.unwrap_err().to_string();
+        assert!(e.contains("12.0 MB") && e.contains("holds 8 MB"), "{e}");
+        assert!(!board_shared(&db, "private").await);
+        start_board(&db, "b", None, None).await.unwrap();
+        put("b", 7).await.unwrap();
+        assert!(put("b", 9).await.unwrap_err().to_string().contains("shared board"));
+        // Over already (it came in by a sync): it can still be made smaller.
+        sqlx::query("UPDATE boards SET items = ?1 WHERE id = 'b'").bind(note(12).to_string()).execute(&db).await.unwrap();
+        put("b", 11).await.unwrap();
+        assert!(put("b", 12).await.is_err());
     }
 
     #[tokio::test]

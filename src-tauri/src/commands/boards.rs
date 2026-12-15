@@ -10,7 +10,10 @@ use tauri::{AppHandle, Emitter, State};
 
 /// shortcut: a board's strokes are rewritten whole on every save; past ~5 MB
 /// that gets slow, so split strokes into rows of their own when boards grow.
-const MAX_STROKES_BYTES: usize = 24 << 20;
+pub(crate) const MAX_STROKES_BYTES: usize = 24 << 20;
+/// A shared board holds less: a friend's app from before 0.23.9 can't keep its copy of a bigger one, and would stop following it.
+/// shortcut: for everyone on the share, whatever their version; raise it when apps that old are gone.
+const SHARED_BYTES: usize = 8 << 20;
 
 /// A save whose `baseRev` is no longer the board's `updatedAt` (HTTP 409); the window and guest page look for "stale:".
 pub const STALE: &str = "stale: the board changed since you read it; read it again, merge, and save";
@@ -145,6 +148,14 @@ pub(crate) fn items_text(items: &Value) -> AppResult<String> {
     Ok(text)
 }
 
+/// Refuses items a shared board has no room for.
+pub(crate) fn fits_shared(len: usize) -> AppResult<()> {
+    if len > SHARED_BYTES {
+        return Err(AppError::Invalid(format!("this board is {:.1} MB and a shared board holds {} MB, so that friends with an older app can open it too; move some to another board, or take out a picture", len as f64 / 1048576.0, SHARED_BYTES >> 20)));
+    }
+    Ok(())
+}
+
 /// What a write means for the item list: `items` replaces it; an old client's
 /// `strokes` replaces only the stroke items and keeps the rest.
 fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
@@ -270,6 +281,8 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
             let mut v: Vec<Value> = serde_json::from_str(&t).unwrap_or_default();
             if crate::remote::share::with_ids(&mut v) { Value::Array(v).to_string() } else { t }
         });
+        let now = items.as_ref().map_or(0, String::len);
+        if now > current.len() { fits_shared(now)?; } // one that is over already may still be made smaller
     }
     if let (Some(p), None) = (&pages, &items) {
         // Pages written without items: what sat on a page that is gone goes with it.
@@ -430,6 +443,7 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
     let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
     let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
     let items = unshelve_images(db, id, &items).await?;
+    if crate::remote::share::board_shared(db, id).await { fits_shared(items.len())?; }
     let cur: (String, String) = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
     snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
     sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;

@@ -666,9 +666,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/library/update/preview", post(h::library_update_preview))
         .route("/api/library/update", post(h::library_update))
         .route("/api/packs/export", post(h::export_pack))
-        .route("/api/packs/preview", post(h::preview_pack))
+        .route("/api/packs/preview", post(h::preview_pack).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route("/api/packs/link", post(h::open_install_link))
-        .route("/api/packs/install", post(h::install_pack))
+        .route("/api/packs/install", post(h::install_pack).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route(
             "/api/settings/:key",
             get(h::get_setting).put(h::set_setting).patch(h::patch_setting).delete(h::delete_setting),
