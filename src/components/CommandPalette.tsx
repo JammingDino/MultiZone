@@ -26,7 +26,7 @@ import {
   Package,
   Users,
 } from "lucide-react";
-import { openGoals } from "@/components/Goals/GoalTab";
+import { openGoals } from "@/components/Goals/openGoals";
 import { openPacks } from "@/lib/packs";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";

@@ -6,20 +6,15 @@ import { WorkspacePanel } from "@/components/Workspace/WorkspacePanel";
 import { BackgroundEffect } from "./components/BackgroundEffect";
 import { BootSplash } from "./components/BootSplash";
 import { TitleBar } from "./components/TitleBar";
-import { Onboarding } from "./components/Onboarding/Onboarding";
 import { McpApprovalBanner } from "./components/Onboarding/McpApprovalBanner";
 import { NoProviderBanner } from "./components/Onboarding/NoProviderBanner";
 import { setupOpen } from "@/lib/setupGate";
-import { ImportSettingsDialog } from "./components/Settings/ImportSettingsDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { WhatsNew } from "./components/WhatsNew";
-import { ShortcutsHelpModal } from "./components/common/ShortcutsHelpModal";
-import { HelpModal } from "./components/common/HelpModal";
 import { AppContextMenu } from "@/components/common/AppContextMenu";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ErrorToasts } from "@/components/common/ErrorToasts";
 import { ReminderToasts } from "@/components/common/ReminderToasts";
-import { PairingScreen } from "@/components/Remote/PairingScreen";
 import { ConnectionBanner } from "@/components/Remote/ConnectionBanner";
 import { ApprovalQueue } from "@/components/Remote/ApprovalQueue";
 import { useRemote } from "@/lib/remote/useRemote";
@@ -29,10 +24,8 @@ import { useApp } from "./store/app";
 import { useGlobalShortcuts } from "./lib/useGlobalShortcuts";
 import { usePdfReadBridge } from "./lib/usePdfReadBridge";
 import { useBoardSnapshotBridge } from "./lib/useBoardSnapshotBridge";
-import { seedCuratedLibrary, CURATED_LIBRARY_VERSION } from "./lib/zoneLibrary";
-import { seedDefaultZones } from "./lib/defaultZones";
-import { seedDefaultSkills, SKILL_SEED_VERSION } from "./lib/defaultSkills";
-import { retireDefaultSkills } from "./lib/retiredSkills";
+import { CURATED_LIBRARY_VERSION, SKILL_SEED_VERSION } from "./lib/seedVersions";
+import { part, warmParts } from "./lib/part";
 import { resolveBaseProvider } from "./lib/baseZone";
 import * as api from "./lib/tauri";
 import { installPerfHandle, mark, markInteractive } from "./lib/perf";
@@ -40,6 +33,12 @@ import { serveSpeedReports, watchSpeed } from "./lib/speed";
 import { useBackDismiss } from "./lib/useBackDismiss";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
+
+const Onboarding = part(() => import("./components/Onboarding/Onboarding").then((m) => m.Onboarding));
+const ImportSettingsDialog = part(() => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog));
+const ShortcutsHelpModal = part(() => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal));
+const HelpModal = part(() => import("./components/common/HelpModal").then((m) => m.HelpModal));
+const PairingScreen = part(() => import("@/components/Remote/PairingScreen").then((m) => m.PairingScreen));
 
 /**
  * The sidebar on a phone (a wide window docks it as a pane in Tiles): an
@@ -135,7 +134,9 @@ export default function App() {
   // "Interactive" is providers *and* settings resolved: before both, the window
   // is drawn but every control in it is still guessing.
   useEffect(() => {
-    if (providersLoaded && appSettingsLoaded) markInteractive();
+    if (!providersLoaded || !appSettingsLoaded) return;
+    markInteractive();
+    warmParts();
   }, [providersLoaded, appSettingsLoaded]);
 
   // App-wide keyboard shortcuts (new chat, settings, sidebar, navigation, …).
@@ -190,7 +191,7 @@ export default function App() {
     libRef.current = true;
     (async () => {
       try {
-        await seedCuratedLibrary();
+        await (await import("./lib/zoneLibrary")).seedCuratedLibrary();
         await setAppSettings({ seededLibrary: true, libraryCuratedVersion: CURATED_LIBRARY_VERSION });
       } finally {
         libRef.current = false;
@@ -215,7 +216,7 @@ export default function App() {
       try {
         const existing = await api.listZones();
         if (existing.length === 0) {
-          await seedDefaultZones(quick.id, model);
+          await (await import("./lib/defaultZones")).seedDefaultZones(quick.id, model);
           await refreshZones();
         }
         await setAppSettings({ seededStarterZones: true });
@@ -242,6 +243,7 @@ export default function App() {
         // later top-up is a different matter: the install has accepted the
         // built-ins before, so the ones added since are filled in by name.
         const theirs = !seededSkills && existing.length > 0;
+        const [{ seedDefaultSkills }, { retireDefaultSkills }] = await Promise.all([import("./lib/defaultSkills"), import("./lib/retiredSkills")]);
         const retired = await retireDefaultSkills(existing, api.deleteSkill);
         const seeded = theirs ? 0 : await seedDefaultSkills(existing.map((s) => s.name));
         if (retired + seeded > 0) await refreshSkills();

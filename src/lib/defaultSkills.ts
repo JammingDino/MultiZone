@@ -133,17 +133,6 @@ When asked for structured / JSON output:
   },
 ];
 
-/**
- * Highest version of the built-in set that has been seeded. Bumped whenever a
- * skill is *added* here, so an install that seeded an earlier set picks the new
- * one up — one-time seeding alone would mean only brand-new installs ever see
- * anything added later.
- *
- * 1 — `about-this-app` (0.9.11).
- * 2 — `frontend-design` retired (0.23.3); see `RETIRED_SKILLS` in retiredSkills.ts.
- */
-export const SKILL_SEED_VERSION = 2;
-
 
 /**
  * Create the built-in skills the catalog doesn't already have, matched by name.

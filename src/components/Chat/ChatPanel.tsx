@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
@@ -10,14 +10,10 @@ import * as api from "@/lib/tauri";
 import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
-import { FileViewer } from "@/components/Workspace/FileViewer";
 import { Tiles } from "./Tiles";
 import { MobileTiles } from "./MobileTiles";
 import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
-import { PlanTab } from "./PlanTab";
-import { BoardTab } from "@/components/Board/BoardTab";
-import { GoalTab } from "@/components/Goals/GoalTab";
-import { StudyTab } from "@/components/Study/StudyTab";
+import { part } from "@/lib/part";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
 import { PlanStrip } from "./PlanStrip";
@@ -38,10 +34,8 @@ import {
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
 import { HomeScreen } from "./HomeScreen";
-import { ProjectsPanel } from "@/components/Projects/ProjectsPanel";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
-import { ReplayView } from "@/components/Chat/ReplayView";
 import { ShareButton, ShareDialogHost } from "@/components/Chat/ShareChat";
 import { resolveBaseModel } from "@/lib/baseZone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -52,6 +46,15 @@ import { INLINE_LIMIT_BYTES, placeLarge, referenceNote } from "@/lib/largeDrop";
 import { attachmentKind } from "@/lib/attachFiles";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { foldedPanels, phoneNow } from "@/lib/mobileLayout";
+
+const SettingsModal = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal));
+const BoardTab = part(() => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
+const FileViewer = part(() => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));
+const GoalTab = part(() => import("@/components/Goals/GoalTab").then((m) => m.GoalTab));
+const StudyTab = part(() => import("@/components/Study/StudyTab").then((m) => m.StudyTab));
+const PlanTab = part(() => import("./PlanTab").then((m) => m.PlanTab));
+const ProjectsPanel = part(() => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel));
+const ReplayView = part(() => import("@/components/Chat/ReplayView").then((m) => m.ReplayView));
 
 /** How long stream events are collected before being applied as one batch. */
 const STREAM_DRAIN_MS = 16;
@@ -336,11 +339,7 @@ export function ChatPanel() {
       {replayChatId && (
         <ReplayView chatId={replayChatId} onClose={closeReplay} />
       )}
-      {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal />
-        </Suspense>
-      )}
+      {settingsOpen && <SettingsModal />}
       {projectsPanelOpen && <ProjectsPanel />}
       <ShareDialogHost />
     </main>
@@ -824,9 +823,6 @@ function ChatPane({ chatId }: { chatId: string }) {
 import type { Zone } from "@/lib/types";
 import { claimSettingsDrop, isSettingsFileName } from "@/lib/importSettings";
 import { laneZone } from "@/lib/grouping";
-
-// Settings is a large chunk most launches never open; it loads on first open.
-const SettingsModal = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 
 /**
  * Notice above the composer in a subchat, naming the zone that started it.

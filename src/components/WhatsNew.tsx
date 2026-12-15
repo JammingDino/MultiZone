@@ -8,7 +8,7 @@ import { useApp } from "@/store/app";
 import { whatsNewDecision } from "@/lib/whatsNew";
 import { hasReleaseNotes, loadReleaseNotes } from "@/lib/whatsNewNotes";
 import { tryItems, type TryId } from "@/lib/whatsNewTry";
-import { openGoals } from "@/components/Goals/GoalTab";
+import { openGoals } from "@/components/Goals/openGoals";
 import { tryNotebook } from "@/components/Sidebar/BoardList";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { openEverything } from "@/lib/everything";

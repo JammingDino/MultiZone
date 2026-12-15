@@ -12,10 +12,6 @@ import { asEffort } from "@/lib/thinkingPicker";
 import { notAZone } from "@/lib/zoneFile";
 import { importedApprovals, parseApprovals } from "@/lib/approvals";
 
-/** Bump when the shipped curated set changes so existing installs re-seed the
- * library (idempotent — stable ids overwrite, user snapshots are untouched). */
-export const CURATED_LIBRARY_VERSION = 13;
-
 /** The curated presets, derived from DEFAULT_ZONES, as library entries. */
 export function curatedEntries(): LibraryEntry[] {
   return DEFAULT_ZONES.map((z) => ({

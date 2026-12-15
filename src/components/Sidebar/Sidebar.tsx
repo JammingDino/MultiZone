@@ -9,7 +9,7 @@ import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { BoardList, importWorkings, newBoard, newNotebook } from "./BoardList";
-import { openGoals } from "@/components/Goals/GoalTab";
+import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { getZoneIcon } from "@/lib/zoneIcons";
