@@ -473,7 +473,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    if (presenting.current || toolRef.current === "laser" || toolRef.current === "eraser" || holdMenu.current) paintPointer(ctx, dpr, ink);
+    if (presenting.current || toolRef.current === "laser" || toolRef.current === "eraser" || hoverAt.current?.rub || holdMenu.current) paintPointer(ctx, dpr, ink);
     const sd = shapeDraft.current;
     if (sd?.t === "shape" && gesture.current === "shape") { // the original's readout beside the pen: a line's length and angle, a box's size
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1488,6 +1488,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A colour picked from the palette, the any-colour well or the recent row: the pen comes back from the eraser or pan, and an any-colour pick is kept in the recent row. */
   /** A stroke with the pen's (or highlighter's) colour, width and look, no points yet. */
   const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
+  /** Rub out from the last place to here (board units), along the way, so a fast rub leaves nothing between samples. */
+  const rubTo = (x: number, y: number, r: number) => {
+    const last = eraseLast.current, rub = prefs.current.boardEraser === "partial" ? erasePart : eraseAt;
+    const steps = last ? Math.min(60, Math.ceil(Math.hypot(x - last[0], y - last[1]) / (r * 0.6))) : 1;
+    for (let k = 1; k <= steps; k++) strokes.current = rub(strokes.current, last ? last[0] + ((x - last[0]) * k) / steps : x, last ? last[1] + ((y - last[1]) * k) / steps : y, r);
+    eraseLast.current = [x, y];
+    redraw();
+  };
+  const rubEnd = () => {
+    const after = strokes.current;
+    strokes.current = eraseBase.current;
+    noteErased(eraseBase.current, after);
+    commit(after); // nothing erased: the same array, so no undo step and no save
+  };
   const stripHost: StripHost = {
     items: () => strokes.current,
     ink: () => inkOf(canvasRef.current!, metaRef.current.paperColor),
@@ -1497,7 +1511,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setView: (v) => { view.current = v; redraw(); },
     size: () => [canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0],
     stroke: () => newStroke(tool === "highlighter"),
-    touchWrites: () => metaRef.current.touch !== "pan",
+    touchWrites: () => !fingerPans(),
+    rubs: (e) => tool === "eraser" || isEraserEnd(e),
+    rubAt: (x, y, px) => { eraseBase.current = strokes.current; eraseLast.current = null; rubTo(x, y, ERASER_PX * px); },
+    rubTo: (x, y, px) => rubTo(x, y, ERASER_PX * px),
+    rubEnd: () => rubEnd(),
     pressure: (e) => (tool !== "highlighter" && prefs.current.boardPressure !== false ? inkPressure(e.pointerType, e.pressure, (q) => pressureCurve(q, metaRef.current.pressure)) : 0.5),
     add: (s, px) => { s.p = settle(s.p, undefined, relaxPx(prefs.current.boardSmoothing ?? 0.5) * px); commit([...strokes.current, s]); },
     redraw: () => redraw(),
@@ -2302,12 +2320,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw();
     } else if (gesture.current === "erase") {
       const [x, y] = toBoard(view.current, p.x, p.y);
-      const r = ERASER_PX / view.current.z, last = eraseLast.current, rub = prefs.current.boardEraser === "partial" ? erasePart : eraseAt;
-      // Along the way from the last position, so a fast rub leaves nothing between samples.
-      const steps = last ? Math.min(60, Math.ceil(Math.hypot(x - last[0], y - last[1]) / (r * 0.6))) : 1;
-      for (let k = 1; k <= steps; k++) strokes.current = rub(strokes.current, last ? last[0] + ((x - last[0]) * k) / steps : x, last ? last[1] + ((y - last[1]) * k) / steps : y, r);
-      eraseLast.current = [x, y];
-      redraw();
+      rubTo(x, y, ERASER_PX / view.current.z);
     } else if (gesture.current === "crop") {
       const [x, y] = board(p), im = eraseBase.current[sel.current[0]], side = cropSide.current;
       if (im?.t === "image") {
@@ -2455,10 +2468,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         redraw();
       }
     } else if (g === "erase") {
-      const after = strokes.current;
-      strokes.current = eraseBase.current;
-      noteErased(eraseBase.current, after);
-      commit(after); // nothing erased: the same array, so no undo step and no save
+      rubEnd();
     } else if (g === "crop") {
       const after = strokes.current, keep = sel.current;
       strokes.current = eraseBase.current;
@@ -3095,7 +3105,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       )}
       {up && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
-      <div className={`pointer-events-none absolute top-2 flex w-max flex-col items-start gap-1 ${toolsOn && narrow ? "left-14 max-w-[calc(100%-4.5rem)]" : "left-2 max-w-[calc(100%-1rem)]"}${present ? " hidden" : ""}`}>
+      <div className={`pointer-events-none absolute top-2 flex w-max flex-col items-start gap-1 ${toolsOn && narrow ? "left-16 max-w-[calc(100%-5rem)]" : "left-2 max-w-[calc(100%-1rem)]"}${present ? " hidden" : ""}`}>
       {topOn && (
       <div className="relative">
       <EdgeTab side="top" what="board actions" open onToggle={() => setApp({ boardTopShown: false })} className="left-1/2 top-full -ml-6" />
