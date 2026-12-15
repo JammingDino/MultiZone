@@ -478,8 +478,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
    side plus the thread's own 0.75–1.5rem of padding. Narrower than that there
    is nowhere to hang, so the avatar stays in flow and the turn indents as it
    always did. Everything is in rem, so it holds as the UI font size scales. */
+/* MessageThread says when there is room (`data-wide`), not a container query: WebKit restyles everything in a container at
+   each new width, which made a frame of a pane drag beside a long chat 60 ms. Contained all the same, as a container is. */
 .mz-thread {
-  container-type: inline-size;
+  contain: layout;
 }
 /* Turns off screen skip layout and paint. The thread is not virtualised, and
    in a 2000-message chat every forced layout (a diagram measuring its text, a
@@ -492,19 +494,17 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   contain-intrinsic-size: auto 320px;
   overflow-clip-margin: 3rem;
 }
-@container (min-width: 52rem) {
-  .mz-turn-row {
-    margin-left: -2.5rem;
-  }
-  .mz-user-row {
-    margin-right: -2.5rem;
-  }
-  /* Once the avatar is outside the column, the action bar has no avatar column
-     to clear — flush is what keeps it under the rule / the bubble's edge. */
-  .msg-row .mz-actions-inset {
-    padding-left: 0;
-    padding-right: 0;
-  }
+:where(.mz-thread[data-wide]) .mz-turn-row {
+  margin-left: -2.5rem;
+}
+:where(.mz-thread[data-wide]) .mz-user-row {
+  margin-right: -2.5rem;
+}
+/* Once the avatar is outside the column, the action bar has no avatar column
+   to clear — flush is what keeps it under the rule / the bubble's edge. */
+:where(.mz-thread[data-wide]) .msg-row .mz-actions-inset {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 /* ===== Markdown content ===== */
@@ -998,7 +998,7 @@ html.glass .mz-overlay {
   -webkit-backdrop-filter: blur(6px);
 }
 
-/* The shared text field. Settings also injects this rule while it is open; defined here too (in the
+/* The shared text field (Settings' own is at the end of this file; this one sits in the
    components layer, so size utilities still win) for Everything's own search and filter fields,
    which sit in a pane outside Settings and drew no box at all. */
 @layer components {
@@ -1834,8 +1834,9 @@ html.mz-editorial .mz-queue-chip {
 .mz-user-avatar { background: linear-gradient(135deg, var(--mz-deep), var(--mz-deep2)); }
 .mz-user-stack { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; max-width: 100%; }
 /* With a drawer the bubble is at least as wide as one, so a one-word message
-   does not sit on a drawer that sticks out past it. In cqw of the thread
-   (.mz-thread), since a % of this shrink-to-fit column resolves to nothing. */
+   does not sit on a drawer that sticks out past it. In cqw of its own row,
+   since a % of this shrink-to-fit column resolves to nothing. */
+.mz-user-row.has-runs { container-type: inline-size; }
 .mz-user-stack.has-runs { align-items: stretch; min-width: min(20rem, 70cqw); }
 .mz-user-bubble {
   position: relative;
@@ -2094,3 +2095,11 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .bg-\[var\(--color-accent\)\].text-white:hover:not(:disabled) { background-color: var(--color-accent-fill-hover); }
 .text-\[var\(--color-accent\)\], .hover\:text-\[var\(--color-accent\)\]:hover, .markdown a, .markdown .citation-ref,
 .markdown .citation-ref.citation-revealable:hover { color: var(--color-accent-ink); }
+
+/* The text field inside Settings, a zone's form and Projects: there it wins over size utilities, as these forms were drawn.
+   Each had a `<style>` of its own, and WebKit restyles the whole app when one is taken away: 100 ms to close Settings. */
+:where(.mz-fields) .input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 8px 12px; background: var(--color-panel); font-size: 13px; outline: none; }
+:where(.mz-fields-zone) .input { padding: 8px 10px; }
+:where(.mz-fields-project) .input { padding: 6px 8px; }
+:where(.mz-fields) .input:focus { border-color: var(--color-accent); }
+:where(.mz-fields-zone, .mz-fields-project) .input:focus { outline: none; }

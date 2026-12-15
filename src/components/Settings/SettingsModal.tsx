@@ -206,13 +206,12 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
   return (
     <>
       <UnsavableWarning />
-      <style>{`.input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 8px 12px; background: var(--color-panel); font-size: 13px; outline: none; } .input:focus { border-color: var(--color-accent); }`}</style>
         {/* A left rail of tabs is 176px the phone does not have (0.17.3). On a
             narrow screen the same buttons become one horizontally scrolling
             strip along the top — the tab list is the one part of Settings that
             has to stay reachable from every panel, and a strip keeps it visible
             without a second navigation concept to learn. */}
-        <div className="mz-rail-host flex min-h-0 flex-1 overflow-hidden narrow:flex-col">
+        <div className="mz-rail-host mz-fields flex min-h-0 flex-1 overflow-hidden narrow:flex-col">
           {search.results ? (
             <>
               {rail()}

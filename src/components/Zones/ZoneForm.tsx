@@ -749,7 +749,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
   return (
     <>
-      <div data-zone-form-scroll="" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      <div data-zone-form-scroll="" className="mz-fields mz-fields-zone min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         {/* Identity: the icon tile (icon and colour in one popover) and the name as the title. */}
         <div className="mb-7 flex items-center gap-4">
           <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} label="Icon" tile>
@@ -1495,8 +1495,6 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           </button>
         )}
       </div>
-
-      <style>{`.input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 8px 10px; background: var(--color-panel); font-size: 13px; } .input:focus { border-color: var(--color-accent); outline: none; }`}</style>
     </>
   );
 }

@@ -201,6 +201,18 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     setJumpShown(showJump(pinnedRef.current, g));
   }, []);
 
+  // Whether the turns have room to hang their avatar outside the column ("Turn gutters" in styles.css). Before the first paint:
+  // the observer reports a new element in the same frame.
+  useLayoutEffect(() => {
+    const c = containerRef.current;
+    if (!c) return;
+    const ro = new ResizeObserver(([e]) => {
+      if (e.contentRect.width > 0) c.toggleAttribute("data-wide", e.contentRect.width >= 52 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    });
+    ro.observe(c);
+    return () => ro.disconnect();
+  }, []);
+
   // Follow the bottom on any change of size, not on a list of store fields:
   // tokens, a diagram or image finishing late, a block expanding, the composer
   // (the thread's bottom padding) growing, the pane being resized, or shown
@@ -372,9 +384,6 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
 
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
-      {/* `mz-thread` is the container-query context the assistant turns measure
-          to decide whether there is room to hang their avatar outside the
-          message column (see styles.css). */}
       <div
         className="mz-thread flex-1 overflow-y-auto px-3 pt-4 sm:px-6"
         style={{ paddingBottom: bottomInset + 16 }}

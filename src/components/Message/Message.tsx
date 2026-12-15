@@ -296,7 +296,7 @@ function UserMessageImpl({ message }: { message: Message }) {
           and the avatar hangs off to the right of it. */}
       {/* Editorial (0.21.0): no bubble and no avatar. A label row, then the
           prompt as the turn's headline, full width on the reply's left edge. */}
-      <div className={editorial ? "mz-user-editorial" : "mz-user-row flex justify-end gap-3"}>
+      <div className={editorial ? "mz-user-editorial" : `mz-user-row flex justify-end gap-3 ${runs.length ? "has-runs" : ""}`}>
         {editorial && (
           <div className="mz-user-rule">
             <span className="you">{message.author ? `${message.author} (guest)` : subchatZone?.name ?? "You"}</span>
@@ -463,8 +463,8 @@ function MessagePreviewModal({
     );
   }
 
-  // Rendered into the body rather than in place. The thread is a container
-  // query context (see `.mz-thread`), and containment makes it the containing
+  // Rendered into the body rather than in place. The thread is contained
+  // (see `.mz-thread`), which makes it the containing
   // block for fixed descendants — a preview left in the tree would cover the
   // message list instead of the window.
   return createPortal(
