@@ -230,6 +230,12 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
     );
   };
 
+  /** The rows a chat takes up: itself and its open branches. */
+  const openRows = (c: Chat): number =>
+    1 + (collapsedBranches.has(c.id) ? 0 : (childrenByParent[c.id] ?? []).reduce((n, k) => n + openRows(k), 0));
+  /** The open chat (where Tab lands) and one being renamed are there wherever the list is scrolled. */
+  const holds = (c: Chat): boolean => c.id === activeId || c.id === editingId || (childrenByParent[c.id] ?? []).some(holds);
+
   const menuLockRoot = menu ? lockRoot(allChats, menu.chatId) : null;
   const menuLockedNow = menuLockRoot !== null && !unlockedLocks.includes(menuLockRoot);
   // The zone the chat runs in (a sub-agent's, else the one that started it): its
@@ -243,7 +249,17 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
 
   return (
     <div className="flex flex-col gap-px">
-      {shown.map((chat) => renderChat(chat, 0))}
+      {blocksOf(shown).map((block, i) => (
+        <Block
+          key={i}
+          rows={block.reduce((n, c) => n + openRows(c), 0)}
+          roots={block.length}
+          first={i * BLOCK * rowHeight() < window.innerHeight}
+          keep={i === Math.ceil(shown.length / BLOCK) - 1 || block.some((c) => holds(c))}
+        >
+          {() => block.map((chat) => renderChat(chat, 0))}
+        </Block>
+      ))}
       {(hidden > 0 || (extra > 0 && limit && roots.length > limit + 1)) && (
         <button
           data-row=""
@@ -384,6 +400,41 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
           moveRef={moveRef}
         />
       )}
+    </div>
+  );
+}
+
+/** Chats per block. A list of thousands only holds the blocks near the view; see `Block`. */
+const BLOCK = 40;
+const blocksOf = (chats: Chat[]) => Array.from({ length: Math.ceil(chats.length / BLOCK) }, (_, i) => chats.slice(i * BLOCK, (i + 1) * BLOCK));
+/** SIDEBAR_ROW's h-8, or h-10 under a finger. */
+const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 40 : 32);
+
+/**
+ * A block of rows that exists while it is within a screen of the view, and is an empty box of the same height otherwise.
+ * 10,000 chats were 97,000 elements, which made everything from start-up to opening Settings pay for them.
+ */
+function Block({ rows, roots, first, keep, children }: { rows: number; roots: number; first: boolean; keep: boolean; children: () => React.ReactNode }) {
+  const el = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(first);
+  useEffect(() => {
+    const root = el.current?.closest(".overflow-y-auto");
+    if (!el.current || !root) return setNear(true);
+    const io = new IntersectionObserver((es) => {
+      const e = es[es.length - 1], box = el.current;
+      // A list that is itself hidden (a search is open) has no size and says nothing about what is near.
+      if (!box || !e.rootBounds?.height) return;
+      // Rows around the keyboard's place stay, so the arrows always have a next one to go to.
+      const held = [box.previousElementSibling, box, box.nextElementSibling].some((b) => b?.contains(document.activeElement));
+      setNear(e.isIntersecting || held);
+    }, { root, rootMargin: "100% 0px" });
+    io.observe(el.current);
+    return () => io.disconnect();
+  }, []);
+  const there = near || keep;
+  return (
+    <div ref={el} className="flex flex-col gap-px" style={there ? undefined : { height: rows * rowHeight() + roots - 1 }}>
+      {there && children()}
     </div>
   );
 }
