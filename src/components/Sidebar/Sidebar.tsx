@@ -357,7 +357,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
               onToggle={() => collapsed.toggle("__boards")}
               action={
                 <span className="flex items-center gap-0.5">
-                {!phoneStandalone() && <button onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))} title="Import a Workings board (.dpo)" aria-label="Import a Workings board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
+                {!phoneStandalone() && <button onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))} title="Import a Workings board (.dpo)" aria-label="Import a Workings board" className={`rounded p-0.5 coarse:p-3 ${CHROME_QUIET}`}>
                   <FileDown size={13} />
                 </button>}
                 <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 coarse:p-3 ${CHROME_QUIET}`}>

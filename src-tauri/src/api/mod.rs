@@ -244,7 +244,23 @@ pub(crate) async fn call_in_process(
                  every path this build serves and what each one accepts."
             ))
         })?;
-    Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    let api_token: Option<String> =
+        sqlx::query_scalar("SELECT json_extract(value, '$.apiToken') FROM settings WHERE key = 'app_settings'")
+            .fetch_optional(&ctx.db)
+            .await
+            .ok()
+            .flatten();
+    Ok((status, hide_token(String::from_utf8_lossy(&bytes).into_owned(), api_token.as_deref())))
+}
+
+/// The handlers already leave the static token out for an agent; this catches a route that
+/// echoes it some other way (`/api/fs/file` on the settings backup or the database).
+/// shortcut: only a token long enough to be one (the app's are 32 characters), so a hand-set "t" doesn't eat every t.
+fn hide_token(body: String, token: Option<&str>) -> String {
+    match token {
+        Some(t) if t.len() >= 16 => body.replace(t, "(hidden API token)"),
+        _ => body,
+    }
 }
 
 /// Set on a request [`call_in_process`] makes for `app_control` — a model, not
@@ -755,12 +771,9 @@ async fn json_errors_mw(mut req: axum::extract::Request, next: Next) -> Response
     let api = req.uri().path().starts_with("/api/");
     // An empty body reads as `{}`: a bare POST to a route whose fields are all
     // optional (restore, render) is a valid call, not a JSON parse error.
-    // (HTTP/1.1: a body announces itself by Content-Length or Transfer-Encoding.)
-    let h = req.headers();
-    let bare = match h.get(axum::http::header::CONTENT_LENGTH) {
-        Some(v) => v == "0",
-        None => !h.contains_key(axum::http::header::TRANSFER_ENCODING),
-    };
+    // Asked of the body, not the headers: app_control's in-process call has no
+    // Content-Length, so a header check emptied every body it sent.
+    let bare = axum::body::HttpBody::size_hint(req.body()).exact() == Some(0);
     if api && bare && matches!(*req.method(), axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH) {
         req.headers_mut().insert(axum::http::header::CONTENT_TYPE, "application/json".parse().unwrap());
         *req.body_mut() = axum::body::Body::from("{}");
@@ -1692,8 +1705,23 @@ mod tests {
         let (st, b) = read(app().oneshot(call("POST", "nope")).await.unwrap()).await;
         assert_eq!(st.as_u16(), 400);
         assert!(serde_json::from_slice::<serde_json::Value>(&b).unwrap()["error"].as_str().unwrap().contains("JSON"));
+        // app_control's in-process call carries a body and no Content-Length.
+        let bare_headers = Request::post("/api/x").header("content-type", "application/json").body(Body::from(r#"{"a":1}"#)).unwrap();
+        let (st, b) = read(app().oneshot(bare_headers).await.unwrap()).await;
+        assert_eq!((st.as_u16(), &b[..]), (200, &br#"{"a":1}"#[..]));
         let (st, b) = read(app().oneshot(call("GET", "")).await.unwrap()).await;
         assert_eq!((st.as_u16(), &b[..]), (405, &br#"{"error":"method not allowed"}"#[..]));
+    }
+
+    #[test]
+    fn the_api_token_is_taken_out_of_whatever_an_agent_is_sent() {
+        use super::hide_token;
+        let token = "0123456789abcdef0123456789abcdef";
+        let file = format!(r#"{{"content":"{{\"apiToken\":\"{token}\"}}"}}"#);
+        assert!(!hide_token(file.clone(), Some(token)).contains(token));
+        assert_eq!(hide_token(file.clone(), None), file);
+        assert_eq!(hide_token(file.clone(), Some("")), file);
+        assert_eq!(hide_token(file.clone(), Some("t")), file);
     }
 
     /// An id that matches no row is a 404, not a 500.
