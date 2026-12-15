@@ -16,6 +16,8 @@
 //   --use     how many times to play the in-use steps (driver.js)
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
 //             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
+//   --board   the steps inside a board instead (board.mjs), on these: full,huge (or empty, page, mixed, pictures, book); --use copies
+//             of each, --only "a step;another" for some of the steps, --prof "a step" prints where that step's time goes
 //   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
@@ -26,15 +28,16 @@ import { homedir, tmpdir, loadavg } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { mixedAnswer, userTurn } from "../seed-content.mjs";
+import { BOARDS, playBoard, seedBoards } from "./board.mjs";
 import { breakdown, browser, perFrame, SCREENS } from "./chromium.mjs";
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
-const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SCREEN = opt("screen", ""), CPU = +opt("cpu", 3), PANES = +opt("panes", 1), PROFILE_JS = argv.includes("--profile"), GLASS = argv.includes("--glass"), DIST = opt("dist", ""), LABEL = opt("label", basename(BIN ?? ""));
+const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), BOARD = opt("board", "").split(",").filter((n) => BOARDS[n]), SCREEN = opt("screen", BOARD.length ? "4k" : ""), CPU = +opt("cpu", 3), PANES = +opt("panes", 1), PROFILE_JS = argv.includes("--profile"), GLASS = argv.includes("--glass"), DIST = opt("dist", ""), LABEL = opt("label", basename(BIN ?? ""));
 if (!BIN || !existsSync(BIN) || !/^[a-zA-Z0-9-]+$/.test(LABEL)) { console.error("usage: perf.mjs <release binary> [--seed small|heavy] [--runs n] [--use n] [--label letters-digits]"); process.exit(2); }
 const OUT = opt("out", join(tmpdir(), "mz-perf")), WORK = join(OUT, "work");
 mkdirSync(WORK, { recursive: true });
-const PROFILE = `pf-${SEED}`, NAME = `${LABEL}-${SEED}${SCREEN ? `-${SCREEN}-${CPU}x${PANES > 1 ? `-${PANES}panes` : ""}` : ""}${GLASS ? "-glass" : ""}`;
+const PROFILE = `pf-${SEED}`, NAME = `${LABEL}-${SEED}${SCREEN ? `-${SCREEN}-${CPU}x${PANES > 1 ? `-${PANES}panes` : ""}` : ""}${GLASS ? "-glass" : ""}${BOARD.length ? `-board-${BOARD.join("-")}` : ""}`;
 const LOGIN = join(OUT, "login-url"), CATCH = join(OUT, "catch-url"); writeFileSync(CATCH, `#!/bin/sh\necho "$1" > "${LOGIN}"\n`); chmodSync(CATCH, 0o755);
 const DATA = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROFILE), DB = join(DATA, "multizone.db");
 const PORT = 8797, MOCK = 8798, TOKEN = "perfperf", HERE = new URL(".", import.meta.url).pathname;
@@ -128,18 +131,18 @@ async function run(cfg, after) {
   for (const s of got.filter((o) => o.k === "startup")) for (const k of Object.keys(s.at)) s.at[k] += s.origin - a.t0;
   return got;
 }
-/** The same steps in the stand-in for WebView2: the app serves its page to a Chromium of ours. */
-async function surface(cfg) {
+/** The app, and a Chromium signed in to the page it serves; `js` runs before the app's own code. */
+async function openPage(js) {
   rmSync(LOGIN, { force: true });
   const a = launch(null); await apiUp();
   for (let i = 0; i < 100 && !existsSync(LOGIN); i++) await sleep(100);
   await sleep(200);
   const url = readFileSync(LOGIN, "utf8").trim(), origin = url.split("/#")[0], code = /mzlogin=([^&]+)/.exec(url)[1];
   const { token } = await (await fetch(`${origin}/api/local/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json();
-  const got = [], b = await browser({ ...SCREENS[SCREEN], cpu: CPU });
-  const js = `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: origin, token }))})}catch{};window.__MZ_PERF=${JSON.stringify({ ...cfg, sink: "console" })};\n` + readFileSync(join(HERE, "driver.js"), "utf8");
-  const plain = js.replace(`"what":"${cfg.what}"`, '"what":"startup"');
-  let ident = (await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: plain })).identifier;
+  const b = await browser({ ...SCREENS[SCREEN], cpu: CPU });
+  const signIn = `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: origin, token }))})}catch{};`;
+  const before = async (source) => (await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: signIn + source })).identifier;
+  const ident = await before(js);
   if (DIST) {
     const types = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", png: "image/png", json: "application/json", mjs: "text/javascript" };
     b.on("Fetch.requestPaused", (e) => {
@@ -149,6 +152,12 @@ async function surface(cfg) {
     });
     await b.cdp("Fetch.enable", { patterns: [{ urlPattern: `${origin}/` }, { urlPattern: `${origin}/assets/*` }] });
   }
+  return { a, b, origin, before, ident };
+}
+/** The same steps in the stand-in for WebView2: the app serves its page to a Chromium of ours. */
+async function surface(cfg) {
+  const got = [], js = `window.__MZ_PERF=${JSON.stringify({ ...cfg, sink: "console" })};\n` + readFileSync(join(HERE, "driver.js"), "utf8");
+  const { a, b, origin, before, ident } = await openPage(js.replace(`"what":"${cfg.what}"`, '"what":"startup"'));
   let end; b.on("Runtime.consoleAPICalled", (e) => { const t = String(e.args[0]?.value ?? ""); if (t.startsWith("[mzperf] ")) { const o = JSON.parse(decodeURIComponent(t.slice(9))); got.push(o); if (o.k === "end") end?.(); } });
   const visit = async (trace) => {
     const done = new Promise((r) => (end = r)), stop = trace ? await b.trace(PROFILE_JS) : null;
@@ -170,7 +179,7 @@ async function surface(cfg) {
   const startTrace = await visit(true); got.length = 0;
   writeFileSync(join(OUT, `${NAME}-start.png`), await b.shot());
   await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: ident });
-  await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: js });
+  await before(js);
   cfg.what = reload;
   let uses = [], useTrace = null;
   for (let i = 0; i < USE; i++) { got.length = 0; useTrace = await visit(i === USE - 1); uses.push([...got]); writeFileSync(join(OUT, `${NAME}-use.png`), await b.shot()); }
@@ -218,6 +227,31 @@ sql(`DELETE FROM settings WHERE key='theme'; INSERT INTO settings(key,value) VAL
 /** Compilers at work: a number taken beside one is not worth quoting. */
 const builders = () => { try { return execFileSync("pgrep", ["-f", "bin/rustc |bin/cargo |vite(\\.js)? build"]).toString().trim().split("\n").length; } catch { return 0; } };
 const raw = { label: LABEL, seed: SEED, load: loadavg(), builders: builders(), at: new Date().toISOString(), screen: SCREEN, cpu: CPU, panes: PANES, startup: [], use: [] };
+if (BOARD.length) {
+  sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");
+  sql(seedBoards(BOARD, USE, "data:image/png;base64," + readFileSync(join(HERE, "../../src-tauri/icons/128x128@2x.png")).toString("base64")));
+  raw.board = {};
+  for (const name of BOARD) {
+    const rounds = [];
+    for (let i = 1; i <= USE; i++) { // a fresh copy, app and browser each round
+      const { a, b, origin } = await openPage("");
+      raw.gpu = await b.gpu();
+      await b.cdp("Page.navigate", { url: origin + "/" }); await sleep(4000);
+      rounds.push(...await playBoard(b, { id: `bb-${name}-${i}`, api, screen: SCREEN, prof: opt("prof"), only: opt("only") }));
+      writeFileSync(join(OUT, `${NAME}-${name}.png`), await b.shot());
+      await b.close(); await a.stop();
+    }
+    console.log(`\n${LABEL}, board "${name}", ${SCREEN}, CPU slowed ${CPU}x, pixels by ${raw.gpu}, load ${loadavg()[0].toFixed(1)}\n${"ms".padEnd(36)} ${["frames", "median", "p95", "worst", ">4.17", ">8.33", "ink med", "ink p95", "first"].map((h) => h.padStart(8)).join("")}`);
+    raw.board[name] = [...new Set(rounds.map((r) => r.name))].map((n) => {
+      const s = rounds.filter((r) => r.name === n), f = s.flatMap((r) => r.frames), ink = s.flatMap((r) => r.ink), first = s.map((r) => r.first).filter((x) => x), over = (ms) => Math.round((1000 * f.filter((x) => x > ms).length) / (f.length || 1)) / 10;
+      const r = { name: n, frames: f.length, median: pct(f, 50), p95: pct(f, 95), worst: f.length ? Math.max(...f) : NaN, over4: over(1000 / 240), over8: over(1000 / 120), ink: pct(ink, 50), ink95: pct(ink, 95), first: pct(first, 50) };
+      console.log(n.padEnd(36) + " " + Object.values(r).slice(1).map((v, k) => (Number.isNaN(v) ? "-" : k === 4 || k === 5 ? v + "%" : k ? v.toFixed(1) : String(v)).padStart(8)).join(""));
+      return r;
+    });
+    raw.use.push(rounds);
+  }
+  finish();
+}
 if (SCREEN) {
   sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");
   const scr = SCREENS[SCREEN];

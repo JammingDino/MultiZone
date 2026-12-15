@@ -9,7 +9,7 @@ import { useApp } from "@/store/app";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -35,8 +35,9 @@ import { MOD } from "@/lib/shortcuts";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
-import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
+import { deltaOf, joinPages, newPageId, normPages, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
+import { Held, carries } from "@/lib/boardHeld";
 import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
@@ -152,7 +153,7 @@ type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePag
 export function BoardTab({ boardId }: { boardId: string }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const strokes = useRef<BoardItem[]>([]);
+  const [strokes] = useState(() => new Held());
   const draft = useRef<Stroke | null>(null);
   const [view] = useState(() => new Camera()); // `current` is the view; setting it moves the board at once
   const scene = useRef<Scene | null>(null), inkCv = useRef<HTMLCanvasElement>(null), inkLine = useRef<LiveInk | null>(null);
@@ -182,7 +183,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [symbol, setSymbol] = useState("resistor");
   const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
-  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 | 3; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
+  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 | 3; carry?: Set<number>; /** many, and moving only moves them: they are carried as one picture (lib/boardHeld.ts) */ rigid?: Set<number> | null; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean; keep?: number[] } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
@@ -366,7 +367,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       views.current[cur.current] = view.current;
       try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, views.current[i]]] : []))))); } catch { /* private window */ }
     }, 600);
-    let shown = strokes.current;
+    const carry = strokes.carry;
+    let shown = carry?.from ?? strokes.current;
     if (replay.current !== null) {
       lists.current[cur.current] = strokes.current;
       const f = replayFrame(lists.current, pagesRef.current, recEvents.current, replay.current, cur.current);
@@ -389,7 +391,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
     paintGrid(ctx, m.paper, v, dpr, cv.width, cv.height, ink);
-    (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, drag: g === "move" || g === "resize" || g === "crop", paper: paperFill.c, smooth: oldInk.smooth,
+    (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, carry, landed: strokes.landed, drag: g === "move" || g === "resize" || g === "crop", paper: paperFill.c, smooth: oldInk.smooth,
       key: `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${dpr}|${cur.current}` }, v, dpr, cv.width, cv.height, view.end);
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
@@ -419,7 +421,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.restore();
     }
     ctx.setLineDash([5 / v.z, 4 / v.z]);
-    const sb = boxOf(sel.current.map((i) => strokes.current[i]).filter(Boolean));
+    const held = selBox.current, at0 = carry?.from ?? strokes.current;
+    if (held.items !== at0 || held.sel !== sel.current) selBox.current = { items: at0, sel: sel.current, box: boxOf(sel.current.map((i) => at0[i]).filter(Boolean)) };
+    const b0 = selBox.current.box, sb: Box | null = b0 && carry ? [b0[0] + carry.dx, b0[1] + carry.dy, b0[2] + carry.dx, b0[3] + carry.dy] : b0;
     placeBar(sb, v, cv);
     const fh = findRef.current; // words found inside a PDF page: every one on this page in yellow, the current one stronger
     if (fh?.hits.length) {
@@ -431,7 +435,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.setLineDash([]); ctx.fillStyle = accent; const s = 10 / v.z;
       for (const [x, y] of [[sb[0], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[1]], [sb[2], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[3]]]) ctx.fillRect(x - s / 2, y - s / 2, s, s);
     }
-    const lone = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
+    const lone = sel.current.length === 1 ? at0[sel.current[0]] : undefined;
     if (sb && !bareLine(lone)) { // as the original: a thin solid outline a little outside, and eight hollow handles (corners and the middles of the sides)
       paintSelection(ctx, dpr, v, sb, ui.current, coarseNow(), th);
     }
@@ -442,7 +446,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const t = 22 / v.z; ctx.beginPath(); ctx.roundRect(zb.x - t, zb.y - t, t, t, [6 / v.z, 0, 0, 6 / v.z]); ctx.fill(); ctx.restore();
     }
     stripPaint.current?.();
-    const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
+    const one = sel.current.length === 1 ? at0[sel.current[0]] : undefined;
     if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) { // as the original's: a straight line shows its centreline faintly and a round handle at each end, filled when that end is tied
       ctx.setLineDash([]);
       if (bareLine(one)) { ctx.save(); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 / v.z; ctx.setLineDash([4 / v.z, 4 / v.z]); ctx.beginPath(); const q = connectorPath(one); ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); ctx.stroke(); ctx.restore(); }
@@ -505,9 +509,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     (w.__boardDrawMs ??= []).push(performance.now() - now);
     if (w.__boardDrawMs.length > 600) w.__boardDrawMs.shift();
     window.clearTimeout(sharpTimer.current); // once the view is still, PDF pages in view are drawn at this zoom's pixels
-    sharpTimer.current = window.setTimeout(() => void sharpen(strokes.current, view.current, dpr, cv.clientWidth, cv.clientHeight, () => { imgVer.current++; redraw(); }), 300);
+    sharpTimer.current = window.setTimeout(() => void sharpen(strokes.carry?.from ?? strokes.current, view.current, dpr, cv.clientWidth, cv.clientHeight, () => { imgVer.current++; redraw(); }), 300);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- everything it reads is a ref
   const imgVer = useRef(0);
+  const selBox = useRef<{ items: BoardItem[]; sel: number[]; box: Box | null }>({ items: [], sel: [], box: null }); // worked out once for the same items chosen
   const sharpTimer = useRef(0);
   /** From the steadied line's end to the pen: its last sample, then where it will be when the frame is seen. */
   const tipOf = (): number[] => {
@@ -650,7 +655,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const closed = useRef(false), deleted = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
-  const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number }>({ items: [], pages: [], rev: 0 });
+  const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: [], rev: 0 });
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef(0), wanted = useRef(0);
   const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
@@ -697,6 +702,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
     toast("What wasn't saved before is back on the board.");
     saveSoon();
   };
+  /** A frame's worth of room in a long job; none when the tab is closing, as there may not be another. */
+  const breather = () => (closed.current || document.hidden ? Promise.resolve() : new Promise<void>((ok) => window.setTimeout(ok, 0)));
+  /** Send what changed, not a board of many MB for every line drawn; all of it when that was not understood. */
+  const put = async (items: BoardItem[], pages: BoardPage[]): Promise<Board> => {
+    const { wire, rev } = agreed.current;
+    let had: Board | null = null;
+    if (wire) try {
+      had = await api.updateBoard(boardId, { itemsDelta: await packDelta(deltaOf(wire, items), breather), itemsOf: wire.length, pages, baseRev: rev }, SOURCE);
+      if (!had.items) return had;
+    } catch (e) { if (isStale(e)) throw e; }
+    return api.updateBoard(boardId, { items, pages, baseRev: had?.updatedAt ?? rev }, SOURCE);
+  };
   const save = useCallback((): Promise<void> => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
@@ -704,8 +721,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const push = async () => { // one at a time, each from the revision the last one left
       const items = allItems(), pages = pagesRef.current, t0 = performance.now(), landed = sending();
       try {
-        const b = await api.updateBoard(boardId, { items, pages, baseRev: agreed.current.rev }, SOURCE);
-        agreed.current = { items, pages, rev: b.updatedAt };
+        const b = await put(items, pages);
+        agreed.current = { items, pages, rev: b.updatedAt, wire: items };
         saveMs.current = performance.now() - t0;
         landed();
         setState((s) => (s === "loading" ? s : "ready"));
@@ -741,7 +758,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A whole board as the app has it, in place of what is here. */
   const setBoardAs = (b: Board) => {
     setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
-    agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt };
+    agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt, wire: b.items };
   };
   /** The same items and pages with the view, the page in front and the selection kept. */
   const show = (items: BoardItem[], pages: BoardPage[]) => {
@@ -759,7 +776,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save. */
   const take = (b: Board) => {
     const theirs = cleanItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
-    if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt };
+    if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
     show(l ? merge3(was.items, withIds(mine), theirs) : mergePlain(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
     saveSoon();
@@ -1688,9 +1705,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
   /** Rub out from the last place to here (board units), along the way, so a fast rub leaves nothing between samples. */
   const rubTo = (x: number, y: number, r: number) => {
-    const last = eraseLast.current, rub = prefs.current.boardEraser === "partial" ? erasePart : eraseAt;
+    const last = eraseLast.current, way: [number, number][] = [];
     const steps = last ? Math.min(60, Math.ceil(Math.hypot(x - last[0], y - last[1]) / (r * 0.6))) : 1;
-    for (let k = 1; k <= steps; k++) strokes.current = rub(strokes.current, last ? last[0] + ((x - last[0]) * k) / steps : x, last ? last[1] + ((y - last[1]) * k) / steps : y, r);
+    for (let k = 1; k <= steps; k++) way.push(last ? [last[0] + ((x - last[0]) * k) / steps, last[1] + ((y - last[1]) * k) / steps] : [x, y]);
+    strokes.current = rubAlong(strokes.current, way, r, prefs.current.boardEraser === "partial");
     eraseLast.current = [x, y];
     redraw();
   };
@@ -2584,8 +2602,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         redraw();
       }
     } else if (gesture.current === "move" || gesture.current === "resize") {
-      const [x, y] = board(p), d = drag.current, chosenSet = new Set(sel.current);
-      if (gesture.current === "move" && d.carry) for (const i of d.carry) chosenSet.add(i);
+      const [x, y] = board(p), d = drag.current, chosenSet = d.rigid ?? new Set(sel.current);
+      if (gesture.current === "move" && d.carry && !d.rigid) for (const i of d.carry) chosenSet.add(i);
+      if (d.rigid === undefined) d.rigid = gesture.current === "move" && !d.end && carries(eraseBase.current, chosenSet) ? chosenSet : null;
       if (!d.moved && downAt.current && Math.hypot(p.x - downAt.current.x, p.y - downAt.current.y) < MOVE_SLOP) return; // a click does not nudge it (or, on a handle, size it)
       d.moved = true;
       let mv: [number, number] = [x - d.from[0], y - d.from[1]];
@@ -2603,6 +2622,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           gaps.current = g.gaps;
         }
       }
+      if (d.rigid) { strokes.move(eraseBase.current, d.rigid, mv[0], mv[1]); redraw(); return; }
       const ids = new Set(chosenSet.size ? [...chosenSet].flatMap((i) => { const it = eraseBase.current[i] as { id?: string } | undefined; return it?.id ? [it.id] : []; }) : []);
       const f = gesture.current === "move" && d.end
         ? (it: BoardItem) => {

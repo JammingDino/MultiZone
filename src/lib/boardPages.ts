@@ -23,12 +23,52 @@ export function splitPages(items: BoardItem[], pages: BoardPage[]): BoardItem[][
   return out;
 }
 
+const placed = new WeakMap<BoardItem, BoardItem>();
+/** The item as it is stored on page `id` (none: the first). The same object each time, so a save can tell what has not changed. */
+function onPage(it: BoardItem, id: string | undefined): BoardItem {
+  if (it.pg === id) return it;
+  const had = placed.get(it);
+  if (had && had.pg === id) return had;
+  const { pg: _gone, ...rest } = it, to = (id === undefined ? rest : { ...rest, pg: id }) as BoardItem;
+  placed.set(it, to);
+  return to;
+}
 /** One list again; the first page's items carry no `pg`, so a board of one page is as it always was. */
 export function joinPages(lists: BoardItem[][], pages: BoardPage[]): BoardItem[] {
-  return lists.flatMap((l, i) => l.map((it) => {
-    if (i === 0) { if (it.pg === undefined) return it; const { pg: _gone, ...rest } = it; return rest as BoardItem; }
-    return it.pg === pages[i].id ? it : { ...it, pg: pages[i].id };
-  }));
+  return lists.length === 1 && lists[0].every((it) => it.pg === undefined) ? lists[0] : lists.flatMap((l, i) => l.map((it) => onPage(it, i ? pages[i].id : undefined)));
+}
+
+/**
+ * The list `now`, said by what the app has (`was`, in its order): [start, count] for a run of its items, the item itself
+ * where it is new or changed. An item is never changed in place, so the same object is the same item: a pen stroke on a
+ * board of many MB is one item to write out and send.
+ */
+export function deltaOf(was: BoardItem[], now: BoardItem[]): ([number, number] | BoardItem)[] {
+  const at = new Map(was.map((it, i) => [it, i])), out: ([number, number] | BoardItem)[] = [];
+  let run: [number, number] | null = null;
+  for (const it of now) {
+    const i = at.get(it);
+    if (i === undefined) { out.push(it); run = null; }
+    else if (run && i === run[0] + run[1]) run[1]++;
+    else out.push((run = [i, 1]));
+  }
+  return out;
+}
+
+const MANY = 100, SLICE_MS = 2;
+/** A delta ready to send. Many items written out in one go would hold a frame (30 ms for 10,000 strokes): that is done as text, a little at a time, with `rest` between. */
+export async function packDelta(d: ReturnType<typeof deltaOf>, rest: () => Promise<void>): Promise<([number, number] | BoardItem | string)[]> {
+  if (d.reduce((n, x) => n + (Array.isArray(x) ? 0 : 1), 0) < MANY) return d;
+  const out: ([number, number] | string)[] = [];
+  let t0 = performance.now(), text: string[] = [];
+  const close = () => { if (text.length) out.push(text.join(",")); text = []; };
+  for (const x of d) {
+    if (Array.isArray(x)) { close(); out.push(x); continue; }
+    text.push(JSON.stringify(x));
+    if (performance.now() - t0 > SLICE_MS) { await rest(); t0 = performance.now(); }
+  }
+  close();
+  return out;
 }
 
 /** What the sound has reached at `ms`: items made later are not there yet, and a stroke in progress is drawn as far as it had got. */

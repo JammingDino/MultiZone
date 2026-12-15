@@ -36,6 +36,7 @@ function openTry(id: TryId) {
     case "secrets": s.setSettingsTab("secrets"); return s.openSettings();
     case "mcp": s.setSettingsTab("mcp"); return s.openSettings();
     case "browser": return openSection("agents", "Agent browser");
+    case "speed": return openSection("data", "Speed report");
   }
 }
 

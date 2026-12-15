@@ -141,3 +141,26 @@ test("tiles emptied by a reset of the graphics card are painted again", () => {
   s.whole(s.frame(V));
 });
 const asks = (s) => { s.asked.n = 0; };
+
+test("a tile not on show is painted a part at a time, shown only once whole, and begun again when the board changes under it", () => {
+  let epoch = 0, calls = 0;
+  const drawn = new Map(), main = { width: 1600, height: 1000 }, ctx = context(main), src = { // a canvas is whole once it has had all five parts of one epoch
+    paint: (g) => drawn.set(g.canvas, { epoch, part: 5 }), paintAdded() {},
+    inParts: () => { const e = epoch; let part = 0; return (g) => { calls++; if (e !== epoch) return null; clock += 1; drawn.set(g.canvas, { epoch: e, part: ++part }); return part === 5; }; },
+  };
+  const t = new BoardTiles(src, () => {});
+  const frame = (v, ch = null) => {
+    if (ch) epoch++;
+    clock += 4; main.laid = [];
+    const n = calls;
+    t.draw(ctx, v, 1, 1600, 1000, ch);
+    for (const [c] of main.laid) assert.deepEqual(drawn.get(c), { epoch: drawn.get(c).epoch, part: 5 }, "only whole pictures are laid down");
+    return calls - n;
+  };
+  for (let i = 0; i < 80; i++) frame(V);
+  let v = V, most = 0;
+  for (let i = 0; i < 120; i++) { if (i < 20) v = zoomAt(v, 800, 500, 1.04); most = Math.max(most, frame(v, i % 9 === 8 ? { dirty: [[100, 100, 140, 130]], added: [] } : null)); }
+  assert.ok(most < 30, `${most} parts in one frame`);
+  assert.ok(main.laid.every(([c]) => drawn.get(c).part === 5) && main.laid.every((l) => Math.abs(l[3] - 512) <= 1), "ends sharp");
+  t.free();
+});

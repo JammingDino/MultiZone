@@ -98,6 +98,15 @@ function steady(s: BoardStroke): number[] {
   return p;
 }
 
+/** A line thinner than its width can show, added to the path being made: only the points that would move it on the screen. */
+export function thinLine(out: Pick<PathSink, "moveTo" | "lineTo">, s: BoardStroke, scale: number) {
+  const from = shiftOf(s), p = steady((from?.of ?? s) as BoardStroke), dx = from?.dx ?? 0, dy = from?.dy ?? 0, near = (0.35 / scale) ** 2, end = p.length - 3;
+  let x = p[0], y = p[1];
+  out.moveTo(x + dx, y + dy);
+  for (let i = 3; i < end; i += 3) { const a = p[i] - x, b = p[i + 1] - y; if (a * a + b * b >= near) { x = p[i]; y = p[i + 1]; out.lineTo(x + dx, y + dy); } }
+  if (end > 0) out.lineTo(p[end] + dx, p[end + 1] + dy); else out.lineTo(p[0] + dx + 0.01, p[1] + dy);
+}
+
 /** Device pixels a board unit covers in the picture being painted; whoever paints small sets it, so ink thinner than a pixel is drawn as a plain line. */
 export const detail = { scale: Infinity, /** the first picture of a full board: lines with no outline yet are drawn the quick way */ quick: false };
 export const THIN_PX = 1.4; // a nib under this shows neither pressure nor taper
