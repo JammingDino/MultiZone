@@ -307,6 +307,9 @@ fn has_more_than_skill_md(dir: &Path) -> bool {
 fn read_head(path: &Path, max: usize) -> Option<String> {
     use std::io::Read;
     let mut buf = vec![0u8; max];
+    if crate::own_data::refuse(path).is_some() {
+        return None;
+    }
     let mut file = std::fs::File::open(path).ok()?;
     let read = file.read(&mut buf).ok()?;
     buf.truncate(read);
@@ -404,7 +407,8 @@ fn unquote(v: &str) -> String {
 
 /// The pack's instructions: SKILL.md with its frontmatter removed.
 pub fn instructions(dir: &Path) -> AppResult<String> {
-    let raw = std::fs::read_to_string(dir.join("SKILL.md"))
+    let raw = crate::own_data::read(&dir.join("SKILL.md"))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
         .map_err(|e| AppError::Other(format!("could not read SKILL.md: {e}")))?;
     let fallback = dir
         .file_name()
@@ -491,7 +495,7 @@ pub fn read_file(dir: &Path, rel: &str) -> AppResult<String> {
             MAX_FILE_BYTES / 1024
         )));
     }
-    let bytes = std::fs::read(&target).map_err(|e| AppError::Other(format!("could not read '{rel}': {e}")))?;
+    let bytes = crate::own_data::read(&target).map_err(|e| AppError::Other(format!("could not read '{rel}': {e}")))?;
     Ok(String::from_utf8_lossy(&bytes).to_string())
 }
 

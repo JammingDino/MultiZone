@@ -897,29 +897,7 @@ fn path_syntax_hint(project_dir: Option<&str>) -> String {
 }
 
 fn is_within_roots(path: &Path, roots: &[PathBuf]) -> bool {
-    // For paths that don't exist yet (create_file), canonicalize will fail.
-    // Walk up to the first existing ancestor and check that.
-    let canon = path
-        .canonicalize()
-        .or_else(|_| {
-            // Try parent chain
-            let mut cur = path.to_path_buf();
-            loop {
-                if let Some(p) = cur.parent() {
-                    cur = p.to_path_buf();
-                    if let Ok(c) = cur.canonicalize() {
-                        // Reconstruct the full intended path under the canonical parent
-                        let suffix = path.strip_prefix(&cur).unwrap_or(path);
-                        return Ok(c.join(suffix));
-                    }
-                } else {
-                    break;
-                }
-            }
-            Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not found"))
-        })
-        .unwrap_or_else(|_| path.to_path_buf());
-
+    let canon = crate::own_data::real(path);
     roots.iter().any(|r| {
         r.canonicalize()
             .map(|cr| canon.starts_with(cr))
@@ -1500,6 +1478,10 @@ pub async fn present_file(args: &Value, project_dir: Option<&str>) -> AppResult<
         }
     };
 
+    if let Some(why) = crate::own_data::refuse(&p) {
+        return Ok(json!({ "error": why }).to_string());
+    }
+
     // Format: explicit override, else inferred from the extension. Normalize the
     // html alias so the frontend keys on a single value.
     let format = args
@@ -1566,7 +1548,20 @@ fn checked_path(
     if path.trim().is_empty() {
         return Err(json!({ "error": "a 'path' is required" }).to_string());
     }
-    resolve_in_roots(path, &roots, project_dir)
+    let p = resolve_in_roots(path, &roots, project_dir)?;
+    match crate::own_data::refuse(&p) {
+        Some(why) => Err(json!({ "error": why }).to_string()),
+        None => Ok(p),
+    }
+}
+
+/// [`checked_path`] for a call that moves or deletes whatever is at the path, a whole folder included.
+fn checked_tree(path: &str, zone_config: &Value, project_dir: Option<&str>) -> Result<PathBuf, String> {
+    let p = checked_path(path, zone_config, project_dir)?;
+    match crate::own_data::refuse_tree(&p) {
+        Some(why) => Err(json!({ "error": why }).to_string()),
+        None => Ok(p),
+    }
 }
 
 /// `move_file` — move or rename a file/folder within the allowed roots. Both
@@ -1580,11 +1575,11 @@ pub async fn move_file(
     let to = args.get("to").and_then(|v| v.as_str()).unwrap_or("");
     let overwrite = args.get("overwrite").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    let src = match checked_path(from, zone_config, project_dir) {
+    let src = match checked_tree(from, zone_config, project_dir) {
         Ok(p) => p,
         Err(e) => return Ok(e),
     };
-    let dst = match checked_path(to, zone_config, project_dir) {
+    let dst = match checked_tree(to, zone_config, project_dir) {
         Ok(p) => p,
         Err(e) => return Ok(e),
     };
@@ -1694,7 +1689,7 @@ pub async fn delete_file(
     let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
     let recursive = args.get("recursive").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    let p = match checked_path(path, zone_config, project_dir) {
+    let p = match checked_tree(path, zone_config, project_dir) {
         Ok(p) => p,
         Err(e) => return Ok(e),
     };
@@ -1773,11 +1768,15 @@ fn walk_files(root: &Path) -> Vec<PathBuf> {
     if root.is_file() {
         return vec![root.to_path_buf()];
     }
+    let held = crate::own_data::held();
     let mut out: Vec<PathBuf> = Vec::new();
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         if out.len() >= MAX_WALK_ENTRIES {
             break;
+        }
+        if held.whole(&dir) {
+            continue;
         }
         let rd = match std::fs::read_dir(&dir) {
             Ok(rd) => rd,
@@ -1948,6 +1947,7 @@ pub async fn search_file_text(
         let mut hits: Vec<Value> = Vec::new();
         let mut truncated = false;
         let mut files_searched = 0usize;
+        let held = crate::own_data::held();
 
         for f in files {
             if hits.len() >= max {
@@ -1966,7 +1966,7 @@ pub async fn search_file_text(
             let too_big = std::fs::metadata(&f)
                 .map(|m| m.len() > MAX_SEARCHABLE_BYTES)
                 .unwrap_or(true);
-            if too_big {
+            if too_big || held.has_file(&f) {
                 continue;
             }
             let bytes = match std::fs::read(&f) {
@@ -3850,5 +3850,58 @@ mod tests {
         let diff = v["diff"].as_str().unwrap();
         assert!(diff.starts_with("@@ -1,4 +1,4 @@"), "{diff}");
         assert!(diff.contains("-alpha\n+ALPHA") && diff.contains("-beta\n+BETA"), "{diff}");
+    }
+
+    /// MultiZone's own files with keys in them are shut to every file tool, with the data folder itself as the project; the rest of it works.
+    #[tokio::test]
+    async fn the_apps_own_keys_are_out_of_reach_of_every_file_tool() {
+        let d = crate::own_data::test_folder();
+        let dir = d.to_string_lossy().into_owned();
+        let (zc, p) = (json!({}), Some(dir.as_str()));
+        for f in ["multizone.db", "./plans/../multizone.db", "nope/../multizone.db", "multizone.db-shm", "profiles/w1/settings-backup.json", "browser-profiles/run-1/Cookies"] {
+            let mut said = vec![
+                ("read", read_for_test(&json!({ "path": f }), &zc, p).await),
+                ("write", create_file(&json!({ "path": f, "content": "x" }), &zc, p, CHAT).await.unwrap()),
+                ("edit", edit_file(&json!({ "path": f, "old_text": "apiKey", "new_text": "x" }), &zc, p, CHAT).await.unwrap()),
+                ("copy", copy_file(&json!({ "from": f, "to": "plans/copy.md" }), &zc, p).await.unwrap()),
+                ("copy over", copy_file(&json!({ "from": "plans/p.md", "to": f, "overwrite": true }), &zc, p).await.unwrap()),
+                ("move", move_file(&json!({ "from": f, "to": "plans/moved.md" }), &zc, p).await.unwrap()),
+                ("delete", delete_file(&json!({ "path": f }), &zc, p).await.unwrap()),
+                ("grep", search_file_text(&json!({ "path": f, "query": "apiKey" }), &zc, p).await.unwrap()),
+            ];
+            if d.join(f).exists() {
+                said.push(("present", present_file(&json!({ "path": f }), p).await.unwrap()));
+            }
+            for (tool, out) in said {
+                assert!(out.contains("hold saved keys") && !out.contains("sk-own-data"), "{tool} {f}: {out}");
+            }
+        }
+        for out in [
+            move_file(&json!({ "from": "profiles", "to": "plans/p2" }), &zc, p).await.unwrap(),
+            delete_file(&json!({ "path": "profiles", "recursive": true }), &zc, p).await.unwrap(),
+        ] {
+            assert!(out.contains("hold saved keys"), "a folder with them in it: {out}");
+        }
+        let all = search_file_text(&json!({ "query": "sk-own-[d]ata|^fine" }), &zc, p).await.unwrap();
+        assert!(!all.contains("sk-own-data") && all.contains("attachments/c1/settings-backup.json") && all.contains("goals/g/README.md"), "{all}");
+        assert!(d.join("multizone.db").exists() && !d.join("nope").exists());
+        // What agents do keep there is theirs to change.
+        for f in ["attachments/c1/a.md", "goals/g/new.rs", "compete/r/a/new.rs", "skills/s/ref.md"] {
+            assert!(create_file(&json!({ "path": f, "content": "x" }), &zc, p, CHAT).await.unwrap().contains("\"ok\":true"), "{f}");
+            assert!(delete_file(&json!({ "path": f }), &zc, p).await.unwrap().contains("\"ok\":true"), "{f}");
+        }
+    }
+
+    /// `new/../../x`: the folder `new` is made before the write, and then the `..`s would have led out.
+    #[tokio::test]
+    async fn a_folder_that_is_not_there_yet_does_not_hide_a_way_out() {
+        let s = Sandbox::new("dotdot");
+        let root = s.root.join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.to_string_lossy().into_owned();
+        let out = create_file(&json!({ "path": "new/../../out.txt", "content": "x" }), &json!({}), Some(&dir), CHAT).await.unwrap();
+        assert!(out.contains("outside the project directory"), "{out}");
+        assert!(!s.root.join("out.txt").exists());
+        assert!(create_file(&json!({ "path": "new/../in.txt", "content": "x" }), &json!({}), Some(&dir), CHAT).await.unwrap().contains("\"ok\":true"));
     }
 }

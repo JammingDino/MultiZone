@@ -467,7 +467,7 @@ pub async fn finish(
     // file itself: the checkpoint holds their pre-turn bytes.
     for f in files.iter_mut().filter(|f| f.added.is_none() && f.change != "created") {
         if let Some(before) = crate::checkpoints::pre_turn_bytes(db, turn_id, &f.path).await {
-            let after = if f.change == "deleted" { None } else { std::fs::read(&f.path).ok() };
+            let after = if f.change == "deleted" { None } else { crate::own_data::read(Path::new(&f.path)).ok() };
             if let Some((a, r)) = line_delta(before.as_deref(), after.as_deref()) {
                 f.added = Some(a);
                 f.removed = Some(r);
@@ -586,7 +586,7 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
             (false, false) => continue,
         };
         let before = crate::checkpoints::pre_turn_bytes(db, turn_id, &path).await;
-        let after = if exists { std::fs::read(&path).ok() } else { None };
+        let after = if exists { crate::own_data::read(Path::new(&path)).ok() } else { None };
         let (added, removed) = match before {
             Some(b) => line_delta(b.as_deref(), after.as_deref()).map_or((None, None), |(a, r)| (Some(a), Some(r))),
             None => (None, None),
@@ -645,7 +645,7 @@ fn final_changes(tr: Tracker) -> (Vec<ChangedFile>, bool) {
             let (mut added, mut removed) = stats.get(&rel).map(|(a, r)| (Some(*a), Some(*r))).unwrap_or((None, None));
             if change == "created" {
                 let small = std::fs::metadata(&abs).is_ok_and(|m| m.len() <= COUNT_LINES_MAX);
-                if let Some(n) = small.then(|| std::fs::read(&abs).ok()).flatten().and_then(|b| text_lines(&b)) {
+                if let Some(n) = small.then(|| crate::own_data::read(&abs).ok()).flatten().and_then(|b| text_lines(&b)) {
                     (added, removed) = (Some(n), Some(0));
                 }
             }
@@ -752,7 +752,7 @@ pub async fn file_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, path: &str
             }
         },
     };
-    let after = if file.change == "deleted" { None } else { tokio::fs::read(path).await.ok() };
+    let after = if file.change == "deleted" { None } else { crate::own_data::read(Path::new(path)).ok() };
     let as_text = |b: &Vec<u8>| (!b.contains(&0)).then(|| String::from_utf8_lossy(b).into_owned());
     let before_text = match &before {
         Some(b) => match as_text(b) {

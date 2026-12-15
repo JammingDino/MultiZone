@@ -57,6 +57,7 @@ mod runs;
 mod schedule;
 mod triggers;
 mod google;
+mod own_data;
 mod secret_store;
 mod secrets;
 mod goals;

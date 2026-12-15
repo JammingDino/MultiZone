@@ -116,6 +116,9 @@ async fn one_proposal(
     project_dir: Option<&str>,
 ) -> Result<Proposal, String> {
     let path = resolve_path(&display, project_dir);
+    if let Some(why) = crate::own_data::refuse(&path) {
+        return Err(why);
+    }
     let base = match staged_content(db, chat_id, &path).await {
         Some(text) => Current::Text(text),
         None => read_current(&path),

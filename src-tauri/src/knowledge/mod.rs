@@ -170,6 +170,9 @@ fn file_len(path: &Path) -> u64 {
 
 pub(crate) fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
+    if crate::own_data::refuse(path).is_some() {
+        return None; // what is indexed, an agent can search
+    }
     if ext == "pdf" {
         return pdf_extract::extract_text(path).ok().filter(|s| !s.trim().is_empty());
     }

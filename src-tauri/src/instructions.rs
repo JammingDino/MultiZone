@@ -88,7 +88,7 @@ pub fn read_dir_instructions(dir: &Path) -> Vec<InstructionFile> {
     let mut out: Vec<InstructionFile> = Vec::new();
     for name in INSTRUCTION_FILES {
         let path = dir.join(name);
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(text) = crate::own_data::read(&path).ok().and_then(|b| String::from_utf8(b).ok()) else {
             continue;
         };
         let text = text.trim().to_string();

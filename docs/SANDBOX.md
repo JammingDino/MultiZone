@@ -1,5 +1,16 @@
 # Agent sandbox
 
+## MultiZone's own key files are off limits to agents (15 Dec 2026, w2, for 0.23.9)
+
+An agent could `read` the app's database, or `settings-backup.json`, and find your provider keys in it. Now its tools refuse, and say why and what to do instead (`app_read` for settings and chats, or ask you).
+
+- **Which files.** The database (with its `-wal`, `-shm` and copies beside it), `settings-backup.json`, every profile's own of both, the log and crash file (a failed request quotes its address, which can hold a key), the agent browser's profiles, and the window's own storage. One list, [own_data.rs](../src-tauri/src/own_data.rs). The rest of the data folder (attachments, plans, skills, worktrees, goal and compete folders) works as before.
+- **Which ways in.** The file tools (read, search, list, write, edit, copy, move, delete, attach), what is read on an agent's behalf (checkpoints, diffs, proposals, skills, instructions, knowledge, compete copies), any path handed to the app's own API through `app_read` and `app_control`, the agent browser's uploads and `file:` pages (those also refuse the usual credential files, such as `~/.ssh`), and on macOS every sandboxed command.
+- **How a file is recognised.** By what it is, not how it is spelled: `..`, a symbolic link, a hard link to the database, another letter case, `/System/Volumes/Data/…` and `/.vol/…` all end at the same file.
+- **What this can't stop.** A shell outside the sandbox runs with your rights and can read anything you can, these files included. That is `bash`, `execute_code` and terminals in an ordinary chat (the sandbox's default is unattended runs only), all of them on Windows and Linux, a `wsl_exec` outside the sandbox, MCP servers, and the Claude and Codex CLIs. Set Settings → Runs → Shell sandbox to **always** on macOS to close the first. A copy made earlier by such a shell is just a file, and so is a hard link to an older `settings-backup.json` (or, on Windows, to any of them).
+- **Checked.** Unit tests for every file tool and spelling, and real sandboxed commands on macOS. Live with the mock provider: 67 attempts (13 spellings through `read`, `copy_file` and sandboxed `bash`, plus move, delete, write, edit, `grep`, attach, Python, `app_control` and `file:` pages) with the app's folder added to the chat, and a canary key in the database never came back; ordinary files, attachments, local pages and `app_read` still worked. Not checked: Windows and Linux.
+- **Unchanged.** Where keys are stored, what `settings-backup.json` holds, your own window, scripts with the API token, paired devices, backup, restore and settings import.
+
 ## Terminals, WSL and folder allowances (12 Dec 2026, w3)
 
 Phase 1 finished on top of the section below.
@@ -16,7 +27,7 @@ Phase 1 finished on top of the section below.
 
 Phase 1 of [computer use](designs/computer-use.md), on the user's answers in [DECISIONS.md](designs/DECISIONS.md): macOS first, network on, on by default for unattended runs.
 
-- **What it does.** On macOS, `bash` and `execute_code` run under `/usr/bin/sandbox-exec` with a Seatbelt profile ([sandbox.rs](../src-tauri/src/sandbox.rs)). A sandboxed command can read anything and use the network, and can write only in:
+- **What it does.** On macOS, `bash` and `execute_code` run under `/usr/bin/sandbox-exec` with a Seatbelt profile ([sandbox.rs](../src-tauri/src/sandbox.rs)). A sandboxed command can read anything but MultiZone's own key files (above) and use the network, and can write only in:
   - the project folder (and, for a git worktree, its `.git/worktrees/<name>` and the main repository's `.git`, so `git commit` works);
   - folders added to the chat (the file tools' grants);
   - the temp folders (`/private/tmp` and the per-user `/var/folders/…` folder, which holds `T` and `C`), and `/dev`;
@@ -32,7 +43,7 @@ Phase 1 of [computer use](designs/computer-use.md), on the user's answers in [DE
 - **What the model sees.** A sandboxed result carries `"sandbox": "on"`. A refused write ("Operation not permitted" in the output) adds `sandbox_blocked`: where it may write, that it can read and use the network, not to try to get round it, and to ask the user to add the folder to the chat or turn the sandbox off for the zone. On Windows and Linux nothing is fenced; a run that asked for the sandbox says `"sandbox": "unavailable"` with a note that it ran with the user's normal rights. `execute_code`'s description no longer says "sandboxed".
 - **What the user sees.** A "sandboxed" badge on the command's card (or "not sandboxed: not available on this OS"), and a line under the output when a write was blocked.
 - **Checked.** Unit tests (decision order, profile contents, escaping, home not writable, granted folders, worktree git dirs, the blocked note). Real sandboxed runs in `cargo test` on macOS: write and `git commit` in the project, `cargo init && cargo build`, `npm test`, while `touch ~/…` and a write to another folder fail; `execute_code` likewise. Live on `ww2` with the mock: an ordinary chat ran unsandboxed, `sandbox: true` and a zone set to `always` were sandboxed (home write refused, project write kept), a scheduled run was sandboxed by default, and `sandbox: false` beat the zone.
-- **Not built / not checked.** (`terminal_*` and `wsl_exec` followed on 12 Dec, w3, above.) Reading `~/.ssh` and `~/.aws` is not blocked (reads stay on, as asked). Approvals don't yet treat sandboxed shell as safe to auto-approve. Linux and Windows sandboxes. Not checked: a sub-agent or compete run live, a large real build (Tauri, Android) under it, the Settings and zone switches on screen.
+- **Not built / not checked.** (`terminal_*` and `wsl_exec` followed on 12 Dec, w3, above.) Reading `~/.ssh` and `~/.aws` is not blocked (reads stay on, as asked; only MultiZone's own key files are, since 0.23.9). Approvals don't yet treat sandboxed shell as safe to auto-approve. Linux and Windows sandboxes. Not checked: a sub-agent or compete run live, a large real build (Tauri, Android) under it, the Settings and zone switches on screen.
 
 ---
 
