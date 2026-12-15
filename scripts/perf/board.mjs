@@ -64,7 +64,7 @@ const PAGE = `(() => { if (window.__bench) return; window.__bench = { on: false,
 })()`;
 
 /** Plays the steps on board `id` in the browser `b`; gives [{ k: "board", name, frames, ink, first }]. */
-export async function playBoard(b, { id, title, api, screen, prof, only, soak }) {
+export async function playBoard(b, { id, api, screen, prof, only, soak }) {
   const { cdp } = b, out = [], W = SCREENS[screen].width, H = SCREENS[screen].height;
   await api("/layout/show", "POST", { tab: `board:${id}`, show: "tab" });
   const tab = `[data-board-tab="${id}"]`;
@@ -72,7 +72,7 @@ export async function playBoard(b, { id, title, api, screen, prof, only, soak })
   await b.evaluate(PAGE);
   await sleep(2500);
   const bx = await b.evaluate(`(()=>{const r=document.querySelector('${tab} canvas').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()`);
-  if (!bx) throw new Error("no board " + title);
+  if (!bx) throw new Error("the board never opened: " + id);
   const cx = Math.round(bx[0] + bx[2] / 2), cy = Math.round(bx[1] + bx[3] / 2), span = Math.min(bx[2], bx[3]) * 0.35;
 
   // Sent at the pen's own pace and not waited for, so a busy page falls behind and the browser gathers reports up, as with a real pen.
@@ -157,9 +157,9 @@ export async function playBoard(b, { id, title, api, screen, prof, only, soak })
     for (let i = 0; i < 4; i++) { await stroke(600, curve); await sleep(200); } on = false; await add;
   }, pick("p"));
   step("change page", async () => { for (let i = 0; i < 12; i++) { await key(i < 8 ? "PageDown" : "PageUp"); await sleep(120); } }, home);
-  step("make the window smaller and bigger", async () => { for (let i = 0; i < 40; i++) { await cdp("Emulation.setDeviceMetricsOverride", { ...SCREENS[screen], width: W - Math.round(Math.sin((i / 39) * Math.PI) * W * 0.3), mobile: false }); await sleep(16); } }, home);
+  step("make the window smaller and bigger", async () => { for (let i = 0; i < 40; i++) { await b.screen({ ...SCREENS[screen], width: W - Math.round(Math.sin((i / 39) * Math.PI) * W * 0.3) }); await sleep(16); } }, home);
   step("present", async () => { await key("F5"); await sleep(500); for (let i = 0; i < 4; i++) { await key("PageDown"); await sleep(150); } await key("Escape"); await sleep(300); }, home);
-  step("to a chat and back", async () => { for (let i = 0; i < 3; i++) { await api("/layout/show", "POST", { tab: "chats", show: "tab" }); await sleep(300); await api("/layout/show", "POST", { tab: `board:${id}`, show: "tab" }); await sleep(400); } }, home);
+  step("to a chat and back", async () => { for (let i = 0; i < 3; i++) { await api("/layout/show", "POST", { tab: "chat:pc-200", show: "tab" }); await sleep(300); await api("/layout/show", "POST", { tab: `board:${id}`, show: "tab" }); await sleep(400); } }, home);
   step("a picture of it", async () => { const t0 = performance.now(); await api(`/boards/${id}/snapshot`, "POST", {}).catch((e) => console.error("  " + e.message)); return performance.now() - t0; }, home);
   step("close and open", async () => { await api("/layout/show", "POST", { tab: `board:${id}`, show: "close" }); await sleep(600);
     const seen = b.evaluate("new Promise((ok) => { const t = performance.now(), n = window.__bench.draws, f = () => (window.__bench.draws > n ? ok(performance.now() - t) : requestAnimationFrame(f)); f(); })");
