@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { strokeOutline } from "../src/components/Board/strokePath.ts";
+import { strokeOutline, strokeQuick } from "../src/components/Board/strokePath.ts";
 import { taperAt, widthAt } from "../src/lib/board.ts";
 
 /** Collects the outline as polygons, and says how often they wind round a point. */
@@ -65,4 +65,21 @@ test("a dot is a dot", () => {
   assert.ok(o.winds(5, 5) !== 0);
   assert.equal(o.winds(8, 5), 0);
   assert.ok(taperAt(0, 100, 4) < 1);
+});
+
+test("the first picture's quick line runs the same way, unbroken, and never a quarter of a pixel off in width", () => {
+  for (const [n, scale] of [[2, 1], [3, 1], [40, 1], [40, 3]]) {
+    const p = Array.from({ length: n }, (_, i) => [i * 5 + rnd() * 3, Math.sin(i) * 20, 0.2 + rnd() * 0.7]).flat(), runs = [], w = 4;
+    let at = null, run = null;
+    const to = (x, y) => { run.at.push([at, [x, y]]); at = [x, y]; };
+    strokeQuick({ beginPath() { run = { at: [] }; }, moveTo(x, y) { if (at) assert.deepEqual([x, y], at, "a run begins where the last one ended"); at = [x, y]; }, lineTo: to, quadraticCurveTo: (_x, _y, x, y) => to(x, y), stroke() { runs.push({ ...run, w: this.lineWidth }); } }, p, w, scale);
+    const pieces = runs.flatMap((r) => r.at.map((s) => ({ s, w: r.w })));
+    assert.equal(pieces.length, n, "a piece a sample");
+    assert.deepEqual([pieces[0].s[0], pieces.at(-1).s[1]], [[p[0], p[1]], [p[n * 3 - 3], p[n * 3 - 2]]]);
+    let along = 0, total = 0;
+    const d = (k) => Math.hypot(p[k * 3] - p[k * 3 - 3], p[k * 3 + 1] - p[k * 3 - 2]);
+    for (let k = 1; k < n; k++) total += d(k);
+    const half = Array.from({ length: n }, (_, k) => { if (k) along += d(k); return widthAt(w, p[k * 3 + 2]) * taperAt(along, total, w) / 2; });
+    pieces.forEach((q, k) => { const a = k ? (half[k - 1] + half[k]) / 2 : half[0], b = k < n - 1 ? (half[k] + half[k + 1]) / 2 : half[k]; assert.ok(Math.abs(q.w - a - b) <= 0.25 / scale + 1e-9, `piece ${k} of ${n}: ${q.w} for ${a + b}`); });
+  }
 });

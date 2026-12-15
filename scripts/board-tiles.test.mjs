@@ -37,7 +37,13 @@ test("a board put to sleep, or closed, gives its canvases back", () => { // firs
   assert.equal(held(), 0, "closed on its first frame");
   const a = set(), b = set();
   for (const x of [a, b]) { x.settle(V); x.settle({ ...V, z: 2 }); }
-  const two = held();
+  const two = held(), kept = 80 * 512 * 512;
+  a.t.clear(); // out of sight
+  assert.ok(held() <= two);
+  a.frame(V);
+  a.t.clear();
+  b.t.clear();
+  assert.ok(held() <= kept + 1, "only the tiles kept for the next board in view");
   a.t.free();
   assert.ok(held() <= two);
   b.t.free();

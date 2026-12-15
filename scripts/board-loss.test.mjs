@@ -29,6 +29,12 @@ test("a page change, presenting or a closed tab first puts down what is half don
   assert.match(s, /closed\.current = true;\s+void un/);
 });
 
+test("a tab left behind another gives its pixels back, and has them again before it is seen", () => {
+  const s = src("components/Board/BoardTab.tsx");
+  assert.match(s, /asleep\.current = true;\s+scene\.current\?\.clear\(\);\s+inkLine\.current\?\.size\(0, 0\);\s+if \(canvasRef\.current\) canvasRef\.current\.width = canvasRef\.current\.height = 0;/); // that `clear` gives every tile back: board-tiles.test.mjs
+  assert.match(s, /useLayoutEffect\(\(\) => \{\s+if \(inView\) \{ if \(asleep\.current\) wake\.current\(\); return; \}/);
+});
+
 test("a guest's drag ends before a button or a key changes the page, and what the host locked can't be picked or rubbed out", () => {
   const s = src("guest/board.ts");
   assert.match(s, /onclick = \(\) => \{ letGo\(\); run\(\); \}/);
