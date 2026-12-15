@@ -138,6 +138,10 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
       // to showing six digits, and it originates on the other device — so it
       // arrives as an event rather than as something to poll for.
       api.onPairingRequested(() => void refresh()),
+      // A code put up by an agent or a script: this screen is the only place it is shown.
+      api.onAppDataChanged(({ path }) => {
+        if (path.startsWith("/api/pairing")) void refresh();
+      }),
     ];
     return () => {
       for (const un of uns) void un.then((f) => f());

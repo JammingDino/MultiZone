@@ -60,7 +60,7 @@ pub const ROUTES: &[RouteDef] = &[
     // thing that is wrong.
     open("GET", "/api/health", "Whether the API is enabled, bound, answering, and whether your token was accepted; also this machine's name (`machine`) and the address your request came from (`clientAddress`)"),
     open("GET", "/api/routes", "Every route this build serves, with a one-line description"),
-    open("POST", "/api/pair", "Redeem a pairing code shown on the desktop for a per-device token ({code, name?, platform?})"),
+    open("POST", "/api/pair", "Redeem a pairing code shown on the desktop for a per-device token ({code, name?, platform?}). Refused through app_control"),
     open("POST", "/api/pair/request", "Ask a waiting desktop to show a pairing code for this device ({name?, platform?}). Refused unless somebody armed it there."),
     open("POST", "/api/hooks/:id", "A trigger's webhook: no bearer token, its own ?token= (or X-Hook-Token header) instead. The body (up to 1 MB) is the event: {{body}} the text, {{json.field}} when it is JSON. Answers only this computer, the network and Tailscale unless the trigger's config.public is on → 202 {runId}; 404 for a wrong id or token"),
 
@@ -483,18 +483,18 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
     r("POST", "/api/packs/link", "Open an install link as the OS does (docs/PACKS.md): {link: \"multizone://install?url=https://…/name.mzpack.json\"} fetches the pack (https only, 8 MB at most) and shows the usual install preview in the window; it installs nothing → {url, preview (as POST /api/packs/preview), pack}. 400 for a link that isn't an install link or an address that isn't https or a pack"),
     r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. app_control may not install a pack whose zones carry approval rules"),
-    r("GET", "/api/settings/:key", "Read one settings row"),
-    r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH. On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
+    r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
+    r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
     r("GET", "/api/devices", "Every paired device, live and revoked. A browser (platform web) unused for 30 days is signed out (revoked); phones stay paired"),
     r("DELETE", "/api/devices/:id", "Revoke a device (?forget=true drops an already-revoked one from the list)"),
     r("POST", "/api/devices/:id", "Rename a device ({name})"),
-    r("GET", "/api/pairing", "The pairing code on screen, its QR link, and recent attempts"),
-    r("POST", "/api/pairing", "Show a pairing code immediately, without waiting to be asked"),
+    r("GET", "/api/pairing", "The pairing code on screen, its QR link, and recent attempts. For an agent the code and link are null here and in the other pairing routes: the user reads them off the screen"),
+    r("POST", "/api/pairing", "Show a pairing code on the desktop immediately, without waiting to be asked; it shows on Settings > Phone & remote (POST /api/layout/show {\"tab\":\"@settings:remote\"}). An agent may show it but is not told the code or link"),
     r("POST", "/api/pairing/arm", "Wait for a device to ask for a code"),
     r("DELETE", "/api/pairing", "Take the pairing code off screen"),
     r("GET", "/api/approvals", "Every tool call waiting on a human, with what it would do and how long is left"),
@@ -3694,8 +3694,26 @@ fn from_device(caller: &Option<axum::Extension<crate::remote::DeviceAuth>>) -> b
 }
 
 /// A paired device never reads or sets the static API token (sweep 32): a copy
-/// of it would keep working after the device is revoked.
+/// of it would keep working after the device is revoked. Nor does an agent: a
+/// call made with it no longer carries `FromAgent`, so it could answer its own approvals.
 const API_TOKEN: &str = "apiToken";
+
+fn token_hidden(
+    key: &str,
+    agent: &Option<axum::Extension<crate::api::FromAgent>>,
+    caller: &Option<axum::Extension<crate::remote::DeviceAuth>>,
+) -> bool {
+    key == "app_settings" && (agent.is_some() || from_device(caller))
+}
+
+fn token_patch_check(hidden: bool, body: &Value) -> Result<(), ApiError> {
+    if hidden && body.get(API_TOKEN).is_some() {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "a paired device or an agent cannot see or change the API token; change it on the desktop".into(),
+        )));
+    }
+    Ok(())
+}
 
 fn without_api_token(raw: &str) -> String {
     match serde_json::from_str::<Value>(raw) {
@@ -3707,7 +3725,7 @@ fn without_api_token(raw: &str) -> String {
     }
 }
 
-/// A device's whole `app_settings` row, with the stored token in place of whatever it sent.
+/// A device's or an agent's whole `app_settings` row, with the stored token in place of whatever it sent.
 fn with_stored_api_token(incoming: &str, stored: Option<&str>) -> String {
     let token = stored.and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get(API_TOKEN).cloned());
     match serde_json::from_str::<Value>(incoming) {
@@ -3725,10 +3743,11 @@ fn with_stored_api_token(incoming: &str, stored: Option<&str>) -> String {
 pub async fn get_setting(
     State(st): State<ApiState>,
     Path(key): Path<String>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
 ) -> ApiResult<Response> {
     let mut value = commands::settings::get_setting(app_state(&st), key.clone()).await?;
-    if key == "app_settings" && from_device(&caller) {
+    if token_hidden(&key, &agent, &caller) {
         value = value.as_deref().map(without_api_token);
     }
     Ok(Json(json!({ "key": key, "value": value })).into_response())
@@ -3745,7 +3764,7 @@ pub async fn set_setting(
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
     let mut value = required(&body, "value")?;
-    if key == "app_settings" && from_device(&caller) {
+    if token_hidden(&key, &agent, &caller) {
         let stored = commands::settings::get_setting(app_state(&st), key.clone()).await?;
         value = with_stored_api_token(&value, stored.as_deref());
     }
@@ -3992,12 +4011,8 @@ pub async fn patch_setting(
     caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    let device = key == "app_settings" && from_device(&caller);
-    if device && body.get(API_TOKEN).is_some() {
-        return Err(ApiError(crate::error::AppError::Invalid(
-            "a paired device cannot see or change the API token; change it on the desktop".into(),
-        )));
-    }
+    let hidden = token_hidden(&key, &agent, &caller);
+    token_patch_check(hidden, &body)?;
     let patch = match body {
         Value::Object(map) => map,
         _ => {
@@ -4016,7 +4031,7 @@ pub async fn patch_setting(
     let mut value =
         commands::settings::patch_setting(st.app.clone(), app_state(&st), key.clone(), patch)
             .await?;
-    if device {
+    if hidden {
         if let Some(m) = value.as_object_mut() {
             m.remove(API_TOKEN);
         }
@@ -4226,8 +4241,26 @@ pub async fn rename_device(
         .into_response())
 }
 
-pub async fn pairing_status(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::remote::pairing_status(app_state(&st)).await?).into_response())
+/// What a pairing route answers. An agent may put a code on the user's screen
+/// but never gets what would pair it: a device token carries no `FromAgent`.
+fn pairing_reply(
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    mut view: commands::remote::PairingView,
+) -> Json<commands::remote::PairingView> {
+    if agent.is_some() {
+        view.link = None;
+        if let Some(offer) = view.offer.as_mut() {
+            offer.code = None;
+        }
+    }
+    Json(view)
+}
+
+pub async fn pairing_status(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+) -> ApiResult<Response> {
+    Ok(pairing_reply(agent, commands::remote::pairing_status(app_state(&st)).await?).into_response())
 }
 
 /// Show a pairing code.
@@ -4237,12 +4270,18 @@ pub async fn pairing_status(State(st): State<ApiState>) -> ApiResult<Response> {
 /// token can drive every other route on this surface, so refusing this one
 /// would buy nothing and cost the case it is actually for — pairing a second
 /// device from the first, without walking back to the desk.
-pub async fn open_pairing(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::remote::open_pairing(app_state(&st)).await?).into_response())
+pub async fn open_pairing(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+) -> ApiResult<Response> {
+    Ok(pairing_reply(agent, commands::remote::open_pairing(app_state(&st)).await?).into_response())
 }
 
-pub async fn close_pairing(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::remote::close_pairing(app_state(&st)).await?).into_response())
+pub async fn close_pairing(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+) -> ApiResult<Response> {
+    Ok(pairing_reply(agent, commands::remote::close_pairing(app_state(&st)).await?).into_response())
 }
 
 /// Every tool call currently waiting on a human.
@@ -4284,10 +4323,16 @@ pub async fn answer_question(Path(id): Path<String>, Json(body): Json<Value>) ->
 /// came from.
 pub async fn pair(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     connect: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
     headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "pairing a device is the user's to do, on that device".into(),
+        )));
+    }
     let code = required(&body, "code")?;
     let name = s(&body, "name").unwrap_or_default();
     let platform = s(&body, "platform").unwrap_or_default();
@@ -4357,8 +4402,11 @@ pub async fn pair_request(
     }
 }
 
-pub async fn arm_pairing(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::remote::arm_pairing(app_state(&st)).await?).into_response())
+pub async fn arm_pairing(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+) -> ApiResult<Response> {
+    Ok(pairing_reply(agent, commands::remote::arm_pairing(app_state(&st)).await?).into_response())
 }
 
 /// Transcribe audio the caller is holding (0.17.4).
@@ -4650,6 +4698,43 @@ mod tests {
         assert_eq!(wrote, json!({"apiToken": "secret", "fontSize": 16}));
         let none: Value = serde_json::from_str(&with_stored_api_token(r#"{"apiToken":"mine"}"#, None)).unwrap();
         assert_eq!(none, json!({}));
+    }
+
+    #[test]
+    fn the_api_token_is_hidden_from_an_agent_and_a_device_only() {
+        use crate::remote::DeviceAuth;
+        // An agent's call carries the static token's auth as well as its own mark.
+        let agent = Some(axum::Extension(crate::api::FromAgent));
+        let window = || Some(axum::Extension(DeviceAuth::Static));
+        let tab = Some(axum::Extension(DeviceAuth::LocalBrowser("tab".into())));
+        assert!(token_hidden("app_settings", &agent, &window()));
+        assert!(!token_hidden("theme", &agent, &window()));
+        assert!(!token_hidden("app_settings", &None, &window()), "a script on the static token");
+        assert!(!token_hidden("app_settings", &None, &tab), "the app in a browser tab");
+        for body in [json!({"apiToken": "mine"}), json!({"apiToken": null, "fontSize": 16})] {
+            assert!(token_patch_check(true, &body).is_err(), "{body}");
+            assert!(token_patch_check(false, &body).is_ok(), "{body}");
+        }
+        assert!(token_patch_check(true, &json!({"fontSize": 16})).is_ok());
+    }
+
+    #[test]
+    fn an_agent_is_never_told_a_pairing_code() {
+        let view = || commands::remote::PairingView {
+            offer: Some(crate::remote::pairing::PairingOffer {
+                code: Some("042317".into()),
+                expires_at: 5,
+                attempts_remaining: 4,
+                requester: None,
+            }),
+            link: Some("multizone://pair?host=192.168.1.5&port=8765&code=042317".into()),
+            attempts: vec![],
+        };
+        let told = serde_json::to_value(&pairing_reply(Some(axum::Extension(crate::api::FromAgent)), view()).0).unwrap();
+        assert!(!told.to_string().contains("042317") && !told.to_string().contains("multizone://"), "{told}");
+        assert_eq!(told["offer"]["expiresAt"], 5, "it can still say a code is up");
+        let told = serde_json::to_value(&pairing_reply(None, view()).0).unwrap();
+        assert_eq!(told, serde_json::to_value(view()).unwrap());
     }
 
     #[test]
