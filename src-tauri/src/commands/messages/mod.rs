@@ -4123,6 +4123,7 @@ async fn run_participant_turn_inner(
         // A declined approval is not in here: the user said no, nothing broke.
         let mut step_failures: Vec<(String, String)> = Vec::new();
         let mut stopped_mid_call = false;
+        loop_guard.write_offered = tools.iter().any(|t| t.function.name == "write");
         for tc in &agg.tool_calls {
             if cancel.load(Ordering::Relaxed) {
                 sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
