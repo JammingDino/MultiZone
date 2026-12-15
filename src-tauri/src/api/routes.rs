@@ -70,7 +70,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
@@ -128,9 +128,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
     r("GET", "/api/secrets", "Saved secrets for tool runs (docs/designs/secrets.md): their names, never values → [\"GITHUB_TOKEN\", …]. A zone may use those named in its toolConfig `secrets` array (none by default); the model writes `<secret:NAME>` in bash (command or env), execute_code, http_request, terminal_start/terminal_write and MCP tool arguments, the value is filled in when the call runs, and every value (and its base64, URL- and JSON-escaped forms) is shown as `<secret:NAME>` in results. A guest's turn never gets values"),
-    r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 4 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table)"),
-    r("PATCH", "/api/secrets/:name", "Rename and/or replace a secret: {rename?, value?} → the names. A rename follows into every zone's `secrets` list"),
-    r("DELETE", "/api/secrets/:name", "Forget a secret (and take it off every zone's list) → the names"),
+    r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 8 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table). Not for app_control: secrets are the user's, in Settings > Secrets"),
+    r("PATCH", "/api/secrets/:name", "Rename and/or replace a secret: {rename?, value? (at least 8 characters)} → the names. A rename follows into every zone's `secrets` list. Not for app_control"),
+    r("DELETE", "/api/secrets/:name", "Forget a secret (and take it off every zone's list) → the names. Not for app_control"),
 
     // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
     r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
@@ -259,7 +259,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
-    r("POST", "/api/chats/:id/pending/:pid/send", "Send now on a held message: sent as an ordinary message with the hidden parts it carried (a /skill); 404 if it is not held"),
+    r("POST", "/api/chats/:id/pending/:pid/send", "Send now on a held message: sent as an ordinary message with the hidden parts it carried (a /skill); 404 if it is not held. Not for app_control: the user held it back"),
     r("DELETE", "/api/chats/:id/pending/:pid", "Discard a queued or held message"),
     r("GET", "/api/chats/:id/terminals", "The chat's long-lived terminals (the set its agent sees)"),
     r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session ({command?, shell?, cwd?, name?}); without cwd it starts in the chat's folder, as the agent's terminal_start does"),
@@ -328,14 +328,14 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
     r("GET", "/api/mcp/servers", "MCP servers with their tools and live status"),
-    r("POST", "/api/mcp/servers", "Create or update an MCP server"),
+    r("POST", "/api/mcp/servers", "Create or update an MCP server. A stdio one starts only once the user approves its command in Settings > MCP, and again after any change to it"),
     r("DELETE", "/api/mcp/servers/:id", "Delete an MCP server"),
     r("POST", "/api/mcp/servers/:id/connect", "Connect and re-read the server's tool list"),
     r("GET", "/api/mcp/servers/:id/resources", "Every resource the server offers"),
     r("POST", "/api/mcp/servers/:id/resources/read", "Read one resource as text. Body: { \"uri\" }"),
     r("GET", "/api/mcp/servers/:id/prompts", "Every prompt template the server offers"),
     r("POST", "/api/mcp/servers/:id/prompts/get", "Expand a prompt. Body: { \"name\", \"arguments\"? }"),
-    r("POST", "/api/mcp/servers/:id/approve", "Approve a stdio server's command as it is now (a new server, or one whose command, arguments or environment changed, does not start until this). Body: { \"fingerprint\"? } from the server's `trust` — if it no longer matches, nothing is approved. Connects it → the server view"),
+    r("POST", "/api/mcp/servers/:id/approve", "Approve a stdio server's command as it is now (a new server, or one whose command, arguments or environment changed, does not start until this). Body: { \"fingerprint\"? } from the server's `trust` — if it no longer matches, nothing is approved. Connects it → the server view. Not for app_control: the user approves it in Settings > MCP"),
     r("POST", "/api/mcp/servers/:id/disconnect", "Drop the live connection"),
     r("POST", "/api/mcp/tools/:toolId/danger", "Set an MCP tool's danger level ({dangerLevel: 0 safe, 1 moderate (the default), 2 dangerous}; clamped to 0-2)"),
     r("GET", "/api/mcp/servers/:id/diagnose", "Why a server isn't working: the first check that fails, and what to do"),
@@ -471,7 +471,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in; without it keys are left out and those values blanked, names kept"),
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
-    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
+    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
     r("GET", "/api/library/source", "The library source (docs/PACKS.md → Library): a GitHub repo URL holding index.json and packs → {url} (empty: only the built-in library shows). Change with PUT {url}; an address that isn't a GitHub repo or http(s) folder is refused with 400"),
     r("PUT", "/api/library/source", "Set the library source ({url}; empty clears it) → {url}"),
     r("GET", "/api/library/packs", "Browse the library source → {source, name, packs: [{id, name, description, version, installedVersion (null: not installed), updateAvailable}], error (why it couldn't be read)}"),
@@ -482,11 +482,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
     r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
     r("POST", "/api/packs/link", "Open an install link as the OS does (docs/PACKS.md): {link: \"multizone://install?url=https://…/name.mzpack.json\"} fetches the pack (https only, 8 MB at most) and shows the usual install preview in the window; it installs nothing → {url, preview (as POST /api/packs/preview), pack}. 400 for a link that isn't an install link or an address that isn't https or a pack"),
-    r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. app_control may not install a pack whose zones carry approval rules"),
+    r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. Its zones get no saved secrets: the user ticks them. app_control may not install a pack whose zones carry approval rules"),
     r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -1101,26 +1101,38 @@ pub async fn upsert_zone(
     Json(mut body): Json<commands::zones::ZoneInput>,
 ) -> ApiResult<Response> {
     if agent.is_some() {
-        // The zone's own rules stay what they are; a write that leaves them out keeps them.
-        let existing: Option<String> = match body.id.as_deref().filter(|i| !i.trim().is_empty()) {
-            Some(id) => sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
-                .bind(id)
-                .fetch_optional(&st.db)
-                .await
-                .map_err(|e| ApiError(e.into()))?
-                .flatten(),
-            None => None,
-        };
-        if body.approvals.is_some() && !same_rules(body.approvals.as_deref(), existing.as_deref()) {
-            return Err(agent_rules_refused("A zone's approval rules"));
-        }
-        body.approvals = existing;
+        agent_zone_check(&st.db, &mut body).await?;
     }
     if let Some(raw) = body.tools_enabled.as_deref() {
         unknown_tools_check(raw)?;
     }
     zone_fields_check(&st.db, &mut body).await?;
     Ok(Json(commands::zones::upsert_zone(app_state(&st), body).await?).into_response())
+}
+
+/// An agent's zone write: the zone's own rules and the secrets ticked for it stay what they are; a
+/// write that leaves them out keeps them, one that changes them is refused.
+async fn agent_zone_check(db: &sqlx::SqlitePool, body: &mut commands::zones::ZoneInput) -> Result<(), ApiError> {
+    let id = body.id.as_deref().unwrap_or_default();
+    let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| ApiError(e.into()))?
+        .flatten();
+    if body.approvals.is_some() && !same_rules(body.approvals.as_deref(), existing.as_deref()) {
+        return Err(agent_rules_refused("A zone's approval rules"));
+    }
+    body.approvals = existing;
+    let kept = crate::secrets::keep_zone_list(db, id, body.tool_config.as_deref()).await?;
+    let list = |s: &str| serde_json::from_str::<Value>(s).ok().and_then(|v| v.get("secrets").cloned());
+    if body.tool_config.as_deref().and_then(list).is_some_and(|l| Some(l) != list(&kept)) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "which secrets a zone may use is the user's to tick, in the zone's settings under Secrets; send toolConfig without \"secrets\" and the list stays as it is".into(),
+        )));
+    }
+    body.tool_config = Some(kept);
+    Ok(())
 }
 
 /// What the zone editor already holds a zone to, for a write over the API
@@ -3706,6 +3718,16 @@ fn token_hidden(
     key == "app_settings" && (agent.is_some() || from_device(caller))
 }
 
+/// The names behind `/api/secrets` live in a settings row; dropping one there would delete the secret.
+fn agent_secrets_row_check(agent: &Option<axum::Extension<crate::api::FromAgent>>, key: &str) -> Result<(), ApiError> {
+    if agent.is_some() && key == crate::secrets::NAMES_KEY {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "saving, changing or deleting a secret is the user's to do, in Settings → Secrets".into(),
+        )));
+    }
+    Ok(())
+}
+
 fn token_patch_check(hidden: bool, body: &Value) -> Result<(), ApiError> {
     if hidden && body.get(API_TOKEN).is_some() {
         return Err(ApiError(crate::error::AppError::Invalid(
@@ -3763,6 +3785,7 @@ pub async fn set_setting(
     caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
+    agent_secrets_row_check(&agent, &key)?;
     let mut value = required(&body, "value")?;
     if token_hidden(&key, &agent, &caller) {
         let stored = commands::settings::get_setting(app_state(&st), key.clone()).await?;
@@ -3801,6 +3824,7 @@ pub async fn delete_setting(
     Path(key): Path<String>,
     agent: Option<axum::Extension<crate::api::FromAgent>>,
 ) -> ApiResult<StatusCode> {
+    agent_secrets_row_check(&agent, &key)?;
     if agent.is_some() && key == "app_settings" {
         return Err(ApiError(crate::error::AppError::Invalid(
             "app_control cannot reset all of app_settings; PATCH the fields to change instead".into(),
@@ -4011,6 +4035,7 @@ pub async fn patch_setting(
     caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    agent_secrets_row_check(&agent, &key)?;
     let hidden = token_hidden(&key, &agent, &caller);
     token_patch_check(hidden, &body)?;
     let patch = match body {
@@ -4686,6 +4711,33 @@ mod tests {
         let mut ok = zone(json!({ "name": " Tidy ", "temperature": 0.7, "accentColor": "#2C5", "icon": " ", "toolConfig": "{}", "fallbackZoneId": "z2" }));
         assert!(zone_fields_check(&db, &mut ok).await.is_ok());
         assert_eq!((ok.name.as_str(), ok.accent_color.as_deref(), ok.icon.as_deref()), ("Tidy", Some("#22cc55"), None));
+    }
+
+    /// Security review 2: an agent edits a zone, but never ticks a secret for it.
+    #[tokio::test]
+    async fn an_agent_edits_a_zone_without_touching_its_secrets_or_rules() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, approvals, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"secrets\":[\"MINE\"]}', '{\"a\":1}', 0, 0)")
+            .execute(&db).await.unwrap();
+        let write = |id: &str, tc: Option<&str>| {
+            let mut z: commands::zones::ZoneInput = serde_json::from_value(json!({ "id": id, "name": "Z", "model": "m", "toolConfig": tc })).unwrap();
+            let db = db.clone();
+            async move { agent_zone_check(&db, &mut z).await.map(|_| (serde_json::from_str::<Value>(z.tool_config.as_deref().unwrap()).unwrap(), z.approvals)) }
+        };
+        for (id, tc) in [("z", r#"{"secrets":["MINE","GITHUB_TOKEN"]}"#), ("z", r#"{"secrets":[]}"#), ("new", r#"{"secrets":["GITHUB_TOKEN"]}"#)] {
+            let why = write(id, Some(tc)).await.unwrap_err().0.to_string();
+            assert!(why.contains("the user's to tick"), "{why}");
+        }
+        let (tc, rules) = write("z", Some(r#"{"read_only":true}"#)).await.ok().unwrap();
+        assert_eq!((tc, rules.as_deref()), (json!({"read_only": true, "secrets": ["MINE"]}), Some(r#"{"a":1}"#)));
+        assert_eq!(write("z", Some(r#"{"secrets":["MINE"]}"#)).await.ok().unwrap().0, json!({"secrets": ["MINE"]}), "sent back as read");
+        assert_eq!(write("z", None).await.ok().unwrap().0, json!({"secrets": ["MINE"]}));
+        assert_eq!(write("new", None).await.ok().unwrap().0, json!({}));
+        // Nor through the settings row that holds their names.
+        let agent = Some(axum::Extension(crate::api::FromAgent));
+        assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());
+        assert!(agent_secrets_row_check(&None, "user_secrets").is_ok() && agent_secrets_row_check(&agent, "theme").is_ok());
     }
 
     #[test]

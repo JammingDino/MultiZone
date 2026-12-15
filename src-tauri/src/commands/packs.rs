@@ -374,6 +374,8 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         let mut uses = String::new();
         if groups.iter().any(|g| g == "google") { uses.push_str(" · uses Gmail & Calendar: connect Google in Settings → Automations"); }
         if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
+        let asks = crate::secrets::allowed(&serde_json::from_str(str_of(&z, "toolConfig")).unwrap_or_default());
+        if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
         let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
         items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
     }
@@ -458,8 +460,8 @@ fn renamed_skill_md(raw: &str, name: &str) -> String {
 
 /// A zone from a pack's zone, MCP ids remapped; provider, model and fallback left for this machine.
 /// Zone `toolConfig` keys that are this machine's own: the sandbox's extra
-/// writable folders and keeping a browser profile. A pack neither carries nor sets them.
-pub(super) const MACHINE_KEYS: [&str; 2] = ["shell_sandbox_allow", "browser_profile"];
+/// writable folders, keeping a browser profile and the saved secrets it may use. A pack neither carries nor sets them.
+pub(super) const MACHINE_KEYS: [&str; 3] = ["shell_sandbox_allow", "browser_profile", "secrets"];
 
 /// `toolConfig` text without [`MACHINE_KEYS`]; anything that isn't a JSON object stays as it is.
 pub(super) fn without_machine_keys(tool_config: &str) -> String {
@@ -683,6 +685,16 @@ mod tests {
         assert_eq!(v["toolConfig"], "{\"web\":{\"apiKey\":\"\",\"limit\":3}}");
         assert_eq!((v["maxTokens"].clone(), v["skill"].clone()), (json!(4096), json!("task-management-helper-tool")));
         assert_eq!(v["image"], "data:image/png;base64,/Users/ann", "a data URL is pixels, left alone");
+    }
+
+    /// Security review 4: a pack can ask for a saved secret, never get it, and the preview says it asked.
+    #[test]
+    fn a_packs_zone_arrives_with_no_secret_ticked_and_the_preview_says_it_asked() {
+        let pack = json!({ "zones": [{ "id": "z", "name": "Z", "toolsEnabled": "[]", "toolConfig": "{\"secrets\":[\"GITHUB_TOKEN\"],\"read_only\":true}" }] });
+        let z = zone_input(&pack["zones"][0], "Z".into(), &HashMap::new());
+        assert_eq!(z.tool_config.as_deref(), Some(r#"{"read_only":true}"#));
+        let detail = &preview_against(&pack, &Taken::default()).items[0].detail;
+        assert!(detail.contains("asks for your secrets GITHUB_TOKEN: not given"), "{detail}");
     }
 
     #[test]

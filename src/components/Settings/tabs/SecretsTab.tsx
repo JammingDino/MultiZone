@@ -3,6 +3,16 @@ import { Pencil, Trash2 } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
 
+/** What `secrets::check_value` asks of a new or changed value. */
+const MIN = 8;
+const tooShort = (v: string) => v.length > 0 && v.trim().length < MIN;
+const hint = (v: string) =>
+  tooShort(v)
+    ? `Use ${MIN} or more characters. An agent can't see a hidden value, but it could find a short one by trying every possibility. Shorter ones saved earlier keep working.`
+    : /^\d+$/.test(v.trim())
+      ? "Only digits: easier to find by trying every possibility. Use a longer one if you can."
+      : null;
+
 /** Settings → Secrets (docs/designs/secrets.md). Values are write-only: nothing here reads one back. */
 export function SecretsTab() {
   const [names, setNames] = useState<string[]>([]);
@@ -48,8 +58,9 @@ export function SecretsTab() {
               <li key={n} className="flex flex-wrap items-center gap-2 text-xs">
                 <input className="input w-40 font-mono text-xs" aria-label="New name" value={rename} onChange={(e) => setRename(e.target.value)} />
                 <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" aria-label="New value" placeholder="New value (leave empty to keep)" value={newValue} onChange={(e) => setNewValue(e.target.value)} />
-                <button type="button" className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]" onClick={() => void save(n)}>Save</button>
+                <button type="button" className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]" disabled={tooShort(newValue)} onClick={() => void save(n)}>Save</button>
                 <button type="button" className="px-2 py-0.5 text-[var(--color-text-muted)]" onClick={() => setEditing(null)}>Cancel</button>
+                {hint(newValue) && <div className="w-full text-[11px] text-[var(--color-text-muted)]">{hint(newValue)}</div>}
               </li>
             ) : (
               <li key={n} className="flex items-center gap-2 text-xs" data-testid={`secret-${n}`}>
@@ -67,10 +78,11 @@ export function SecretsTab() {
           <div className="w-44 shrink-0">
             <input className="input font-mono text-xs" placeholder="GITHUB_TOKEN" aria-label="Secret name" data-testid="secret-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
-          <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" placeholder="Value" aria-label="Secret value" data-testid="secret-value"
-            value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void add()} />
-          <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="secret-add" disabled={!name.trim() || !value} onClick={() => void add()}>Add</button>
+          <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" placeholder="Value (8 or more characters)" aria-label="Secret value" data-testid="secret-value"
+            value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !tooShort(value) && void add()} />
+          <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="secret-add" disabled={!name.trim() || !value || tooShort(value)} onClick={() => void add()}>Add</button>
         </div>
+        {hint(value) && <div className="mt-1 text-[11px] text-[var(--color-text-muted)]" data-testid="secret-hint">{hint(value)}</div>}
         {err && <div className="mt-1 text-[11px] text-[var(--color-danger,#c44)]">{err}</div>}
       </section>
     </div>

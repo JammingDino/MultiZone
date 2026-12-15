@@ -1300,9 +1300,18 @@ fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<
 fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'static str> {
     let home = home.and_then(|h| h.canonicalize().ok());
     if let Some(h) = &home {
-        for d in [".ssh", ".aws", ".gnupg", ".config/gcloud", ".kube", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "Library/Keychains"] {
-            if real.starts_with(h.join(d)) {
-                return Some("a credentials location (~/.ssh, ~/.aws, keychains and the like)");
+        for d in [".ssh", ".aws", ".gnupg", ".config/gcloud", ".config/gh", ".kube", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+                  ".cargo/credentials", ".cargo/credentials.toml", "Library/Keychains", "Library/Cookies", "Library/Safari",
+                  "Library/Application Support/Google/Chrome", "Library/Application Support/Chromium", "Library/Application Support/BraveSoftware",
+                  "Library/Application Support/Microsoft Edge", "Library/Application Support/Arc", "Library/Application Support/Firefox",
+                  ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".mozilla"] {
+            let d = h.join(d);
+            // A dotfile manager links the folder, or each file in it, to somewhere else: `real` is that place.
+            if real.starts_with(&d)
+                || d.canonicalize().is_ok_and(|c| real.starts_with(c))
+                || !d.starts_with(h.join("Library")) && std::fs::read_dir(&d).into_iter().flatten().flatten().any(|e| e.path().canonicalize().is_ok_and(|c| real.starts_with(c)))
+            {
+                return Some("a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)");
             }
         }
     }
@@ -1310,7 +1319,7 @@ fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'
         return Some("inside MultiZone's own data folder");
     }
     let n = real.file_name()?.to_string_lossy().to_lowercase();
-    if n == ".env" || n.starts_with(".env.") || n.ends_with(".pem") || n.ends_with(".key") || n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.starts_with("id_ecdsa") || n.starts_with("id_dsa") {
+    if n == ".env" || n == ".envrc" || n.starts_with(".env.") || n.ends_with(".p12") || n.ends_with(".pem") || n.ends_with(".key") || n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.starts_with("id_ecdsa") || n.starts_with("id_dsa") {
         return Some("a secrets or private-key file (.env, .pem, id_*)");
     }
     None
@@ -1585,7 +1594,8 @@ mod tests {
         let home = tmp.path().canonicalize().unwrap();
         let data = home.join("appdata");
         for (d, f) in [(".ssh", "config"), (".aws", "credentials"), (".gnupg", "k"), (".config/gcloud", "a.json"), (".kube", "config"),
-                       (".docker", "config.json"), ("Library/Keychains", "login.keychain"), ("appdata", "db.sqlite"), ("work", ".env"), ("work", "x.pem"), ("work", "id_ed25519")] {
+                       (".docker", "config.json"), ("Library/Keychains", "login.keychain"), (".config/gh", "hosts.yml"), (".cargo", "credentials.toml"),
+                       ("Library/Application Support/Google/Chrome", "Cookies"), ("work", ".envrc"), ("work", "x.p12"), ("appdata", "db.sqlite"), ("work", ".env"), ("work", "x.pem"), ("work", "id_ed25519")] {
             std::fs::create_dir_all(home.join(d)).unwrap();
             let p = home.join(d).join(f);
             std::fs::write(&p, b"s").unwrap();
@@ -1597,6 +1607,19 @@ mod tests {
         }
         std::fs::write(home.join("work/cv.txt"), b"ok").unwrap();
         assert!(sensitive(&home.join("work/cv.txt"), Some(&home), Some(&data)).is_none());
+        #[cfg(unix)]
+        {
+            // Dotfile managers: the whole folder linked, or a file in it.
+            std::fs::remove_dir_all(home.join(".aws")).unwrap();
+            std::fs::create_dir_all(home.join("dotfiles/aws")).unwrap();
+            std::fs::write(home.join("dotfiles/aws/credentials"), b"s").unwrap();
+            std::fs::write(home.join("dotfiles/kubeconf"), b"s").unwrap();
+            std::fs::write(home.join("dotfiles/readme"), b"ok").unwrap();
+            std::os::unix::fs::symlink(home.join("dotfiles/aws"), home.join(".aws")).unwrap();
+            std::os::unix::fs::symlink(home.join("dotfiles/kubeconf"), home.join(".kube/linked")).unwrap();
+            let s = |p: &str| sensitive(&home.join(p), Some(&home), Some(&data)).is_some();
+            assert!(s("dotfiles/aws/credentials") && s("dotfiles/kubeconf") && !s("dotfiles/readme"));
+        }
         // upload_path with the project = home: ordinary files pass, a symlink into ~/.ssh does not
         let up = |n: &str| upload_path_in(n, &[], Some(&home), Some(&home), Some(&data));
         assert!(up("work/cv.txt").is_ok());

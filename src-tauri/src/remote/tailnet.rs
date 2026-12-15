@@ -85,17 +85,23 @@ fn same_host(host: &str, name: &str) -> bool {
 
 /// Who is calling, for the pairing card and the device list: through `tailscale
 /// serve` every request comes from this computer, and the tailnet device is the
-/// first `X-Forwarded-For`. Read only from a loopback peer on the tailnet name,
-/// which only tailscaled (or this computer itself) can be.
+/// first `X-Forwarded-For`. Read only on the tailnet name from a loopback peer, or from the
+/// address the API listens on (what serve points at then, and so where its requests come
+/// from), which only tailscaled (or this computer itself) can be.
 pub fn caller(peer: Option<std::net::IpAddr>, headers: &axum::http::HeaderMap) -> Option<String> {
     let host = headers.get(axum::http::header::HOST).and_then(|h| h.to_str().ok());
-    caller_on(peer, headers, is_host(host))
+    caller_on(peer, headers, is_host(host), state(|s| s.target.as_deref().and_then(target_ip)))
 }
 
-fn caller_on(peer: Option<std::net::IpAddr>, headers: &axum::http::HeaderMap, tailnet: bool) -> Option<String> {
+/// The address in a serve target, `http://192.168.1.3:8765`.
+fn target_ip(target: &str) -> Option<std::net::IpAddr> {
+    target.strip_prefix("http://")?.parse::<std::net::SocketAddr>().ok().map(|a| a.ip())
+}
+
+fn caller_on(peer: Option<std::net::IpAddr>, headers: &axum::http::HeaderMap, tailnet: bool, api: Option<std::net::IpAddr>) -> Option<String> {
     let forwarded = || headers.get("x-forwarded-for")?.to_str().ok()?.split(',').next()?.trim().parse::<std::net::IpAddr>().ok();
     match peer {
-        Some(p) if p.is_loopback() && tailnet => Some(forwarded().unwrap_or(p).to_string()),
+        Some(p) if tailnet && (p.is_loopback() || Some(p) == api) => Some(forwarded().unwrap_or(p).to_string()),
         p => p.map(|p| p.to_string()),
     }
 }
@@ -376,13 +382,17 @@ mod tests {
         h.insert("x-forwarded-for", "100.101.102.103, 10.0.0.1".parse().unwrap());
         let lo = Some("127.0.0.1".parse().unwrap());
         let lan = Some("192.168.1.20".parse().unwrap());
-        assert_eq!(caller_on(lo, &h, true).as_deref(), Some("100.101.102.103"));
-        assert_eq!(caller_on(lo, &h, false).as_deref(), Some("127.0.0.1"), "not the tailnet name: a header proves nothing");
-        assert_eq!(caller_on(lan, &h, true).as_deref(), Some("192.168.1.20"), "a LAN peer can't claim another address");
-        assert_eq!(caller_on(lo, &axum::http::HeaderMap::new(), true).as_deref(), Some("127.0.0.1"));
+        // With remote access on, serve points at the LAN address and its requests come from there.
+        let api = target_ip("http://192.168.1.3:8765");
+        assert_eq!(caller_on(api, &h, true, api).as_deref(), Some("100.101.102.103"));
+        assert_eq!(caller_on(api, &h, false, api).as_deref(), Some("192.168.1.3"));
+        assert_eq!(caller_on(lo, &h, true, api).as_deref(), Some("100.101.102.103"));
+        assert_eq!(caller_on(lo, &h, false, api).as_deref(), Some("127.0.0.1"), "not the tailnet name: a header proves nothing");
+        assert_eq!(caller_on(lan, &h, true, api).as_deref(), Some("192.168.1.20"), "a LAN peer can't claim another address");
+        assert_eq!(caller_on(lo, &axum::http::HeaderMap::new(), true, api).as_deref(), Some("127.0.0.1"));
         h.insert("x-forwarded-for", "not an ip".parse().unwrap());
-        assert_eq!(caller_on(lo, &h, true).as_deref(), Some("127.0.0.1"));
-        assert_eq!(caller_on(None, &h, true), None);
+        assert_eq!(caller_on(lo, &h, true, api).as_deref(), Some("127.0.0.1"));
+        assert_eq!(caller_on(None, &h, true, api), None);
     }
 
     #[test]

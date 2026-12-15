@@ -554,6 +554,8 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
         let mut z = row.item.clone();
         z["providerId"] = json!(map_provider(z.get("providerId").and_then(Value::as_str), name_of(&z), &mut r));
+        // Which secrets a zone may use is ticked here, never by a file.
+        z["toolConfig"] = json!(crate::secrets::keep_zone_list(&db, &row.target_id, z.get("toolConfig").and_then(Value::as_str)).await?);
         match from::<crate::commands::zones::ZoneInput>(z) {
             Ok(input) => match crate::commands::zones::upsert_zone_in(&db, input).await {
                 Ok(_) => r.zones += 1,

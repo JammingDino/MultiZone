@@ -17,9 +17,14 @@ use sqlx::SqlitePool;
 use std::sync::{Arc, LazyLock, RwLock};
 
 /// `settings` row holding the names, a JSON array. Never the values.
-const NAMES_KEY: &str = "user_secrets";
-/// Shorter values would redact ordinary words out of every result.
-pub const MIN_LEN: usize = 4;
+pub const NAMES_KEY: &str = "user_secrets";
+/// Shorter text is never hidden: it would redact ordinary words out of every result.
+const MIN_LEN: usize = 4;
+/// What a new or changed value needs. Hiding shows where a value is, so a short one can be found
+/// by printing every possibility; older, shorter ones keep working.
+const MIN_NEW: usize = 8;
+/// A multi-line value is hidden line by line too; a shorter line could be ordinary text.
+const MIN_LINE: usize = 16;
 const MAX_LEN: usize = 8192;
 
 fn store_key(name: &str) -> String {
@@ -51,8 +56,8 @@ pub fn normalise_name(raw: &str) -> AppResult<String> {
 fn check_value(v: &str) -> AppResult<String> {
     // A pasted value often carries the line break after it.
     let v = v.trim_end_matches(['\n', '\r']);
-    if v.chars().count() < MIN_LEN {
-        return Err(AppError::Invalid(format!("a secret's value needs at least {MIN_LEN} characters, or it can't be hidden from results")));
+    if v.chars().count() < MIN_NEW {
+        return Err(AppError::Invalid(format!("a secret's value needs at least {MIN_NEW} characters: an agent could find a shorter one by trying every possibility")));
     }
     if v.len() > MAX_LEN {
         return Err(AppError::Invalid("a secret's value can be at most 8 KB".into()));
@@ -71,7 +76,7 @@ async fn save_names(db: &SqlitePool, names: &[String]) -> AppResult<()> {
         .bind(serde_json::to_string(names).unwrap_or_default())
         .execute(db)
         .await?;
-    invalidate();
+    reload(db).await;
     Ok(())
 }
 
@@ -98,7 +103,7 @@ pub async fn update(db: &SqlitePool, name: &str, rename: Option<&str>, value: Op
     }
     if let Some(v) = value {
         crate::secret_store::set(db, &store_key(&name), &check_value(v)?).await?;
-        invalidate();
+        reload(db).await;
     }
     if let Some(to) = rename {
         let to = normalise_name(to)?;
@@ -160,6 +165,27 @@ pub fn allowed(zone_config: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `tool_config` with `stored`'s `secrets` list in place of its own: ticking a secret for a
+/// zone is the user's, in the zone's settings, so a write by anyone else keeps what is there.
+pub fn keep_list(tool_config: &str, stored: &str) -> String {
+    let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(tool_config) else { return tool_config.to_string() };
+    let mine = serde_json::from_str::<Value>(stored).ok().and_then(|v| v.get("secrets").cloned());
+    if m.get("secrets") == mine.as_ref() {
+        return tool_config.to_string();
+    }
+    match mine {
+        Some(list) => m.insert("secrets".into(), list),
+        None => m.remove("secrets"),
+    };
+    Value::Object(m).to_string()
+}
+
+/// [`keep_list`] against the zone as it is saved here (none yet: no secrets).
+pub async fn keep_zone_list(db: &SqlitePool, zone_id: &str, tool_config: Option<&str>) -> AppResult<String> {
+    let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(zone_id).fetch_optional(db).await?;
+    Ok(keep_list(tool_config.unwrap_or("{}"), stored.as_deref().unwrap_or_default()))
+}
+
 /// The prompt line naming the secrets this zone may use; None when there are none.
 pub async fn prompt_line(db: &SqlitePool, tool_config: &str) -> Option<String> {
     let zone: Value = serde_json::from_str(tool_config).unwrap_or(Value::Null);
@@ -195,10 +221,15 @@ pub struct Loaded {
 
 static CACHE: RwLock<Option<Arc<Loaded>>> = RwLock::new(None);
 
-fn invalidate() {
-    if let Ok(mut c) = CACHE.write() {
-        *c = None;
-    }
+/// The values as last loaded, for output read on a task of its own (a terminal's reader).
+pub fn current() -> Arc<Loaded> {
+    CACHE.read().ok().and_then(|c| c.clone()).unwrap_or_default()
+}
+
+#[cfg(test)]
+pub fn set_current(values: &[(&str, &str)]) {
+    let values = values.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    *CACHE.write().unwrap() = Some(Arc::new(Loaded::from_values(values)));
 }
 
 /// encodeURIComponent's set: everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ).
@@ -210,15 +241,21 @@ impl Loaded {
         let mut variants: Vec<(String, String)> = Vec::new();
         for (name, v) in &values {
             let b64 = base64::engine::general_purpose::STANDARD.encode(v);
-            let forms = [
+            // Results are JSON: a value with a quote or backslash appears escaped.
+            let escaped = |s: &str| serde_json::to_string(s).map(|j| j[1..j.len() - 1].to_string()).unwrap_or_default();
+            let mut forms = vec![
                 v.clone(),
-                // Results are JSON: a value with a quote or backslash appears escaped.
-                serde_json::to_string(v).unwrap_or_default().trim_matches('"').to_string(),
+                escaped(v),
                 b64.clone(),
                 b64.trim_end_matches('=').to_string(),
                 base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v),
                 percent_encoding::utf8_percent_encode(v, URI).to_string(),
             ];
+            // `read` numbers lines and `grep` prefixes them, so a key file never shows as one block.
+            // `-----BEGIN …-----` is the same in everyone's key.
+            for l in v.lines().map(str::trim).filter(|l| v.contains('\n') && l.chars().count() >= MIN_LINE && !l.starts_with("-----")) {
+                forms.extend([l.to_string(), escaped(l)]);
+            }
             for f in forms {
                 if f.chars().count() >= MIN_LEN && !variants.iter().any(|(x, _)| x == &f) {
                     variants.push((f, placeholder(name)));
@@ -266,11 +303,17 @@ impl Loaded {
 
 /// Every saved value, cached until one changes.
 pub async fn loaded(db: &SqlitePool) -> Arc<Loaded> {
+    // Tests share the process but not a database, so there only [`set_current`] fills the cache.
     if !cfg!(test) {
         if let Some(l) = CACHE.read().ok().and_then(|c| c.clone()) {
             return l;
         }
     }
+    reload(db).await
+}
+
+/// Read every value again. Called when one changes; the old set hides until the new one is in.
+async fn reload(db: &SqlitePool) -> Arc<Loaded> {
     let mut values = Vec::new();
     for n in names(db).await {
         if let Ok(Some(v)) = crate::secret_store::get(db, &store_key(&n)).await {
@@ -278,8 +321,10 @@ pub async fn loaded(db: &SqlitePool) -> Arc<Loaded> {
         }
     }
     let l = Arc::new(Loaded::from_values(values));
-    if let Ok(mut c) = CACHE.write() {
-        *c = Some(l.clone());
+    if !cfg!(test) {
+        if let Ok(mut c) = CACHE.write() {
+            *c = Some(l.clone());
+        }
     }
     l
 }
@@ -296,11 +341,17 @@ impl Stream {
         Stream { set, held: String::new() }
     }
 
+    /// [`Self::push`] with the values as they are now: a long-lived stream outlives changes to them.
+    pub fn push_current(&mut self, chunk: &str) -> String {
+        self.set = current();
+        self.push(chunk)
+    }
+
     pub fn push(&mut self, chunk: &str) -> String {
-        if self.set.is_empty() {
-            return chunk.to_string();
-        }
         let joined = std::mem::take(&mut self.held) + chunk;
+        if self.set.is_empty() {
+            return joined;
+        }
         let mut out = self.set.redact(&joined);
         let keep = self.set.held_tail(&out);
         self.held = out.split_off(out.len() - keep);
@@ -326,11 +377,6 @@ pub async fn scope<F: std::future::Future>(set: Arc<Loaded>, f: F) -> F::Output 
 /// `s` redacted with the running call's values; unchanged outside a tool call.
 pub fn redact_active(s: &str) -> String {
     ACTIVE.try_with(|l| l.redact(s)).unwrap_or_else(|_| s.to_string())
-}
-
-/// The running call's values, for output read on another task.
-pub fn active() -> Option<Arc<Loaded>> {
-    ACTIVE.try_with(|l| l.clone()).ok()
 }
 
 // ─── Substitution ─────────────────────────────────────────────────────────
@@ -502,8 +548,34 @@ mod tests {
         assert_eq!(normalise_name(" github_token ").unwrap(), "GITHUB_TOKEN");
         assert!(normalise_name("1ABC").is_err());
         assert!(normalise_name("A-B").is_err());
-        assert!(check_value("abc").is_err());
-        assert_eq!(check_value("abcd\n").unwrap(), "abcd");
+        assert_eq!(check_value("abcdefgh\n").unwrap(), "abcdefgh");
+    }
+
+    #[test]
+    fn a_new_value_needs_eight_characters_and_an_older_shorter_one_still_works() {
+        assert!(check_value("1234567").unwrap_err().to_string().contains("at least 8 characters"));
+        let old = Loaded::from_values(vec![("PIN".into(), "4071".into())]);
+        assert_eq!(old.redact("pin 4071"), "pin <secret:PIN>");
+        assert!(prepare(&old, "bash", &json!({"command": "<secret:PIN>"}).to_string(), &["PIN".into()], false).unwrap().contains("4071"));
+    }
+
+    #[test]
+    fn a_private_key_is_hidden_line_by_line() {
+        let (a, b) = ("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7\"quoted\"line");
+        let s = Loaded::from_values(vec![("KEY".into(), format!("-----BEGIN PRIVATE KEY-----\n{a}\n{b}\nshort\n-----END PRIVATE KEY-----\n"))]);
+        let numbered = json!({ "content": format!("1|-----BEGIN PRIVATE KEY-----\n2|{a}\n3|{b}\n4|short") }).to_string();
+        let out = s.redact(&numbered);
+        assert!(!out.contains(a) && !out.contains("AgEAAoIBAQC7"), "{out}");
+        assert!(out.contains("BEGIN PRIVATE KEY") && out.contains("short"), "ordinary text stays: {out}");
+    }
+
+    #[test]
+    fn a_zones_secret_list_stays_as_the_user_ticked_it() {
+        let v = |s: String| serde_json::from_str::<Value>(&s).unwrap();
+        assert_eq!(v(keep_list(r#"{"a":1,"secrets":["GITHUB_TOKEN"]}"#, "{}")), json!({"a": 1}));
+        assert_eq!(v(keep_list(r#"{"a":1,"secrets":["X"]}"#, r#"{"secrets":["MINE"]}"#)), json!({"a": 1, "secrets": ["MINE"]}));
+        assert_eq!(v(keep_list("{}", r#"{"secrets":["MINE"]}"#)), json!({"secrets": ["MINE"]}), "leaving it out keeps it");
+        assert_eq!(keep_list("", "{}"), "", "what isn't an object carries no list");
     }
 
     #[tokio::test]

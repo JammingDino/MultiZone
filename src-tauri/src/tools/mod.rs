@@ -490,6 +490,8 @@ pub fn safe_tool_ids() -> Vec<&'static str> {
 pub fn needs_computer(name: &str) -> bool {
     crate::mcp::is_mcp_tool(name)
         || name.starts_with("browser_")
+        // It only finds and loads MCP tools.
+        || name == tool_search::NAME
         || matches!(
             canonical_name(name),
             "execute_code" | "bash" | "wsl_exec" | "read" | "write" | "edit" | "glob" | "grep"
@@ -942,6 +944,7 @@ mod tests {
                 assert!(needs_computer(&def.function.name), "{} reaches a phone", def.function.name);
             }
         }
+        assert!(needs_computer(tool_search::NAME), "MCP tools stay callable through it");
         for name in ["smart_search", "smart_fetch", "save_memory", "search_local_files", "update_plan", "research_note"] {
             assert!(!needs_computer(name), "{name} should work on a phone");
         }

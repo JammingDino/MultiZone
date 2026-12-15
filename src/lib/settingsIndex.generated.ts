@@ -596,6 +596,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Repair malformed tool calls",
       "Fix broken JSON, a misspelled tool name or a number sent as text before the call runs. The fix is shown on the tool's result.",
+      "Run tool calls written as text",
+      "For small local models that write a tool call in their reply instead of making it. Off by default: a call the model only quotes from a web page, a file, an email or a guest looks the same and would run too. Approvals and the zone's tools still apply.",
       "Tell the model what failed",
       "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay.",
       "Stop a looping reply",
@@ -1231,6 +1233,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "No secrets yet.",
       "GITHUB_TOKEN",
+      "Value (8 or more characters)",
       "Add"
     ]
   },

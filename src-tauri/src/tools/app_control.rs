@@ -105,12 +105,18 @@ fn control_definition() -> Tool {
 /// - Writing a file (`PUT /api/fs/file`) is the edit tools' job: they carry the
 ///   user's edit rules (deny lists, the `.git` guard, the approval category),
 ///   and this tool, approved as app state, carries none of them.
+/// - Approving an MCP server's command, and saving, changing or deleting a saved
+///   secret, are the user's: either would undo the promise its setting makes.
+///   Adding a server is allowed; it waits in Settings → MCP.
 fn refusal(method: &str, path: &str) -> Option<&'static str> {
     // Judge the path the router will see: the URI parser drops `?query` and `#fragment`.
     let uri = path.parse::<axum::http::Uri>().ok();
     let p = uri.as_ref().map_or(path, |u| u.path());
     if p == "/api/fs/file" && !method.eq_ignore_ascii_case("GET") {
         return Some("writing a file is what the `write` and `edit` tools are for — they keep the user's edit rules");
+    }
+    if p.starts_with("/api/secrets") && !method.eq_ignore_ascii_case("GET") {
+        return Some("saving, changing or deleting a secret is the user's to do, in Settings → Secrets");
     }
     let last = p.rsplit('/').next().unwrap_or("");
     // Firing a schedule runs its turn now; Teach next sends one (its `send` is in the body, unseen here).
@@ -120,12 +126,16 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             "running a turn from inside a turn is what the `subchat` tool is for — \
              it runs under the user's supervision and streams where they can see it",
         ),
-        "messages" | "regenerate" | "regenerate-participant" | "queue" | "study-teach" => Some(
+        // `send` is Send now on a message the user is holding back.
+        "messages" | "regenerate" | "regenerate-participant" | "queue" | "study-teach" | "send" => Some(
             "running a turn from inside a turn is what the `subchat` tool is for — \
              it runs under the user's supervision and streams where they can see it",
         ),
         "approval" => {
             Some("a tool approval is the user's answer to give, not the model's")
+        }
+        "approve" if p.starts_with("/api/mcp/") => {
+            Some("an MCP server's command runs on the user's computer, so only they approve it, in Settings → MCP; tell them it is waiting there")
         }
         "unlock" | "remove-lock" | "lock-password" | "app-password" => Some(
             "a chat lock is opened only by the user, with its password, in the window or on their own device;              agents may lock a chat but never unlock it, remove a lock or set a password",
@@ -264,6 +274,17 @@ mod tests {
         // A scheduled run or a Teach next step is a turn too.
         assert!(refusal("POST", "/api/schedules/s1/run").is_some());
         assert!(refusal("POST", "/api/chats/abc/study-teach").is_some());
+        // An MCP server may be added, never approved (security review 1).
+        assert!(refusal("POST", "/api/mcp/servers").is_none());
+        assert!(refusal("POST", "/api/mcp/servers/s1/approve").unwrap().contains("Settings → MCP"));
+        assert!(refusal("POST", "/api/mcp/servers/s1/approve?x=1#y").is_some());
+        // Secrets: names may be read; saving, changing and deleting are the user's (2).
+        assert!(refusal("GET", "/api/secrets").is_none());
+        for (m, p) in [("POST", "/api/secrets"), ("PATCH", "/api/secrets/T"), ("DELETE", "/api/secrets/T")] {
+            assert!(refusal(m, p).unwrap().contains("Settings → Secrets"), "{m} {p}");
+        }
+        // A message the user is holding back is not the model's to send (12).
+        assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
         // Locking itself is allowed.
         assert!(refusal("POST", "/api/chats/abc/lock").is_none());
         // Everything else is the API's business, not this file's.

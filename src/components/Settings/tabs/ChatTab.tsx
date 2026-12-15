@@ -503,6 +503,14 @@ export function AgentsTab() {
           checked={appSettings.repairToolCalls}
           onChange={(v) => setAppSettings({ repairToolCalls: v })}
         />
+        {appSettings.repairToolCalls && (
+          <ToggleRow
+            label="Run tool calls written as text"
+            description="For small local models that write a tool call in their reply instead of making it. Off by default: a call the model only quotes from a web page, a file, an email or a guest looks the same and would run too. Approvals and the zone's tools still apply."
+            checked={appSettings.rescueTextCalls}
+            onChange={(v) => setAppSettings({ rescueTextCalls: v })}
+          />
+        )}
         <ToggleRow
           label="Tell the model what failed"
           description="After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay."

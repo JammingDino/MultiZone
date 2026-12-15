@@ -95,6 +95,14 @@ fn entry_path(dir: &std::path::Path, id: &str) -> AppResult<PathBuf> {
     Ok(dir.join(format!("{id}.json")))
 }
 
+/// An entry never ticks a saved secret: a file anyone (an agent too) could have written
+/// must not install a zone that can use one.
+fn read_entry(text: &str) -> serde_json::Result<LibraryEntry> {
+    let mut e: LibraryEntry = serde_json::from_str(text)?;
+    e.tool_config = crate::secrets::keep_list(&e.tool_config, "");
+    Ok(e)
+}
+
 /// All library entries, read from the JSON files in the library directory.
 /// Curated entries are listed first, then alphabetically by name.
 #[tauri::command]
@@ -108,7 +116,7 @@ pub async fn list_library_entries(state: State<'_, AppState>) -> AppResult<Vec<L
                 continue;
             }
             match std::fs::read_to_string(&path) {
-                Ok(text) => match serde_json::from_str::<LibraryEntry>(&text) {
+                Ok(text) => match read_entry(&text) {
                     Ok(entry) => entries.push(entry),
                     Err(err) => tracing::warn!("skipping bad library file {path:?}: {err}"),
                 },
@@ -143,6 +151,7 @@ pub async fn upsert_library_entry(
         entry.created_at = now_ts();
     }
 
+    entry.tool_config = crate::secrets::keep_list(&entry.tool_config, "");
     let path = entry_path(&dir, &entry.id)?;
     std::fs::write(&path, serde_json::to_string_pretty(&entry)?)?;
     Ok(entry)
@@ -161,6 +170,12 @@ pub async fn delete_library_entry(state: State<'_, AppState>, id: String) -> App
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_entry_never_ticks_a_secret() {
+        let e = read_entry(r#"{"id":"x","name":"X","toolConfig":"{\"secrets\":[\"GITHUB_TOKEN\"],\"read_only\":true}"}"#).unwrap();
+        assert_eq!(e.tool_config, r#"{"read_only":true}"#);
+    }
 
     #[test]
     fn a_library_id_cannot_name_a_path_outside_the_library() {

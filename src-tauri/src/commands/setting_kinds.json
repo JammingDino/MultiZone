@@ -195,6 +195,7 @@
  "repairToolCalls": "boolean",
  "replyGuard": "boolean",
  "repoMapTokens": "number",
+ "rescueTextCalls": "boolean",
  "researchBudget": [
   "auto",
   "fixed"

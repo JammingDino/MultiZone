@@ -747,8 +747,8 @@ where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     // Saved secrets never reach the buffer, even split across two reads
-    // (docs/designs/secrets.md). Taken here: the reader runs on its own task.
-    let mut hide = crate::secrets::active().map(crate::secrets::Stream::new);
+    // (docs/designs/secrets.md), whoever opened the terminal and whenever the secret was saved.
+    let mut hide = crate::secrets::Stream::new(crate::secrets::current());
     tokio::spawn(async move {
         let mut raw = [0u8; 4096];
         // A multi-byte character split across two reads would decode as garbage,
@@ -757,7 +757,8 @@ where
         loop {
             match reader.read(&mut raw).await {
                 Ok(0) | Err(_) => {
-                    if let Some(rest) = hide.as_mut().map(|h| h.finish()).filter(|r| !r.is_empty()) {
+                    let rest = hide.finish();
+                    if !rest.is_empty() {
                         out.lock().await.push(&rest);
                         bell.notify_waiters();
                     }
@@ -767,10 +768,7 @@ where
                     carry.extend_from_slice(&raw[..n]);
                     let (text, rest) = decode(&carry);
                     carry = rest;
-                    let text = match hide.as_mut() {
-                        Some(h) => h.push(&text),
-                        None => text,
-                    };
+                    let text = hide.push_current(&text);
                     if text.is_empty() {
                         continue;
                     }
@@ -798,6 +796,9 @@ async fn spawn_terminal(
             "hint": "Pass a cwd that exists, or ask the user to choose another folder for this chat.",
         }));
     }
+    // The panel and the API show the name and the command: only the process gets a secret's value.
+    let secrets = crate::secrets::current();
+    let (name, shown) = (secrets.redact(&name), command.as_deref().map(|c| secrets.redact(c)));
     let mut last_err = String::new();
     for mut launch in launches(shell, command.as_deref()) {
         // The shell sandbox (docs/SANDBOX.md): the same profile as `bash`.
@@ -879,7 +880,7 @@ async fn spawn_terminal(
             id: next_id(),
             name,
             shell: launch.label.clone(),
-            command: command.clone(),
+            command: shown,
             cwd: cwd.clone(),
             session,
             created_at: now_ms(),
@@ -901,6 +902,11 @@ async fn spawn_terminal(
 }
 
 // ── Entry points ─────────────────────────────────────────────────────────────
+
+/// A terminal's name when none was given. Hidden before the cut, or the cut would leave half a secret.
+fn default_name(command: &str) -> String {
+    crate::secrets::current().redact(command).chars().take(40).collect()
+}
 
 /// Clamp a millisecond argument, so a model that asks to wait a day doesn't.
 fn ms(args: &Value, key: &str, max: u64) -> Option<u64> {
@@ -1092,7 +1098,7 @@ pub async fn start(
     let shell = s(args, "shell").unwrap_or_else(|| "auto".into());
     let cwd = s(args, "cwd").or_else(|| project_dir.map(String::from));
     let name = s(args, "name")
-        .or_else(|| command.as_ref().map(|c| c.chars().take(40).collect()))
+        .or_else(|| command.as_deref().map(default_name))
         .unwrap_or_else(|| "shell".into());
 
     let sandbox = (crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE)
@@ -1480,6 +1486,7 @@ pub async fn ui_start(
             "this conversation already has {live} terminals open (the limit); stop one first"
         )));
     }
+    crate::secrets::loaded(db).await; // the reader task holds no database
     let command = command.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
     let shell = shell.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "auto".into());
     // In the chat's folder unless told otherwise, as the agent's terminal_start
@@ -1490,7 +1497,7 @@ pub async fn ui_start(
     };
     let name = name
         .filter(|n| !n.trim().is_empty())
-        .or_else(|| command.as_ref().map(|c| c.chars().take(40).collect()))
+        .or_else(|| command.as_deref().map(default_name))
         .unwrap_or_else(|| "shell".into());
     let term = spawn_terminal(name, command, &shell, cwd, session, None)
         .await
@@ -1502,6 +1509,29 @@ pub async fn ui_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Security review 8 and 9: the panel's own terminal, and one open since before the secret was saved.
+    #[tokio::test]
+    async fn a_terminal_never_shows_a_secret_in_its_name_command_or_output() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('csec', 't', 0, 0)").execute(&db).await.unwrap();
+        let value = "tok-term-5521-secret";
+        crate::secrets::set_current(&[]);
+        let old = ui_start(&db, "csec", Some("read x; echo got $x".into()), Some("bash".into()), None, None).await.unwrap();
+        crate::secrets::set_current(&[("TERM_TOK", value)]);
+        ui_write(&db, "csec", &old.id, value, true).await.unwrap();
+        let r = ui_read(&db, "csec", &old.id, Some(0), Some(10_000)).await.unwrap();
+        assert_eq!(r.output.trim(), "got <secret:TERM_TOK>");
+        let cmd = format!("echo this-is-padding-padding-pad {value}");
+        let out = start(&json!({ "command": cmd, "shell": "bash", "until": "exit" }), &db, "csec", None, &json!({})).await.unwrap();
+        let listed = serde_json::to_string(&ui_list(&db, "csec").await.unwrap()).unwrap();
+        for text in [&out, &listed] {
+            assert!(!text.contains("tok-term") && text.contains("<secret:TERM_TOK>"), "{text}");
+        }
+        close_session("csec").await;
+        crate::secrets::set_current(&[]);
+    }
 
     /// A terminal opened from the panel or the API starts in the chat's folder,
     /// as one the agent opens does (bug sweep 26).

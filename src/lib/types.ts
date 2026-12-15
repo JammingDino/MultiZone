@@ -1596,6 +1596,11 @@ export interface AppSettings {
    */
   repairToolCalls: boolean;
   /**
+   * Run a tool call the model wrote out as text instead of making. Off: the same text can be a
+   * quote from a web page, a file, an email or a guest. Needs `repairToolCalls`.
+   */
+  rescueTextCalls: boolean;
+  /**
    * A turn refused at the plan's usage limit waits for the reset and then
    * sends a continue message into the chat (0.23.0), up to three times.
    */
@@ -2189,6 +2194,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   googleDrafts: false,
   browserPath: "",
   repairToolCalls: true,
+  rescueTextCalls: false,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
   usageHistory: true,

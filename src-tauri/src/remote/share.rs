@@ -1251,12 +1251,21 @@ pub async fn typing(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
     StatusCode::NO_CONTENT
 }
 
+/// The stream events the guest pages draw (guest.html, src/lib/hostAsk.ts). Everything else about the
+/// host's turn stays here: their queued and held messages, approvals, questions, tool results.
+const GUEST_STREAM: [&str; 8] =
+    ["user_message_saved", "assistant_start", "token", "tool_call_start", "assistant_saved", "done", "cancelled", "error"];
+
 /// Is this bus event about the guest's chat? Only its own turn, title and room.
 fn for_chat(name: &str, payload: &str, chat_id: &str, board_id: Option<&str>) -> bool {
     let v = serde_json::from_str::<Value>(payload).ok();
     let field = |k: &str| v.as_ref().and_then(|v| v.get(k)).and_then(Value::as_str);
     match name {
-        "stream" | "share-presence" | "chat-title-updated" | "board-cursor" => field("chatId") == Some(chat_id),
+        "stream" => {
+            field("chatId") == Some(chat_id)
+                && v.as_ref().and_then(|v| v.pointer("/event/type")).and_then(Value::as_str).is_some_and(|t| GUEST_STREAM.contains(&t))
+        }
+        "share-presence" | "chat-title-updated" | "board-cursor" => field("chatId") == Some(chat_id),
         // A shared board's own saves, by anyone; never another board's.
         "boards-changed" => board_id.is_some() && field("id") == board_id,
         _ => false,
@@ -1510,9 +1519,23 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_never_sees_what_the_host_queued_or_holds() {
+        use crate::commands::messages::StreamPayload as P;
+        let sent = |e: P| for_chat("stream", &json!({ "chatId": "c", "event": e }).to_string(), "c", None);
+        assert!(!sent(P::PendingQueued { id: "p".into(), text: "draft".into() }));
+        assert!(!sent(P::PendingHeld { items: vec![] }));
+        assert!(!sent(P::PendingCleared { ids: vec!["p".into()] }));
+        // What the pages draw, by the names the engine really sends.
+        for e in [P::AssistantStart { message_id: "m".into(), draft: false }, P::Token { delta: "x".into() },
+                  P::ToolCallStart { index: 0, id: "t".into(), name: "read".into() }, P::Done, P::Cancelled, P::Error { message: "x".into() }] {
+            assert!(sent(e.clone()), "{e:?}");
+        }
+    }
+
+    #[test]
     fn a_guest_stream_carries_only_its_own_chat() {
-        assert!(for_chat("stream", r#"{"chatId":"c","event":{}}"#, "c", None));
-        assert!(!for_chat("stream", r#"{"chatId":"other","event":{}}"#, "c", None));
+        assert!(for_chat("stream", r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#, "c", None));
+        assert!(!for_chat("stream", r#"{"chatId":"other","event":{"type":"token","delta":"Hi"}}"#, "c", None));
         assert!(!for_chat("settings-updated", r#"{"chatId":"c"}"#, "c", None));
         assert!(!for_chat("chats-changed", r#"{}"#, "c", None));
         // A board guest: that board's saves and cursors, never another board's, and none for a chat guest.

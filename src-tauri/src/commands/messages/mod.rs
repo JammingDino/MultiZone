@@ -2607,6 +2607,13 @@ async fn save_injected_call(
     Ok(())
 }
 
+/// Whether a call the model only wrote out is run. Off unless the user switches it on: such text is the
+/// same whether the model means it or is quoting a web page, a file, an email or a guest, so whoever
+/// wrote that text could have a tool run just by being quoted.
+async fn rescue_on(db: &SqlitePool) -> bool {
+    app_flag(db, "repairToolCalls", true).await && app_flag(db, "rescueTextCalls", false).await
+}
+
 /// The user's last message asks to be shown or told about a call, so a call
 /// written out in the reply is the answer, not a miss.
 fn asked_for_example(api_messages: &[ChatMessage]) -> bool {
@@ -3171,6 +3178,7 @@ async fn run_participant_turn_inner(
     // The loop manager (0.22.0): malformed calls repaired against their
     // schema, and one corrective note per distinct failure. Both on by default.
     let repair_calls = app_flag(&ctx.db, "repairToolCalls", true).await;
+    let rescue_calls = rescue_on(&ctx.db).await;
     let corrective_nudge = app_flag(&ctx.db, "correctiveNudge", true).await;
     // The reply guard (0.23.3): a reply of fake tool calls or one repeating
     // itself is cut off mid-stream. On by default.
@@ -3582,7 +3590,7 @@ async fn run_participant_turn_inner(
         // Calls the model wrote as text (a fence, `<tool_call>`, `[TOOL_CALLS]`,
         // `<function=…>`) run as real ones, through the same approval and zone
         // checks below. Not when the user asked to be shown an example.
-        if repair_calls
+        if rescue_calls
             && agg.tool_calls.is_empty()
             && !agg.cancelled
             && agg.error.is_none()
@@ -5497,6 +5505,17 @@ mod tests {
         assert!(corrective_note(&[], &tools, &mut shown).is_none());
         let again = corrective_note(&[&a], &tools, &mut shown).unwrap();
         assert!(!again.contains("expects"), "schema not repeated within a turn: {again}");
+    }
+
+    #[tokio::test]
+    async fn a_call_written_as_text_is_not_run_unless_switched_on() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        assert!(!rescue_on(&db).await);
+        for (row, want) in [(r#"{"repairToolCalls":true}"#, false), (r#"{"rescueTextCalls":true}"#, true), (r#"{"rescueTextCalls":true,"repairToolCalls":false}"#, false)] {
+            sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)").bind(row).execute(&db).await.unwrap();
+            assert_eq!(rescue_on(&db).await, want, "{row}");
+        }
     }
 
     #[test]
