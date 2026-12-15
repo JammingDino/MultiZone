@@ -609,13 +609,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     lists.current[cur.current] = strokes.current;
     return joinPages(lists.current, pagesRef.current);
   };
+  const closed = useRef(false);
   const save = useCallback(() => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
     if (live.current) { live.current.save(); return Promise.resolve(); }
     return api.updateBoard(boardId, { items: allItems(), pages: pagesRef.current }, SOURCE).then(() => setState((s) => (s === "loading" ? s : "ready")), (e) => { // still only here: say so, and try again
       setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open.`);
-      if (!saveTimer.current) saveTimer.current = window.setTimeout(save, 5000);
+      if (!saveTimer.current && !closed.current) saveTimer.current = window.setTimeout(save, 5000); // not once the tab is closed: a late save would land on what was drawn since
     });
   }, [boardId]);
   /** Take a whole board's items and pages (a load, or a server change): the page in front stays in front when it still exists. */
@@ -673,6 +674,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   // Load, and reload when another window or the API changes it (unless a save of ours is pending).
   useEffect(() => {
     let alive = true;
+    closed.current = false;
     const load = () =>
       api.getBoard(boardId).then((b) => {
         if (!alive) return;
@@ -716,6 +718,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     });
     return () => {
       alive = false;
+      closed.current = true;
       void un.then((f) => f());
       wrapUpRef.current(); // the tab closed with the pen still down, or words half typed: those too
       if (saveTimer.current) save();
