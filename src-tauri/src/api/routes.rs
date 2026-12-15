@@ -70,7 +70,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
@@ -127,6 +127,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
+    r("GET", "/api/secrets", "Saved secrets for tool runs (docs/designs/secrets.md): their names, never values → [\"GITHUB_TOKEN\", …]. A zone may use those named in its toolConfig `secrets` array (none by default); the model writes `<secret:NAME>` in bash (command or env), execute_code, http_request, terminal_start/terminal_write and MCP tool arguments, the value is filled in when the call runs, and every value (and its base64, URL- and JSON-escaped forms) is shown as `<secret:NAME>` in results. A guest's turn never gets values"),
+    r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 4 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table)"),
+    r("PATCH", "/api/secrets/:name", "Rename and/or replace a secret: {rename?, value?} → the names. A rename follows into every zone's `secrets` list"),
+    r("DELETE", "/api/secrets/:name", "Forget a secret (and take it off every zone's list) → the names"),
 
     // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
     r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
@@ -254,6 +258,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for a perspective zone's request, hunks? to accept only part of a file change}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
     r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
+    r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
+    r("POST", "/api/chats/:id/pending/:pid/send", "Send now on a held message: sent as an ordinary message with the hidden parts it carried (a /skill); 404 if it is not held"),
+    r("DELETE", "/api/chats/:id/pending/:pid", "Discard a queued or held message"),
     r("GET", "/api/chats/:id/terminals", "The chat's long-lived terminals (the set its agent sees)"),
     r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session ({command?, shell?, cwd?, name?}); without cwd it starts in the chat's folder, as the agent's terminal_start does"),
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
@@ -328,6 +335,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/mcp/servers/:id/resources/read", "Read one resource as text. Body: { \"uri\" }"),
     r("GET", "/api/mcp/servers/:id/prompts", "Every prompt template the server offers"),
     r("POST", "/api/mcp/servers/:id/prompts/get", "Expand a prompt. Body: { \"name\", \"arguments\"? }"),
+    r("POST", "/api/mcp/servers/:id/approve", "Approve a stdio server's command as it is now (a new server, or one whose command, arguments or environment changed, does not start until this). Body: { \"fingerprint\"? } from the server's `trust` — if it no longer matches, nothing is approved. Connects it → the server view"),
     r("POST", "/api/mcp/servers/:id/disconnect", "Drop the live connection"),
     r("POST", "/api/mcp/tools/:toolId/danger", "Set an MCP tool's danger level ({dangerLevel: 0 safe, 1 moderate (the default), 2 dangerous}; clamped to 0-2)"),
     r("GET", "/api/mcp/servers/:id/diagnose", "Why a server isn't working: the first check that fails, and what to do"),
@@ -610,6 +618,10 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
+    ("secrets::list_secrets", Route("GET /api/secrets")),
+    ("secrets::add_secret", Route("POST /api/secrets")),
+    ("secrets::update_secret", Route("PATCH /api/secrets/:name")),
+    ("secrets::delete_secret", Route("DELETE /api/secrets/:name")),
     ("share::get_chat_share", Route("GET /api/chats/:id/share")),
     ("share::start_chat_share", Route("POST /api/chats/:id/share")),
     ("share::update_chat_share", Route("PATCH /api/chats/:id/share")),
@@ -797,6 +809,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
     ("pending::queue_chat_message", Route("POST /api/chats/:id/queue")),
     ("pending::cancel_pending_message", Route("DELETE /api/chats/:id/queue/:messageId -> removed")),
+    ("pending::list_pending_messages", Route("GET /api/chats/:id/pending")),
+    ("pending::send_pending_message", Route("POST /api/chats/:id/pending/:pid/send")),
+    ("pending::discard_pending_message", Route("DELETE /api/chats/:id/pending/:pid -> removed")),
     ("terminals::list_terminals", Route("GET /api/chats/:id/terminals")),
     ("terminals::start_terminal", Route("POST /api/chats/:id/terminals")),
     ("terminals::read_terminal", Route("GET /api/chats/:id/terminals/:terminalId")),
@@ -862,6 +877,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("mcp::read_mcp_resource", Route("POST /api/mcp/servers/:id/resources/read -> text")),
     ("mcp::list_mcp_prompts", Route("GET /api/mcp/servers/:id/prompts")),
     ("mcp::get_mcp_prompt", Route("POST /api/mcp/servers/:id/prompts/get -> text")),
+    ("mcp::approve_mcp_server", Route("POST /api/mcp/servers/:id/approve")),
     ("mcp::disconnect_mcp_server", Route("POST /api/mcp/servers/:id/disconnect")),
     ("mcp::set_mcp_tool_danger", Route("POST /api/mcp/tools/:toolId/danger")),
     ("connectors::list_connectors", Route("GET /api/connectors")),
@@ -2158,6 +2174,7 @@ pub async fn queue_message(
         _ => commands::pending::Mode::Steer,
     };
     let out = commands::pending::queue_chat_message(
+        st.app.clone(),
         app_state(&st),
         id,
         s(&body, "id"),
@@ -2170,9 +2187,24 @@ pub async fn queue_message(
 }
 
 pub async fn cancel_queued(
+    State(st): State<ApiState>,
     Path((chat_id, message_id)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let removed = commands::pending::cancel_pending_message(chat_id, message_id).await?;
+    let removed = commands::pending::cancel_pending_message(app_state(&st), chat_id, message_id).await?;
+    Ok(Json(json!({ "removed": removed })).into_response())
+}
+
+pub async fn list_pending(Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::pending::list_pending_messages(id).await?).into_response())
+}
+
+pub async fn send_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
+    commands::pending::send_pending_message(st.app.clone(), app_state(&st), id, pid).await?;
+    Ok(NO_CONTENT.into_response())
+}
+
+pub async fn discard_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
+    let removed = commands::pending::discard_pending_message(st.app.clone(), app_state(&st), id, pid).await?;
     Ok(Json(json!({ "removed": removed })).into_response())
 }
 
@@ -2785,6 +2817,15 @@ pub async fn get_mcp_prompt(
     )
     .await?;
     Ok(Json(serde_json::json!({ "text": text })).into_response())
+}
+
+pub async fn approve_mcp_server(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> ApiResult<Response> {
+    let fingerprint = body.and_then(|Json(b)| b.get("fingerprint").and_then(Value::as_str).map(str::to_string));
+    Ok(Json(commands::mcp::approve_mcp_server(st.app.clone(), app_state(&st), id, fingerprint).await?).into_response())
 }
 
 pub async fn disconnect_mcp_server(
@@ -4955,6 +4996,24 @@ pub async fn google_connect(State(st): State<ApiState>, Json(body): Json<Value>)
 pub async fn google_disconnect(State(st): State<ApiState>) -> ApiResult<StatusCode> {
     commands::triggers::google_disconnect(app_state(&st)).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn list_secrets(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::names(&app_state(&st).db).await).into_response())
+}
+
+pub async fn add_secret(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let name = body["name"].as_str().ok_or_else(|| invalid("'name' is required".into()))?;
+    let value = body["value"].as_str().ok_or_else(|| invalid("'value' is required".into()))?;
+    Ok(Json(crate::secrets::add(&app_state(&st).db, name, value).await?).into_response())
+}
+
+pub async fn update_secret(State(st): State<ApiState>, Path(name): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::update(&app_state(&st).db, &name, body["rename"].as_str(), body["value"].as_str()).await?).into_response())
+}
+
+pub async fn delete_secret(State(st): State<ApiState>, Path(name): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::secrets::remove(&app_state(&st).db, &name).await?).into_response())
 }
 
 /// `POST /api/hooks/:id?token=…` — no bearer token: the hook's own token is

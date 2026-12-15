@@ -683,7 +683,9 @@ pub async fn cancel_chat(
                 "stream",
                 serde_json::json!({ "chatId": id, "event": held_event(&kept) }),
             );
+            let ids: Vec<String> = kept.iter().map(|p| p.id.clone()).collect();
             crate::commands::pending::hold(id, kept);
+            crate::commands::pending::mark_held(&db, &ids).await;
         }
     }
     {
@@ -1130,7 +1132,7 @@ pub async fn run_regenerate_entry(
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
     }
-    flush_pending_after(ctx, sink, chat_id).await;
+    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result)).await;
     result
 }
 
@@ -1220,7 +1222,7 @@ pub async fn run_regenerate_participant_entry(
     }
     // This path bypasses run_turn, so mirror here too (0.7.2).
     crate::commands::mirror::mirror_chat_best_effort(&ctx.db, chat_id).await;
-    flush_pending_after(ctx, sink, chat_id).await;
+    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result)).await;
     result
 }
 
@@ -1358,6 +1360,7 @@ pub async fn run_send_entry(
                     hidden,
                     crate::commands::pending::Mode::Next,
                 );
+                crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
                 return Ok(());
             }
@@ -1375,7 +1378,7 @@ pub async fn run_send_entry(
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
         drop(guest_turn);
         // A provider error is reported on the stream and the turn still returns Ok, so `result` alone misses it.
-        let failed = FAILED_TURNS.lock().unwrap().remove(chat_id) || result.is_err();
+        let failed = turn_failed(chat_id, &result);
 
         let stopped = cancel.load(Ordering::SeqCst);
         end_turn(ctx, sink, chat_id, stopped).await;
@@ -1399,11 +1402,11 @@ pub async fn run_send_entry(
         // Send now / Discard. (`cancel_chat` holds a stop's queue at the moment
         // of the stop, so what is here after a stop was sent after it.)
         if failed {
-            sink.emit(chat_id, held_event(&queued));
-            crate::commands::pending::hold(chat_id, queued);
+            hold_after_failure(ctx, sink, chat_id, queued).await;
             return result;
         }
         let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
+        crate::commands::pending::forget(&ctx.db, &ids).await;
         sink.emit(chat_id, StreamPayload::PendingCleared { ids });
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
@@ -1425,6 +1428,18 @@ pub struct PendingHeldItem {
     text: String,
 }
 
+async fn hold_after_failure(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, queued: Vec<crate::commands::pending::Pending>) {
+    let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
+    sink.emit(chat_id, held_event(&queued));
+    crate::commands::pending::hold(chat_id, queued);
+    crate::commands::pending::mark_held(&ctx.db, &ids).await;
+}
+
+/// Whether a turn that just ended failed: an error returned, or one reported on the stream.
+fn turn_failed<T>(chat_id: &str, result: &AppResult<T>) -> bool {
+    FAILED_TURNS.lock().unwrap().remove(chat_id) || result.is_err()
+}
+
 fn held_event(queued: &[crate::commands::pending::Pending]) -> StreamPayload<'static> {
     StreamPayload::PendingHeld { items: queued.iter().map(|p| PendingHeldItem { id: p.id.clone(), text: p.text.clone() }).collect() }
 }
@@ -1438,12 +1453,18 @@ fn queues_when_busy(ov: &TurnOverride) -> bool {
 /// [`run_send_entry`] (regenerate, and per-participant regenerate). Same rule:
 /// the queue a stop left behind was dropped by `cancel_chat`, so whatever is
 /// here now is delivered as a new turn.
-async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) {
+async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, failed: bool) {
     let queued = crate::commands::pending::take_all(chat_id);
     if queued.is_empty() {
         return;
     }
+    // A failed regenerate holds the queue like a failed send: retrying could fail the same way.
+    if failed {
+        hold_after_failure(ctx, sink, chat_id, queued).await;
+        return;
+    }
     let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
+    crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
     if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride::default()).await {
@@ -2409,27 +2430,26 @@ fn cut_off_note(finish_reason: Option<&str>, why: String) -> String {
         .to_string()
 }
 
-fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<String> {
+fn corrective_note(failures: &[&(String, String)], tools: &[Tool], shown: &mut std::collections::HashSet<String>) -> Option<String> {
     if failures.is_empty() {
         return None;
     }
     let mut lines = vec!["Your last step did not work:".to_string()];
-    let mut hinted: Vec<&str> = Vec::new();
     for (name, err) in failures {
         let text = serde_json::from_str::<Value>(err)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_else(|| err.clone());
         lines.push(format!("- `{name}` failed: {}", crate::llm::repair::clip(text.trim(), 300)));
-        // The schema line, once per tool, unless the error already carries it.
-        if !hinted.contains(&name.as_str()) {
+        // The schema line, once per tool per turn (`shown` is also what the
+        // refusal's own schema and example mark), unless the error carries it.
+        if shown.insert(name.clone()) {
             if let Some(t) = tools.iter().find(|t| &t.function.name == name) {
                 let hint = crate::llm::repair::schema_hint(name, &t.function.parameters);
                 if !text.contains(&hint) {
                     lines.push(format!("  {hint}"));
                 }
             }
-            hinted.push(name);
         }
     }
     lines.push(
@@ -2481,7 +2501,9 @@ fn not_offered(name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
     let error = if turn.iter().any(|t| t.function.name == name) {
         format!("`{name}` is not offered on this step (the last of the turn), so it was not run. Answer with what you have.")
     } else {
-        format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given.")
+        let near = crate::llm::repair::nearest_names(name, turn, 3);
+        let near = if near.is_empty() { String::new() } else { format!(" Nearest: {}.", near.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")) };
+        format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given.{near}")
     };
     Some(serde_json::json!({ "error": error, "error_kind": "not_offered" }).to_string())
 }
@@ -2492,6 +2514,9 @@ async fn unoffered_refusal(db: &SqlitePool, chat_id: &str, name: &str, step: &[T
     let why = not_offered(name, step, turn)?;
     if let Some(held) = crate::compete::run::refusal(db, chat_id, name).await {
         return Some(held);
+    }
+    if let Some(waits) = crate::mcp::trust::waiting_refusal(db, name).await {
+        return Some(serde_json::json!({ "error": waits, "error_kind": "not_offered" }).to_string());
     }
     if crate::study::withholds(name) && crate::study::study_project_for_chat(db, chat_id).await.is_some() {
         return Some(crate::study::refusal(name));
@@ -2582,6 +2607,16 @@ async fn save_injected_call(
     Ok(())
 }
 
+/// The user's last message asks to be shown or told about a call, so a call
+/// written out in the reply is the answer, not a miss.
+fn asked_for_example(api_messages: &[ChatMessage]) -> bool {
+    let text = api_messages.iter().rev().find(|m| m.role == "user" && !crate::llm::cli::is_note(m)).and_then(|m| match &m.content {
+        Some(MessageContent::Text(t)) => Some(t.to_lowercase()),
+        _ => None,
+    });
+    text.is_some_and(|t| ["show me", "example", "sample", "demonstrate", "syntax", "snippet", "what would", "how would", "how do you call"].iter().any(|k| t.contains(k)))
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -2643,6 +2678,7 @@ async fn deliver_steers(
     if queued.is_empty() {
         return Ok(());
     }
+    crate::commands::pending::forget(&ctx.db, &queued.iter().map(|p| p.id.clone()).collect::<Vec<_>>()).await;
     for p in queued {
         let mut content = vec![ContentPart::Text { text: p.text.clone() }];
         content.extend(p.hidden.iter().map(|t| ContentPart::HiddenText { text: t.clone() }));
@@ -3108,6 +3144,8 @@ async fn run_participant_turn_inner(
     // Stall recovery state, tracked across the whole turn.
     let mut used_tools_this_turn = false;
     let mut nudges_used = 0usize;
+    // The "asked instead of acted" re-prompt is sent at most once a turn (14 Dec).
+    let mut ask_nudged = false;
     // A research run's early answers sent back, and its searches + pages at the last.
     let (mut research_nudges, mut research_spent_then) = (0usize, None::<i64>);
     // Did any step of this turn yield something the user can see? Drives the
@@ -3138,6 +3176,9 @@ async fn run_participant_turn_inner(
     // itself is cut off mid-stream. On by default.
     let reply_guard = app_flag(&ctx.db, "replyGuard", true).await;
     let mut nudged_failures: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Tools whose schema and example this turn already sent after a bad call.
+    let mut schema_shown: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rescued_calls = 0usize;
     // Whether this turn has already spent its one fallback zone (0.14.1).
     let mut used_fallback = routed_to_fallback;
     // Overflow recovery (0.18): a provider refusing the request as too long is
@@ -3538,6 +3579,41 @@ async fn run_participant_turn_inner(
         if agg.runaway.is_some() {
             agg.tool_calls.clear();
         }
+        // Calls the model wrote as text (a fence, `<tool_call>`, `[TOOL_CALLS]`,
+        // `<function=…>`) run as real ones, through the same approval and zone
+        // checks below. Not when the user asked to be shown an example.
+        if repair_calls
+            && agg.tool_calls.is_empty()
+            && !agg.cancelled
+            && agg.error.is_none()
+            && rescued_calls < 5
+            && matches!(agg.runaway, None | Some(crate::llm::runaway::Runaway::PseudoCalls { .. }))
+            && !asked_for_example(&api_messages)
+        {
+            let offered = req.tools.as_deref().unwrap_or_default();
+            let found = crate::llm::repair::rescue_text_calls(&strip_thinking_blocks(&agg.content), offered);
+            if !found.is_empty() {
+                rescued_calls += found.len();
+                agg.runaway = None;
+                for (name, arguments) in found.into_iter().take(3) {
+                    crate::events::record(
+                        &ctx.db,
+                        chat_id,
+                        Some(&turn_id),
+                        persp,
+                        "tool_rescue",
+                        format!("Ran a call to `{name}` the model wrote as text"),
+                        Some(serde_json::json!({ "tool": name, "arguments": crate::llm::repair::clip(&arguments, 2000) })),
+                    )
+                    .await;
+                    agg.tool_calls.push(crate::llm::types::ToolCall {
+                        id: format!("call_{}", new_id()),
+                        call_type: "function".into(),
+                        function: crate::llm::types::FunctionCall { name, arguments },
+                    });
+                }
+            }
+        }
         for tc in &mut agg.tool_calls {
             let canon = tools::canonical_name(&tc.function.name);
             if canon != tc.function.name {
@@ -3553,9 +3629,9 @@ async fn run_participant_turn_inner(
         let mut repaired_calls: HashMap<String, Vec<String>> = HashMap::new();
         let mut invalid_calls: HashMap<String, String> = HashMap::new();
         if repair_calls {
-            use crate::llm::repair::{clip, repair, Outcome};
+            use crate::llm::repair::{clip, repair_with, Outcome};
             for tc in &mut agg.tool_calls {
-                match repair(&tc.function.name, &tc.function.arguments, &tools) {
+                match repair_with(&tc.function.name, &tc.function.arguments, &tools, &mut schema_shown) {
                     Outcome::Unchanged => {}
                     Outcome::Repaired { name, arguments, fixes } => {
                         crate::events::record(
@@ -3938,6 +4014,36 @@ async fn run_participant_turn_inner(
                 push_system_note(&mut api_messages, note);
                 continue;
             }
+            // The model asked leave to do the work, or only described it, where
+            // nobody will answer (14 Dec): send it back once to do it.
+            if stall == Stall::None
+                && !ask_nudged
+                && !final_step
+                && !stop_after_step
+                && !planning
+                && !researching
+                && req.tools.as_ref().is_some_and(|t| !t.is_empty())
+                && continuity::asked_instead_of_acting(&strip_thinking_blocks(&agg.content))
+                && continuity::nudge_ask_applies(
+                    serde_json::from_str::<Value>(&zone.tool_config).ok().as_ref().and_then(|v| v.get("nudge_ask")).and_then(Value::as_str),
+                    unattended || agent_driven || sandbox.unattended,
+                    latest.as_deref().unwrap_or(""),
+                )
+            {
+                ask_nudged = true;
+                crate::events::record(
+                    &ctx.db,
+                    chat_id,
+                    Some(&turn_id),
+                    persp,
+                    "nudge",
+                    "The model asked instead of acting; told it to go ahead".to_string(),
+                    Some(serde_json::json!({ "kind": "asked_instead", "note": continuity::ASKED_NUDGE })),
+                )
+                .await;
+                push_system_note(&mut api_messages, continuity::ASKED_NUDGE.to_string());
+                continue;
+            }
             if stall == Stall::None {
                 break;
             }
@@ -4296,6 +4402,17 @@ async fn run_participant_turn_inner(
                 None => tc.function.arguments.clone(),
             };
 
+            // Saved secrets (docs/designs/secrets.md): the call runs with the values
+            // filled in, or is refused in plain words. History, the approval card and
+            // events keep the placeholders the model wrote.
+            let secrets = crate::secrets::loaded(&ctx.db).await;
+            let exec_arguments = crate::secrets::prepare(
+                &secrets,
+                &tc.function.name,
+                &call_arguments,
+                &crate::secrets::allowed(&zone_config),
+                crate::remote::share::is_guest_turn(chat_id),
+            );
             let result = if approved {
                 sink.emit_for(
                     chat_id,
@@ -4333,12 +4450,15 @@ async fn run_participant_turn_inner(
                 } else if tc.function.name == crate::tools::lead::NAME {
                     // Served here: it reads the turn's messages and counts against the turn's cap.
                     lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults).await
+                } else if let Err(refusal) = &exec_arguments {
+                    // A secret this call may not have: refused in plain words, nothing ran.
+                    refusal.clone()
                 } else {
                 // A panicking tool fails as that call, not the turn: unwinding past
                 // here would skip the turn's ending and leave the chat "running" for good.
-                let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(tools::dispatch(
+                let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
                     &tc.function.name,
-                    &call_arguments,
+                    exec_arguments.as_deref().unwrap_or(&call_arguments),
                     &zone_config,
                     &ctx.db,
                     chat_id,
@@ -4348,7 +4468,7 @@ async fn run_participant_turn_inner(
                     ctx,
                     sink,
                     Some(zone.id.as_str()),
-                )));
+                ))));
                 // Stop ends a running tool too (0.23.2): dropping it kills a
                 // shell's process rather than waiting out its timeout. The call
                 // is answered as stopped, with what a shell had printed (0.23.3),
@@ -4396,6 +4516,9 @@ async fn run_participant_turn_inner(
                 .to_string()
             };
 
+            // The one place a result is cleaned: every saved value (and its cheap
+            // encodings) back to `<secret:NAME>` before the model, window or history.
+            let result = if secrets.is_empty() { result } else { secrets.redact(&result) };
             // A repaired call says so in its result, where the user reading the
             // tool card and the model reading the result both see it.
             let result = match repaired_calls.get(&tc.id) {
@@ -4655,7 +4778,7 @@ async fn run_participant_turn_inner(
                 .iter()
                 .filter(|(name, err)| nudged_failures.insert(format!("{name}\u{0}{}", crate::llm::repair::clip(err, 200))))
                 .collect();
-            if let Some(note) = corrective_note(&fresh, &tools) {
+            if let Some(note) = corrective_note(&fresh, &tools, &mut schema_shown) {
                 let names: Vec<&str> = fresh.iter().map(|(n, _)| n.as_str()).collect();
                 crate::events::record(
                     &ctx.db,
@@ -5354,11 +5477,26 @@ mod tests {
         )];
         let a = ("read".to_string(), r#"{"error":"no such file: a.txt"}"#.to_string());
         let b = ("read".to_string(), r#"{"error":"no such file: b.txt"}"#.to_string());
-        let note = corrective_note(&[&a, &b], &tools).unwrap();
+        let mut shown = std::collections::HashSet::new();
+        let note = corrective_note(&[&a, &b], &tools, &mut shown).unwrap();
         assert!(note.contains("`read` failed: no such file: a.txt"), "{note}");
         assert!(note.contains("no such file: b.txt"), "{note}");
         assert_eq!(note.matches("`read` expects {path: string}").count(), 1, "{note}");
-        assert!(corrective_note(&[], &tools).is_none());
+        assert!(corrective_note(&[], &tools, &mut shown).is_none());
+        let again = corrective_note(&[&a], &tools, &mut shown).unwrap();
+        assert!(!again.contains("expects"), "schema not repeated within a turn: {again}");
+    }
+
+    #[test]
+    fn show_me_is_read_from_the_users_message_not_the_loops_notes() {
+        let user = |t: &str| ChatMessage { role: "user".into(), content: Some(MessageContent::Text(t.into())), tool_calls: None, tool_call_id: None, name: None };
+        let mut msgs = vec![user("show me an example tool call")];
+        assert!(asked_for_example(&msgs));
+        push_system_note(&mut msgs, "Your last step did not work: unique-note-w1".into());
+        assert!(asked_for_example(&msgs), "a corrective note must not hide the question");
+        let mut plain = vec![user("read a.txt")];
+        push_system_note(&mut plain, "Your last step did not work: unique-note-w1b show me".into());
+        assert!(!asked_for_example(&plain));
     }
 
     // ── Reaching plan mode at all (0.14.6) ───────────────────────────────────

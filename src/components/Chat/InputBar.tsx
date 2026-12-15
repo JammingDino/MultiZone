@@ -563,13 +563,10 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     }
   }
 
-  // Send now on a chip a stopped or failed turn left behind: take it out of the
-  // backend's held queue, then send it as an ordinary message.
+  // Send now on a held chip: the backend sends it, with the skill part it carried.
   async function sendHeld(id: string, body: string) {
-    await cancelPending(chatId, id);
     try {
-      const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
-      await api.sendMessage(chatId, [{ type: "text", text: body }, ...skills]);
+      await api.sendPendingMessage(chatId, id);
       refreshChats();
     } catch (e) {
       reportError("Couldn't send the message")(e);

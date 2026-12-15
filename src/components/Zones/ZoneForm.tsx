@@ -22,7 +22,7 @@ import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/appro
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
 import { ToggleRow } from "@/components/common/Toggle";
-import { ZoneGuestTools, ZoneSandboxFolders } from "./ZoneGuestSandbox";
+import { ZoneGuestTools, ZoneSandboxFolders, ZoneSecrets } from "./ZoneGuestSandbox";
 import { promptUsesAgents, setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
@@ -723,6 +723,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   const askUserOn = (() => { try { return JSON.parse(toolConfig || "{}").ask_user !== "off"; } catch { return true; } })();
   const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
   const browserKept = (() => { try { return JSON.parse(toolConfig || "{}").browser_profile === true; } catch { return false; } })();
+  const nudgeAsk = (() => { try { return String(JSON.parse(toolConfig || "{}").nudge_ask ?? ""); } catch { return ""; } })();
   const shellSandbox = (() => { try { return String(JSON.parse(toolConfig || "{}").shell_sandbox ?? ""); } catch { return ""; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
   const toolLabel = (id: string) =>
@@ -1212,6 +1213,31 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               }}
             />
           )}
+          {/* "Asked instead of acted": `nudge_ask` in the tool config; no key means unattended runs only. */}
+          <label className="mb-2 flex items-center justify-between gap-3 text-sm">
+            <span>
+              Nudge when the agent asks instead of acting
+              <span className="block text-[11px] text-[var(--color-text-muted)]">
+                A reply that only asks "Shall I go ahead?" is sent back once to do the work.
+              </span>
+            </span>
+            <select
+              className="input w-auto text-xs"
+              data-testid="zone-nudge-ask"
+              value={nudgeAsk}
+              onChange={(e) => {
+                try {
+                  const o = JSON.parse(toolConfig || "{}");
+                  if (e.target.value) o.nudge_ask = e.target.value; else delete o.nudge_ask;
+                  setToolConfig(JSON.stringify(o));
+                } catch { /* the JSON is mid-edit in More options; leave it */ }
+              }}
+            >
+              <option value="">Unattended runs (default)</option>
+              <option value="always">Also when I gave an instruction</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
           {/* The shell sandbox (docs/SANDBOX.md): `shell_sandbox` in the tool config; no key follows Settings → Chat. */}
           {(tools.includes("shell_exec") || tools.includes("code_exec")) && (
             <label className="mb-2 flex items-center justify-between gap-3 text-sm">
@@ -1246,6 +1272,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             <ZoneSandboxFolders toolConfig={toolConfig} setToolConfig={setToolConfig} />
           )}
           <ZoneGuestTools toolConfig={toolConfig} setToolConfig={setToolConfig} />
+          <ZoneSecrets toolConfig={toolConfig} setToolConfig={setToolConfig} />
           {/* Leader and worker, option A: `lead` in the tool config gives the zone `consult_lead`. */}
           <ToggleRow
             label="Check in with a lead"

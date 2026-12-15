@@ -27,6 +27,7 @@ Open WebUI (MCP since v0.6.31, pipelines, RBAC, Python function tools), Anything
 **Agent harnesses (the interesting comparison)**
 - **Goose** — MCP-native, 70+ extensions, 15+ providers, minimal chat UX.
 - **Reasonix** — DeepSeek-native terminal coding agent, ~9K stars, MIT. Its entire architecture is built around prefix-cache stability. See "Prompt-cache economics" below; this is the most directly actionable thing in this document.
+- **Alter Zero** ([linuztx/alter-zero](https://github.com/linuztx/alter-zero)) — Rust terminal coding agent (ratatui), ~190 stars, Apache-2.0. Many providers including local; MCP, skills, subagents and plugins; permission modes, with a model reviewing shell commands in auto mode; checkpoints kept in a separate store; no OS sandbox. Two ideas worth having: secret placeholders (the model sees a name, the real value is put in at run time; being built for MultiZone) and trust pinned to the exact hook or MCP command (added in 0.23.9, see below). Publishes its idle memory (about 12 MiB RSS) against other agents; a webview app will not get near that: MultiZone's Rust process alone idles at about 30 MB (Activity Monitor's footprint) and the macOS webview adds about 110 MB, about 150 MB in all, CPU at zero. What is comparable is the part we control, the Rust side, and idle CPU: see [PERFORMANCE_IDLE.md](PERFORMANCE_IDLE.md). Compare footprint with footprint: `ps` RSS looks smaller than it is once macOS has compressed an idle process's pages. What MultiZone does that it does not: a desktop app with windows and panes, boards, zones and a leader with sub-agents in one chat, automations and schedules, sharing a chat or board with other people, and a phone client. Overlap is the coding-agent core (approvals, checkpoints, MCP, skills).
 - **Cursor / Windsurf** — coding IDEs with real multi-agent (Cursor runs up to 8 concurrent agents; Windsurf's Cascade does autonomous multi-file refactors and its Memories system learns the codebase). Different market, but they set user expectations for what "multi-agent" should feel like.
 - **CrewAI, AutoGen, OpenAkita, LangChain** — developer frameworks, not desktop GUIs. Closest conceptually to our leader/sub-agent model, but no end-user product.
 
@@ -163,6 +164,8 @@ Worth noting this is a differentiator, not just a saving: no competitor in this 
 
 **Discoverability of orchestration.** The strongest differentiators (multizone, subchats, teamwork) are also the least self-explanatory. Competitors with weaker features market them harder. The Team library helps; a first-run demo of a leader run would help more.
 
+**Approval pinned to the exact command (Alter Zero).** A hook or MCP command runs only for the exact command that was approved; edit it and it asks again. MultiZone's MCP servers started from whatever the row said, so a pack, an import, an API call or an edited row could run a new program with no question. Now a stdio server's command, arguments and environment are fingerprinted, and a new or changed one waits in Settings → MCP (and a banner) until approved; servers added before the change stay trusted. Skill scripts were never started on their own: they run through the shell tools and their approvals.
+
 ---
 
 ## Sources
@@ -177,6 +180,7 @@ Worth noting this is a differentiator, not just a saving: no competitor in this 
 - [AnythingLLM](https://github.com/Mintplex-Labs/anything-llm)
 - [LM Studio](https://lmstudio.ai/)
 - [Msty features](https://msty.ai/features/)
+- [Alter Zero (GitHub)](https://github.com/linuztx/alter-zero)
 - [Goose — Agentic AI Foundation](https://fast.io/resources/top-10-open-source-ai-agents/)
 - [NotebookLM overview](https://www.digitalocean.com/resources/articles/what-is-notebooklm)
 - [Best local LLM frontends 2026](https://www.promptquorum.com/local-llms/best-local-llm-frontends)

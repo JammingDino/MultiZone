@@ -136,6 +136,9 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
 
     let pool = SqlitePoolOptions::new()
         .max_connections(8)
+        // Each open connection keeps a page cache (up to 2 MB). The default lets an idle one
+        // sit for 10 minutes after a burst; a minute is plenty and reopening costs about a millisecond.
+        .idle_timeout(Duration::from_secs(60))
         .connect_with(options)
         .await?;
 

@@ -882,6 +882,17 @@ export interface McpServerStatus {
 export interface McpServerView extends McpServer {
   tools: McpTool[];
   status: McpServerStatus;
+  /** Whether its command may run: "pending" until approved, and again after any edit. */
+  trust: McpServerTrust;
+}
+
+export interface McpServerTrust {
+  state: "trusted" | "pending" | "notNeeded";
+  fingerprint: string | null;
+  program: string | null;
+  args: string[];
+  /** Names only; the values are part of what is approved but never shown. */
+  envKeys: string[];
 }
 
 /**

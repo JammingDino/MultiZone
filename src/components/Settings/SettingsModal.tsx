@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, ChartColumn } from "lucide-react";
+import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, ChartColumn, KeyRound } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -15,6 +15,7 @@ import { DataTab } from "./tabs/DataTab";
 import { UsageTab } from "./tabs/UsageTab";
 import { KnowledgeTab } from "./tabs/KnowledgeTab";
 import { McpTab } from "./tabs/McpTab";
+import { SecretsTab } from "./tabs/SecretsTab";
 import { MemoryTab } from "./tabs/MemoryTab";
 import { NotificationsTab } from "./tabs/NotificationsTab";
 import { BoardsTab } from "./tabs/BoardsTab";
@@ -30,9 +31,9 @@ import { ZoneLibrary } from "@/components/Zones/ZoneLibrary";
 import { useSettingsSearch } from "./SettingsSearch";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 
-type Tab = "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
+type Tab = "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "secrets" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
 
-const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data"];
+const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data"];
 /** On the phone (0.24) "Phone & remote" comes first: it holds "Connect to my
  *  computer". On its own, a phone has no MCP servers or schedules to set up. */
 const PHONE = isPhoneApp();
@@ -42,7 +43,7 @@ const PHONE_ALONE = phoneStandalone();
  * names the screen the user actually clicked. */
 const TAB_LABELS: Record<Tab, string> = {
   providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", boards: "Boards", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", automations: "Automations", savedRuns: "Saved runs",
-  voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP",
+  voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP", secrets: "Secrets",
   knowledge: "Knowledge", memory: "Memory", remote: "Phone & remote", api: "API", usage: "Usage", data: "Data",
 };
 
@@ -188,6 +189,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavItem active={tab === "knowledge"} icon={<Library size={14} />} label="Knowledge" onClick={() => setTab("knowledge")} />
       <NavItem active={tab === "memory"} icon={<Brain size={14} />} label="Memory" onClick={() => setTab("memory")} />
       {!PHONE_ALONE && <NavItem active={tab === "mcp"} icon={<Plug size={14} />} label="MCP" onClick={() => setTab("mcp")} />}
+      {!PHONE_ALONE && <NavItem active={tab === "secrets"} icon={<KeyRound size={14} />} label="Secrets" onClick={() => setTab("secrets")} />}
 
       <NavGroup label="System" />
       {/* Its own tab above API (0.17.3): someone connecting a phone is not
@@ -248,6 +250,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
                 {tab === "speech" && <SpeechTab />}
                 {tab === "skills" && <SkillsTab />}
                 {tab === "mcp" && <McpTab />}
+                {tab === "secrets" && <SecretsTab />}
                 {tab === "knowledge" && <KnowledgeTab />}
                 {tab === "memory" && <MemoryTab />}
                 {tab === "remote" && <RemoteTab />}

@@ -441,6 +441,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/google", get(h::google_status))
         .route("/api/google/connect", post(h::google_connect))
         .route("/api/google/disconnect", post(h::google_disconnect))
+        .route("/api/secrets", get(h::list_secrets).post(h::add_secret))
+        .route("/api/secrets/:name", axum::routing::patch(h::update_secret).delete(h::delete_secret))
         // Live sharing (docs/LIVE_SHARING.md): the host's side; guests have `/api/guest/…`.
         .route("/api/chats/:id/share", get(h::get_chat_share).post(h::start_chat_share).patch(h::update_chat_share).delete(h::end_chat_share))
         .route("/api/chats/:id/share/guests/:guestId", axum::routing::delete(h::remove_chat_guest).patch(h::set_chat_guest_access))
@@ -508,6 +510,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/approval", post(h::respond_approval))
         .route("/api/chats/:id/queue", post(h::queue_message))
         .route("/api/chats/:id/queue/:messageId", axum::routing::delete(h::cancel_queued))
+        .route("/api/chats/:id/pending", get(h::list_pending))
+        .route("/api/chats/:id/pending/:pid/send", post(h::send_pending))
+        .route("/api/chats/:id/pending/:pid", axum::routing::delete(h::discard_pending))
         .route("/api/chats/:id/terminals", get(h::list_terminals).post(h::start_terminal))
         .route(
             "/api/chats/:id/terminals/:terminalId",
@@ -580,6 +585,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/mcp/servers/:id/resources/read", post(h::read_mcp_resource))
         .route("/api/mcp/servers/:id/prompts", get(h::list_mcp_prompts))
         .route("/api/mcp/servers/:id/prompts/get", post(h::get_mcp_prompt))
+        .route("/api/mcp/servers/:id/approve", post(h::approve_mcp_server))
         .route("/api/mcp/servers/:id/disconnect", post(h::disconnect_mcp_server))
         .route("/api/mcp/tools/:toolId/danger", post(h::set_mcp_tool_danger))
         .route("/api/mcp/servers/:id/diagnose", get(h::diagnose_mcp_server))

@@ -58,6 +58,7 @@ mod schedule;
 mod triggers;
 mod google;
 mod secret_store;
+mod secrets;
 mod goals;
 mod limit_resume;
 mod provider_queue;
@@ -196,7 +197,8 @@ pub fn run() {
         let log_dir = std::env::temp_dir();
         install_panic_hook(log_dir.join("multizone_crash.txt"));
         let appender = tracing_appender::rolling::never(&log_dir, "multizone.log");
-        let (writer, guard) = tracing_appender::non_blocking(appender);
+        // The default queue is 128,000 lines, allocated up front: 4 MB resident for a log that writes a few lines a minute.
+        let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default().buffered_lines_limit(2048).finish(appender);
         tracing_subscriber::fmt()
             .with_ansi(false)
             .with_writer(writer)
@@ -315,6 +317,7 @@ pub fn run() {
                 tray::sync(&handle.state::<AppState>().db).await;
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
+                commands::pending::restore(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();
                     commands::skills::warn_duplicate_names(&st.db).await;
@@ -563,6 +566,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::triggers::google_status,
         commands::triggers::google_connect,
         commands::triggers::google_disconnect,
+        commands::secrets::list_secrets,
+        commands::secrets::add_secret,
+        commands::secrets::update_secret,
+        commands::secrets::delete_secret,
         commands::projects::setup_new_project,
         commands::projects::draw_project_icon,
         commands::projects::list_generated_icons,
@@ -666,6 +673,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::mcp::upsert_mcp_server,
         commands::mcp::delete_mcp_server,
         commands::mcp::connect_mcp_server,
+        commands::mcp::approve_mcp_server,
         commands::mcp::disconnect_mcp_server,
         commands::mcp::set_mcp_tool_danger,
         commands::connectors::list_connectors,
@@ -822,6 +830,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::cancel_stream,
         commands::pending::queue_chat_message,
         commands::pending::cancel_pending_message,
+        commands::pending::list_pending_messages,
+        commands::pending::send_pending_message,
+        commands::pending::discard_pending_message,
         commands::terminals::list_terminals,
         commands::terminals::read_terminal,
         commands::terminals::write_terminal,

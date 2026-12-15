@@ -26,9 +26,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use tauri::State;
+use sqlx::SqlitePool;
+use tauri::{AppHandle, State};
 
-use crate::commands::messages::InputPart;
+use crate::commands::messages::{EngineCtx, InputPart, StreamPayload, StreamSink};
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -42,7 +43,7 @@ pub enum Mode {
     Next,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Pending {
     pub id: String,
     pub text: String,
@@ -69,6 +70,96 @@ pub fn push(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>
         .or_default()
         .push(Pending { id: id.clone(), text, hidden, mode, held: false });
     id
+}
+
+/// One chat's queued and held messages, in order.
+pub fn list(chat_id: &str) -> Vec<Pending> {
+    queues().lock().unwrap().get(chat_id).cloned().unwrap_or_default()
+}
+
+/// Take a held message out for Send now.
+pub fn take_held(chat_id: &str, id: &str) -> Option<Pending> {
+    let mut map = queues().lock().unwrap();
+    let list = map.get_mut(chat_id)?;
+    let at = list.iter().position(|p| p.id == id && p.held)?;
+    let p = list.remove(at);
+    if list.is_empty() {
+        map.remove(chat_id);
+    }
+    Some(p)
+}
+
+// ── Durable copy (migration 310) ─────────────────────────────────────────────
+// The registry above stays the hot path; these keep the table in step with it so a restart
+// can bring the queue back, held. Failures are logged, not fatal: the in-memory queue still works.
+
+/// Write a just-queued message (by id) to the table.
+pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
+    let Some(p) = list(chat_id).into_iter().find(|p| p.id == id) else { return };
+    let mode = if p.mode == Mode::Steer { "steer" } else { "next" };
+    let hidden = serde_json::to_string(&p.hidden).unwrap_or_else(|_| "[]".into());
+    let r = sqlx::query(
+        "INSERT OR REPLACE INTO pending_messages (id, chat_id, text, hidden, mode, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )
+    .bind(&p.id)
+    .bind(chat_id)
+    .bind(&p.text)
+    .bind(hidden)
+    .bind(mode)
+    .bind(if p.held { "held" } else { "queued" })
+    .execute(db)
+    .await;
+    if let Err(e) = r {
+        tracing::warn!("could not keep queued message {id}: {e}");
+    }
+}
+
+/// The messages were delivered or discarded: drop their rows.
+pub async fn forget(db: &SqlitePool, ids: &[String]) {
+    for id in ids {
+        if let Err(e) = sqlx::query("DELETE FROM pending_messages WHERE id = ?1").bind(id).execute(db).await {
+            tracing::warn!("could not drop queued message {id}: {e}");
+        }
+    }
+}
+
+/// A path that takes messages out without a db in hand (a background sub-agent's `settle`) leaves
+/// their rows behind: drop every row of the chat that the registry no longer holds.
+pub async fn sync_chat(db: &SqlitePool, chat_id: &str) {
+    let live: Vec<String> = list(chat_id).into_iter().map(|p| p.id).collect();
+    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM pending_messages WHERE chat_id = ?1")
+        .bind(chat_id)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    forget(db, &rows.into_iter().filter(|id| !live.contains(id)).collect::<Vec<_>>()).await;
+}
+
+/// A stop or failure left these behind.
+pub async fn mark_held(db: &SqlitePool, ids: &[String]) {
+    for id in ids {
+        let _ = sqlx::query("UPDATE pending_messages SET state = 'held' WHERE id = ?1").bind(id).execute(db).await;
+    }
+}
+
+/// At start: whatever a restart cut off comes back as held chips, never sent on its own.
+pub async fn restore(db: &SqlitePool) {
+    let _ = sqlx::query("DELETE FROM pending_messages WHERE chat_id NOT IN (SELECT id FROM chats)").execute(db).await;
+    let _ = sqlx::query("UPDATE pending_messages SET state = 'held'").execute(db).await;
+    let rows: Vec<(String, String, String, String, String)> =
+        sqlx::query_as("SELECT id, chat_id, text, hidden, mode FROM pending_messages ORDER BY seq")
+            .fetch_all(db)
+            .await
+            .unwrap_or_default();
+    let mut map = queues().lock().unwrap();
+    for (id, chat, text, hidden, mode) in rows {
+        let list = map.entry(chat).or_default();
+        if list.iter().any(|p| p.id == id) {
+            continue;
+        }
+        let mode = if mode == "steer" { Mode::Steer } else { Mode::Next };
+        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true });
+    }
 }
 
 /// Take the `steer` entries for a chat, in the order they were queued, leaving
@@ -137,6 +228,7 @@ pub fn remove(chat_id: &str, id: &str) -> bool {
 /// rather than leave it sitting in a queue with nothing to drain it.
 #[tauri::command]
 pub async fn queue_chat_message(
+    app: AppHandle,
     state: State<'_, AppState>,
     chat_id: String,
     id: Option<String>,
@@ -148,7 +240,10 @@ pub async fn queue_chat_message(
     if !running {
         return Ok(serde_json::json!({ "running": false, "id": serde_json::Value::Null }));
     }
-    let id = push(&chat_id, id, text, hidden.unwrap_or_default(), mode);
+    let id = push(&chat_id, id, text.clone(), hidden.unwrap_or_default(), mode);
+    persist(&state.db, &chat_id, &id).await;
+    // Every window and the phone show the chip, not only the one that typed it.
+    StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.clone(), text });
     Ok(serde_json::json!({ "running": true, "id": id }))
 }
 
@@ -162,8 +257,43 @@ pub fn as_parts(queued: &[Pending]) -> Vec<InputPart> {
 
 /// Drop a queued message that hasn't been delivered yet.
 #[tauri::command]
-pub async fn cancel_pending_message(chat_id: String, message_id: String) -> AppResult<bool> {
-    Ok(remove(&chat_id, &message_id))
+pub async fn cancel_pending_message(state: State<'_, AppState>, chat_id: String, message_id: String) -> AppResult<bool> {
+    let removed = remove(&chat_id, &message_id);
+    forget(&state.db, &[message_id]).await;
+    Ok(removed)
+}
+
+/// The chat's queued and held messages (what a window or phone lists on opening it).
+#[tauri::command]
+pub async fn list_pending_messages(chat_id: String) -> AppResult<Vec<Pending>> {
+    Ok(list(&chat_id))
+}
+
+/// Discard: drop one, and tell every window.
+#[tauri::command]
+pub async fn discard_pending_message(app: AppHandle, state: State<'_, AppState>, chat_id: String, pid: String) -> AppResult<bool> {
+    let removed = remove(&chat_id, &pid);
+    forget(&state.db, &[pid.clone()]).await;
+    StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingCleared { ids: vec![pid] });
+    Ok(removed)
+}
+
+/// Send now on a held message: it goes out as an ordinary message, with the hidden parts it
+/// carried (a `/skill`'s instructions), in the background.
+#[tauri::command]
+pub async fn send_pending_message(app: AppHandle, state: State<'_, AppState>, chat_id: String, pid: String) -> AppResult<()> {
+    let p = take_held(&chat_id, &pid).ok_or_else(|| crate::error::AppError::NotFound(format!("held message {pid}")))?;
+    forget(&state.db, &[pid.clone()]).await;
+    let sink = StreamSink::tauri(app);
+    sink.emit(&chat_id, StreamPayload::PendingCleared { ids: vec![pid] });
+    let ctx = EngineCtx::from_state(&state);
+    let parts = as_parts(&[p]);
+    tokio::spawn(crate::chat_lock::carry(async move {
+        if let Err(e) = crate::commands::messages::run_send_entry(&ctx, &sink, &chat_id, parts, Default::default()).await {
+            tracing::warn!("held message for {chat_id} failed to send: {e}");
+        }
+    }));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -222,5 +352,103 @@ mod tests {
         assert!(matches!(&parts[0], InputPart::Text { text } if text == "one /review\n\ntwo"));
         assert!(matches!(&parts[1], InputPart::HiddenText { text } if text == "skill: review"));
         assert_eq!(parts.len(), 2);
+    }
+
+    async fn db() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        pool
+    }
+
+    async fn rows(db: &SqlitePool, chat: &str) -> Vec<(String, String)> {
+        sqlx::query_as("SELECT id, state FROM pending_messages WHERE chat_id = ?1 ORDER BY seq").bind(chat).fetch_all(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn queued_messages_are_stored_in_order_with_their_skill_parts() {
+        let db = db().await;
+        let chat = format!("chat-{}", new_id());
+        for (id, hidden) in [("a", vec!["skill: review".to_string()]), ("b", vec![])] {
+            push(&chat, Some(id.into()), format!("msg {id}"), hidden, Mode::Next);
+            persist(&db, &chat, id).await;
+        }
+        assert_eq!(rows(&db, &chat).await, [("a".into(), "queued".into()), ("b".into(), "queued".into())]);
+        let hidden: String = sqlx::query_scalar("SELECT hidden FROM pending_messages WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert_eq!(hidden, r#"["skill: review"]"#);
+        // Delivered: the rows go.
+        forget(&db, &["a".into(), "b".into()]).await;
+        assert!(rows(&db, &chat).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_restart_brings_the_queue_back_held_then_send_and_discard_work() {
+        let db = db().await;
+        let chat = format!("chat-{}", new_id());
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1,'t',0,0)").bind(&chat).execute(&db).await.unwrap();
+        push(&chat, Some("a".into()), "/review this".into(), vec!["skill: review".into()], Mode::Next);
+        push(&chat, Some("b".into()), "second".into(), vec![], Mode::Steer);
+        persist(&db, &chat, "a").await;
+        persist(&db, &chat, "b").await;
+        // The process "dies": the in-memory registry is gone, the table is not.
+        queues().lock().unwrap().remove(&chat);
+        assert!(list(&chat).is_empty());
+
+        restore(&db).await;
+        let l = list(&chat);
+        assert_eq!(l.iter().map(|p| (p.id.as_str(), p.held)).collect::<Vec<_>>(), [("a", true), ("b", true)]);
+        assert!(rows(&db, &chat).await.iter().all(|(_, s)| s == "held"));
+        assert!(take_all(&chat).is_empty(), "never delivered by a turn on its own");
+        assert!(take_steers(&chat).is_empty());
+
+        // Send now keeps the skill part.
+        let p = take_held(&chat, "a").unwrap();
+        assert!(matches!(&as_parts(&[p])[1], InputPart::HiddenText { text } if text == "skill: review"));
+        forget(&db, &["a".into()]).await;
+        // Discard.
+        assert!(remove(&chat, "b"));
+        forget(&db, &["b".into()]).await;
+        assert!(rows(&db, &chat).await.is_empty() && list(&chat).is_empty());
+        assert!(take_held(&chat, "a").is_none(), "a second Send now finds nothing");
+    }
+
+    #[tokio::test]
+    async fn a_settled_sub_agent_run_leaves_no_rows_behind() {
+        let db = db().await;
+        let chat = format!("sub-{}", new_id());
+        push(&chat, Some("a".into()), "late".into(), vec![], Mode::Next);
+        persist(&db, &chat, "a").await;
+        take_all(&chat); // what `settle` does, with no db in hand
+        sync_chat(&db, &chat).await;
+        assert!(rows(&db, &chat).await.is_empty(), "so a restart does not bring it back held");
+        // A held one stays.
+        push(&chat, Some("h".into()), "kept".into(), vec![], Mode::Next);
+        persist(&db, &chat, "h").await;
+        let q = take_all(&chat);
+        hold(&chat, q);
+        sync_chat(&db, &chat).await;
+        assert_eq!(rows(&db, &chat).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn rows_of_deleted_chats_are_dropped_on_restore() {
+        let db = db().await;
+        push("gone", Some("z".into()), "x".into(), vec![], Mode::Next);
+        persist(&db, "gone", "z").await;
+        queues().lock().unwrap().remove("gone");
+        restore(&db).await;
+        assert!(list("gone").is_empty() && rows(&db, "gone").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_turn_marks_its_queue_held_in_the_table() {
+        let db = db().await;
+        let chat = format!("chat-{}", new_id());
+        push(&chat, Some("a".into()), "x".into(), vec![], Mode::Next);
+        persist(&db, &chat, "a").await;
+        let q = take_all(&chat);
+        hold(&chat, q);
+        mark_held(&db, &["a".into()]).await;
+        assert_eq!(rows(&db, &chat).await, [("a".into(), "held".into())]);
+        assert!(list(&chat)[0].held);
     }
 }

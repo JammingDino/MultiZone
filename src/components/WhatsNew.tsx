@@ -33,6 +33,8 @@ function openTry(id: TryId) {
     case "share": return s.activeChatId ? s.openShare(s.activeChatId) : s.openHelp("live-sharing");
     case "join": return s.openShare(JOIN);
     case "packs": return openSection("data", "Packs");
+    case "secrets": s.setSettingsTab("secrets"); return s.openSettings();
+    case "mcp": s.setSettingsTab("mcp"); return s.openSettings();
     case "browser": return openSection("agents", "Agent browser");
   }
 }

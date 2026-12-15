@@ -1,6 +1,6 @@
 // The "Try it" rows under a version's release notes. Pure data; WhatsNew.tsx maps each id to the action that opens it.
 
-export type TryId = "goals" | "automations" | "everything" | "notebook" | "share" | "packs" | "browser" | "join";
+export type TryId = "goals" | "automations" | "everything" | "notebook" | "share" | "packs" | "browser" | "join" | "secrets" | "mcp";
 
 export interface TryItem { id: TryId; title: string; blurb: string }
 
@@ -14,6 +14,10 @@ const ITEMS: Record<string, TryItem[]> = {
     { id: "join", title: "Join a shared board", blurb: "Paste a friend's MultiZone link and draw on their board live, with your own agent." },
     { id: "packs", title: "Packs", blurb: "Send zones, skills and boards to a friend as one file." },
     { id: "browser", title: "Agent browser", blurb: "Let an agent drive a browser: turn on Use a browser in a zone." },
+  ],
+  "0.23.9": [
+    { id: "secrets", title: "Secrets", blurb: "Save a token once; the agent writes <secret:NAME> and never sees the value." },
+    { id: "mcp", title: "MCP approval", blurb: "A stdio MCP server starts only for the command you approved." },
   ],
 };
 

@@ -7,6 +7,7 @@ import { BackgroundEffect } from "./components/BackgroundEffect";
 import { BootSplash } from "./components/BootSplash";
 import { TitleBar } from "./components/TitleBar";
 import { Onboarding } from "./components/Onboarding/Onboarding";
+import { McpApprovalBanner } from "./components/Onboarding/McpApprovalBanner";
 import { NoProviderBanner } from "./components/Onboarding/NoProviderBanner";
 import { setupOpen } from "@/lib/setupGate";
 import { ImportSettingsDialog } from "./components/Settings/ImportSettingsDialog";
@@ -303,6 +304,7 @@ export default function App() {
             in the chat you are looking at. */}
         <ApprovalQueue />
         {showNoProviderBanner && <NoProviderBanner />}
+        <McpApprovalBanner />
         {/* Onboarding overlays only the content area so the title bar stays
             draggable/resizable while it's up. */}
         <div className="relative flex flex-1 overflow-hidden">

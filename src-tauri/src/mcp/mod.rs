@@ -31,6 +31,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{oneshot, Mutex};
 
+pub mod trust;
+
 const PROTOCOL_VERSION: &str = "2024-11-05";
 const REQUEST_TIMEOUT_SECS: u64 = 60;
 /// The handshake of a server that has never started here: `npx -y` may be
@@ -423,6 +425,11 @@ pub fn manager() -> &'static Manager {
 }
 
 impl Manager {
+    #[cfg(test)]
+    pub(crate) fn for_test(db: SqlitePool) -> Self {
+        Manager { db, http: reqwest::Client::new(), conns: Mutex::new(HashMap::new()), status: Mutex::new(HashMap::new()) }
+    }
+
     async fn set_status(&self, server_id: &str, status: ServerStatus) {
         self.status.lock().await.insert(server_id.to_string(), status);
     }
@@ -458,6 +465,14 @@ impl Manager {
     /// return its advertised tools. Replaces any existing connection. Updates the
     /// cached status to connected/error.
     pub async fn connect(&self, server: &McpServer) -> AppResult<Vec<DiscoveredTool>> {
+        // Waiting for approval is not a failure: no red "Error" on the row.
+        if !trust::is_trusted(&self.db, server).await {
+            self.conns.lock().await.remove(&server.id);
+            self.set_status(&server.id, ServerStatus::disconnected()).await;
+            return Err(AppError::Other(
+                "Waiting for your approval: this command has not been approved to run (Settings → MCP)".into(),
+            ));
+        }
         match self.connect_inner(server).await {
             Ok(tools) => {
                 self.set_status(&server.id, ServerStatus::connected()).await;
@@ -1291,6 +1306,12 @@ mod tests {
             conns: Mutex::new(HashMap::new()),
             status: Mutex::new(HashMap::new()),
         };
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at, trusted_fp) VALUES (?1, 'exits', 'stdio', ?2, 1, 1, 1, 'legacy')")
+            .bind(&server.id)
+            .bind(&server.command)
+            .execute(&m.db)
+            .await
+            .unwrap();
         m.connect(&server).await.unwrap();
         let first = m.conns.lock().await.get(&server.id).cloned().unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1318,8 +1339,8 @@ mod tests {
         )
         .unwrap();
         sqlx::query(
-            "INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at)
-             VALUES ('feed0000-0000', 'fake', 'stdio', ?1, 1, 1, 1)",
+            "INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at, trusted_fp)
+             VALUES ('feed0000-0000', 'fake', 'stdio', ?1, 1, 1, 1, 'legacy')",
         )
         .bind(format!("sh {}", script.display()))
         .execute(&db)

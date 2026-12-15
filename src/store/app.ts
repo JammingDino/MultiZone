@@ -732,6 +732,7 @@ interface AppStore {
   /** Hand-edit an assistant message's text in place (persists + flags edited). */
   editMessage: (chatId: string, messageId: string, text: string) => Promise<void>;
   loadMessages: (chatId: string) => Promise<void>;
+  loadPending: (chatId: string) => Promise<void>;
   applyStreamEvent: (chatId: string, event: import("@/lib/types").StreamEvent, perspectiveZoneId?: string) => void;
   /**
    * Stop a chat's turn and release the window from it at once (0.18) — the
@@ -1668,9 +1669,22 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
     const messages = await api.getMessages(chatId);
     set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
+    void get().loadPending(chatId);
     // Opening a chat is also when its revertible turns are read.
     get().loadCheckpoints(chatId).catch(console.error);
     void get().refreshTurnState(chatId);
+  },
+
+  /** The backend's queue is the truth: held chips survive a restart and show in every window. */
+  async loadPending(chatId) {
+    const list = await api.listPendingMessages(chatId).catch(() => null);
+    if (!list) return;
+    set((s) => {
+      const next = { ...s.pendingByChat };
+      if (list.length === 0) delete next[chatId];
+      else next[chatId] = list.map((p) => ({ id: p.id, text: p.text, mode: p.mode, held: p.held || undefined }));
+      return { pendingByChat: next };
+    });
   },
 
   async loadCheckpoints(chatId) {
@@ -2206,8 +2220,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         }
 
         case "pending_queued":
+          // The window that queued it adds its own chip too; one per id.
           pendingByChat[chatId] = [
-            ...(pendingByChat[chatId] ?? []),
+            ...(pendingByChat[chatId] ?? []).filter((p) => p.id !== event.id),
             { id: event.id, text: event.text, mode: "next" },
           ];
           break;

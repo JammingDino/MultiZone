@@ -180,6 +180,11 @@ export const googleStatus = () => invoke<import("./types").GoogleStatus>("google
 export const googleConnect = (services?: string[]) =>
   invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });
 export const googleDisconnect = () => invoke<void>("google_disconnect");
+// Saved secrets (docs/designs/secrets.md): names come back, values never do.
+export const listSecrets = () => invoke<string[]>("list_secrets");
+export const addSecret = (name: string, value: string) => invoke<string[]>("add_secret", { name, value });
+export const updateSecret = (name: string, change: { rename?: string; value?: string }) => invoke<string[]>("update_secret", { name, ...change });
+export const deleteSecret = (name: string) => invoke<string[]>("delete_secret", { name });
 /** A trigger changed or fired; `approval` when a run now waits for the user. */
 export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string } }) => void): Promise<UnlistenFn> {
   return listen<{ id?: string; runId?: string; approval?: { title: string; message: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));
@@ -682,6 +687,8 @@ export const upsertMcpServer = (server: {
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
+export const approveMcpServer = (id: string, fingerprint?: string | null) =>
+  invoke<McpServerView>("approve_mcp_server", { id, fingerprint: fingerprint ?? null });
 export const disconnectMcpServer = (id: string) =>
   invoke<void>("disconnect_mcp_server", { id });
 export const setMcpToolDanger = (toolId: string, dangerLevel: number) =>
@@ -893,7 +900,13 @@ export const queueChatMessage = (
 ) => invoke<{ running: boolean; id: string | null }>("queue_chat_message", { chatId, id, text, hidden, mode });
 /** Drop a queued message that hasn't reached the model yet. */
 export const cancelPendingMessage = (chatId: string, id: string) =>
-  invoke<boolean>("cancel_pending_message", { chatId, messageId: id });
+  invoke<boolean>("discard_pending_message", { chatId, pid: id });
+/** The chat's queued and held messages, as every window and the phone see them. */
+export const listPendingMessages = (chatId: string) =>
+  invoke<{ id: string; text: string; mode: PendingMode; held: boolean }[]>("list_pending_messages", { chatId });
+/** Send now on a held message: the backend sends it with the hidden parts it carried. */
+export const sendPendingMessage = (chatId: string, id: string) =>
+  invoke<void>("send_pending_message", { chatId, pid: id });
 
 // Workspace files (0.17.9).
 export const chatWorkingDir = (chatId: string) =>
