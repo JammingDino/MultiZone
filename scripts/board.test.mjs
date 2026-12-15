@@ -689,3 +689,13 @@ test("a pasted copy of a notebook's item is not the notebook's to redraw", () =>
   assert.notEqual(copy.id, "nb1-0");
   assert.equal(items[0].nb, "nb1", "the original stays the notebook's");
 });
+
+test("a connector on typeset maths stays where it was left until the maths has a size", async () => {
+  const { relink, mathSizes, mathKey } = await import("../src/lib/board.ts");
+  const maths = { t: "math", id: "m", c: "ink", x: 0, y: 0, size: 30, s: "\\frac{a}{b}" }, line = { t: "shape", k: "arrow", c: "ink", w: 2, a: "m", x1: 20, y1: 10, x2: 300, y2: 10 }, l = [maths, line];
+  assert.equal(relink(l), l);
+  assert.equal("a" in relink([line])[0], false, "and lets go of maths that is gone");
+  mathSizes.set(mathKey(maths), [20, 40]);
+  assert.ok(Math.abs(relink(l)[1].x1 - 20) < 8 && relink(l) !== l);
+  mathSizes.clear();
+});

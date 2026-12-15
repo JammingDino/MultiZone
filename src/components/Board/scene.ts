@@ -4,16 +4,15 @@ import { detail, dotColour, dotsFor, inkBox, oldInk, paintItem, paintJunctions, 
 import { BoardTiles, type Change, type Source } from "./tiles";
 
 const boxes = new WeakMap<BoardItem, Box>();
-/** An item's box, worked out once; a line that was only moved has the box it had, moved. */
+/** An item's box, worked out once; a line that was only moved has the box it had, moved. Typeset maths is asked each time: its size is measured later, and once for every copy of the formula. */
 export const itemBox = (it: BoardItem): Box => {
   const s = shiftOf(it);
   if (s) { const o = itemBox(s.of); return [o[0] + s.dx, o[1] + s.dy, o[2] + s.dx, o[3] + s.dy]; }
+  if (it.t === "math" || (it.t === "text" && inlineTex(it))) return bounds(it);
   let b = boxes.get(it);
   if (!b) boxes.set(it, (b = bounds(it)));
   return b;
 };
-/** Its size was only now measured (typeset maths). */
-export const remeasure = (it: BoardItem) => void boxes.delete(it);
 /** The box round several items, from their kept boxes. */
 export const boxOf = (items: BoardItem[]): Box | null => {
   let o: Box | null = null;

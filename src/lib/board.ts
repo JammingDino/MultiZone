@@ -569,6 +569,7 @@ const sidePoint = (it: BoardItem, tx: number, ty: number) => unturned(it, tx, ty
  * The same array when nothing moved, so nothing saves.
  */
 export function relink(items: BoardItem[]): BoardItem[] {
+  const unsized = (it?: BoardItem) => { const tex = it && (it.t === "math" ? it : it.t === "text" ? inlineTex(it) : null); return !!tex && !mathSizes.has(mathKey(tex)); }; // maths not typeset yet (a board just opened): what is tied to it stays where it was left, as its size is a guess
   let ids: Map<string, BoardItem> | null = null;
   let out = items;
   items.forEach((it, i) => {
@@ -577,8 +578,8 @@ export function relink(items: BoardItem[]): BoardItem[] {
       const n = { ...it }, A = it.ar && ids.get(it.ar[0]), B = it.br && ids.get(it.br[0]);
       if (it.ar && !A) delete n.ar;
       if (it.br && !B) delete n.br;
-      if (A) [n.x1, n.y1] = placeOn(A, it.ar![1], it.ar![2]);
-      if (B) [n.x2, n.y2] = placeOn(B, it.br![1], it.br![2]);
+      if (A && !unsized(A)) [n.x1, n.y1] = placeOn(A, it.ar![1], it.ar![2]);
+      if (B && !unsized(B)) [n.x2, n.y2] = placeOn(B, it.br![1], it.br![2]);
       if (n.ar !== it.ar || n.br !== it.br || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
         if (out === items) out = [...items];
         out[i] = n;
@@ -587,10 +588,11 @@ export function relink(items: BoardItem[]): BoardItem[] {
     }
     if (it.t !== "shape" || !(it.a || it.b)) return;
     ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
-    const A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
+    let A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
     const n: BoardShape = { ...it };
     if (it.a && !A) { delete n.a; delete n.af; }
     if (it.b && !B) { delete n.b; delete n.bf; }
+    if (unsized(A) || unsized(B)) A = B = undefined;
     const [ca, cb] = [A ? centre(geom(A)) : [it.x1, it.y1], B ? centre(geom(B)) : [it.x2, it.y2]];
     const at = it.r === "elbow" ? sidePoint : edgePoint, p = it.pts, L = p ? p.length : 0;
     // a polyline or moment leaves each end toward its next point; a wire sits on the terminal it was tied to

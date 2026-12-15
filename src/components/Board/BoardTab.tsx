@@ -41,7 +41,7 @@ import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
 import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem, paperFill, printBox, onImageLoaded, wrap } from "./paint";
-import { Scene, boxOf, itemBox, mathsIn, remeasure } from "./scene";
+import { Scene, boxOf, itemBox, mathsIn } from "./scene";
 import { LiveInk } from "./liveInk";
 import { paintSelection, type Theme } from "./overlay";
 import { Camera, notched } from "@/lib/boardCamera";
@@ -171,7 +171,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
   const mathEls = useRef(new Map<string, HTMLElement>());
-  const mathWas = useRef<{ items: BoardItem[] | null; ink: string; edit: number }>({ items: null, ink: "", edit: -1 });
+  const mathWas = useRef<{ items: BoardItem[] | null; ink: string; edit: number; dpr: number }>({ items: null, ink: "", edit: -1, dpr: 0 });
   const [calc, setCalc] = useState<string | null>(null);
   const toggleCalc = () => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null));
   const [symbol, setSymbol] = useState("resistor");
@@ -572,14 +572,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (trail.current.some((t) => t.end) || laserTrail.current.length) redraw();
   }
+  /** Keep a typeset formula's size (its key here is its place among the same ones, then the formula); whether it was news. */
+  function sizeMath(key: string, el: HTMLElement) {
+    const k = key.slice(key.indexOf("|") + 1), was = mathSizes.get(k), now: [number, number] = [el.offsetWidth, el.offsetHeight];
+    if (!now[0] || (was && was[0] === now[0] && was[1] === now[1])) return false;
+    mathSizes.set(k, now);
+    return true;
+  }
   /** Typeset maths sits in a layer over the canvas, moved and scaled with the view; its measured size feeds the item's box. */
   function syncMath(ink: string, items: BoardItem[], v: View) {
     const layer = mathLayer.current;
     if (!layer) return;
     layer.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.z})`;
-    const was = mathWas.current;
-    if (was.items === items && was.ink === ink && was.edit === editIdx.current) return;
-    mathWas.current = { items, ink, edit: editIdx.current };
+    const was = mathWas.current, dpr = window.devicePixelRatio;
+    if (was.items === items && was.ink === ink && was.edit === editIdx.current && was.dpr === dpr) return;
+    if (was.dpr !== dpr) { for (const el of mathEls.current.values()) el.remove(); mathEls.current.clear(); } // on another screen: set afresh, as sharp as that one is, and measured there
+    mathWas.current = { items, ink, edit: editIdx.current, dpr };
     const seen = new Map<string, number>(), keep = new Set<string>();
     let measured = false;
     for (const [i, it] of mathsIn(items)) {
@@ -594,24 +602,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
         el.innerHTML = katex.renderToString(it.s, { throwOnError: false });
         layer.appendChild(el);
         mathEls.current.set(key, el);
-        const was = mathSizes.get(mathKey(it)), now: [number, number] = [el.offsetWidth, el.offsetHeight];
-        if (now[0] && (!was || was[0] !== now[0] || was[1] !== now[1])) { mathSizes.set(mathKey(it), now); remeasure(items[i]); measured = true; }
-        // KaTeX's fonts load on first use, so that first size can be of the fallback font: measure again once they are in.
-        const el0 = el, k = mathKey(it);
-        void document.fonts.ready.then(() => {
-          const n: [number, number] = [el0.offsetWidth, el0.offsetHeight], w = mathSizes.get(k);
-          if (!n[0] || (w && w[0] === n[0] && w[1] === n[1])) return;
-          mathSizes.set(k, n);
-          remeasure(items[i]);
-          if (presenting.current) view.current = presentFit(strokes.current, frameAt.current, canvasRef.current);
-          redraw();
-        });
+        measured = sizeMath(key, el) || measured;
       }
       el.style.color = it.c === "ink" ? ink : it.c;
       el.style.transform = `translate(${it.x}px, ${it.y}px)`;
     }
     for (const [k, el] of mathEls.current) if (!keep.has(k)) { el.remove(); mathEls.current.delete(k); }
-    if (measured) window.setTimeout(() => redraw(), 0);
+    if (measured) window.setTimeout(() => { if (idle()) strokes.current = relink(strokes.current); redraw(); }, 0); // what is tied to it meets its real edge
   }
   const redraw = useCallback(() => {
     if (!frame.current) frame.current = requestAnimationFrame(() => { frame.current = 0; draw(); });
@@ -624,6 +621,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** Zoom by `f` about the middle, on from where the last press will have got to. */
   const zoomMid = (f: number) => { const cv = canvasRef.current; if (cv) go(zoomAt(view.end, cv.clientWidth / 2, cv.clientHeight / 2, f)); };
+
+  // KaTeX's fonts come in when first used, one by one, so a first size can be of the fallback font: measure again as each is in.
+  useEffect(() => {
+    const again = () => {
+      let news = false;
+      for (const [k, el] of mathEls.current) news = sizeMath(k, el) || news;
+      if (!news) return;
+      if (idle()) strokes.current = relink(strokes.current);
+      if (presenting.current) view.current = presentFit(strokes.current, frameAt.current, canvasRef.current);
+      redraw();
+    };
+    document.fonts.addEventListener("loadingdone", again);
+    return () => document.fonts.removeEventListener("loadingdone", again);
+  }, [redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- refs only
 
   /** Every page's items as the one list the board stores. */
   const allItems = () => {
@@ -3499,8 +3510,13 @@ function EdgeTab({ side, what, open, onToggle, className }: { side: "left" | "ri
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
   const shape = { left: "rounded-r-lg border-l-0", right: "rounded-l-lg border-r-0", top: "rounded-b-lg border-t-0", bottom: "rounded-t-lg border-b-0" }[side];
+  const toggle = (e: React.MouseEvent) => { // the folded tab is another button in another place: the keyboard goes on from it, and after a click the board's own keys still work
+    const board = e.currentTarget.closest<HTMLElement>("[data-board-tab]"), byKey = !e.detail;
+    onToggle();
+    requestAnimationFrame(() => (byKey ? board?.querySelector<HTMLElement>(`[data-edge-tab="${side}"]`) : board)?.focus({ preventScroll: true }));
+  };
   return (
-    <button type="button" data-edge-tab={side} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={onToggle}
+    <button type="button" data-edge-tab={side} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
       className={`pointer-events-auto absolute z-10 grid place-items-center border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm after:absolute after:-inset-1.5 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : "h-12 w-4"} ${shape} ${className}`}><Icon size={13} /></button>
   );
 }
