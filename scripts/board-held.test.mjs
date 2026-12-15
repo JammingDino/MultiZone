@@ -96,18 +96,17 @@ test("many dragged together are where the hand is for whoever asks", () => {
   assert.ok(on(box({})) && !on(box({ ln: "board:x" })) && !on({ t: "math", s: "x" }) && !on({ t: "text", s: "so $x$ is", size: 12 }) && on({ t: "note", s: "plain" }));
 });
 
-test("what was put down is remembered as carried only when the list is the one the carrying made", () => {
+test("what was put down is remembered, also when letting go puts the old list back first", () => {
   const from = [{ t: "text", c: "ink", x: 0, y: 0, size: 18, s: "a" }, { t: "text", c: "ink", x: 9, y: 9, size: 18, s: "b" }], h = new Held();
   h.current = from;
   h.move(from, new Set([0]), 5, 6);
   const to = h.current;
+  h.current = from;
   h.current = to;
   assert.equal(h.carry, null);
   assert.equal(h.landed.made, to);
   assert.deepEqual([h.landed.dx, h.landed.dy, to[0].x, to[0].y], [5, 6, 5, 6]);
-  h.current = [...to];
-  assert.equal(h.landed, null, "a change after it is not a landing");
   h.move(to, new Set([1]), 1, 1);
   h.current = to; // put back, never asked for
-  assert.equal(h.landed, null);
+  assert.equal(h.landed.made, to, "not a landing");
 });

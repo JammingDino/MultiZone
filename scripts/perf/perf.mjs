@@ -17,7 +17,8 @@
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
 //             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
 //   --board   the steps inside a board instead (board.mjs), on these: full,huge (or empty, page, mixed, pictures, book); --use copies
-//             of each, --only "a step;another" for some of the steps, --prof "a step" prints where that step's time goes
+//             of each, --only "a step;another" for some of the steps, --prof "a step" prints where that step's time goes,
+//             --soak <minutes> goes on for that long and says what memory it left
 //   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
@@ -28,7 +29,7 @@ import { homedir, tmpdir, loadavg } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { mixedAnswer, userTurn } from "../seed-content.mjs";
-import { BOARDS, playBoard, seedBoards } from "./board.mjs";
+import { BOARDS, CANVASES, playBoard, seedBoards } from "./board.mjs";
 import { breakdown, browser, perFrame, SCREENS } from "./chromium.mjs";
 
 const argv = process.argv.slice(2);
@@ -234,20 +235,21 @@ if (BOARD.length) {
   for (const name of BOARD) {
     const rounds = [];
     for (let i = 1; i <= USE; i++) { // a fresh copy, app and browser each round
-      const { a, b, origin } = await openPage("");
+      const { a, b, origin } = await openPage(CANVASES);
       raw.gpu = await b.gpu();
       await b.cdp("Page.navigate", { url: origin + "/" }); await sleep(4000);
-      rounds.push(...await playBoard(b, { id: `bb-${name}-${i}`, api, screen: SCREEN, prof: opt("prof"), only: opt("only") }));
+      rounds.push(...await playBoard(b, { id: `bb-${name}-${i}`, api, screen: SCREEN, prof: opt("prof"), only: opt("only"), soak: +opt("soak", 0) }));
       writeFileSync(join(OUT, `${NAME}-${name}.png`), await b.shot());
       await b.close(); await a.stop();
     }
     console.log(`\n${LABEL}, board "${name}", ${SCREEN}, CPU slowed ${CPU}x, pixels by ${raw.gpu}, load ${loadavg()[0].toFixed(1)}\n${"ms".padEnd(36)} ${["frames", "median", "p95", "worst", ">4.17", ">8.33", "ink med", "ink p95", "first"].map((h) => h.padStart(8)).join("")}`);
-    raw.board[name] = [...new Set(rounds.map((r) => r.name))].map((n) => {
+    raw.board[name] = [...new Set(rounds.filter((r) => r.k === "board").map((r) => r.name))].map((n) => {
       const s = rounds.filter((r) => r.name === n), f = s.flatMap((r) => r.frames), ink = s.flatMap((r) => r.ink), first = s.map((r) => r.first).filter((x) => x), over = (ms) => Math.round((1000 * f.filter((x) => x > ms).length) / (f.length || 1)) / 10;
       const r = { name: n, frames: f.length, median: pct(f, 50), p95: pct(f, 95), worst: f.length ? Math.max(...f) : NaN, over4: over(1000 / 240), over8: over(1000 / 120), ink: pct(ink, 50), ink95: pct(ink, 95), first: pct(first, 50) };
       console.log(n.padEnd(36) + " " + Object.values(r).slice(1).map((v, k) => (Number.isNaN(v) ? "-" : k === 4 || k === 5 ? v + "%" : k ? v.toFixed(1) : String(v)).padStart(8)).join(""));
       return r;
     });
+    for (const m of rounds.filter((r) => r.k === "memory")) console.log(`memory ${m.name}: ${Math.round(m.heap)} MB of the page's own, ${Math.round(m.canvas)} MB of pictures`);
     raw.use.push(rounds);
   }
   finish();

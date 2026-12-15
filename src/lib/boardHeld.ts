@@ -11,14 +11,14 @@ export interface Carry { from: BoardItem[]; ids: Set<number>; dx: number; dy: nu
  */
 export class Held {
   carry: Carry | null = null;
-  /** The last one, put down. */
+  /** The last one, put down. Whoever asks holds its list against the one there is now: letting go sets the list twice. */
   landed: Carry | null = null;
   private list: BoardItem[] | null = [];
   get current(): BoardItem[] {
     const c = this.carry;
     return (this.list ??= c!.made = c!.from.map((it, i) => (c!.ids.has(i) ? moveItem(it, c!.dx, c!.dy) : it)));
   }
-  set current(l: BoardItem[]) { this.list = l; this.landed = this.carry?.made ? this.carry : null; this.carry = null; }
+  set current(l: BoardItem[]) { this.list = l; if (this.carry?.made) this.landed = this.carry; this.carry = null; }
   move(from: BoardItem[], ids: Set<number>, dx: number, dy: number) { this.carry = { from, ids, dx, dy }; this.list = null; }
 }
 
