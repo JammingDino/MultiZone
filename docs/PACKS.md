@@ -16,7 +16,7 @@ A pack is one JSON file (`name.mzpack.json`) holding any mix of zones, skills, f
 - Paths in your home folder: `/Users/you/…`, `/home/you/…`, `C:\Users\you\…` become `~/…`.
 - A zone's provider and model (it follows the friend's chat model), its fallback zone and library link.
 - Board sound recordings and project links.
-- An automation's webhook address, app password, token, email address, calendar, project and run history.
+- An automation's webhook address, mail server, app password, token, your email address, calendar, project and run history. An installed pack can't set the mail server either, so a password you type never goes to one its maker chose. What you wrote in its prompts and filters ("from", "subject") does travel.
 
 Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home_paths`).
 

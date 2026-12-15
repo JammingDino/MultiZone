@@ -419,7 +419,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
             "folder" => format!("when a file lands in {} (choose your folder)", a["config"]["path"].as_str().unwrap_or("a folder")),
             "webhook" => "when its webhook is called (it gets an address of its own)".into(),
             "schedule" => "on a schedule".into(),
-            "imap" => "on new email (add your address and app password)".into(),
+            "imap" => "on new email (add your mail server, address and app password)".into(),
             "gmail" => "on new Gmail (connect Google in Settings → Automations)".into(),
             "calendar" => "on calendar events (connect Google in Settings → Automations)".into(),
             "github" => format!("on GitHub {} (add your token)", a["config"]["repo"].as_str().unwrap_or("")),

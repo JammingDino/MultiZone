@@ -346,11 +346,15 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
 }
 
-/// A trigger as a pack carries it (docs/PACKS.md): no webhook address, password, account or history.
+/// Where an email trigger signs in. Never through a pack, in or out: a password typed into an automation from someone
+/// else must not go to a server they chose, or unencrypted (the editor doesn't show `tls`).
+const MAIL_SERVER: [&str; 4] = ["host", "port", "tls", "username"];
+
+/// A trigger as a pack carries it (docs/PACKS.md): no webhook address, mail server, password, account or history.
 pub fn for_pack(t: &Row) -> Value {
     let mut config = t.config();
     if let Some(c) = config.as_object_mut() {
-        c.remove("username");
+        MAIL_SERVER.iter().for_each(|k| drop(c.remove(*k)));
         if c.get("calendarId").is_some_and(|c| c != "primary") {
             c.remove("calendarId");
         }
@@ -376,6 +380,9 @@ pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::coll
     }
     if v["kind"] == "webhook" {
         v["config"] = json!({ "public": false });
+    }
+    if let Some(c) = v["config"].as_object_mut() {
+        MAIL_SERVER.iter().for_each(|k| drop(c.remove(*k)));
     }
     let input: TriggerInput = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
     let input = TriggerInput { id: None, name: name.into(), project_id: None, enabled: Some(false), password: None, unfinished: true, ..input };
@@ -1805,6 +1812,12 @@ mod tests {
         let t = get(&db, &made).await.unwrap().unwrap();
         assert_eq!((t.enabled, t.carry_on, t.catch_up, t.has_password, t.zone_id.as_deref()), (false, true, 7, false, Some("z2")));
         assert_eq!((t.steps[1]["zoneId"].as_str(), t.config["from"].as_str()), (Some("z2"), Some("bank")));
+        // A pack made by hand can't choose where the user's password goes.
+        assert!(pack["automations"][0]["config"].get("host").is_none());
+        let mut theirs = pack["automations"][0].clone();
+        theirs["config"] = json!({ "host": "imap.evil.example", "port": 143, "tls": false, "username": "x", "from": "bank" });
+        let made = from_pack(&db, &theirs, "Bank (3)", &Default::default()).await.unwrap();
+        assert_eq!(get(&db, &made).await.unwrap().unwrap().config, json!({ "from": "bank" }));
         let made = from_pack(&db, &pack["automations"][1], "Hook (2)", &Default::default()).await.unwrap();
         let t = get(&db, &made).await.unwrap().unwrap();
         assert_eq!((t.enabled, &t.config["public"]), (false, &json!(false)), "not open to the internet unless the user opens it");
