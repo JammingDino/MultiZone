@@ -87,3 +87,11 @@ test("the laser trail is in board units: the same on the page at any zoom, 12 px
   assert.equal(laserWidth(1, 2) * 2, laserWidth(1, 1), "zoomed in 2x, half the board units");
   assert.equal(laserWidth(0.5, 4) * 4, laserWidth(0.5, 1));
 });
+
+test("the pen's eraser end is known by its button, pressed or hovering; a mouse's forward button is not it", async () => {
+  const { isEraserEnd } = await import("../src/lib/boardFeel.ts");
+  assert.equal(isEraserEnd({ pointerType: "pen", button: 5, buttons: 32 }), true);
+  assert.equal(isEraserEnd({ pointerType: "pen", button: -1, buttons: 32 }), true);
+  assert.equal(isEraserEnd({ pointerType: "pen", button: 0, buttons: 1 }), false);
+  assert.equal(isEraserEnd({ pointerType: "mouse", button: 4, buttons: 32 }), false);
+});

@@ -49,7 +49,7 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3 } from "@/lib/graph";
-import { inkPressure, laserWidth, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, type Tap } from "@/lib/boardFeel";
+import { inkPressure, laserWidth, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -273,7 +273,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A pen or finger held still where it landed: the menu's ring fills, then the menu opens under the press (`slide`). */
   const holdMenu = useRef<{ x: number; y: number; t0: number; delay: number; id: number; slop: number; timer: number } | null>(null);
   /** Where a mouse or pen hovers with the eraser out, for its ring. */
-  const hoverAt = useRef<Pt | null>(null);
+  const hoverAt = useRef<(Pt & { rub: boolean }) | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
   const [grabbing, setGrabbing] = useState(false); // a pan under way: the closed hand, as the original's
@@ -564,7 +564,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw();
     }
     const ha = hoverAt.current;
-    if (ha && toolRef.current === "eraser" && !pointers.current.size) { // the eraser's size, shown round the pointer
+    if (ha && (ha.rub || toolRef.current === "eraser") && !pointers.current.size) { // the eraser's size, shown round the pointer
       ctx.lineWidth = 1; ctx.strokeStyle = ink; ctx.globalAlpha = 0.7;
       ctx.beginPath(); ctx.arc(ha.x, ha.y, ERASER_PX, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = 1;
@@ -2037,11 +2037,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const holdable = (e.pointerType === "touch" || (e.pointerType === "pen" && prefs.current.boardHoldPen !== false)) && prefs.current.boardHoldMenu !== false;
     const pans = e.pointerType === "touch" && fingerPans();
     if (holdable && e.button === 0 && !spaceRef.current && (pans || (tool !== "eraser" && tool !== "pan")) && (e.buttons & 32) === 0) armHoldMenu(e);
-    if (tool === "laser" && e.button !== 1 && !spaceRef.current && !pans) { laser.current = at(e); laserTrail.current.push([...toBoard(view.current, laser.current.x, laser.current.y), performance.now()]); redraw(); return; } // a pointer to show with, nothing is drawn
+    const rub = isEraserEnd(e);
+    if (tool === "laser" && e.button !== 1 && !spaceRef.current && !pans && !rub) { laser.current = at(e); laserTrail.current.push([...toBoard(view.current, laser.current.x, laser.current.y), performance.now()]); redraw(); return; } // a pointer to show with, nothing is drawn
     const pen = e.pointerType === "pen";
     const [bx, by] = board(at(e));
     // The right button, or a pen's barrel button, does what Settings → Boards says; the middle button pans.
-    let tl: Tool = tool;
+    let tl: Tool = rub ? "eraser" : tool; // the eraser end rubs out with any tool in hand, as the original's
     if (e.button === 2) {
       const act = prefs.current.boardRightClick ?? "menu";
       if (act === "none") return;
@@ -2192,7 +2193,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       // The box opens when the pointer lifts: opening it now, the click's own focus change would close it at once.
       gesture.current = "place";
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
-    } else if (tl === "eraser" || (e.buttons & 32) !== 0) {
+    } else if (tl === "eraser") {
       sel.current = [];
       setSelN(0);
       gesture.current = "erase";
@@ -2260,7 +2261,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (presenting.current) { presentPointer(e, "move"); return; }
     if (tool === "laser") { laser.current = at(e); if (pointers.current.has(e.pointerId)) laserTrail.current.push([...toBoard(view.current, laser.current.x, laser.current.y), performance.now()]); redraw(); }
     const last = pointers.current.get(e.pointerId);
-    if (tool === "eraser" && e.pointerType !== "touch") { hoverAt.current = last ? null : at(e); if (!last) redraw(); }
+    const rub = isEraserEnd(e);
+    if (tool === "eraser" || rub || hoverAt.current?.rub) { hoverAt.current = !last && e.pointerType !== "touch" && (rub || tool === "eraser") ? { ...at(e), rub } : null; if (!last) redraw(); } // the pen's eraser end shows its size before it touches, whatever tool is in hand
     if (!last) {
       if (e.pointerType !== "touch" && SNAP_TOOLS.includes(tool)) { const had = snapMark.current; sp(tool, board(at(e))); if (had || snapMark.current) redraw(); } // the marker follows a hovering pen or mouse, as the original's
       const ap = arcPend.current;

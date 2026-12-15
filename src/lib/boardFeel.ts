@@ -77,3 +77,7 @@ export function penAhead(s: [number, number, number][]): [number, number] | null
   const sure = ((turn - 0.85) / 0.15) * Math.min(1, v / u), far = Math.min(LEAD_PX, v * LEAD_MS * sure); // slowing down: lead less
   return far < 0.5 ? null : [c[0] + (vx / v) * far, c[1] + (vy / v) * far];
 }
+
+/** The blunt end of a pen: X2 (bit 32 of `buttons`, also while it only hovers) or button 5 on the press. */
+export const isEraserEnd = (e: { pointerType: string; button: number; buttons: number }): boolean =>
+  e.pointerType === "eraser" || (e.pointerType === "pen" && ((e.buttons & 32) !== 0 || e.button === 5));

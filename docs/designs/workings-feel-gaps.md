@@ -69,6 +69,30 @@ Each matches Workings because the user asked for parity. A user of MultiZone may
 - **Finger ink** is a little heavier (the original's 0.6 against its mouse's 0.55), and a pen that reports no pressure
   draws at the original's 0.35 instead of at nothing.
 
+### From the 15 Dec hand review (branch `work/w1-review-b`, lands after 0.23.8)
+
+Where the original's way and a better way differ, the better way was taken:
+
+- **The hold menu is short.** A held pen, finger or right button opens eight tools, the colours, five sizes, your pen setups
+  and "More…" (rest on it and the full list opens). It is under the hand: hold, slide, let go. A quick right click still
+  opens the full menu. The original's calculator and other extras sit one step further away, under "More…".
+- **The right button, held still,** opens that menu after 260 ms; a right drag started at once still draws a selection.
+- **One finger pans once a pen has been used** on this device (`boardTouch: "auto"`); until then it draws. "Draw" and "pan"
+  fix it either way, from the zoom bar or Settings > Boards.
+- **Every panel folds away** to a small tab on its edge and stays that way (`boardToolsShown`, `boardStyleShown`,
+  `boardTopShown`, `boardBottomShown`); Ctrl+\ clears the board in one press (`boardClear`).
+- **The style panel** is centred on the right edge, the tool rail on the left.
+- **Fit (Shift+1)** fits into what the rail and the style panel leave open, so nothing lands under them.
+- **Controls are 1.25 times larger** on a board at least 1200 by 1100 in a window 3000 px or wider at 100% scaling
+  (`boardControlSize`: 0 = this rule, or a fixed size). They do not grow and shrink with the zoom: they are reached for by
+  habit. Selection handles follow the same size.
+- **The wheel** works over the panels too (a panel that can scroll keeps it). Zoom by wheel notch and by button glides, and a
+  flicked finger carries on.
+- **The grid** fades between steps as you zoom instead of swapping.
+- **Level and upright lines** under 8 px fill whole screen pixels, so they are crisp at every zoom; a line thinner than a
+  pixel fades instead of breaking up.
+- **The page strip** hides previous, next, move and delete while there is one page.
+
 ## Left (small)
 
 - **Laser trail in board units:** done. The trail points and width are in board units (`laserWidth`), so it scales with the zoom as Workings'.
