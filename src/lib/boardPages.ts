@@ -23,12 +23,36 @@ export function splitPages(items: BoardItem[], pages: BoardPage[]): BoardItem[][
   return out;
 }
 
+const placed = new WeakMap<BoardItem, BoardItem>();
+/** The item as it is stored on page `id` (none: the first). The same object each time, so a save can tell what has not changed. */
+function onPage(it: BoardItem, id: string | undefined): BoardItem {
+  if (it.pg === id) return it;
+  const had = placed.get(it);
+  if (had && had.pg === id) return had;
+  const { pg: _gone, ...rest } = it, to = (id === undefined ? rest : { ...rest, pg: id }) as BoardItem;
+  placed.set(it, to);
+  return to;
+}
 /** One list again; the first page's items carry no `pg`, so a board of one page is as it always was. */
 export function joinPages(lists: BoardItem[][], pages: BoardPage[]): BoardItem[] {
-  return lists.flatMap((l, i) => l.map((it) => {
-    if (i === 0) { if (it.pg === undefined) return it; const { pg: _gone, ...rest } = it; return rest as BoardItem; }
-    return it.pg === pages[i].id ? it : { ...it, pg: pages[i].id };
-  }));
+  return lists.length === 1 && lists[0].every((it) => it.pg === undefined) ? lists[0] : lists.flatMap((l, i) => l.map((it) => onPage(it, i ? pages[i].id : undefined)));
+}
+
+/**
+ * The list `now`, said by what the app has (`was`, in its order): [start, count] for a run of its items, the item itself
+ * where it is new or changed. An item is never changed in place, so the same object is the same item: a pen stroke on a
+ * board of many MB is one item to write out and send.
+ */
+export function deltaOf(was: BoardItem[], now: BoardItem[]): ([number, number] | BoardItem)[] {
+  const at = new Map(was.map((it, i) => [it, i])), out: ([number, number] | BoardItem)[] = [];
+  let run: [number, number] | null = null;
+  for (const it of now) {
+    const i = at.get(it);
+    if (i === undefined) { out.push(it); run = null; }
+    else if (run && i === run[0] + run[1]) run[1]++;
+    else out.push((run = [i, 1]));
+  }
+  return out;
 }
 
 /** What the sound has reached at `ms`: items made later are not there yet, and a stroke in progress is drawn as far as it had got. */

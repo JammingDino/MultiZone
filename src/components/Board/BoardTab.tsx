@@ -35,7 +35,7 @@ import { MOD } from "@/lib/shortcuts";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
-import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
+import { deltaOf, joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
@@ -650,7 +650,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const closed = useRef(false), deleted = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
-  const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number }>({ items: [], pages: [], rev: 0 });
+  const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: [], rev: 0 });
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef(0), wanted = useRef(0);
   const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
@@ -702,10 +702,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
     saveTimer.current = 0;
     if (live.current) { live.current.save(); return Promise.resolve(); }
     const push = async () => { // one at a time, each from the revision the last one left
+  /** Send what changed, not a board of many MB for every line drawn; all of it when that was not understood. */
+  const put = async (items: BoardItem[], pages: BoardPage[]): Promise<Board> => {
+    const { wire, rev } = agreed.current;
+    let had: Board | null = null;
+    if (wire) try {
+      had = await api.updateBoard(boardId, { itemsDelta: deltaOf(wire, items), pages, baseRev: rev }, SOURCE);
+      if (!had.items) return had;
+    } catch (e) { if (isStale(e)) throw e; }
+    return api.updateBoard(boardId, { items, pages, baseRev: had?.updatedAt ?? rev }, SOURCE);
+  };
       const items = allItems(), pages = pagesRef.current, t0 = performance.now(), landed = sending();
       try {
-        const b = await api.updateBoard(boardId, { items, pages, baseRev: agreed.current.rev }, SOURCE);
-        agreed.current = { items, pages, rev: b.updatedAt };
+        const b = await put(items, pages);
+        agreed.current = { items, pages, rev: b.updatedAt, wire: items };
         saveMs.current = performance.now() - t0;
         landed();
         setState((s) => (s === "loading" ? s : "ready"));
@@ -741,7 +751,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A whole board as the app has it, in place of what is here. */
   const setBoardAs = (b: Board) => {
     setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
-    agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt };
+    agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt, wire: b.items };
   };
   /** The same items and pages with the view, the page in front and the selection kept. */
   const show = (items: BoardItem[], pages: BoardPage[]) => {
@@ -759,7 +769,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save. */
   const take = (b: Board) => {
     const theirs = cleanItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
-    if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt };
+    if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
     show(l ? merge3(was.items, withIds(mine), theirs) : mergePlain(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
     saveSoon();

@@ -141,7 +141,10 @@ pub(crate) fn items_text(items: &Value) -> AppResult<String> {
     if !items.as_array().is_some_and(|a| a.iter().all(|i| i.get("t").is_some_and(Value::is_string))) {
         return Err(AppError::Invalid("items must be an array of {t: stroke|shape|text|note|image, ...}".into()));
     }
-    let text = items.to_string();
+    full(items.to_string())
+}
+/// The items' text, unless it is more than a board holds.
+fn full(text: String) -> AppResult<String> {
     if text.len() > MAX_STROKES_BYTES {
         return Err(AppError::Invalid(format!("this board is full: its items are {:.1} MB and a board holds {} MB; move some to another board, or delete a picture", text.len() as f64 / 1048576.0, MAX_STROKES_BYTES >> 20)));
     }
@@ -154,6 +157,28 @@ pub(crate) fn fits_shared(len: usize) -> AppResult<()> {
         return Err(AppError::Invalid(format!("this board is {:.1} MB and a shared board holds {} MB, so that friends with an older app can open it too; move some to another board, or take out a picture", len as f64 / 1048576.0, SHARED_BYTES >> 20)));
     }
     Ok(())
+}
+
+/// `itemsDelta`: the new list in order, `[start, count]` for a run of the items as they are and an object for one as it is
+/// now. A full board is many MB and a pen stroke one item, so this is what an open tab sends; only with the `baseRev` it counts from.
+fn spliced(current: &str, delta: &Value) -> AppResult<String> {
+    use serde_json::value::RawValue;
+    let bad = || AppError::Invalid("itemsDelta must be an array of [start, count] (a run of the board's items at baseRev) and {t, ...} items".into());
+    let had: Vec<&RawValue> = serde_json::from_str(current).map_err(|_| bad())?; // each as it was written: nothing is read and written again
+    let mut out: Vec<std::borrow::Cow<str>> = Vec::with_capacity(had.len() + 1);
+    for d in delta.as_array().ok_or_else(bad)? {
+        match d {
+            Value::Array(run) => {
+                let at = |i: usize| run.get(i).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).filter(|_| run.len() == 2).ok_or_else(bad);
+                let (from, n) = (at(0)?, at(1)?);
+                let run = had.get(from..from.checked_add(n).ok_or_else(bad)?).ok_or_else(bad)?;
+                out.extend(run.iter().map(|i| i.get().into()));
+            }
+            it if it.get("t").is_some_and(Value::is_string) => out.push(it.to_string().into()),
+            _ => return Err(bad()),
+        }
+    }
+    full(format!("[{}]", out.join(",")))
 }
 
 /// What a write means for the item list: `items` replaces it; an old client's
@@ -252,7 +277,11 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
 
 /// Any of `{title, items, strokes, paper, paperColor, touch, pressure, unit, scale}`; what is left out stays.
 pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board> {
+    let delta = body.get("itemsDelta").filter(|d| !d.is_null());
     if let Some(j) = crate::remote::joined::get(db, id).await {
+        if delta.is_some() {
+            return Err(AppError::Invalid("a joined board's items are saved whole: send items, not itemsDelta".into()));
+        }
         // Saved on the host (409 when stale, as here); read-only once the share has ended.
         // What was saved, at the revision the host gave it: a fresh read here could hand back others' edits as if they were the base.
         crate::remote::joined::save(db, &j, body).await?;
@@ -274,7 +303,11 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     if base_rev.is_some_and(|b| b != rev) {
         return Err(AppError::Conflict(STALE.into()));
     }
-    let mut items = merged_items(&current, body)?;
+    let mut items = match delta {
+        Some(_) if base_rev.is_none() => return Err(AppError::Invalid("itemsDelta needs the baseRev it counts from".into())),
+        Some(d) => Some(spliced(&current, d)?),
+        None => merged_items(&current, body)?,
+    };
     if items.is_some() && crate::remote::share::board_shared(db, id).await {
         // Shared: every item keeps a `u` of its own, which the merge goes by.
         items = items.map(|t| {
@@ -318,6 +351,12 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     .rows_affected();
     if done == 0 && base_rev.is_some() {
         return Err(AppError::Conflict(STALE.into()));
+    }
+    if delta.is_some() {
+        // Without the items: they are what the sender has. One that gets them was not understood (an app from before 0.23.8) and sends them whole.
+        let cols = COLS.replacen(" items,", " '[]',", 1);
+        let row: Option<Row> = sqlx::query_as(&format!("SELECT {cols} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
+        return row.map(|r| board(r, false)).ok_or_else(|| AppError::NotFound(format!("board {id}")));
     }
     get(db, id).await
 }
@@ -393,14 +432,16 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
     if items == "[]" && !force {
         return Ok(false);
     }
-    let items = &shelve_images(db, id, items).await?;
-    // Only the time first: an autosave inside the quiet gap must not read the last version's items.
+    // Only the time first: an autosave inside the quiet gap must not read the last version's items, nor these.
     let last: Option<(i64,)> = sqlx::query_as("SELECT created_at FROM board_versions WHERE board_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).fetch_optional(db).await?;
     let now = super::now_ts();
     if let Some((at,)) = last {
         if !force && now - at < HISTORY_GAP_MS {
             return Ok(false);
         }
+    }
+    let items = &shelve_images(db, id, items).await?;
+    if last.is_some() {
         let same: (bool,) = sqlx::query_as("SELECT items = ?2 FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).bind(items).fetch_one(db).await?;
         if same.0 {
             return Ok(false);
@@ -567,6 +608,7 @@ pub async fn update_board(
     board_id: String,
     title: Option<String>,
     items: Option<Value>,
+    items_delta: Option<Value>,
     paper: Option<String>,
     paper_color: Option<String>,
     touch: Option<String>,
@@ -578,7 +620,7 @@ pub async fn update_board(
     source: Option<String>,
 ) -> AppResult<Board> {
     // The same keys the HTTP route takes, so the browser mapping sends one body for both.
-    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev });
+    let patch = json!({ "title": title, "items": items, "itemsDelta": items_delta, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());
@@ -828,6 +870,33 @@ mod tests {
         assert!(words(20 << 20).is_ok());
         assert!(words(MAX_STROKES_BYTES).unwrap_err().to_string().contains("this board is full"));
         assert!(MAX_STROKES_BYTES < crate::api::BOARD_BODY, "a full board still fits in a request");
+    }
+
+    #[tokio::test]
+    async fn a_save_can_say_only_what_changed() {
+        let pool = pool().await;
+        let n = |s: &str| json!({ "t": "note", "s": s });
+        let b = create(&pool, &json!({ "title": "B", "items": [n("a"), { "t": "stroke", "w": 2.2, "p": [0.1, 1e21, 0.30000000000000004] }, n("c")] })).await.unwrap();
+        let before: (String,) = sqlx::query_as("SELECT items FROM boards").fetch_one(&pool).await.unwrap();
+        // the last first, one new, the stroke, as they were
+        let r = update(&pool, &b.id, &json!({ "itemsDelta": [[2, 1], n("new"), [0, 2]], "baseRev": b.updated_at })).await.unwrap();
+        assert!(r.items.is_none() && r.strokes.is_none() && r.updated_at > b.updated_at, "the list is not sent back");
+        let got = get(&pool, &b.id).await.unwrap();
+        assert_eq!(got.updated_at, r.updated_at);
+        assert_eq!(got.items.unwrap(), json!([n("c"), n("new"), n("a"), b.items.as_ref().unwrap()[1]]));
+        let after: (String,) = sqlx::query_as("SELECT items FROM boards").fetch_one(&pool).await.unwrap();
+        let stroke = |t: &str| t[t.find("{\"c\"").or(t.find("{\"p\"")).unwrap()..].split('}').next().unwrap().to_string();
+        assert_eq!(stroke(&after.0), stroke(&before.0), "byte for byte");
+        // Anything that doesn't fit is refused and changes nothing.
+        let rev = r.updated_at;
+        assert!(matches!(update(&pool, &b.id, &json!({ "itemsDelta": [[0, 1]], "baseRev": b.updated_at })).await, Err(AppError::Conflict(_))), "counted from a board that has moved on");
+        for bad in [json!([[0, 5]]), json!([[4, 1]]), json!([[0]]), json!([[0, 1, 2]]), json!([[-1, 1]]), json!([[u64::MAX, 2]]), json!(["a"]), json!([{ "s": "no type" }]), json!("x"), json!({})] {
+            assert!(matches!(update(&pool, &b.id, &json!({ "itemsDelta": bad, "baseRev": rev })).await, Err(AppError::Invalid(_))), "{bad}");
+        }
+        assert!(update(&pool, &b.id, &json!({ "itemsDelta": [] })).await.is_err(), "from no revision");
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap().as_array().unwrap().len(), 4);
+        update(&pool, &b.id, &json!({ "itemsDelta": [], "baseRev": rev })).await.unwrap();
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap(), json!([]));
     }
 
     async fn pool() -> SqlitePool {
