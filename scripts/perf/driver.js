@@ -17,7 +17,8 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const shown = (el) => !!el && el.getClientRects().length > 0;
+  // Not one in a tab behind another: those are inert but still laid out, and can't be typed in.
+  const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest("[inert]");
   const until = async (fn, ms = 20000) => { const end = now() + ms; for (;;) { const v = fn(); if (v) return v; if (now() > end) throw new Error("timed out: " + fn); await raf(); } };
 
   // Long tasks exist only in Chromium; everywhere, frames over the screen's budget count what they overran by.
@@ -97,6 +98,7 @@
   async function typing(name, n) {
     const a = A(), el = a.composer();
     el.focus();
+    if (document.activeElement !== el) throw new Error(name + ": the composer would not take focus");
     const work = [], paint = [];
     for (let i = 0; i < n; i++) {
       await raf();
@@ -174,7 +176,8 @@
     await resize("resize pane, small chat");
     if (cfg.large && cfg.stream) {
       a.open(cfg.large.title); await until(() => a.msg(cfg.large.last)); await sleep(800);
-      a.composer().focus(); type(cfg.stream); await sleep(200);
+      const box = a.composer(); box.focus(); type(cfg.stream);
+      if (!box.value.includes(cfg.stream)) throw new Error("stream: the prompt did not reach the composer"); await sleep(200);
       await step("send to first token", () => a.send(), () => a.streaming());
       await sleep(600);
       const stop = begin("stream in large chat"); await sleep(5000); gapsOut("stream in large chat", stop());

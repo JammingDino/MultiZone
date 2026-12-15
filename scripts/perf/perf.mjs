@@ -137,7 +137,8 @@ async function surface(cfg) {
   const { token } = await (await fetch(`${origin}/api/local/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json();
   const got = [], b = await browser({ ...SCREENS[SCREEN], cpu: CPU });
   const js = `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: origin, token }))})}catch{};window.__MZ_PERF=${JSON.stringify({ ...cfg, sink: "console" })};\n` + readFileSync(join(HERE, "driver.js"), "utf8");
-  await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: js });
+  const plain = js.replace(`"what":"${cfg.what}"`, '"what":"startup"');
+  let ident = (await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: plain })).identifier;
   if (DIST) {
     const types = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", png: "image/png", json: "application/json", mjs: "text/javascript" };
     b.on("Fetch.requestPaused", (e) => {
@@ -162,9 +163,6 @@ async function surface(cfg) {
   for (let i = 1; i < PANES; i++) await api("/layout/show", "POST", { tab: i === 3 ? "board:pb-20" : `chat:pc-${CHATS - 10 - i}`, show: "beside" });
   await sleep(1500);
   const reload = cfg.what; cfg.what = "startup";
-  await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: "1" }).catch(() => {});
-  const plain = js.replace(`"what":"${reload}"`, '"what":"startup"');
-  let ident = (await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: plain })).identifier;
   got.length = 0;
   for (let i = 0; i < RUNS; i++) { await visit(false); starts.push(got.find((o) => o.k === "startup")); got.length = 0; await sleep(400); }
   const startTrace = await visit(true); got.length = 0;
@@ -199,6 +197,8 @@ function report(all) {
 }
 function finish() {
   for (const f of [...raw.startup.flat(), ...raw.use.flat()].filter((o) => o?.k === "fail")) console.log(`FAILED ${f.name}: ${f.why}`);
+  raw.loadAfter = loadavg(); raw.buildersAfter = builders();
+  console.log(`load ${raw.load[0].toFixed(1)} before, ${raw.loadAfter[0].toFixed(1)} after; compilers running: ${raw.builders} before, ${raw.buildersAfter} after`);
   writeFileSync(join(OUT, `${NAME}.json`), JSON.stringify({ rows, raw }, null, 1));
   children.forEach((c) => c.kill("SIGTERM"));
   process.exit(0);
@@ -208,7 +208,9 @@ const mock = spawn("node", [join(HERE, "../mock-provider.mjs"), "--port", String
 if (opt("fresh") !== undefined || argv.includes("--fresh")) rmSync(DATA, { recursive: true, force: true });
 if (!existsSync(DB) || sql("select count(*) from chats where id like 'pc-%'").trim() === "0") { console.log(`seeding ${PROFILE}…`); await seed(); }
 
-const raw = { label: LABEL, seed: SEED, load: loadavg(), at: new Date().toISOString(), screen: SCREEN, cpu: CPU, panes: PANES, startup: [], use: [] };
+/** Compilers at work: a number taken beside one is not worth quoting. */
+const builders = () => { try { return execFileSync("pgrep", ["-f", "bin/rustc |bin/cargo |vite(\\.js)? build"]).toString().trim().split("\n").length; } catch { return 0; } };
+const raw = { label: LABEL, seed: SEED, load: loadavg(), builders: builders(), at: new Date().toISOString(), screen: SCREEN, cpu: CPU, panes: PANES, startup: [], use: [] };
 if (SCREEN) {
   sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");
   const scr = SCREENS[SCREEN];
