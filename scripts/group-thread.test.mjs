@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { groupMessages, groupThread, sameBotTurn } from "../src/lib/grouping.ts";
 import { collectCarriedCitations } from "../src/lib/citations.ts";
-import { byId, indexOfId } from "../src/lib/byId.ts";
+import { byId, indexOfId, reuseRows } from "../src/lib/byId.ts";
 import { rng } from "./seed-content.mjs";
 
 const text = (t) => JSON.stringify([{ type: "text", text: t }]);
@@ -57,4 +57,19 @@ test("byId and indexOfId", () => {
   const l = [{ id: "a" }, { id: "b" }];
   assert.equal(byId(l, "b"), l[1]); assert.equal(indexOfId(l, "b"), 1);
   assert.equal(byId(l, "x"), undefined); assert.equal(indexOfId(l, null), -1); assert.equal(byId(undefined, "a"), undefined);
+});
+
+test("a re-read that finds nothing new is the old list, and one changed row keeps the rest", () => {
+  const prev = [{ id: "a", title: "A" }, { id: "b", title: "B" }, { id: "c", title: "C" }];
+  const copy = () => prev.map((r) => ({ ...r }));
+  assert.equal(reuseRows(prev, copy()), prev);
+  const edited = reuseRows(prev, copy().map((r) => (r.id === "b" ? { ...r, title: "B2" } : r)));
+  assert.deepEqual(edited.map((r) => r.title), ["A", "B2", "C"]);
+  assert.equal(edited[0], prev[0]);
+  assert.equal(edited[2], prev[2]);
+  const moved = reuseRows(prev, copy().reverse());
+  assert.notEqual(moved, prev);
+  assert.equal(moved[0], prev[2]);
+  assert.equal(reuseRows(prev, copy().slice(0, 2)).length, 2);
+  assert.notEqual(reuseRows(prev, copy().map(({ title, ...r }) => r))[0], prev[0]); // a field that went away
 });
