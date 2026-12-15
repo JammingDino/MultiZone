@@ -35,6 +35,7 @@ pub mod boards;
 pub mod browser;
 pub mod presets;
 pub mod load_tools;
+pub mod tool_search;
 
 use crate::commands::messages::{EngineCtx, StreamSink};
 use crate::error::AppResult;
@@ -508,7 +509,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
     match name {
         "get_current_datetime" | "ask_user" | "tag_chat"
         // Only changes which schemas the next request carries.
-        | "load_tools"
+        | "load_tools" | "tool_search"
         | "plot_function" | "draw_diagram" | "render_chart"
         | "save_memory" | "read_memory" | "delete_memory"
         // Everything (the second brain) is a read of the user's own index.
@@ -766,6 +767,7 @@ async fn dispatch_inner(
     match name {
         "get_current_datetime" => datetime::run(args).await,
         load_tools::NAME => Ok(load_tools::run(args, db, chat_id, caller_zone_id).await),
+        tool_search::NAME => Ok(tool_search::run(args, db, chat_id, &tool_search::held(db, caller_zone_id).await).await),
         // The retired `web_search` / `extract_url` names still route here: they
         // are arg-compatible with their replacements (`query`, and `urls`/`url`
         // respectively), so a model that reaches for an old name — from a skill,

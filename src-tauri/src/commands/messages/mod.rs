@@ -4163,6 +4163,16 @@ async fn run_participant_turn_inner(
                 // What this step offered, not the turn's whole set: a last step or a plan's
                 // endgame withholds tools, and a name the model sends anyway is not run.
                 let step = req.tools.as_deref().unwrap_or_default();
+                // A held-back MCP tool (tool_search): valid arguments load it and run now, else the schema comes back.
+                let held_mcp = if crate::mcp::is_mcp_tool(&tc.function.name) && step.iter().any(|t| t.function.name == crate::tools::tool_search::NAME) {
+                    crate::tools::tool_search::held(&ctx.db, Some(&zone.id)).await
+                } else {
+                    Vec::new()
+                };
+                if held_mcp.iter().any(|t| t.function.name == tc.function.name) && !step.iter().any(|t| t.function.name == tc.function.name) {
+                    tools_changed = true;
+                    crate::tools::tool_search::on_call(&ctx.db, chat_id, &tc.function.name, &tc.function.arguments, &held_mcp).await
+                } else {
                 match unoffered_refusal(&ctx.db, chat_id, &tc.function.name, step, &tools).await {
                     Some(why) => match crate::tools::load_tools::autoload(&ctx.db, chat_id, Some(&zone.id), &tc.function.name, step).await {
                         Some(loaded) => {
@@ -4172,6 +4182,7 @@ async fn run_participant_turn_inner(
                         None => Some(why),
                     },
                     None => None,
+                }
                 }
             } else {
                 None
@@ -4530,7 +4541,7 @@ async fn run_participant_turn_inner(
             // A skill that relies on sub-agents asks for them, as `/skill` does.
             tools_changed |= approved && matches!(tc.function.name.as_str(), "compete" | "compete_wait" | "compete_pick");
             // A loaded tool group is offered from the next step (docs/TOOLS_ON_DEMAND.md).
-            tools_changed |= approved && !failed && tc.function.name == crate::tools::load_tools::NAME;
+            tools_changed |= approved && !failed && matches!(tc.function.name.as_str(), crate::tools::load_tools::NAME | crate::tools::tool_search::NAME);
             if approved && !failed && tc.function.name == "load_skill" && skill_ask.is_none() {
                 skill_ask = crate::agent_gate::ask_for_loaded_skill(chat_id, &result);
                 tools_changed |= skill_ask.is_some();

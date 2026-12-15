@@ -60,5 +60,7 @@ A pack is one file holding zones, skills, MCP servers, saved runs and boards, to
 ## Tools on demand
 Heavy tools (the browser, terminals, charts, boards, schedules, Google, site crawl) are sent to the model as one line each until it asks for them, so every request is smaller and cheaper. Nothing for you to do: the agent loads a group when it needs it. To send every tool in full, turn off Settings > Runs > Tools on demand.
 
+A zone with many MCP tools lists them by name and loads the ones the agent searches for, once their descriptions get large. Change it per zone under the zone's tools: Load MCP tools on demand (Automatic, Always or Off).
+
 ## Search and shortcuts
 Search messages finds words across every chat. The command palette (Ctrl or Cmd + K) runs any action by typing its name. Keyboard shortcuts lists the keys.
