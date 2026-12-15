@@ -2,7 +2,7 @@
 //!
 //! Each transcript segment gets a voice print: the mean and spread of its MFCCs (the
 //! shape of the voice's spectrum) and its median pitch. Prints are standardised and
-//! grouped by k-means; the number of speakers is the grouping with
+//! grouped by average-linkage clustering; the number of speakers is the grouping with
 //! the best silhouette, or one speaker when no grouping is clearly better.
 //!
 //! What it is good for: two to four people with clearly different voices (a man and a
@@ -119,6 +119,26 @@ pub fn voice_print(samples: &[f32]) -> Option<Vec<f64>> {
 
 fn dist(a: &[f64], b: &[f64]) -> f64 { a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt() }
 
+/// Average-linkage clusters of `pts`, cut at `k` groups; labels numbered by first appearance.
+fn cluster(d: &[Vec<f64>], k: usize) -> Vec<usize> {
+    let n = d.len();
+    let mut groups: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+    while groups.len() > k {
+        let (mut bi, mut bj, mut best) = (0, 1, f64::MAX);
+        for i in 0..groups.len() {
+            for j in i + 1..groups.len() {
+                let avg = groups[i].iter().flat_map(|a| groups[j].iter().map(move |b| d[*a][*b])).sum::<f64>() / (groups[i].len() * groups[j].len()) as f64;
+                if avg < best { best = avg; bi = i; bj = j; }
+            }
+        }
+        let g = groups.remove(bj);
+        groups[bi].extend(g);
+    }
+    let mut label = vec![0; n];
+    for (gi, g) in groups.iter().enumerate() { for &i in g { label[i] = gi; } }
+    renumber(&label)
+}
+
 /// Labels renumbered 0, 1, 2… in order of first appearance, so the first voice heard is Speaker 1.
 fn renumber(labels: &[usize]) -> Vec<usize> {
     let mut seen: Vec<usize> = vec![];
@@ -172,12 +192,12 @@ fn pitch_split(pts: &[&Vec<f64>]) -> Option<Vec<usize>> {
     let l = kmeans(&z, 2);
     let side = |g: usize| p.iter().zip(&l).filter(|(_, x)| **x == g).map(|(v, _)| *v).collect::<Vec<f64>>();
     let (a, b) = (side(0), side(1));
-    if a.len() < 2 || b.len() < 2 { return None; }
+    if a.len() < 3 || b.len() < 3 { return None; }
     let (ma, mb) = (a.iter().sum::<f64>() / a.len() as f64, b.iter().sum::<f64>() / b.len() as f64);
     let within = (a.iter().map(|v| (v - ma).powi(2)).chain(b.iter().map(|v| (v - mb).powi(2))).sum::<f64>() / p.len() as f64).sqrt();
     let gap = (ma - mb).abs();
-    // shortcut: a speaker whose pitch swings by more than a twelfth of an octave between segments can still be split in two.
-    (gap >= 0.05 && gap >= 3.5 * within).then_some(l)
+    // shortcut: a speaker whose pitch swings by 8% to 50% between segments, in two tight groups, can still be split in two.
+    (0.08..=0.4).contains(&gap).then_some(()).filter(|_| gap >= 3.5 * within).map(|_| l) // wider is an octave slip, not a voice
 }
 
 /// Splits these prints into distinct voices (labels 0..), or None when they are one voice.
@@ -189,7 +209,7 @@ fn split(pts: &[&Vec<f64>]) -> Option<Vec<usize>> {
     let sd: Vec<f64> = (0..dim).map(|c| (pts.iter().map(|p| (p[c] - mean[c]).powi(2)).sum::<f64>() / pts.len() as f64).sqrt().max(floor(c))).collect();
     let z: Vec<Vec<f64>> = pts.iter().map(|p| (0..dim).map(|c| (p[c] - mean[c]) / sd[c]).collect()).collect();
     let d: Vec<Vec<f64>> = z.iter().map(|a| z.iter().map(|b| dist(a, b)).collect()).collect();
-    let best = (2..=MAX_SPEAKERS.min(pts.len() - 1)).map(|k| { let l = kmeans(&z, k); (silhouette(&d, &l), l) }).max_by(|a, b| a.0.total_cmp(&b.0));
+    let best = (2..=MAX_SPEAKERS.min(pts.len() - 1)).map(|k| { let l = cluster(&d, k); (silhouette(&d, &l), l) }).max_by(|a, b| a.0.total_cmp(&b.0));
     let (s, l) = best.filter(|(s, l)| *s >= MIN_SILHOUETTE && min_gap(&z, l) >= MIN_GAP)?;
     tracing::info!("diarise: {} speakers (silhouette {s:.2}, gap {:.1})", l.iter().max().unwrap() + 1, min_gap(&z, &l));
     // A group of one segment is a stray word (a clipped "entitlement."), not a speaker: it joins the nearest other group.
@@ -207,23 +227,11 @@ pub fn speakers_for(prints: &[Option<Vec<f64>>]) -> Vec<usize> {
     let idx: Vec<usize> = (0..prints.len()).filter(|&i| prints[i].is_some()).collect();
     let mut labels = vec![0usize; prints.len()];
     let pts: Vec<&Vec<f64>> = idx.iter().map(|&i| prints[i].as_ref().unwrap()).collect();
-    let mut l = vec![0usize; pts.len()];
-    // Two similar voices sit in one group of the first pass (standardised against a very different third voice),
-    // so each group is looked at again on its own scale, until none splits.
-    let mut g = 0;
-    while g <= *l.iter().max().unwrap_or(&0) {
-        let members: Vec<usize> = (0..l.len()).filter(|&j| l[j] == g).collect();
-        if let Some(sub) = split(&members.iter().map(|&j| pts[j]).collect::<Vec<_>>()) {
-            let top = *l.iter().max().unwrap();
-            for (m, s) in members.iter().zip(&sub) { if *s > 0 { l[*m] = top + *s; } }
-            if sub.iter().any(|&s| s > 0) { continue; } // look at group g again: it may split further
-        }
-        g += 1;
-    }
+    let mut l = split(&pts).unwrap_or_else(|| vec![0; pts.len()]);
     // Then once more by pitch alone, for similar voices the spectrum does not part (once only: one voice's own pitch drifts).
     for g in 0..=*l.iter().max().unwrap_or(&0) {
         let members: Vec<usize> = (0..l.len()).filter(|&j| l[j] == g).collect();
-        if members.len() < 4 { continue; }
+        if members.len() < 6 { continue; }
         if let Some(sub) = pitch_split(&members.iter().map(|&j| pts[j]).collect::<Vec<_>>()) {
             let top = *l.iter().max().unwrap();
             for (m, s) in members.iter().zip(&sub) { if *s > 0 { l[*m] = top + 1; } }
@@ -336,12 +344,62 @@ mod tests {
         assert_eq!(speakers_for(&prints), vec![0, 0, 1, 1, 2, 2, 0, 0, 1, 1, 0, 0, 1, 1, 2, 2]);
     }
 
+    /// Eddy alone, pitch moved by `[[pbas 38..54]]` between turns (stored voice prints, two halves per turn; None = too short).
+    #[test]
+    fn one_voice_with_a_lively_pitch_stays_one_speaker() {
+        let rows: [Option<&[f64]>; 16] = [
+            None,
+            None,
+            Some(&[28.339, -14.85, 18.197, -9.827, 5.442, -1.081, -4.527, 2.907, -4.593, 3.204, 0.422, -3.499, 18.037, 15.295, 12.148, 11.487, 6.9, 7.787, 6.571, 4.503, 4.049, 5.239, 4.516, 2.954, 4.482, 4.482, 4.482, 4.482][..]),
+            Some(&[34.888, -14.552, 11.559, -6.807, 6.222, -2.787, -9.57, 1.248, -3.427, 1.753, 1.782, -2.307, 17.362, 10.488, 14.359, 8.038, 5.824, 5.442, 6.537, 3.953, 4.394, 4.331, 5.361, 3.303, 5.71, 5.71, 5.71, 5.71][..]),
+            Some(&[29.527, -20.054, 14.586, -10.214, 3.065, -3.299, -8.186, 0.713, -6.911, 1.539, -0.365, -4.407, 14.393, 13.064, 13.244, 9.452, 6.15, 7.89, 6.565, 5.089, 3.451, 4.314, 4.856, 3.15, 5.203, 5.203, 5.203, 5.203][..]),
+            Some(&[28.907, -20.112, 12.37, -11.816, 4.499, -1.857, -7.243, 1.727, -5.737, 1.656, -0.522, -4.923, 13.055, 16.642, 12.004, 11.466, 7.049, 7.893, 5.191, 5.302, 3.478, 4.751, 4.769, 3.441, 5.203, 5.203, 5.203, 5.203][..]),
+            Some(&[26.095, -20.322, 21.213, -10.549, 2.516, -4.085, -5.686, 4.147, -5.814, 2.754, -0.126, -4.177, 12.78, 15.26, 12.453, 9.927, 7.802, 7.608, 4.541, 4.96, 4.01, 3.838, 3.768, 3.239, 4.868, 4.868, 4.868, 4.868][..]),
+            Some(&[25.088, -13.703, 24.569, -12.546, 3.795, -0.06, -6.753, 3.41, -5.788, 0.482, -2.101, -3.44, 15.68, 15.829, 16.576, 11.322, 7.778, 7.32, 5.201, 4.444, 4.472, 4.44, 3.159, 2.346, 4.876, 4.876, 4.876, 4.876][..]),
+            Some(&[24.058, -23.568, 22.246, -8.49, 3.17, -3.875, -7.004, 3.934, -5.42, 1.215, -1.496, -3.877, 13.382, 14.804, 13.618, 10.791, 5.372, 7.221, 6.186, 5.407, 3.675, 4.24, 2.851, 3.107, 5.137, 5.137, 5.137, 5.137][..]),
+            Some(&[20.452, -16.144, 28.17, -2.233, 3.762, -0.93, -7.173, 3.602, -5.387, 0.954, -0.471, -4.38, 13.745, 9.665, 14.789, 8.098, 4.018, 6.057, 6.481, 3.679, 4.736, 3.485, 2.775, 2.381, 5.085, 5.085, 5.085, 5.085][..]),
+            Some(&[21.845, -12.337, 23.224, -8.152, 6.817, -1.296, -4.974, 2.353, -4.964, 3.038, -0.38, -3.416, 19.296, 14.277, 15.097, 10.631, 8.464, 8.239, 5.975, 4.473, 4.251, 4.403, 4.512, 3.013, 4.521, 4.521, 4.521, 4.521][..]),
+            Some(&[22.859, -17.383, 21.695, -4.894, 6.504, -2.895, -6.466, 3.589, -3.906, 2.322, 0.005, -3.019, 18.894, 12.921, 16.315, 9.144, 6.498, 7.051, 7.488, 5.032, 4.452, 3.683, 4.405, 3.0, 5.169, 5.169, 5.169, 5.169][..]),
+            Some(&[26.418, -19.881, 18.415, -9.084, 5.053, -4.597, -8.065, 2.131, -5.576, 1.629, -0.714, -4.178, 14.674, 12.641, 14.954, 9.282, 6.397, 7.925, 6.21, 4.911, 3.979, 4.424, 4.474, 2.816, 5.026, 5.026, 5.026, 5.026][..]),
+            Some(&[29.154, -16.136, 16.675, -10.74, 3.735, -1.564, -6.11, 1.817, -6.603, 1.28, 0.215, -3.313, 14.487, 13.422, 14.186, 11.456, 6.494, 8.18, 6.372, 4.414, 4.592, 4.181, 4.357, 2.746, 4.98, 4.98, 4.98, 4.98][..]),
+            Some(&[31.314, -13.044, 18.599, -11.377, 4.131, 0.199, -5.732, 2.213, -6.846, 0.746, 0.679, -3.492, 14.361, 13.598, 14.736, 10.376, 6.258, 7.22, 5.46, 4.403, 4.306, 4.659, 3.915, 3.172, 4.885, 4.885, 4.885, 4.885][..]),
+            Some(&[24.324, -16.143, 20.539, -9.108, 4.217, -0.807, -5.587, 3.395, -4.607, 1.466, -0.722, -4.284, 16.284, 17.697, 13.939, 10.789, 7.358, 7.043, 6.377, 4.597, 4.055, 4.471, 3.649, 2.987, 4.852, 4.852, 4.852, 4.852][..]),
+        ];
+        let prints: Vec<_> = rows.iter().map(|r| r.map(|v| v.to_vec())).collect();
+        assert_eq!(speakers_for(&prints), vec![0; 16]);
+    }
+
+    /// Eddy with the same moving pitch (turns 1,2,4,5,7) and Samantha (3,6,8).
+    #[test]
+    fn a_lively_voice_and_another_are_two_speakers_not_three() {
+        let rows: [Option<&[f64]>; 16] = [
+            None,
+            None,
+            Some(&[28.339, -14.85, 18.197, -9.827, 5.442, -1.081, -4.527, 2.907, -4.593, 3.204, 0.422, -3.499, 18.037, 15.295, 12.148, 11.487, 6.9, 7.787, 6.571, 4.503, 4.049, 5.239, 4.516, 2.954, 4.482, 4.482, 4.482, 4.482][..]),
+            Some(&[34.888, -14.552, 11.559, -6.807, 6.222, -2.787, -9.57, 1.248, -3.427, 1.753, 1.782, -2.307, 17.362, 10.488, 14.359, 8.038, 5.824, 5.442, 6.537, 3.953, 4.394, 4.331, 5.361, 3.303, 5.71, 5.71, 5.71, 5.71][..]),
+            Some(&[20.406, -2.491, 7.728, -6.025, 3.251, -6.401, 1.778, 2.346, -2.549, -1.278, -2.149, 1.121, 18.745, 15.87, 10.959, 10.414, 6.458, 8.135, 4.593, 5.358, 4.644, 4.828, 4.1, 3.749, 5.203, 5.203, 5.203, 5.203][..]),
+            Some(&[23.105, -4.727, 5.407, -7.401, 6.288, -3.251, 1.343, 3.436, 0.006, -1.029, -1.237, 0.552, 15.139, 15.021, 9.593, 10.673, 7.156, 8.102, 5.087, 4.433, 4.954, 4.098, 4.0, 4.148, 5.095, 5.095, 5.095, 5.095][..]),
+            Some(&[26.095, -20.322, 21.213, -10.549, 2.516, -4.085, -5.686, 4.147, -5.814, 2.754, -0.126, -4.177, 12.78, 15.26, 12.453, 9.927, 7.802, 7.608, 4.541, 4.96, 4.01, 3.838, 3.768, 3.239, 4.868, 4.868, 4.868, 4.868][..]),
+            Some(&[25.088, -13.703, 24.569, -12.546, 3.795, -0.06, -6.753, 3.41, -5.788, 0.482, -2.101, -3.44, 15.68, 15.829, 16.576, 11.322, 7.778, 7.32, 5.201, 4.444, 4.472, 4.44, 3.159, 2.346, 4.876, 4.876, 4.876, 4.876][..]),
+            Some(&[24.058, -23.568, 22.246, -8.49, 3.17, -3.875, -7.004, 3.934, -5.42, 1.215, -1.496, -3.877, 13.382, 14.804, 13.618, 10.791, 5.372, 7.221, 6.186, 5.407, 3.675, 4.24, 2.851, 3.107, 5.137, 5.137, 5.137, 5.137][..]),
+            Some(&[20.452, -16.144, 28.17, -2.233, 3.762, -0.93, -7.173, 3.602, -5.387, 0.954, -0.471, -4.38, 13.745, 9.665, 14.789, 8.098, 4.018, 6.057, 6.481, 3.679, 4.736, 3.485, 2.775, 2.381, 5.085, 5.085, 5.085, 5.085][..]),
+            Some(&[15.13, 4.896, 12.275, -5.668, 2.501, -3.277, -0.523, 0.944, -3.407, -0.178, -2.914, 2.403, 23.18, 14.558, 11.275, 11.843, 8.392, 9.801, 5.302, 4.693, 5.31, 4.448, 5.554, 3.851, 5.181, 5.181, 5.181, 5.181][..]),
+            Some(&[13.67, -1.62, 13.799, -4.904, -0.467, -5.348, 1.92, 2.543, -4.301, 0.44, -2.578, 1.007, 25.614, 15.049, 13.842, 9.69, 6.89, 9.444, 4.629, 6.548, 4.177, 4.956, 4.45, 3.966, 5.169, 5.169, 5.169, 5.169][..]),
+            Some(&[26.418, -19.881, 18.415, -9.084, 5.053, -4.597, -8.065, 2.131, -5.576, 1.629, -0.714, -4.178, 14.674, 12.641, 14.954, 9.282, 6.397, 7.925, 6.21, 4.911, 3.979, 4.424, 4.474, 2.816, 5.026, 5.026, 5.026, 5.026][..]),
+            Some(&[29.154, -16.136, 16.675, -10.74, 3.735, -1.564, -6.11, 1.817, -6.603, 1.28, 0.215, -3.313, 14.487, 13.422, 14.186, 11.456, 6.494, 8.18, 6.372, 4.414, 4.592, 4.181, 4.357, 2.746, 4.98, 4.98, 4.98, 4.98][..]),
+            Some(&[15.405, 4.859, 7.047, -8.152, 4.437, -0.874, -2.466, -0.876, -3.315, 1.375, -1.43, 1.108, 27.993, 12.542, 12.564, 12.11, 8.543, 7.789, 5.757, 4.244, 4.391, 5.341, 4.823, 3.735, 5.159, 5.159, 5.159, 5.159][..]),
+            Some(&[21.124, -2.024, 12.418, -7.478, 1.914, -1.484, 1.133, 1.434, -2.83, 0.431, -3.227, 3.127, 13.575, 14.326, 13.021, 9.753, 8.222, 7.968, 6.862, 6.467, 3.667, 5.09, 4.413, 4.032, 5.137, 5.137, 5.137, 5.137][..]),
+        ];
+        let prints: Vec<_> = rows.iter().map(|r| r.map(|v| v.to_vec())).collect();
+        assert_eq!(speakers_for(&prints), vec![0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1]);
+    }
+
     /// Real `say` voices (two similar US men and a woman), read from MZ_VOICES_DIR (t1..t8.wav, 16 kHz); prints the labels.
     #[test]
     #[ignore]
     fn real_say_voices() {
         let dir = std::env::var("MZ_VOICES_DIR").unwrap();
-        let truth = [0, 1, 2, 0, 1, 0, 1, 2];
+        let truth: Vec<usize> = std::env::var("MZ_TRUTH").unwrap_or("0,1,2,0,1,0,1,2".into()).split(',').map(|x| x.parse().unwrap()).collect();
         let (mut prints, mut want) = (vec![], vec![]);
         for (n, t) in truth.iter().enumerate() {
             let b = std::fs::read(format!("{dir}/t{}.wav", n + 1)).unwrap();
@@ -352,7 +410,7 @@ mod tests {
         }
         let got = speakers_for(&prints);
         // Accuracy: each found speaker counts for the true speaker it mostly is (purity).
-        let ok: usize = (0..=*got.iter().max().unwrap()).map(|g| (0..3).map(|w| got.iter().zip(&want).filter(|(a, b)| **a == g && **b == w).count()).max().unwrap()).sum();
+        let ok: usize = (0..=*got.iter().max().unwrap()).map(|g| (0..4).map(|w| got.iter().zip(&want).filter(|(a, b)| **a == g && **b == w).count()).max().unwrap()).sum();
         eprintln!("PRINTS {:?}", prints.iter().map(|p| p.as_ref().map(|v| v.iter().map(|x| (x * 1000.0).round() / 1000.0).collect::<Vec<_>>())).collect::<Vec<_>>());
         eprintln!("RESULT got {got:?} want {want:?} ({ok}/{})", want.len());
     }
