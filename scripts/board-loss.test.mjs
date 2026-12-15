@@ -25,6 +25,8 @@ test("a page change, presenting or a closed tab first puts down what is half don
   }
   assert.match(body(s, "const wrapUp = "), /letGo\(\);\s+finishEdit\(editNow\.current\)/);
   assert.match(s, /wrapUpRef\.current\(\); \/\/ the tab closed/);
+  assert.match(s, /!saveTimer\.current && !closed\.current\) saveTimer\.current = window\.setTimeout\(save, 5000\)/, "a failed save is not tried again once the tab is closed, over what was drawn since");
+  assert.match(s, /closed\.current = true;\s+void un/);
 });
 
 test("a guest's drag ends before a button or a key changes the page, and what the host locked can't be picked or rubbed out", () => {

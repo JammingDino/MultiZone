@@ -647,6 +647,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     lists.current[cur.current] = strokes.current;
     return joinPages(lists.current, pagesRef.current);
   };
+  const closed = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
   const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number }>({ items: [], pages: [], rev: 0 });
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef(0), wanted = useRef(0);
@@ -668,7 +669,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         let e = e0;
         if (isStale(e)) try { await takeRef.current(); return await push(); } catch (e1) { e = e1; } // someone saved first: theirs with mine, then again
         setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open.`);
-        if (!saveTimer.current) saveTimer.current = window.setTimeout(save, 5000); // still only here: try again
+        if (!saveTimer.current && !closed.current) saveTimer.current = window.setTimeout(save, 5000); // still only here: try again; not once the tab is closed, when what was drawn since is newer
       }
     };
     return (saving.current = saving.current.then(push));
@@ -784,6 +785,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   // Load, and reload when another window or the API changes it (unless a save of ours is pending).
   useEffect(() => {
     let alive = true;
+    closed.current = false;
     const load = () =>
       api.getBoard(boardId).then((b) => {
         if (!alive) return;
@@ -824,6 +826,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     });
     return () => {
       alive = false;
+      closed.current = true;
       void un.then((f) => f());
       wrapUpRef.current(); // the tab closed with the pen still down, or words half typed: those too
       if (saveTimer.current) void save();
