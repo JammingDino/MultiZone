@@ -76,21 +76,23 @@ export function merge3(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]
   return same(common(mine), common(base)) ? out : reorder(out, (i) => i.u, common(mine));
 }
 
-/** An item as text, whatever order its fields are kept in (the app's database keeps its own). */
-const keyOf = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
-const tally = (keys: string[]) => { const m = new Map<string, number>(); for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1); return m; };
-const take = (m: Map<string, number>, k: string) => { const n = m.get(k) ?? 0; if (n) m.set(k, n - 1); return n > 0; };
+/** An item as text, whatever order its fields are kept in (the app's database keeps its own), and to a millionth: the app reads a number of many digits back with its last one changed now and then. */
+export const keyOf = (v: unknown): string => JSON.stringify(v, (_k, x) => (typeof x === "number" ? Math.round(x * 1e6) / 1e6 : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+export const tally = (keys: string[]) => { const m = new Map<string, number>(); for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1); return m; };
+export const take = (m: Map<string, number>, k: string) => { const n = m.get(k) ?? 0; if (n) m.set(k, n - 1); return n > 0; };
 
 /**
  * The same three-way merge for a board that is not shared, whose items carry no `u` and are told apart by what they hold:
  * another window or an agent saved while this one was being drawn on. What either side added stays, what either took away
- * goes; an item both changed is kept both ways, so no work is lost. Mine keep their order, with theirs on top.
+ * goes; an item both changed is kept both ways, so no work is lost; the very same item added by both is one (a save of
+ * mine that landed, but whose answer was lost). Mine keep their order, with theirs on top.
  */
 export function mergePlain(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]): BoardItem[] {
   const B = base.map(keyOf), T = theirs.map(keyOf), left = tally(T), known = tally(B);
   const gone = tally(B.filter((k) => !take(left, k))); // what they took away, or changed
   const out = mine.filter((it) => !take(gone, keyOf(it)));
-  theirs.forEach((it, i) => { if (!take(known, T[i]!)) out.push(it); });
+  const mineOnly = tally(B), both = tally(mine.map(keyOf).filter((k) => !take(mineOnly, k))); // what I added
+  theirs.forEach((it, i) => { if (!take(known, T[i]!) && !take(both, T[i]!)) out.push(it); });
   return out;
 }
 
@@ -162,7 +164,8 @@ export class LiveSync {
   base: BoardItem[] = [];
   basePages: BoardPage[] = [];
   rev = 0;
-  private busy = false;
+  /** A save or a read is under way. */
+  busy = false;
   private wantSave = false;
   private wantPull = false;
   private io: LiveIo;

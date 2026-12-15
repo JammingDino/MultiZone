@@ -4,6 +4,7 @@ import { batchUpdates } from "@/lib/batchStore";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
+import { forgetUnsaved } from "@/lib/boardUnsaved";
 import * as api from "@/lib/tauri";
 import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
@@ -197,7 +198,9 @@ export function ChatPanel() {
     });
     api.onBoardsChanged(({ id, deleted }) => {
       void useApp.getState().loadBoards();
-      if (deleted) useApp.getState().updateTabLayout((l) => closeTab(l, `board:${id}`));
+      if (!deleted) return;
+      forgetUnsaved(id);
+      useApp.getState().updateTabLayout((l) => closeTab(l, `board:${id}`));
     }).then((u) => {
       if (cancelled) u();
       else unlistenBoards = u;

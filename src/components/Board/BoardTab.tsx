@@ -38,6 +38,7 @@ import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
+import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
@@ -647,28 +648,72 @@ export function BoardTab({ boardId }: { boardId: string }) {
     lists.current[cur.current] = strokes.current;
     return joinPages(lists.current, pagesRef.current);
   };
-  const closed = useRef(false);
+  const closed = useRef(false), deleted = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
   const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number }>({ items: [], pages: [], rev: 0 });
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef(0), wanted = useRef(0);
   const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
   const handsOff = async () => { while (!idle()) await new Promise((ok) => window.setTimeout(ok, 100)); };
+  /** What could not be saved, kept on this device under this tab's own key (lib/boardUnsaved.ts); and the copies other tabs left that are on the board here now. */
+  const keepKey = useMemo(() => unsavedKey(boardId), [boardId]);
+  const brought = useRef(new Map<string, string>());
+  /** Keep what is not saved yet (or forget it, when that is nothing). False: this device has no room for it. */
+  const keepHere = () => {
+    const l = live.current;
+    if (deleted.current || (l && !l.rev)) return true; // gone, or shared and not read yet: there is nothing to tell mine by
+    const was = l ? { items: l.base, pages: l.basePages } : agreed.current;
+    if (!keepUnsaved(keepKey, packUnsaved(was.items, was.pages, allItems(), pagesRef.current))) return false;
+    brought.current.delete(keepKey);
+    dropUnsaved(brought.current); // in this copy now
+    brought.current.clear();
+    return true;
+  };
+  /** Called as a save goes out; what it gives is called once it has landed: what was kept for it is not needed any more. */
+  const sending = () => {
+    const sent = new Map(brought.current);
+    return () => {
+      dropUnsaved(sent);
+      for (const [k, v] of sent) if (brought.current.get(k) === v) brought.current.delete(k);
+      keepUnsaved(keepKey, null);
+    };
+  };
+  /** Put back what tabs that are gone could not save, on to the board as it is now; `own`: and this tab's, when the board was just read afresh. */
+  const bringBack = async (own = false) => {
+    let any = false;
+    for (const k of [...(own ? [keepKey] : []), ...(await leftUnsaved(boardId)).filter((x) => x !== keepKey)]) {
+      await handsOff();
+      const raw = readUnsaved(k);
+      if (closed.current || readOnly.current) return;
+      if (!raw || brought.current.get(k) === raw) continue;
+      brought.current.set(k, raw);
+      try {
+        const kept = JSON.parse(raw) as Unsaved, b = applyUnsaved({ ...kept, items: kept.items.flatMap((x): (string | BoardItem)[] => (typeof x === "string" ? [x] : cleanItems([x]))) }, allItems(), pagesRef.current);
+        show(b.items, b.pages);
+        any = true;
+      } catch { /* not ours to read: dropped with the next save */ }
+    }
+    if (!any) return;
+    toast("What wasn't saved before is back on the board.");
+    saveSoon();
+  };
   const save = useCallback((): Promise<void> => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
     if (live.current) { live.current.save(); return Promise.resolve(); }
     const push = async () => { // one at a time, each from the revision the last one left
-      const items = allItems(), pages = pagesRef.current, t0 = performance.now();
+      const items = allItems(), pages = pagesRef.current, t0 = performance.now(), landed = sending();
       try {
         const b = await api.updateBoard(boardId, { items, pages, baseRev: agreed.current.rev }, SOURCE);
         agreed.current = { items, pages, rev: b.updatedAt };
         saveMs.current = performance.now() - t0;
+        landed();
         setState((s) => (s === "loading" ? s : "ready"));
       } catch (e0) {
         let e = e0;
         if (isStale(e)) try { await takeRef.current(); return await push(); } catch (e1) { e = e1; } // someone saved first: theirs with mine, then again
-        setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open.`);
+        const kept = keepHere();
+        setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open. ${kept ? "Until then it is kept on this device." : "This device has no room to keep it, so leave the board open."}`);
         if (!saveTimer.current && !closed.current) saveTimer.current = window.setTimeout(save, 5000); // still only here: try again; not once the tab is closed, when what was drawn since is newer
       }
     };
@@ -792,6 +837,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         titleRef.current = b.title;
         noteJoined(b.joined);
         setBoardAs(b);
+        brought.current.clear();
         if (!viewRestored.current) { // the first load: each page's view as it was left last time
           viewRestored.current = true;
           try {
@@ -816,11 +862,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
         }
         setState("ready");
         redraw();
+        if (!b.joined?.ended) void bringBack(true);
       }).catch((e) => alive && setState(plainError(e)));
     void load();
     loadRef.current = load;
-    const un = api.onBoardsChanged(({ id, deleted, source }) => {
-      if (id !== boardId || deleted || source === SOURCE) return;
+    const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
+      if (id === boardId && gone) deleted.current = true; // nothing of it is kept any more
+      if (id !== boardId || gone || source === SOURCE) return;
       if (live.current) live.current.pull(); // shared: merge theirs with ours, keep undo
       else void takeRef.current().catch((e) => alive && setState(plainError(e)));
     });
@@ -832,6 +880,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (saveTimer.current) void save();
     };
   }, [boardId, redraw, save]);
+
+  // While this tab is open it holds a lock by its copy's name, so no other takes it for left behind. Closed, with its last save
+  // landed or given up, it lets go and says so: the board may be open again by then, here or in another window.
+  useEffect(() => {
+    const channel = new BroadcastChannel("mz-board-closed");
+    channel.onmessage = (e) => { if (e.data === boardId && !closed.current) void takeRef.current().then(() => bringBack()).catch(() => {}); };
+    let free = () => {};
+    const held = new Promise<void>((ok) => (free = ok)), lock = navigator.locks?.request(keepKey, () => held).catch(() => {});
+    return () => void (async () => { // runs after the clean-up above, which sends the last save
+      channel.onmessage = null;
+      await saving.current;
+      while (live.current?.busy) await new Promise((ok) => window.setTimeout(ok, 100));
+      free();
+      await lock;
+      channel.postMessage(boardId);
+      channel.close();
+    })();
+  }, [boardId, keepKey]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest are refs
 
   useEffect(() => { if (exportAsked && state === "ready") { setExportOn(true); useBoardOptions.setState({ exportId: null }); } }, [exportAsked, state]);
 
@@ -845,11 +911,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!on) { const l = live.current!; agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = null; redraw(); return; }
     live.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: cleanItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
-      put: (items, pages, baseRev) => api.updateBoard(boardId, { items, pages, baseRev }, SOURCE).then((b) => b.updatedAt),
+      put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items, pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
       local: () => ({ items: allItems(), pages: pagesRef.current }),
       apply: show,
       idle,
-      error: (e) => setNote(plainError(e)),
+      error: (e) => { keepHere(); setNote(plainError(e)); },
       offline: (on, kept) => {
         setOffline(on);
         keptRef.current = on ? kept ?? null : null;
@@ -1047,10 +1113,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => {
     const wrap = wrapRef.current, cv = canvasRef.current;
     if (!wrap || !cv) return;
+    // At 125% or 150% a pane can start on part of a screen pixel, and then what lies over the canvas (panels, words, maths) is soft: it is moved on to a whole one.
+    const pane = wrap.closest<HTMLElement>(".trellis-layer > *");
+    let off = [0, 0];
+    const onPixel = () => {
+      const at = pane?.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      if (!at?.width) return;
+      const next = [at.x - off[0], at.y - off[1]].map((v) => Math.round(v * dpr + 0.02) / dpr - v); // a hair over, or exactly half a pixel goes up one time and down the next, for ever
+      if (Math.hypot(next[0] - off[0], next[1] - off[1]) < 0.01) return;
+      off = next;
+      pane!.style.translate = `${off[0]}px ${off[1]}px`;
+    };
     const fit = () => {
       if (asleep.current) return;
       setNarrow(wrap.clientWidth < 560); setMidW(wrap.clientWidth < 1000); setCompact(wrap.clientWidth < 760); // under 760 the style panel would cover the toolbar: it starts folded
       const dpr = window.devicePixelRatio || 1;
+      onPixel();
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       for (const c of [cv, inkCv.current]) if (c) { c.style.width = `${w / dpr}px`; c.style.height = `${h / dpr}px`; } // a canvas pixel is a screen pixel, at 125% and 150% too
@@ -1062,6 +1140,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     wake.current = () => { asleep.current = false; fit(); };
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
+    const moved = new MutationObserver(onPixel); // the layout moves a pane by its style
+    if (pane) moved.observe(pane, { attributeFilter: ["style"] });
     // Moving the window to another screen, or the browser's own zoom, changes the pixel ratio without resizing the pane.
     let mq: MediaQueryList | null = null, ratio = window.devicePixelRatio;
     const watchDpr = () => { ratio = window.devicePixelRatio; mq?.removeEventListener("change", onDpr); mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`); mq.addEventListener("change", onDpr); };
@@ -1120,6 +1200,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     cv.addEventListener("gesturechange", onGesture);
     return () => {
       ro.disconnect();
+      moved.disconnect();
+      if (pane) pane.style.translate = ""; // what opens here next starts from the layout's own place
       mq?.removeEventListener("change", onDpr);
       window.removeEventListener("resize", checkDpr);
       wrap.removeEventListener("pointermove", checkDpr);
