@@ -160,8 +160,9 @@ async function surface(cfg) {
   raw.gpu = await b.gpu(); console.log("  pixels by " + raw.gpu);
   const starts = [];
   await visit(false); // the layout is stored, the HTTP cache filled
-  await api("/layout/show", "POST", { tab: BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, show: "tab" });
-  for (let i = 1; i < PANES; i++) await api("/layout/show", "POST", { tab: i === 3 ? "board:pb-20" : `chat:pc-${CHATS - 10 - i}`, show: "beside" });
+  const show = (tab, how) => api("/layout/show", "POST", { tab, show: how }).catch((e) => console.error("  " + e.message)); // a prototype has no layout to ask for
+  await show(BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, "tab");
+  for (let i = 1; i < PANES; i++) await show(i === 3 ? "board:pb-20" : `chat:pc-${CHATS - 10 - i}`, "beside");
   await sleep(1500);
   const reload = cfg.what; cfg.what = "startup";
   got.length = 0;

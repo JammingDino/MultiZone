@@ -22,7 +22,7 @@ if (after) {
   let todo = []; for (let r = 1; r <= rounds; r++) todo.push([before, name("before", r)], [after, name("after", r)]);
   for (let go = 0; go < 3 && todo.length; go++) todo = todo.filter(([bin, label]) => one(bin, label));
 } else {
-  const mid = (v) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.ceil(s.length / 2) - 1] : NaN; };
+  const mid = (v) => { const s = [...v].sort((a, b) => a - b); const h = s.length >> 1; return s.length ? +(s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2).toFixed(1) : NaN; };
   const sets = {};
   for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) { const m = /^(before|after)\d+-(.+)\.json$/.exec(f); if (m) ((sets[m[2]] ??= {})[m[1]] ??= []).push(read(f)); }
   for (const [set, s] of Object.entries(sets)) {

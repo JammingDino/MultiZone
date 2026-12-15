@@ -87,7 +87,7 @@
       note("splash gone", a.shell() && !$(".mz-splash"));
       if (at["chat seen"] !== undefined && at["type seen"] !== undefined && at["sidebar seen"] !== undefined) break;
     }
-    for (let i = 0; i < 40 && !performance.getEntriesByType("paint").length; i++) await sleep(50); // reported once the pixels are out, which can be after all of the above
+    for (let i = 0; i < 40 && !performance.getEntriesByName("first-contentful-paint").length; i++) await sleep(50); // reported once the pixels are out, which can be after all of the above
     const paint = performance.getEntriesByType("paint").find((e) => e.name === "first-contentful-paint");
     if (paint) at.fcp = paint.startTime;
     const res = performance.getEntriesByType("resource").map((r) => [r.name.split("/").pop().slice(0, 40), Math.round(r.startTime), Math.round(r.responseEnd)]);
@@ -196,8 +196,19 @@
     send({ k: "heap", used: performance.memory?.usedJSHeapSize ?? null, nodes: $$("*").length });
   }
 
+  // One pixel that always moves. With nothing to draw the browser stops making frames and takes up to 80 ms to start again, which is
+  // its power saving, not the app: without this a key read 12 to 55 ms for 4 ms of work.
+  const pulse = () => {
+    const e = document.createElement("i"); let n = 0;
+    e.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;background:#888;will-change:transform";
+    document.documentElement.append(e);
+    const tick = () => { e.style.transform = (n ^= 1) ? "translateX(1px)" : "none"; setTimeout(tick, 4); };
+    tick();
+  };
+
   const go = async () => {
     try {
+      pulse();
       await startup();
       if (cfg.what === "use") await use();
     } catch (e) { send({ k: "fail", name: "driver", why: String(e?.stack ?? e).slice(0, 600) }); }
