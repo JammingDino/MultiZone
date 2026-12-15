@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 /// truncated. The 2 s walk budget is what really bounds a scan (30k files
 /// take ~0.3 s); this only caps memory on a home directory.
 const MAX_FILES: usize = 300_000;
+/// A git command that takes longer is killed and the scan is marked partly checked.
+const GIT_LIMIT: Duration = Duration::from_secs(3);
 const WALK_BUDGET: Duration = Duration::from_secs(2);
 /// Per turn. An agent that generated ten thousand files gets the first 500.
 /// A scan slower than this stops the per-tool-call rescans (see `Tracker::slow`).
@@ -105,8 +107,33 @@ fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let out = cmd.output().ok()?;
-    out.status.success().then_some(out.stdout)
+    run_within(cmd, GIT_LIMIT)
+}
+
+/// Run `cmd`, killing it if it takes longer than `limit`; `None` then, or on failure.
+fn run_within(mut cmd: Command, limit: Duration) -> Option<Vec<u8>> {
+    let mut child = cmd.stdout(Stdio::piped()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
+        buf
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    status.success().then_some(out)
 }
 
 fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
@@ -175,8 +202,10 @@ fn scan(root: &Root) -> State {
             let out = git(
                 &root.dir,
                 &["status", "--porcelain=v1", "-z", "-uall", "--no-renames", "--ignore-submodules=all", "--", "."],
-            )
-            .unwrap_or_default();
+            );
+            // None: timed out (or failed); report what we have as partly checked.
+            state.truncated |= out.is_none();
+            let out = out.unwrap_or_default();
             for rec in out.split(|b| *b == 0).filter(|r| r.len() > 3) {
                 let code = &rec[..2];
                 // Untracked dependency / build folders (not in .gitignore) are as noisy as in a snapshot walk.
@@ -1110,5 +1139,18 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// A command past its limit is killed and gives `None` at once.
+    #[test]
+    fn a_slow_command_is_killed_at_its_limit() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let t = Instant::now();
+        assert!(run_within(cmd, Duration::from_millis(200)).is_none());
+        assert!(t.elapsed() < Duration::from_secs(3));
+        let mut ok = Command::new("echo");
+        ok.arg("hi");
+        assert_eq!(run_within(ok, Duration::from_secs(5)).unwrap(), b"hi\n");
     }
 }
