@@ -709,7 +709,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const { wire, rev } = agreed.current;
     let had: Board | null = null;
     if (wire) try {
-      had = await api.updateBoard(boardId, { itemsDelta: await packDelta(deltaOf(wire, items), breather), pages, baseRev: rev }, SOURCE);
+      had = await api.updateBoard(boardId, { itemsDelta: await packDelta(deltaOf(wire, items), breather), itemsOf: wire.length, pages, baseRev: rev }, SOURCE);
       if (!had.items) return had;
     } catch (e) { if (isStale(e)) throw e; }
     return api.updateBoard(boardId, { items, pages, baseRev: had?.updatedAt ?? rev }, SOURCE);

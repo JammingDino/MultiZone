@@ -161,10 +161,14 @@ pub(crate) fn fits_shared(len: usize) -> AppResult<()> {
 
 /// `itemsDelta`: the new list in order, `[start, count]` for a run of the items as they are and an object for one as it is
 /// now (or a text: several of them as JSON, with commas between, written out beforehand). A full board is many MB and a pen stroke one item, so this is what an open tab sends; only with the `baseRev` it counts from.
-fn spliced(current: &str, delta: &Value) -> AppResult<String> {
+/// `of`: how many items the sender thinks there are, so a list that isn't the one it counts from is refused and all of it sent.
+fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<String> {
     use serde_json::value::RawValue;
     let bad = || AppError::Invalid("itemsDelta must be an array of [start, count] (a run of the board's items at baseRev) and {t, ...} items".into());
     let had: Vec<&RawValue> = serde_json::from_str(current).map_err(|_| bad())?; // each as it was written: nothing is read and written again
+    if of.is_some_and(|n| n != had.len() as u64) {
+        return Err(AppError::Invalid("itemsDelta counts from a list of another length: send items".into()));
+    }
     #[derive(serde::Deserialize)]
     struct Typed { #[allow(dead_code)] t: String }
     let mut out: Vec<std::borrow::Cow<str>> = Vec::with_capacity(had.len() + 1);
@@ -311,7 +315,7 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     }
     let mut items = match delta {
         Some(_) if base_rev.is_none() => return Err(AppError::Invalid("itemsDelta needs the baseRev it counts from".into())),
-        Some(d) => Some(spliced(&current, d)?),
+        Some(d) => Some(spliced(&current, d, body.get("itemsOf").and_then(Value::as_u64))?),
         None => merged_items(&current, body)?,
     };
     if items.is_some() && crate::remote::share::board_shared(db, id).await {
@@ -615,6 +619,7 @@ pub async fn update_board(
     title: Option<String>,
     items: Option<Value>,
     items_delta: Option<Value>,
+    items_of: Option<u64>,
     paper: Option<String>,
     paper_color: Option<String>,
     touch: Option<String>,
@@ -626,7 +631,7 @@ pub async fn update_board(
     source: Option<String>,
 ) -> AppResult<Board> {
     // The same keys the HTTP route takes, so the browser mapping sends one body for both.
-    let patch = json!({ "title": title, "items": items, "itemsDelta": items_delta, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev });
+    let patch = json!({ "title": title, "items": items, "itemsDelta": items_delta, "itemsOf": items_of, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());
@@ -900,11 +905,12 @@ mod tests {
             assert!(matches!(update(&pool, &b.id, &json!({ "itemsDelta": bad, "baseRev": rev })).await, Err(AppError::Invalid(_))), "{bad}");
         }
         assert!(update(&pool, &b.id, &json!({ "itemsDelta": [] })).await.is_err(), "from no revision");
+        assert!(matches!(update(&pool, &b.id, &json!({ "itemsDelta": [[0, 3]], "itemsOf": 3, "baseRev": rev })).await, Err(AppError::Invalid(_))), "another list than the board's four");
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap().as_array().unwrap().len(), 4);
         // Many at once come as text.
         let rev = update(&pool, &b.id, &json!({ "itemsDelta": ["", [0, 1], "{\"t\":\"note\",\"s\":\"x, ]\"},{\"t\":\"note\",\"s\":\"y\"}", [3, 1]], "baseRev": rev })).await.unwrap().updated_at;
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap(), json!([n("c"), n("x, ]"), n("y"), b.items.as_ref().unwrap()[1]]));
-        update(&pool, &b.id, &json!({ "itemsDelta": [], "baseRev": rev })).await.unwrap();
+        update(&pool, &b.id, &json!({ "itemsDelta": [], "itemsOf": 4, "baseRev": rev })).await.unwrap();
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap(), json!([]));
     }
 
