@@ -107,7 +107,8 @@ function Palette() {
   const skills = useApp((s) => s.skills);
   const savedRuns = useApp((s) => s.savedRuns);
   const refreshSavedRuns = useApp((s) => s.refreshSavedRuns);
-  const activeChatId = useApp((s) => s.activeChatId);
+  // Followed only while open: closed, it drew its whole list of items again on every chat switch.
+  const activeChatId = useApp((s) => (s.commandPaletteOpen ? s.activeChatId : null));
   // A saved run with parameters asks for them here before it starts (0.15.4).
   const [form, setForm] = useState<{ run: SavedRun; values: Record<string, string> } | null>(null);
 

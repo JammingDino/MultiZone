@@ -17,7 +17,6 @@ import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/c
 
 interface Props {
   chats: Chat[];
-  activeId: string | null;
   onSelect: (id: string) => void;
   /** Which project this list lives inside (null = ungrouped section). */
   projectId: string | null;
@@ -50,7 +49,7 @@ interface MenuState {
   y: number;
 }
 
-export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: Props) {
+export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [extra, setExtra] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -177,7 +176,6 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
   useEffect(() => { on.current = { onSelect, openMenu, startRename, commitRename, toggleBranches }; });
 
   const renderChat = (chat: Chat, depth: number): React.ReactNode => {
-    const active = chat.id === activeId;
     const editing = chat.id === editingId;
     const isRegenerating = regenerating.has(chat.id);
     const awaitingApproval = (pendingApprovalByChat[chat.id]?.length ?? 0) > 0;
@@ -196,7 +194,6 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
     const row = (
       <ChatRow
         chat={chat}
-        active={active}
         editing={editing}
         regenerating={isRegenerating}
         awaitingApproval={awaitingApproval}
@@ -246,7 +243,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
     return null;
   };
   // The open chat (where Tab lands) and one being renamed are there wherever the list is scrolled.
-  const held = [rootOf(activeId), rootOf(editingId)];
+  const holds = (ids: Set<string>, id: string | null) => { const root = rootOf(id); return root !== null && ids.has(root); };
 
   const menuLockRoot = menu ? lockRoot(allChats, menu.chatId) : null;
   const menuLockedNow = menuLockRoot !== null && !unlockedLocks.includes(menuLockRoot);
@@ -265,7 +262,8 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
           rows={block.rows}
           roots={block.chats.length}
           first={i * BLOCK * rowHeight() < window.innerHeight}
-          keep={i === Math.ceil(shown.length / BLOCK) - 1 || held.some((id) => id !== null && block.ids.has(id))}
+          keep={i === Math.ceil(shown.length / BLOCK) - 1 || holds(block.ids, editingId)}
+          holds={(id) => holds(block.ids, id)}
         >
           {() => block.chats.map((chat) => renderChat(chat, 0))}
         </Block>
@@ -424,7 +422,7 @@ const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 40 : 32);
  * A block of rows that exists while it is within a screen of the view, and is an empty box of the same height otherwise.
  * 10,000 chats were 97,000 elements, which made everything from start-up to opening Settings pay for them.
  */
-function Block({ rows, roots, first, keep, children }: { rows: number; roots: number; first: boolean; keep: boolean; children: () => React.ReactNode }) {
+function Block({ rows, roots, first, keep, holds, children }: { rows: number; roots: number; first: boolean; keep: boolean; holds: (id: string | null) => boolean; children: () => React.ReactNode }) {
   const el = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(first);
   useEffect(() => {
@@ -441,7 +439,9 @@ function Block({ rows, roots, first, keep, children }: { rows: number; roots: nu
     io.observe(el.current);
     return () => io.disconnect();
   }, []);
-  const there = near || keep;
+  // Asked here, not by the list: a chat switch then redraws the two rows it changes, not the list.
+  const open = useApp((s) => holds(s.activeChatId));
+  const there = near || keep || open;
   return (
     <div ref={el} className="flex flex-col gap-px" style={there ? undefined : { height: rows * rowHeight() + roots - 1 }}>
       {there && children()}
@@ -461,9 +461,8 @@ interface RowActions {
 }
 
 /** One chat. Memoized on what it shows: a list of hundreds redraws only the rows that changed. */
-const ChatRow = memo(function ChatRow({ chat, active, editing, regenerating, awaitingApproval, interrupted, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
+const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
   chat: Chat;
-  active: boolean;
   editing: boolean;
   regenerating: boolean;
   awaitingApproval: boolean;
@@ -476,6 +475,7 @@ const ChatRow = memo(function ChatRow({ chat, active, editing, regenerating, awa
   on: React.RefObject<RowActions>;
   dragged: React.RefObject<boolean>;
 }) {
+  const active = useApp((s) => s.activeChatId === chat.id);
   return (
     <div
       // A click opens the chat as the "Clicking a chat" setting says;

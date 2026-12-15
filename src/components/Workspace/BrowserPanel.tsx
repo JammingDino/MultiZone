@@ -136,14 +136,13 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
 const revealed = new Set<string>();
 export function useRevealBrowser(chatId: string | null) {
   const focusWorkspace = useApp((s) => s.focusWorkspace);
-  const active = useApp((s) => s.activeChatId === chatId);
   useEffect(() => {
-    if (!chatId || !active) return;
+    if (!chatId) return;
     const un = onBrowserChanged((id) => {
-      if (id !== chatId || revealed.has(id)) return;
+      if (id !== chatId || useApp.getState().activeChatId !== id || revealed.has(id)) return;
       revealed.add(id);
       focusWorkspace("browser");
     });
     return () => void un.then((f) => f());
-  }, [chatId, active, focusWorkspace]);
+  }, [chatId, focusWorkspace]);
 }

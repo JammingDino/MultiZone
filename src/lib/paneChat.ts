@@ -1,4 +1,5 @@
-import { createContext, useContext } from "react";
+import { createContext, startTransition, useContext, useEffect, useState } from "react";
+import { afterPaint } from "@/lib/afterPaint";
 import { useApp } from "@/store/app";
 
 /**
@@ -10,6 +11,23 @@ export const PaneChat = createContext<string | null>(null);
 
 export function usePaneChatId(): string | null {
   const pane = useContext(PaneChat);
-  const active = useApp((s) => s.activeChatId);
-  return pane ?? active;
+  // Inside a pane the active chat is not followed at all: every message of every open tab redrew on each switch.
+  return useApp((s) => pane ?? s.activeChatId);
+}
+
+/** The chat in front, for the panels about it beside the chat: they follow a frame later, so the chat itself is never kept waiting by them. */
+export function useSettledChatId(): string | null {
+  const [id, setId] = useState(() => useApp.getState().activeChatId);
+  useEffect(() => {
+    let stop = () => {};
+    const take = () => startTransition(() => setId(useApp.getState().activeChatId));
+    take();
+    const off = useApp.subscribe((s, was) => {
+      if (s.activeChatId === was.activeChatId) return;
+      stop();
+      stop = afterPaint(take);
+    });
+    return () => { off(); stop(); };
+  }, []);
+  return id;
 }

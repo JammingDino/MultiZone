@@ -100,3 +100,15 @@ test("a crowded strip lists the tabs it cuts off, at either end, and none that f
   assert.deepEqual(clippedTabs(strip, [tab(20, 100), tab(120, 100), tab(220, 100), tab(320, 100)]), [0, 3]);
   assert.deepEqual(clippedTabs(strip, [tab(99.7, 100), tab(300, 100.4)]), [], "subpixel slack");
 });
+
+test("picking, opening or closing a tab moves no pane; a split, a resize or a window does", async () => {
+  const { samePanes } = await import("../src/lib/trellisLayout.ts");
+  const one = navigate(initialLayout(), A);
+  const id = one.root.id, with_ = (root) => ({ ...one, root: { ...one.root, ...root } });
+  assert.ok(samePanes(one, with_({ tabs: [A, B], active: B })));
+  assert.ok(samePanes(one, { ...one, focused: "elsewhere" }));
+  const two = navigate(one, B, "right");
+  assert.ok(!samePanes(one, two));
+  assert.ok(!samePanes(two, { ...two, root: { ...two.root, sizes: [0.7, 0.3] } }));
+  assert.ok(!samePanes(one, { ...one, floating: [{ group: { kind: "group", id: "f", tabs: [B], active: B }, rect: { x: 0, y: 0, w: 0.5, h: 0.5 }, z: 1, layer: "stage" }] }), id);
+});
