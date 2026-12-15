@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import * as api from "@/lib/tauri";
-import { currentSession, disconnect, isLocalBrowser, isRemote } from "@/lib/remote/transport";
+import { browserRemoteOrigin, currentSession, disconnect, isLocalBrowser, isRemote, signOutThisBrowser } from "@/lib/remote/transport";
 import { useApp } from "@/store/app";
 import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import type { PairedDevice, PairingView, RemoteStatus } from "@/lib/types";
@@ -77,6 +77,19 @@ function ThisConnection() {
         Switch computer
       </button>
       <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">This device stays paired.</p>
+      {browserRemoteOrigin() && (
+        <>
+          <button
+            onClick={() => signOutThisBrowser().catch(reportError("Couldn't sign out"))}
+            className="mz-tap mt-3 rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"
+          >
+            Sign out
+          </button>
+          <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+            Signs this browser out; it has to pair again. Other devices are not touched.
+          </p>
+        </>
+      )}
     </section>
   );
 }

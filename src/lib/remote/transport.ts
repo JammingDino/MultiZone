@@ -422,6 +422,19 @@ async function refreshMac() {
   } catch {}
 }
 
+/** Sign this browser out: revoke its own device token (only that one) on the
+ *  computer, forget it here, and go back to the pairing screen. */
+export async function signOutThisBrowser(): Promise<void> {
+  if (!session) throw new Error("not connected to a computer");
+  const res = await fetch(`${session.baseUrl}/api/devices/${session.deviceId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${session.token}` },
+  });
+  if (!res.ok && res.status !== 401) throw new Error(errorMessage(await readBody(res), res.status));
+  forgetConnection(session.deviceId);
+  useConnection(null);
+}
+
 /** Rename this device on the desktop it is paired with. */
 export async function renameThisDevice(name: string): Promise<void> {
   if (!session) throw new Error("not connected to a computer");

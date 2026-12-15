@@ -1364,7 +1364,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Paired with as.",
     "keywords": [
       "Switch computer",
-      "This device stays paired."
+      "This device stays paired.",
+      "Sign out",
+      "Signs this browser out; it has to pair again. Other devices are not touched."
     ]
   },
   {

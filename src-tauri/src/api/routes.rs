@@ -3777,7 +3777,12 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     if RULE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k) != Some(v))) {
         return Err(agent_rules_refused("Approval settings"));
     }
-    // Putting the app on the tailnet is the user's call; switching it off is not risky.
+    tailnet_on_refused(incoming, &current)?;
+    Ok(())
+}
+
+/// Putting the app on the tailnet is the user's call; switching it off is not risky.
+fn tailnet_on_refused(incoming: &serde_json::Map<String, Value>, current: &Value) -> Result<(), ApiError> {
     if incoming.get("apiTailnetHttps") == Some(&Value::Bool(true)) && current.get("apiTailnetHttps") != Some(&Value::Bool(true)) {
         return Err(ApiError(crate::error::AppError::Invalid(
             "serving MultiZone to your Tailscale devices is the user's to switch on, in Settings → Phone & remote; app_control may only switch it off".into(),
@@ -4557,6 +4562,15 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_may_switch_tailnet_https_off_but_never_on() {
+        let w = |v: bool| json!({ "apiTailnetHttps": v }).as_object().cloned().unwrap();
+        assert!(tailnet_on_refused(&w(true), &json!({ "apiTailnetHttps": false })).is_err());
+        assert!(tailnet_on_refused(&w(true), &json!({})).is_err());
+        assert!(tailnet_on_refused(&w(false), &json!({ "apiTailnetHttps": true })).is_ok());
+        assert!(tailnet_on_refused(&w(true), &json!({ "apiTailnetHttps": true })).is_ok());
+    }
 
     #[tokio::test]
     async fn a_zone_written_over_the_api_is_held_to_the_editors_limits() {
