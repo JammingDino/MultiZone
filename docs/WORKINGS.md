@@ -305,12 +305,12 @@ pointer: on an item or a selection, Copy / Cut / Duplicate / Delete, Colour, Pap
 Smaller / Bigger, Flip, To front / To back, Group, Lock, Edit the text, Align and space, Frame the selection, Paper size (a
 frame), Link to a board, Copy style / Paste style, Copy as a picture, Paste here, Send to chat, Undo / Redo; on a locked item,
 Unlock; on bare paper, Paste here, Select all, Fit, Frame here, the tools, Pen setups, Chisel nib, Search, Unlock all, Present.
-On touch a held finger (500 ms) opens the same menu (`boardHoldMenu`, on). Erase, pan, select and nothing stay as choices.
+On touch a held finger (500 ms) opens a short one under the hand (tools, colours, sizes, pen setups, "More…"): slide to a choice and let go (`boardHoldMenu`, on; a held pen too, and the right button after 260 ms). Erase, pan, select and nothing stay as choices.
 
 **Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
 `boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure`, `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
 `boardScribbleErase`, `boardWheel` (`pan`|`zoom`), `boardHoldPen` (a held pen opens the menu too, on),
-`boardHoldDelay` (200-1500 ms, 500), `boardStickyTools` (keep a shape tool after drawing, on), and for new boards `boardPaper`, `boardPaperColor`, `boardTouch`. New
+`boardHoldDelay` (200-1500 ms, 500), `boardToolsShown`, `boardStyleShown`, `boardTopShown`, `boardBottomShown`, `boardClear` (panels folded away), `boardControlSize` (0 = by screen, else a factor), `boardStickyTools` (keep a shape tool after drawing, on), and for new boards `boardPaper`, `boardPaperColor`; `boardTouch` (`auto`|`draw`|`pan`) is for every board. New
 boards made over the API or by an agent take the paper, colour and finger setting too. Defaults are today's, except right
 click (menu, as the original; it was erase) and smoothing (0.5, the original's default; it was none).
 

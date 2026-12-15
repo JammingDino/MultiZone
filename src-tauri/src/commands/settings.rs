@@ -300,6 +300,7 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     if num("boardSmoothing").is_some_and(|n| !(0.0..=1.0).contains(&n)) { bad.push("boardSmoothing is between 0 and 1".into()); }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
     if num("boardHoldDelay").is_some_and(|n| !(200.0..=1500.0).contains(&n)) { bad.push("boardHoldDelay is between 200 and 1500".into()); }
+    if num("boardControlSize").is_some_and(|n| n != 0.0 && !(1.0..=2.0).contains(&n)) { bad.push("boardControlSize is 1 to 2, or 0 to follow the board's size".into()); }
     for (k, empty) in [("boardColour", false), ("boardPaperColor", true)] {
         if let Some(c) = fields.get(k).and_then(|v| v.as_str()) {
             let hex = c.strip_prefix('#').is_some_and(|h| [3, 4, 6, 8].contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -472,7 +473,7 @@ mod merge_tests {
         assert!(err.contains("sendKey is one of enter, ctrl_enter, not \"s27\""), "{err}");
         assert!(check_kinds("app_settings", &m(json!({"sendKey": "ctrl_enter", "autoApproveLevel": null}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": "x"}))).is_err());
-        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardHoldMs": -1}), json!({"boardHoldDelay": 50}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
+        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardHoldMs": -1}), json!({"boardHoldDelay": 50}), json!({"boardControlSize": 0.5}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
             assert!(check_kinds("app_settings", &m(bad.clone())).is_err(), "{bad}");
         }
         assert!(check_kinds("app_settings", &m(json!({"boardSize": 2, "boardSmoothing": 0.5, "boardHoldMs": 0, "boardColour": "ink", "boardPaperColor": "", "boardPaper": "grid"}))).is_ok());

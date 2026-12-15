@@ -353,11 +353,42 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "boards",
     "tabLabel": "Boards",
+    "heading": "One finger",
+    "description": "On every board, at once. Two fingers always pan and zoom, a pen always draws, and a resting palm does nothing. The same switch is in a board's zoom bar on a touch screen.",
+    "keywords": [
+      "Draws, or pans once you use a pen",
+      "Until a pen has touched a board on this device, a finger draws.",
+      "A pen still draws."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Panels",
+    "description": "Each folds away by the handle on its edge, on the board. Ctrl+\\ (Cmd+\\ on a Mac) clears them all, and brings them back.",
+    "keywords": [
+      "Clear the board",
+      "No panels at all: only the board, and one small button to bring them back.",
+      "Tools",
+      "Down the left side.",
+      "Colour and style",
+      "On the right side. Starts folded on a phone, where it would cover the board.",
+      "Actions",
+      "Undo, send to a chat, share, export and the rest, along the top.",
+      "Zoom and pages",
+      "Along the bottom.",
+      "Control size: automatic",
+      "Bigger on a large screen with small pixels, such as 4K at 100%."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
     "heading": "Right click",
     "description": "What the right mouse button does on a board, and a pen's barrel button. The middle button always pans, and the pen's eraser end always erases.",
     "keywords": [
       "Open a menu",
-      "As in the original: click for a menu that suits what is under it (group, delete, colour, size, pen setups), drag to draw a selection.",
+      "Click for a menu that suits what is under it, or hold, slide to an item and let go on it. Drag at once to draw a selection.",
       "Erase",
       "Drag over drawing to rub it out, whatever tool is out.",
       "Pan",
@@ -366,9 +397,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Drag a box around items.",
       "Nothing",
       "Hold for the menu",
-      "On touch, holding a finger still on the board opens the same menu there, since a phone has no right button. A ring fills while you hold.",
+      "Hold a finger still on the board and the same menu opens there. Slide to an item and let go to pick it, or let go at once and tap. A ring fills while you hold.",
       "Hold the pen for the menu",
-      "A pen held still where it landed opens the menu too. Holding still at the end of a stroke is the shape snap, never the menu.",
+      "A pen held still where it landed opens the menu too, and slides to an item the same way. Holding still at the end of a stroke is the shape snap, never the menu.",
       "Hold for",
       "Keep the tool",
       "After drawing a shape, the tool stays in hand and nothing is selected. Off, what you drew is selected and the select tool comes out."
@@ -406,6 +437,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Least",
       "Hold to snap to a shape",
       "Off",
+      "Fast ink",
+      "The line under the pen goes to the screen ahead of the rest of the page. Turn it off if the line flickers as you write.",
       "Scribble to erase",
       "Scrubbing over drawing rubs it out."
     ]
@@ -494,11 +527,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Plain",
       "Lined",
       "Grid",
-      "Dots",
-      "One finger draws",
-      "Two fingers pan and zoom.",
-      "One finger pans",
-      "A pen still draws."
+      "Dots"
     ]
   },
   {

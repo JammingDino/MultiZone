@@ -1,5 +1,6 @@
-import { PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
+import { strokeOutline, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
@@ -23,7 +24,12 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   ctx.setLineDash(dashFor(s.dash, s.w));
   ctx.beginPath();
   const [x0, y0, x1, y1] = [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
-  if (s.k === "rect") { if (s.rr) ctx.roundRect(x0, y0, x1 - x0, y1 - y0, Math.min(s.rr, (x1 - x0) / 2, (y1 - y0) / 2)); else ctx.rect(x0, y0, x1 - x0, y1 - y0); }
+  const R = detail.scale, path = s.k === "line" || s.k === "arrow" ? connectorPath(s) : null, solid = ctx.globalAlpha;
+  // Upright and level lines fill whole screen pixels: straddling two, a thin one is grey and soft on a screen at 100%.
+  const even = !s.rot && s.w * R < 8 && (path ? path.every((v, i) => i < 2 || Math.abs(v - path[i - 2]) * R < 0.5 || Math.abs(path[i ^ 1] - path[(i ^ 1) - 2]) * R < 0.5) : s.k === "rect");
+  const px = even ? Math.max(1, Math.round(s.w * R)) : 0, to = (v: number) => (px ? (Math.round(v * R - px / 2) + px / 2) / R : v);
+  if (px) ctx.lineWidth = px / R;
+  if (s.k === "rect") { const [a, b, w, h] = [to(x0), to(y0), to(x1) - to(x0), to(y1) - to(y0)]; if (s.rr) ctx.roundRect(a, b, w, h, Math.min(s.rr, w / 2, h / 2)); else ctx.rect(a, b, w, h); }
   else if (s.k === "ellipse") ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0, 0, 2 * Math.PI);
   else if (s.k === "diamond") {
     const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
@@ -33,14 +39,17 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, x = cx + Math.cos(a) * (x1 - x0) / 2, y = cy + Math.sin(a) * (y1 - y0) / 2; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
     ctx.closePath();
   } else {
-    const p = connectorPath(s);
-    ctx.moveTo(p[0], p[1]);
-    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+    const p = path!;
+    ctx.moveTo(to(p[0]), to(p[1]));
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(to(p[i]), to(p[i + 1]));
     const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3 * Math.max(1, s.hz ?? 1), (12 + s.w * 3) * (s.hz ?? 1)), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
     heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
   if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = fillOf(s.f, ink); ctx.fill(); }
+  if (px) ctx.globalAlpha = solid * Math.min(1, Math.max(0.35, s.w * R)); // under a pixel it fades, not thins
   ctx.stroke();
+  ctx.globalAlpha = solid;
+  if (px) ctx.lineWidth = s.w;
   ctx.setLineDash([]);
   for (const [kind, x, y, a, h] of heads) { // the heads, each its own path so a filled one does not fill the line
     if (kind === "none") continue;
@@ -89,58 +98,57 @@ function steady(s: BoardStroke): number[] {
   return p;
 }
 
+/** Device pixels a board unit covers in the picture being painted; whoever paints small sets it, so ink thinner than a pixel is drawn as a plain line. */
+export const detail = { scale: Infinity };
+export const THIN_PX = 1.4; // a nib under this shows neither pressure nor taper
+const paths = new WeakMap<BoardStroke, { smooth: number; full?: Path2D; thin?: Path2D }>();
+export const centre = (out: Pick<PathSink, "moveTo" | "lineTo">, p: number[]) => {
+  out.moveTo(p[0], p[1]);
+  for (let i = 3; i + 2 < p.length; i += 3) out.lineTo(p[i], p[i + 1]);
+  if (p.length < 6) out.lineTo(p[0] + 0.01, p[1]);
+};
+/** The flat nib's sweep, held at 45 degrees: thick across it, a hairline along it. */
+export function chisel(out: PathSink, p: number[], w: number) {
+  const n = p.length / 3, c = Math.SQRT1_2;
+  for (let k = 0; k < Math.max(1, n - 1); k++) {
+    const [ax, ay, bx, by] = [p[k * 3], p[k * 3 + 1], p[(k + 1) * 3] ?? p[k * 3], p[(k + 1) * 3 + 1] ?? p[k * 3 + 1]];
+    const h = widthAt(w, p[k * 3 + 2]) * 1.6, dx = c * h, dy = -c * h; // half the nib's length, up and to the right
+    const q = [[ax - dx, ay - dy], [ax + dx, ay + dy], [bx + dx, by + dy], [bx - dx, by - dy]];
+    if (2 * (dx * (by - ay) - dy * (bx - ax)) < 0) q.reverse(); // one winding for every piece, so overlaps never cancel
+    q.forEach(([x, y], i) => (i ? out.lineTo(x, y) : out.moveTo(x, y)));
+    out.closePath();
+  }
+}
+
 export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string) {
-  const p = steady(s);
-  const colour = s.c === "ink" ? ink : s.c;
-  ctx.strokeStyle = ctx.fillStyle = colour;
-  if (s.e) {
-    // One path at one width, so the see-through ink does not darken where segments meet.
-    ctx.globalAlpha = 0.4;
-    ctx.lineWidth = s.w;
+  ctx.strokeStyle = ctx.fillStyle = s.c === "ink" ? ink : s.c;
+  if (typeof CanvasRenderingContext2D === "undefined" || !(ctx instanceof CanvasRenderingContext2D)) { // an export's context takes the same outline, piece by piece
+    const p = steady(s);
     ctx.beginPath();
-    ctx.moveTo(p[0], p[1]);
-    for (let i = 3; i + 2 < p.length; i += 3) ctx.lineTo(p[i], p[i + 1]);
-    if (p.length < 6) ctx.lineTo(p[0] + 0.01, p[1]);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    return;
-  }
-  if (s.nib === "chisel") { // the sweep of a flat nib held at 45 degrees: thick across it, a hairline along it
-    const n = p.length / 3, c = Math.SQRT1_2;
-    ctx.beginPath();
-    for (let k = 0; k < Math.max(1, n - 1); k++) {
-      const [ax, ay, bx, by] = [p[k * 3], p[k * 3 + 1], p[(k + 1) * 3] ?? p[k * 3], p[(k + 1) * 3 + 1] ?? p[k * 3 + 1]];
-      const h = widthAt(s.w, p[k * 3 + 2]) * 1.6, dx = c * h, dy = -c * h; // half the nib's length, up and to the right
-      const q = [[ax - dx, ay - dy], [ax + dx, ay + dy], [bx + dx, by + dy], [bx - dx, by - dy]];
-      if (2 * (dx * (by - ay) - dy * (bx - ax)) < 0) q.reverse(); // one winding for every piece, so overlaps never cancel
-      q.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.closePath();
-    }
+    if (s.e) { ctx.globalAlpha = 0.4; ctx.lineWidth = s.w; centre(ctx, p); ctx.stroke(); ctx.globalAlpha = 1; return; }
+    if (s.nib === "chisel") chisel(ctx, p, s.w); else strokeOutline(ctx, p, s.w);
     ctx.fill();
     return;
   }
-  if (p.length < 6) {
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], widthAt(s.w, p[2]) / 2, 0, 2 * Math.PI);
-    ctx.fill();
-    return;
+  const from = shiftOf(s), base = (from?.of ?? s) as BoardStroke; // a stroke that was only moved keeps the outline it had
+  const thin = s.e || s.w * detail.scale < THIN_PX;
+  let c = paths.get(base);
+  if (!c || c.smooth !== oldInk.smooth) paths.set(base, (c = { smooth: oldInk.smooth }));
+  let path = thin ? c.thin : c.full;
+  if (!path) {
+    path = new Path2D();
+    const p = steady(base);
+    if (thin) centre(path, p); else if (s.nib === "chisel") chisel(path, p, s.w); else strokeOutline(path, p, s.w);
+    if (thin) c.thin = path; else c.full = path;
   }
-  // Curves through the midpoints of the samples, each bent toward its sample, so far-apart samples do not show as corners.
-  const n = p.length / 3;
-  const mx = (k: number) => (p[k * 3] + p[k * 3 + 3]) / 2, my = (k: number) => (p[k * 3 + 1] + p[k * 3 + 4]) / 2;
-  // Length along the line to each sample, so the ends can taper.
-  const along = new Float64Array(n);
-  for (let k = 1; k < n; k++) along[k] = along[k - 1] + Math.hypot(p[k * 3] - p[k * 3 - 3], p[k * 3 + 1] - p[k * 3 - 2]);
-  const total = along[n - 1];
-  const piece = (k: number, draw: () => void) => {
-    ctx.lineWidth = widthAt(s.w, p[k * 3 + 2]) * taperAt(along[k], total, s.w);
-    ctx.beginPath();
-    draw();
-    ctx.stroke();
-  };
-  piece(0, () => { ctx.moveTo(p[0], p[1]); ctx.lineTo(mx(0), my(0)); });
-  for (let k = 1; k < n - 1; k++) piece(k, () => { ctx.moveTo(mx(k - 1), my(k - 1)); ctx.quadraticCurveTo(p[k * 3], p[k * 3 + 1], mx(k), my(k)); });
-  piece(n - 1, () => { ctx.moveTo(mx(n - 2), my(n - 2)); ctx.lineTo(p[(n - 1) * 3], p[(n - 1) * 3 + 1]); });
+  if (from) ctx.translate(from.dx, from.dy);
+  if (thin) { // one path at one width, so see-through ink does not darken where it crosses itself
+    if (s.e) ctx.globalAlpha = 0.4;
+    ctx.lineWidth = s.e ? s.w : Math.max(s.w, 0.9 / detail.scale);
+    ctx.stroke(path);
+    if (s.e) ctx.globalAlpha = 1;
+  } else ctx.fill(path);
+  if (from) ctx.translate(-from.dx, -from.dy);
 }
 
 /** Paper: lines, a grid or dots every PAPER_STEP board units, over the part of the board in view. */
@@ -159,6 +167,38 @@ export function paintPaper(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: 
     for (let y = fy; y <= y1; y += PAPER_STEP) { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
     if (paper === "grid") for (let x = fx; x <= x1; x += PAPER_STEP) { ctx.moveTo(x, y0); ctx.lineTo(x, y1); }
     ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+const strip = { c: null as HTMLCanvasElement | null };
+/**
+ * The paper on screen, in device pixels: every line and dot sits on whole ones, so it is crisp at any zoom. As a zoom out
+ * crowds them, they fade and leave every fifth, then every twenty-fifth.
+ */
+export function paintGrid(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: View, dpr: number, W: number, H: number, ink: string) {
+  if (paper === "plain") return;
+  let gap = PAPER_STEP * v.z;
+  while (gap < 6) gap *= 5;
+  const t = Math.min(1, (gap - 6) / 8), px = paper === "dots" ? Math.max(1, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
+  const full = paper === "dots" ? 0.14 : (0.14 * dpr) / px, thin = full * t * t * (3 - 2 * t);
+  ctx.fillStyle = ink;
+  for (const [step, alpha] of [[gap * dpr, thin], [gap * 5 * dpr, (full - thin) / (1 - thin)]]) { // the fives, over the rest, come to the full strength
+    if (alpha < 0.004) continue;
+    ctx.globalAlpha = Math.min(1, alpha);
+    const x0 = (((v.x * dpr) % step) + step) % step, y0 = (((v.y * dpr) % step) + step) % step, c = Math.floor(px / 2);
+    if (paper === "dots") { // one row of dots, laid down once a row
+      const s = (strip.c ??= document.createElement("canvas"));
+      if (s.width !== W || s.height !== px) { s.width = W; s.height = px; }
+      const g = s.getContext("2d")!;
+      g.clearRect(0, 0, W, px);
+      g.fillStyle = ink;
+      for (let x = x0 - step; x < W + px; x += step) g.fillRect(Math.round(x) - c, 0, px, px);
+      for (let y = y0 - step; y < H + px; y += step) ctx.drawImage(s, 0, Math.round(y) - c);
+      continue;
+    }
+    for (let y = y0; y < H; y += step) ctx.fillRect(0, Math.round(y) - c, W, px);
+    if (paper === "grid") for (let x = x0; x < W; x += step) ctx.fillRect(Math.round(x) - c, 0, px, H);
   }
   ctx.globalAlpha = 1;
 }
@@ -527,9 +567,11 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else paintImage(ctx, it, isLight(ink) === true);
 }
 
+const dotsOf = new WeakMap<BoardItem[], [number, number][]>(); // worked out once a list: every tile of the board asks
+export const dotsFor = (items: BoardItem[]) => { let d = dotsOf.get(items); if (!d) dotsOf.set(items, (d = items.some(isWire) ? junctions(items) : [])); return d; };
 /** The dots where three or more wires (and part leads) meet, in each wire's colour. */
 export function paintJunctions(ctx: CanvasRenderingContext2D, items: BoardItem[], ink: string) {
-  const dots = junctions(items);
+  const dots = dotsFor(items);
   if (!dots.length) return;
   ctx.fillStyle = colourOf(items.find(isWire)?.c ?? "ink", ink);
   for (const [x, y] of dots) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * Math.PI); ctx.fill(); }

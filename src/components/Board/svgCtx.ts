@@ -65,7 +65,7 @@ export class SvgCtx {
     let sweep = a1 - a0;
     if (!ccw && sweep < 0) sweep += 2 * Math.PI; if (ccw && sweep > 0) sweep -= 2 * Math.PI;
     if (Math.abs(a1 - a0) >= 2 * Math.PI - 1e-9) sweep = ccw ? -2 * Math.PI : 2 * Math.PI;
-    const n = Math.max(8, Math.ceil((Math.abs(sweep) * Math.max(rx, ry) * this.k) / 3)), [c, s] = [Math.cos(rot), Math.sin(rot)];
+    const n = Math.max(16, Math.ceil((Math.abs(sweep) * Math.max(rx, ry) * this.k) / 3)), [c, s] = [Math.cos(rot), Math.sin(rot)];
     for (let i = 0; i <= Math.min(n, 720); i++) {
       const t = a0 + (sweep * i) / Math.min(n, 720), [ex, ey] = [rx * Math.cos(t), ry * Math.sin(t)];
       this.lineTo(cx + ex * c - ey * s, cy + ex * s + ey * c);
