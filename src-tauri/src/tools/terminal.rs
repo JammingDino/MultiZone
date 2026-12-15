@@ -1525,6 +1525,7 @@ mod tests {
         assert_eq!(r.output.trim(), "got <secret:TERM_TOK>");
         let cmd = format!("echo this-is-padding-padding-pad {value}");
         let out = start(&json!({ "command": cmd, "shell": "bash", "until": "exit" }), &db, "csec", None, &json!({})).await.unwrap();
+        ui_start(&db, "csec", Some("true".into()), Some("bash".into()), None, Some(format!("deploy {value}"))).await.unwrap();
         let listed = serde_json::to_string(&ui_list(&db, "csec").await.unwrap()).unwrap();
         for text in [&out, &listed] {
             assert!(!text.contains("tok-term") && text.contains("<secret:TERM_TOK>"), "{text}");
