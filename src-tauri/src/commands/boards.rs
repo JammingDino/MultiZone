@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, State};
 
 /// shortcut: a board's strokes are rewritten whole on every save; past ~5 MB
 /// that gets slow, so split strokes into rows of their own when boards grow.
-const MAX_STROKES_BYTES: usize = 8 * 1024 * 1024;
+const MAX_STROKES_BYTES: usize = 24 << 20;
 
 /// A save whose `baseRev` is no longer the board's `updatedAt` (HTTP 409); the window and guest page look for "stale:".
 pub const STALE: &str = "stale: the board changed since you read it; read it again, merge, and save";
@@ -140,7 +140,7 @@ pub(crate) fn items_text(items: &Value) -> AppResult<String> {
     }
     let text = items.to_string();
     if text.len() > MAX_STROKES_BYTES {
-        return Err(AppError::Invalid(format!("items are {} bytes; a board holds at most {MAX_STROKES_BYTES}", text.len())));
+        return Err(AppError::Invalid(format!("this board is full: its items are {:.1} MB and a board holds {} MB; move some to another board, or delete a picture", text.len() as f64 / 1048576.0, MAX_STROKES_BYTES >> 20)));
     }
     Ok(text)
 }
@@ -810,6 +810,10 @@ mod tests {
         for bad in [json!("x"), json!([1, null, "a"]), json!([{ "s": "no type" }]), json!([{ "t": 5 }])] {
             assert!(items_text(&bad).is_err(), "{bad}");
         }
+        let words = |n: usize| items_text(&json!([{ "t": "note", "s": "a".repeat(n) }]));
+        assert!(words(20 << 20).is_ok());
+        assert!(words(MAX_STROKES_BYTES).unwrap_err().to_string().contains("this board is full"));
+        assert!(MAX_STROKES_BYTES < crate::api::BOARD_BODY, "a full board still fits in a request");
     }
 
     async fn pool() -> SqlitePool {

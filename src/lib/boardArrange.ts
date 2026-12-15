@@ -1,4 +1,4 @@
-import { bounds, connectorPath, edgePoint, ensureId, relink, turnOf, unionBox, withPts, type Box } from "./board.ts";
+import { bounds, connectorPath, edgePoint, ensureId, relink, strokeTo, turnOf, unionBox, withPts, type Box } from "./board.ts";
 import { pinsOf } from "./symbols.ts";
 import type { BoardItem, BoardShape } from "./types.ts";
 
@@ -97,7 +97,7 @@ export function flipItems(items: BoardItem[], axis: Axis, box: Box): BoardItem[]
   const c = axis === "x" ? box[0] + box[2] : box[1] + box[3], X = (v: number) => (axis === "x" ? c - v : v), Y = (v: number) => (axis === "y" ? c - v : v);
   return items.map((it) => {
     switch (it.t) {
-      case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
+      case "stroke": return { ...it, p: strokeTo(it.p, X, (_, y) => Y(y)) };
       case "shape": return withPts({ ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.rot ? { rot: -it.rot } : {}) }, (x, y) => [X(x), Y(y)]);
       case "dim": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), off: -it.off };
       case "ruler": return { ...it, x1: X(it.x2), y1: Y(it.y2), x2: X(it.x1), y2: Y(it.y1) }; // the strip stays on the left of its direction, so the ends swap

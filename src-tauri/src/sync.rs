@@ -16,7 +16,7 @@
 //!   computer's clock corrected by the measured skew; a tie goes to the computer.
 //! - A board changed (differently) on both sides keeps both: the computer's version stays the
 //!   board, the phone's becomes a copy "… (this phone)" on both devices. Board versions and
-//!   board audio stay on their device; a board over 16 MB is not sent.
+//!   board audio stay on their device; a board over 32 MB is not sent.
 //! - Reminders sync, so a phone notifies too; which ones a device has shown (`reminders_fired`)
 //!   stays on it.
 //! - Locked chats, providers, keys, zones and projects stay on their device;
@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Synced tables, in the order rows are applied (parents first).
 pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "reminders"];
 /// A board row bigger than this (its items, with any pasted images) stays on its device.
-const BOARD_MAX: usize = 16_000_000;
+const BOARD_MAX: usize = 32_000_000; // above what a board may hold, so any board that saves also syncs
 /// On the phone, the origin of rows written from the computer.
 pub const COMPUTER: &str = "computer";
 const PAGE: i64 = 500;

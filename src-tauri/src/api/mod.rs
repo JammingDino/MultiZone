@@ -255,7 +255,7 @@ pub(crate) async fn call_in_process(
 #[derive(Clone, Copy)]
 pub(crate) struct FromAgent;
 
-const BOARD_BODY: usize = 32 << 20;
+pub(crate) const BOARD_BODY: usize = 32 << 20;
 
 /// A guest's few routes, each pinned to their one chat by their own token,
 /// which `auth_mw` never accepts — so every other route answers them 401.
@@ -372,7 +372,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/compete/:id/pick", post(h::pick_compete))
         .route("/api/chats/:id/reviews", get(h::list_reviews))
         .route("/api/reviews/:id", get(h::get_review))
-        // A board's items (pictures inside) are up to 8 MB, a recording 24 MB: past axum's 2 MB default these were refused.
+        // A board's items (pictures inside) are up to 24 MB, as is a recording: past axum's 2 MB default these were refused.
         .route("/api/boards", get(h::list_boards).post(h::create_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/boards/:id", get(h::get_board).patch(h::update_board).delete(h::delete_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/notebooks", get(h::list_notebooks).post(h::create_notebook))

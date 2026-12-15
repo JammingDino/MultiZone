@@ -650,7 +650,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       } catch (e0) {
         let e = e0;
         if (isStale(e)) try { await takeRef.current(); return await push(); } catch (e1) { e = e1; } // someone saved first: theirs with mine, then again
-        setState(plainError(e));
+        setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open.`);
         if (!saveTimer.current) saveTimer.current = window.setTimeout(save, 5000); // still only here: try again
       }
     };
@@ -3487,9 +3487,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         />
       )}
       {state !== "ready" && (
-        <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">
-          {state === "loading" ? "Loading the board…" : state}
-        </p>
+        state === "loading" ? <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">Loading the board…</p>
+          : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(32rem,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
     </div>
   );

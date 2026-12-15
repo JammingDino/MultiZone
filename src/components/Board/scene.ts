@@ -1,11 +1,17 @@
-import { bounds, inlineTex, type Box, type Units, type View } from "@/lib/board";
+import { bounds, inlineTex, shiftOf, type Box, type Units, type View } from "@/lib/board";
 import type { BoardItem, BoardMath } from "@/lib/types";
 import { detail, dotsFor, inkBox, oldInk, paintItem, paintJunctions, paperFill, startLabels } from "./paint";
 import { BoardTiles, type Change, type Source } from "./tiles";
 
 const boxes = new WeakMap<BoardItem, Box>();
-/** An item's box, worked out once. */
-export const itemBox = (it: BoardItem) => { let b = boxes.get(it); if (!b) boxes.set(it, (b = bounds(it))); return b; };
+/** An item's box, worked out once; a line that was only moved has the box it had, moved. */
+export const itemBox = (it: BoardItem): Box => {
+  const s = shiftOf(it);
+  if (s) { const o = itemBox(s.of); return [o[0] + s.dx, o[1] + s.dy, o[2] + s.dx, o[3] + s.dy]; }
+  let b = boxes.get(it);
+  if (!b) boxes.set(it, (b = bounds(it)));
+  return b;
+};
 /** Its size was only now measured (typeset maths). */
 export const remeasure = (it: BoardItem) => void boxes.delete(it);
 /** The box round several items, from their kept boxes. */
