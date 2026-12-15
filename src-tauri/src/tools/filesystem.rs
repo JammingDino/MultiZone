@@ -907,10 +907,16 @@ fn is_within_roots(path: &Path, roots: &[PathBuf]) -> bool {
             loop {
                 if let Some(p) = cur.parent() {
                     cur = p.to_path_buf();
-                    if let Ok(c) = cur.canonicalize() {
-                        // Reconstruct the full intended path under the canonical parent
-                        let suffix = path.strip_prefix(&cur).unwrap_or(path);
-                        return Ok(c.join(suffix));
+                    if let Ok(mut c) = cur.canonicalize() {
+                        // The full intended path under the canonical parent. Nothing below it exists yet, so a
+                        // `..` is taken back by name: `new/../../x` leads out once `new` has been made.
+                        for part in path.strip_prefix(&cur).unwrap_or(path).components() {
+                            match part {
+                                std::path::Component::ParentDir => drop(c.pop()),
+                                part => c.push(part),
+                            }
+                        }
+                        return Ok(c);
                     }
                 } else {
                     break;
@@ -3850,5 +3856,18 @@ mod tests {
         let diff = v["diff"].as_str().unwrap();
         assert!(diff.starts_with("@@ -1,4 +1,4 @@"), "{diff}");
         assert!(diff.contains("-alpha\n+ALPHA") && diff.contains("-beta\n+BETA"), "{diff}");
+    }
+
+    /// `new/../../x`: the folder `new` is made before the write, and then the `..`s would have led out.
+    #[tokio::test]
+    async fn a_folder_that_is_not_there_yet_does_not_hide_a_way_out() {
+        let s = Sandbox::new("dotdot");
+        let root = s.root.join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.to_string_lossy().into_owned();
+        let out = create_file(&json!({ "path": "new/../../out.txt", "content": "x" }), &json!({}), Some(&dir), CHAT).await.unwrap();
+        assert!(out.contains("outside the project directory"), "{out}");
+        assert!(!s.root.join("out.txt").exists());
+        assert!(create_file(&json!({ "path": "new/../in.txt", "content": "x" }), &json!({}), Some(&dir), CHAT).await.unwrap().contains("\"ok\":true"));
     }
 }
