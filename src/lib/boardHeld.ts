@@ -2,7 +2,7 @@ import { inlineTex, moveItem } from "./board.ts";
 import type { BoardItem } from "./types.ts";
 
 /** Items on their way somewhere, all by the same amount. */
-export interface Carry { from: BoardItem[]; ids: Set<number>; dx: number; dy: number }
+export interface Carry { from: BoardItem[]; ids: Set<number>; dx: number; dy: number; /** the list with them moved, once someone has asked for it */ made?: BoardItem[] }
 
 /**
  * The items of the page in front. `current` is always the list as it stands. While many are dragged together it is worked
@@ -11,12 +11,14 @@ export interface Carry { from: BoardItem[]; ids: Set<number>; dx: number; dy: nu
  */
 export class Held {
   carry: Carry | null = null;
+  /** The last one, put down. */
+  landed: Carry | null = null;
   private list: BoardItem[] | null = [];
   get current(): BoardItem[] {
     const c = this.carry;
-    return (this.list ??= c!.from.map((it, i) => (c!.ids.has(i) ? moveItem(it, c!.dx, c!.dy) : it)));
+    return (this.list ??= c!.made = c!.from.map((it, i) => (c!.ids.has(i) ? moveItem(it, c!.dx, c!.dy) : it)));
   }
-  set current(l: BoardItem[]) { this.list = l; this.carry = null; }
+  set current(l: BoardItem[]) { this.list = l; this.landed = this.carry?.made ? this.carry : null; this.carry = null; }
   move(from: BoardItem[], ids: Set<number>, dx: number, dy: number) { this.carry = { from, ids, dx, dy }; this.list = null; }
 }
 
