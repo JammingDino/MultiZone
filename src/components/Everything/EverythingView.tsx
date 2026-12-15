@@ -3,6 +3,7 @@ import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, Che
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { openBoard } from "@/components/Sidebar/BoardList";
+import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { takePendingQuery, takePendingMail, openMail } from "@/lib/everything";
 import { phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
@@ -308,7 +309,7 @@ function EverythingBody() {
                 return (
                   <li key={`${h.kind}:${h.sourceId}:${h.ref}:${i}`}>
                     {heading && <div className="mb-1 mt-2 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Week of {day(weekOf(h.at))}</div>}
-                    <button onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} className="w-full rounded-md px-2 py-1.5 text-left transition hover:bg-[var(--color-panel-hover)]">
+                    <button onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="w-full rounded-md px-2 py-1.5 text-left transition hover:bg-[var(--color-panel-hover)]">
                       <div className="flex items-center gap-1.5 text-sm">
                         <KindIcon kind={h.kind} />
                         <span className="min-w-0 truncate font-medium">{h.title}</span>

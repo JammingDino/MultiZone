@@ -41,6 +41,7 @@ import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
 import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
+import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
 import { boardOf, focusedGroup } from "@/lib/tabLayout";
 import { JOIN } from "@/components/Chat/ShareChat";
@@ -70,6 +71,8 @@ type Item = {
   group: string;
   icon: React.ReactNode;
   run: () => void;
+  /** A board's row: its right-click menu. */
+  boardId?: string;
   /** Its own matcher, in place of the label and detail. */
   score?: (query: string) => number | null;
 };
@@ -187,7 +190,7 @@ function Palette() {
     );
 
     for (const b of s.boards) {
-      out.push({ id: `board:${b.id}`, label: `Open board: ${b.title}`, detail: "Boards", group: "Boards", icon: <PenLine size={14} />, run: go(() => openBoard(b.id)) });
+      out.push({ id: `board:${b.id}`, label: `Open board: ${b.title}`, detail: "Boards", group: "Boards", icon: <PenLine size={14} />, run: go(() => openBoard(b.id)), boardId: b.id });
     }
 
     // Chats, most-recent first. Sub-agents and branches are included — they are
@@ -447,6 +450,7 @@ function Palette() {
                     data-active={activeRow}
                     onMouseMove={() => setCursor(i)}
                     onClick={it.run}
+                    onContextMenu={(e) => { if (it.boardId) { closeAll(); openBoardMenu(e, it.boardId); } }}
                     className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition ${
                       activeRow ? "bg-[var(--color-panel-hover)]" : ""
                     }`}
