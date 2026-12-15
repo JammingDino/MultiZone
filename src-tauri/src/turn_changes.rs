@@ -22,8 +22,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// A folder with more files than this is listed as far as the cap and marked
-/// truncated: a turn must never stall on a home directory.
-const MAX_FILES: usize = 20_000;
+/// truncated. The 2 s walk budget is what really bounds a scan (30k files
+/// take ~0.3 s); this only caps memory on a home directory.
+const MAX_FILES: usize = 300_000;
 const WALK_BUDGET: Duration = Duration::from_secs(2);
 /// Per turn. An agent that generated ten thousand files gets the first 500.
 /// A scan slower than this stops the per-tool-call rescans (see `Tracker::slow`).
@@ -1071,5 +1072,43 @@ mod tests {
         let files = finish(&db, "c5", "t5", None).await;
         assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["both.txt"]);
     }
-}
 
+    /// 30k files, plain and in git: a shell-made file, an edit and a delete are all
+    /// seen, with no truncation, and the scan stays fast.
+    #[test]
+    fn a_30k_file_folder_is_scanned_whole() {
+        for git_repo in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = tmp.path();
+            for i in 0..30_000 {
+                write(d, &format!("d{}/f{i}.txt", i % 300), "x\n");
+            }
+            if git_repo {
+                sh(d, &["init", "-q"]);
+                sh(d, &["add", "."]);
+                sh(d, &["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-qm", "i"]);
+            }
+            let root = root_for(d);
+            let t = Instant::now();
+            let a = scan(&root);
+            eprintln!("git={git_repo} scan {:?}", t.elapsed());
+            write(d, "d1/f1.txt", "x\ny\n");
+            std::fs::remove_file(d.join("d2/f2.txt")).unwrap();
+            write(d, "made-by-shell.txt", "new");
+            let t = Instant::now();
+            let b = scan(&root);
+            eprintln!("git={git_repo} rescan {:?}", t.elapsed());
+            assert!(!a.truncated && !b.truncated);
+            let mut got = diff(&root, &a, &b);
+            got.sort();
+            assert_eq!(
+                got,
+                vec![
+                    ("d1/f1.txt".to_string(), "changed"),
+                    ("d2/f2.txt".to_string(), "deleted"),
+                    ("made-by-shell.txt".to_string(), "created"),
+                ]
+            );
+        }
+    }
+}
