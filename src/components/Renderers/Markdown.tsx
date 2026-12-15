@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactElement } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -141,6 +141,40 @@ const OURS = new RegExp(
   `\\\\newcommand(\\s*\\{?\\s*\\\\(?:${Object.keys(KATEX_MACROS).map((k) => k.slice(1)).join("|")})(?![a-zA-Z]))`,
   "g",
 );
+/**
+ * Parsed answers, so coming back to a chat draws it without parsing it again. React elements are plain data and can be
+ * drawn any number of times; the same text always parses to the same ones. Least recently used go first.
+ */
+const parsed = new Map<string, ReactElement>();
+let parsedChars = 0;
+const PARSED_MAX = 1_500_000;
+
+function parseOnce(text: string, plainTables: boolean): ReactElement {
+  const key = (plainTables ? "p" : "m") + text;
+  let el = parsed.get(key);
+  if (el) parsed.delete(key); // put back below, as the latest used
+  else {
+    el = parse(text, REMARK_PLUGINS, [rehypeKatexLenient], plainTables);
+    parsedChars += key.length;
+  }
+  parsed.set(key, el);
+  for (const old of parsed.keys()) {
+    if (parsedChars <= PARSED_MAX || old === key) break;
+    parsed.delete(old);
+    parsedChars -= old.length;
+  }
+  return el;
+}
+
+/** react-markdown as the plain function it is (no hooks), so its answer can be kept. */
+const parse = (text: string, remarkPlugins: unknown[], rehypePlugins: unknown[], plainTables: boolean) =>
+  ReactMarkdown({
+    children: text,
+    remarkPlugins: remarkPlugins as never,
+    rehypePlugins: rehypePlugins as never,
+    components: plainTables ? MD_COMPONENTS_PLAIN_TABLES : MD_COMPONENTS,
+  });
+
 const ownMacros = (src: string) => (src.includes("\\newcommand") ? src.replace(OURS, "\\renewcommand$1") : src);
 
 /** A streaming group's reveal animation — see lib/streamReveal.ts. */
@@ -172,26 +206,21 @@ export function Markdown({
   /** Animate text as it appears: set only while this group is still streaming. */
   reveal?: Reveal;
 }) {
-  // Append the citation plugin only when there are citations to map, so ordinary
-  // messages keep the stable module-level plugin array (no needless re-parse).
-  const remarkPlugins = useMemo(
-    () =>
-      citations && citations.length > 0
-        ? [...REMARK_PLUGINS, citationPlugin(citations)]
-        : REMARK_PLUGINS,
-    [citations],
-  );
-
-  // The reveal spans only while streaming; a finished answer is plain text.
-  const unit = reveal?.unit;
-  const rehypePlugins = useMemo(() => {
-    return unit ? [rehypeKatexLenient, [rehypeReveal, { unit }] as const] : [rehypeKatexLenient];
-  }, [unit]);
-
   // Normalize \[…\] / \(…\) and inline $$…$$ into the delimiter forms remark-math
   // renders correctly, so display equations become centered blocks instead of
   // being squeezed inline. Memoized so streaming re-renders don't repeat the work.
-  const normalized = useMemo(() => normalizeMath(ownMacros(source)), [source]);
+  // Reveal spans exist only while streaming, and citations belong to one message: only plain text is worth keeping.
+  const unit = reveal?.unit;
+  const body = useMemo(() => {
+    const text = normalizeMath(ownMacros(source));
+    if (!unit && !citations?.length) return parseOnce(text, plainTables);
+    return parse(
+      text,
+      citations?.length ? [...REMARK_PLUGINS, citationPlugin(citations)] : REMARK_PLUGINS,
+      unit ? [rehypeKatexLenient, [rehypeReveal, { unit }]] : [rehypeKatexLenient],
+      plainTables,
+    );
+  }, [source, citations, unit, plainTables]);
 
   // File citation markers carry `data-reveal-path` (see remarkCitations). They
   // are rendered deep inside remark's output, so the click is delegated from
@@ -214,13 +243,7 @@ export function Markdown({
       data-reveal={reveal?.animation}
       onClick={onClick}
     >
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins as never}
-        components={plainTables ? MD_COMPONENTS_PLAIN_TABLES : MD_COMPONENTS}
-      >
-        {normalized}
-      </ReactMarkdown>
+      {body}
     </div>
   );
 }

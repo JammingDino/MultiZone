@@ -104,7 +104,7 @@ UPDATE settings SET value=json_set(value,'$.openIn','window','$.apiEnabled',json
 // ── Run ──
 const recent = (n) => title(CHATS - n);
 const CFG = {
-  rep: 5,
+  rep: 5, panes: PANES,
   wantChat: true,
   small: [1, 2, 3, 4].map((n) => ({ title: recent(n), last: `pm-${CHATS - n}-${PER}` })),
   large: BIG ? { title: "Perf large chat", last: `pm-big-${BIG}` } : null,
