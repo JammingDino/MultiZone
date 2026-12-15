@@ -20,7 +20,7 @@
   const shown = (el) => !!el && el.getClientRects().length > 0;
   const until = async (fn, ms = 20000) => { const end = now() + ms; for (;;) { const v = fn(); if (v) return v; if (now() > end) throw new Error("timed out: " + fn); await raf(); } };
 
-  // Long tasks exist only in Chromium; everywhere, frames longer than a 60 Hz one count what they overran by.
+  // Long tasks exist only in Chromium; everywhere, frames over the screen's budget count what they overran by.
   const longTasks = [];
   try { new PerformanceObserver((l) => l.getEntries().forEach((e) => longTasks.push([e.startTime, e.duration]))).observe({ type: "longtask", buffered: true }); } catch { /* WebKit */ }
   const frames = () => {
@@ -29,7 +29,7 @@
     requestAnimationFrame(tick);
     return () => { on = false; return t; };
   };
-  const blocked = (gaps) => Math.round(gaps.reduce((n, g) => n + Math.max(0, g - 17.5), 0));
+  const blocked = (gaps) => Math.round(gaps.reduce((n, g) => n + Math.max(0, g - (cfg.budget ?? 17.5)), 0));
 
   /** One timed step: `act`, then frames until `done`, then the paint. */
   async function step(name, act, done, ms) {
@@ -41,10 +41,13 @@
     try { await until(done, ms); } catch (e) { stop(); send({ k: "fail", name, why: String(e).slice(0, 200) }); return; }
     const t = await painted() - t0;
     performance.mark("mz:" + name + ":end");
+    // What still runs once it looks done (a second render, late diagrams) is felt too: the next 400 ms count as blocked.
+    await sleep(400);
     const gaps = stop(), long = longTasks.filter(([s]) => s >= t0 - 1).reduce((n, [, d]) => n + d, 0);
     send({ k: "step", name, ms: +t.toFixed(1), sync: +sync.toFixed(1), blocked: blocked(gaps), long: Math.round(long) });
   }
-  const gapsOut = (name, gaps, extra = {}) => send({ k: "frames", name, gaps: gaps.map((g) => +g.toFixed(1)), blocked: blocked(gaps), ...extra });
+  const gapsOut = (name, gaps, extra = {}) => { performance.mark("mz:" + name + ":end"); send({ k: "frames", name, gaps: gaps.map((g) => +g.toFixed(1)), blocked: blocked(gaps), nodes: $$("*").length, ...extra }); };
+  const begin = (name) => { performance.mark("mz:" + name + ":start"); return frames(); };
 
   // ── Where things are in each app. A prototype sets `window.__mzPerfAdapter` with the same members. ──
   const covered = () => { const s = $(".mz-splash"); return !!s && s.dataset.state === "in"; };
@@ -109,9 +112,24 @@
   const clear = () => { const el = A().composer(); el.focus(); el.select(); document.execCommand("delete"); };
 
   async function scroll(name, el, px, n) {
-    const stop = frames();
+    const stop = begin(name);
     for (let i = 0; i < n; i++) { el.scrollTop += px; await raf(); }
     gapsOut(name, stop().slice(2), { to: Math.round(el.scrollTop), of: el.scrollHeight });
+  }
+
+  // Drags a pane divider back and forth, the way Trellis hears it.
+  async function resize(name) {
+    const el = $$('[data-trellis-part="divider"][data-axis="x"]').filter(shown).at(-1);
+    if (!el) return;
+    Element.prototype.setPointerCapture = () => {}; // a made-up pointer can't be captured
+    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const fire = (type, dx) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: type === "pointermove" ? -1 : 0, buttons: type === "pointerup" ? 0 : 1, clientX: x + dx, clientY: y }));
+    fire("pointerdown", 0);
+    const stop = begin(name);
+    for (let i = 1; i <= 160; i++) { fire("pointermove", Math.round(-200 * Math.sin((i / 160) * 2 * Math.PI))); await raf(); }
+    const gaps = stop().slice(2);
+    fire("pointerup", 0);
+    gapsOut(name, gaps);
   }
 
   async function use() {
@@ -129,8 +147,9 @@
       }
       await typing("keys, large chat open", 60); clear();
       const t = a.thread(); t.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
-      await scroll("scroll large chat up", t, -240, 240);
-      await scroll("scroll large chat down", a.thread(), 240, 200);
+      await scroll("scroll large chat up", t, -80, 600);
+      await scroll("scroll large chat down", a.thread(), 80, 500);
+      await sleep(500); await resize("resize pane, large chat");
     }
     for (let r = 0; r <= (a.settings === null ? -1 : rep); r++) {
       await step(r ? "open Settings" : "open Settings (first)", () => a.button("Settings").click(), () => a.dialog()?.querySelector("button, input")); await sleep(500);
@@ -143,7 +162,7 @@
     }
     for (const [i, b] of (cfg.boards ?? []).entries()) { await step(i ? "open board" : "open board (first)", () => a.open(b), () => a.board()); await sleep(700); }
     if (a.search?.()) {
-      const el = a.sidebarScroller(); await scroll("scroll sidebar", el, 240, 120); el.scrollTop = 0;
+      const el = a.sidebarScroller(); await scroll("scroll sidebar", el, 60, 400); el.scrollTop = 0;
       for (const q of cfg.queries ?? []) {
         const s = a.search(); s.focus(); s.select(); document.execCommand("delete"); await sleep(400);
         await step("sidebar search", () => type(q), () => $$("mark", s.closest("aside")).some((e) => shown(e) && e.textContent.toLowerCase().includes(q))); await sleep(200);
@@ -152,12 +171,13 @@
     }
     a.open(cfg.small[2].title); await until(() => a.msg(cfg.small[2].last)); await sleep(500);
     clear(); await typing("keys, small chat", 60); clear();
+    await resize("resize pane, small chat");
     if (cfg.large && cfg.stream) {
       a.open(cfg.large.title); await until(() => a.msg(cfg.large.last)); await sleep(800);
       a.composer().focus(); type(cfg.stream); await sleep(200);
       await step("send to first token", () => a.send(), () => a.streaming());
       await sleep(600);
-      const stop = frames(); await sleep(5000); gapsOut("stream in large chat", stop());
+      const stop = begin("stream in large chat"); await sleep(5000); gapsOut("stream in large chat", stop());
       await typing("keys, large chat streaming", 80); clear();
       const t0 = now(); while (a.streaming() && now() - t0 < 60000) await sleep(200);
     }

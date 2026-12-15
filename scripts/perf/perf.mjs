@@ -1,32 +1,37 @@
 #!/usr/bin/env node
 // How fast MultiZone is, measured the same way every time (docs/PERFORMANCE.md).
 //
-//   node scripts/perf/perf.mjs <release binary> [--seed small|heavy] [--runs 12] [--use 3] [--label before] [--surface 4]
+//   node scripts/perf/perf.mjs <release binary> [--seed small|heavy] [--runs 12] [--use 3] [--label before]
+//                              [--screen 4k|laptop|4k-150] [--cpu 3] [--panes 4] [--profile]
 //
-// Without --surface it runs the binary in its real window on a test profile of its own (never the user's), seeded with 200 chats and 20
-// boards (small) or 10,000 chats and one of 2,000 messages (heavy), against the mock provider on 127.0.0.1.
-//   --surface <n>  the main profile: the same page in Chromium (what WebView2 is) as a Surface Studio shows it,
-//           2250x1500 at scale 2, with the CPU slowed n times; with a trace of where the main thread's time goes.
-//           The backend is not slowed, so process start, SQLite and the disk are better there than on the real thing.
-//   --runs  how many launches to time (after two unmeasured ones that warm the disk cache and set the last screen)
-//   --use   how many times to play the in-use steps (driver.js)
-// Prints median / p95 per measure and writes everything to <out>/<label>-<seed>.json (--out, default $TMPDIR/mz-perf).
-// The window must stay visible and the Mac otherwise idle: a covered window gets no frames.
+// Without --screen it runs the binary in its real window on a test profile of its own (never the user's), seeded with 200 chats and
+// 20 boards (small) or 10,000 chats and one of 2,000 messages (heavy), against the mock provider on 127.0.0.1.
+//   --screen  the main measurement: the same page in Chromium (what WebView2 is) as the user's screens show it. 4k is the
+//             monitor, 3840x2160 at 100% and 4.17 ms a frame; laptop the Surface's own, 1600x1067 at 150% and 8.3 ms.
+//             Frames are not capped at 60 Hz, so a frame's gap is its cost. The traced round says where each frame's time went.
+//   --cpu     how many times slower the page's CPU is (3, and 6 for the slow case). Only the page: the backend, raster
+//             threads and GPU run at this Mac's speed, so process start, SQLite, disk and pixels are better than the real thing.
+//   --panes   chats open side by side, plus a board at 4 (default 1)
+//   --runs    how many launches to time (after two unmeasured ones that warm the disk cache and set the last screen)
+//   --use     how many times to play the in-use steps (driver.js)
+//   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
+// Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
+// Run it on an otherwise idle Mac; without --screen the window must stay visible, as a covered one gets no frames.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { homedir, tmpdir, loadavg } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { mixedAnswer, userTurn } from "../seed-content.mjs";
-import { breakdown, browser } from "./chromium.mjs";
+import { breakdown, browser, perFrame, SCREENS } from "./chromium.mjs";
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
-const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SURFACE = +opt("surface", 0), LABEL = opt("label", basename(BIN ?? ""));
+const BIN = argv[0], SEED = opt("seed", "small"), RUNS = +opt("runs", 12), USE = +opt("use", 3), SCREEN = opt("screen", ""), CPU = +opt("cpu", 3), PANES = +opt("panes", 1), PROFILE_JS = argv.includes("--profile"), LABEL = opt("label", basename(BIN ?? ""));
 if (!BIN || !existsSync(BIN) || !/^[a-zA-Z0-9-]+$/.test(LABEL)) { console.error("usage: perf.mjs <release binary> [--seed small|heavy] [--runs n] [--use n] [--label letters-digits]"); process.exit(2); }
 const OUT = opt("out", join(tmpdir(), "mz-perf")), WORK = join(OUT, "work");
 mkdirSync(WORK, { recursive: true });
-const PROFILE = `pf-${SEED}-${LABEL}`.slice(0, 32);
+const PROFILE = `pf-${SEED}`, NAME = `${LABEL}-${SEED}${SCREEN ? `-${SCREEN}-${CPU}x${PANES > 1 ? `-${PANES}panes` : ""}` : ""}`;
 const LOGIN = join(OUT, "login-url"), CATCH = join(OUT, "catch-url"); writeFileSync(CATCH, `#!/bin/sh\necho "$1" > "${LOGIN}"\n`); chmodSync(CATCH, 0o755);
 const DATA = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROFILE), DB = join(DATA, "multizone.db");
 const PORT = 8797, MOCK = 8798, TOKEN = "perfperf", HERE = new URL(".", import.meta.url).pathname;
@@ -103,7 +108,7 @@ const CFG = {
   large: BIG ? { title: "Perf large chat", last: `pm-big-${BIG}` } : null,
   boards: ["Perf board 20", "Perf board 19", "Perf board 18"],
   queries: ["quick", "lazy", "panel"],
-  stream: "mix=12 tokens=1500 delay=8 go",
+  stream: "mix=12 maths=1 tokens=1500 delay=8 go",
 };
 const webkit = () => { try { return execFileSync("pgrep", ["-f", "WebKit.framework/Versions/A/XPCServices"]).toString().trim().split("\n"); } catch { return []; } };
 const footprint = (pid) => { try { const m = /Footprint: ([\d.]+) (KB|MB|GB)/.exec(execFileSync("footprint", ["-p", pid], { stdio: ["ignore", "pipe", "ignore"] }).toString()); return m ? +m[1] * { KB: 1 / 1024, MB: 1, GB: 1024 }[m[2]] : 0; } catch { return 0; } };
@@ -120,7 +125,7 @@ async function run(cfg, after) {
   for (const s of got.filter((o) => o.k === "startup")) for (const k of Object.keys(s.at)) s.at[k] += s.origin - a.t0;
   return got;
 }
-/** The same steps in the stand-in for the Surface: the app serves its page to a Chromium of ours. */
+/** The same steps in the stand-in for WebView2: the app serves its page to a Chromium of ours. */
 async function surface(cfg) {
   rmSync(LOGIN, { force: true });
   const a = launch(null); await apiUp();
@@ -128,20 +133,23 @@ async function surface(cfg) {
   await sleep(200);
   const url = readFileSync(LOGIN, "utf8").trim(), origin = url.split("/#")[0], code = /mzlogin=([^&]+)/.exec(url)[1];
   const { token } = await (await fetch(`${origin}/api/local/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json();
-  const got = [], b = await browser({ cpu: SURFACE });
+  const got = [], b = await browser({ ...SCREENS[SCREEN], cpu: CPU });
   const js = `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: origin, token }))})}catch{};window.__MZ_PERF=${JSON.stringify({ ...cfg, sink: "console" })};\n` + readFileSync(join(HERE, "driver.js"), "utf8");
   await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: js });
   let end; b.on("Runtime.consoleAPICalled", (e) => { const t = String(e.args[0]?.value ?? ""); if (t.startsWith("[mzperf] ")) { const o = JSON.parse(decodeURIComponent(t.slice(9))); got.push(o); if (o.k === "end") end?.(); } });
   const visit = async (trace) => {
-    const done = new Promise((r) => (end = r)), stop = trace ? await b.trace() : null;
+    const done = new Promise((r) => (end = r)), stop = trace ? await b.trace(PROFILE_JS) : null;
     await b.cdp("Page.navigate", { url: origin + "/" });
     const how = await Promise.race([done, sleep(cfg.what === "use" ? 900000 : 60000).then(() => "timeout")]);
-    if (how) console.error("  surface run ended early: " + how);
+    if (how) console.error("  chromium run ended early: " + how);
     return stop ? stop() : null;
   };
+  raw.gpu = await b.gpu(); console.log("  pixels by " + raw.gpu);
   const starts = [];
   await visit(false); // the layout is stored, the HTTP cache filled
-  await api("/layout/show", "POST", { tab: BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, show: "tab" }); await sleep(1500);
+  await api("/layout/show", "POST", { tab: BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, show: "tab" });
+  for (let i = 1; i < PANES; i++) await api("/layout/show", "POST", { tab: i === 3 ? "board:pb-20" : `chat:pc-${CHATS - 10 - i}`, show: "beside" });
+  await sleep(1500);
   const reload = cfg.what; cfg.what = "startup";
   await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: "1" }).catch(() => {});
   const plain = js.replace(`"what":"${reload}"`, '"what":"startup"');
@@ -149,12 +157,12 @@ async function surface(cfg) {
   got.length = 0;
   for (let i = 0; i < RUNS; i++) { await visit(false); starts.push(got.find((o) => o.k === "startup")); got.length = 0; await sleep(400); }
   const startTrace = await visit(true); got.length = 0;
-  writeFileSync(join(OUT, `${LABEL}-${SEED}-start.png`), await b.shot());
+  writeFileSync(join(OUT, `${NAME}-start.png`), await b.shot());
   await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: ident });
   await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: js });
   cfg.what = reload;
   let uses = [], useTrace = null;
-  for (let i = 0; i < USE; i++) { got.length = 0; useTrace = await visit(i === USE - 1); uses.push([...got]); writeFileSync(join(OUT, `${LABEL}-${SEED}-use.png`), await b.shot()); }
+  for (let i = 0; i < USE; i++) { got.length = 0; useTrace = await visit(i === USE - 1); uses.push([...got]); writeFileSync(join(OUT, `${NAME}-use.png`), await b.shot()); }
   await b.close(); await a.stop();
   return { starts, uses, startTrace, useTrace };
 }
@@ -166,12 +174,13 @@ function report(all) {
   const by = (k) => [...new Set(all.filter((o) => o.k === k).map((o) => o.name))];
   for (const n of by("step")) { const s = all.filter((o) => o.k === "step" && o.name === n); row(n, s.map((o) => o.ms), `blocked ${pct(s.map((o) => o.blocked), 50)}`); }
   for (const n of by("keys")) { const s = all.filter((o) => o.k === "keys" && o.name === n); row(`${n}: work`, s.flatMap((o) => o.work)); row(`${n}: to paint`, s.flatMap((o) => o.paint)); }
-  for (const n of by("frames")) { const s = all.filter((o) => o.k === "frames" && o.name === n); row(`${n}: frame`, s.flatMap((o) => o.gaps), `blocked ${pct(s.map((o) => o.blocked), 50)}`); }
+  const budget = SCREENS[SCREEN]?.budget ?? 17.5;
+  for (const n of by("frames")) { const s = all.filter((o) => o.k === "frames" && o.name === n), g = s.flatMap((o) => o.gaps); row(`${n}: frame`, g, `over budget ${Math.round(100 * g.filter((x) => x > budget).length / g.length)}%, ${s[0].nodes} nodes`); }
   row("memory after use, MB", all.filter((o) => o.k === "memory").map((o) => o.total));
 }
 function finish() {
   for (const f of [...raw.startup.flat(), ...raw.use.flat()].filter((o) => o?.k === "fail")) console.log(`FAILED ${f.name}: ${f.why}`);
-  writeFileSync(join(OUT, `${LABEL}-${SEED}${SURFACE ? `-surface${SURFACE}` : ""}.json`), JSON.stringify({ rows, raw }, null, 1));
+  writeFileSync(join(OUT, `${NAME}.json`), JSON.stringify({ rows, raw }, null, 1));
   children.forEach((c) => c.kill("SIGTERM"));
   process.exit(0);
 }
@@ -180,24 +189,27 @@ const mock = spawn("node", [join(HERE, "../mock-provider.mjs"), "--port", String
 if (opt("fresh") !== undefined || argv.includes("--fresh")) rmSync(DATA, { recursive: true, force: true });
 if (!existsSync(DB) || sql("select count(*) from chats where id like 'pc-%'").trim() === "0") { console.log(`seeding ${PROFILE}…`); await seed(); }
 
-const raw = { label: LABEL, seed: SEED, load: loadavg(), at: new Date().toISOString(), surface: SURFACE, startup: [], use: [] };
-if (SURFACE) {
+const raw = { label: LABEL, seed: SEED, load: loadavg(), at: new Date().toISOString(), screen: SCREEN, cpu: CPU, panes: PANES, startup: [], use: [] };
+if (SCREEN) {
   sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");
-  console.log(`${LABEL} (${SEED}), 2250x1500 at 2x, CPU slowed ${SURFACE}x, load ${loadavg()[0].toFixed(1)}`);
-  const r = await surface({ ...CFG, what: "use" });
+  const scr = SCREENS[SCREEN];
+  console.log(`${NAME}, ${scr.width}x${scr.height} at ${scr.scale}x, CPU slowed ${CPU}x, ${scr.budget.toFixed(2)} ms a frame, load ${loadavg()[0].toFixed(1)}`);
+  const r = await surface({ ...CFG, budget: scr.budget, what: "use" });
   raw.startup = r.starts; raw.use = r.uses;
   for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`page: ${m}`, r.starts.map((s) => s?.at[m]).filter(Number.isFinite));
   row("page: main thread busy", r.starts.map((s) => s?.long.reduce((n, [, d]) => n + d, 0)).filter(Number.isFinite));
   raw.startWhere = breakdown(r.startTrace); console.log("start, ms by kind: " + JSON.stringify(raw.startWhere));
   report(r.uses.flat());
   if (r.useTrace) {
-    raw.useWhere = {};
+    raw.useWhere = {}; raw.frameWork = {};
+    if (PROFILE_JS) writeFileSync(join(OUT, `${NAME}-trace.json`), JSON.stringify(r.useTrace));
     const marks = r.useTrace.filter((e) => e.cat?.includes("blink.user_timing") && e.name.startsWith("mz:"));
     for (const n of new Set(marks.filter((m) => m.name.endsWith(":start")).map((m) => m.name.slice(3, -6)))) {
       const s = marks.filter((m) => m.name === `mz:${n}:start`).at(-1), e = marks.filter((m) => m.name === `mz:${n}:end`).at(-1);
-      if (s && e && e.ts > s.ts) raw.useWhere[n] = breakdown(r.useTrace, s.ts, e.ts);
+      if (s && e && e.ts > s.ts) { raw.useWhere[n] = breakdown(r.useTrace, s.ts, e.ts); raw.frameWork[n] = perFrame(r.useTrace, s.ts, e.ts); }
     }
-    for (const [n, w] of Object.entries(raw.useWhere)) console.log(`  ${n}: ${JSON.stringify(w)}`);
+    console.log("ms by kind, whole step:"); for (const [n, w] of Object.entries(raw.useWhere)) console.log(`  ${n}: ${JSON.stringify(w)}`);
+    console.log("ms per frame [median, p95]:"); for (const [n, w] of Object.entries(raw.frameWork)) if (w.frames > 5) console.log(`  ${n}: ${JSON.stringify(w)}`);
   }
   finish();
 }
