@@ -485,7 +485,7 @@ const askedAs = (command: string, args: Record<string, any>) => command + JSON.s
 /** Sends a read now; the first `invoke` of the same thing in the next few seconds gets this answer. */
 export function readAhead(command: string, args: Record<string, any> = {}) {
   const key = askedAs(command, args), answer = send(command, args);
-  answer.catch(() => {}); // whoever asks for it hears about it
+  answer.catch(() => ahead.delete(key)); // asked again instead: a locked chat refused at launch may be unlocked by then
   ahead.set(key, answer);
   setTimeout(() => ahead.delete(key), 5000); // past that it may be out of date
 }

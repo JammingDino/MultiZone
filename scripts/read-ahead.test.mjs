@@ -24,6 +24,10 @@ test("an early read answers the first call and no later one, failures included",
   await assert.rejects(t.invoke("bad"), /no/);
   t.invoke("bad").catch(() => {});
   assert.equal(n, 5);
+  t.readAhead("bad");
+  await new Promise((r) => setImmediate(r));
+  t.invoke("bad").catch(() => {});
+  assert.equal(n, 7); // it had failed before anyone asked: asked afresh, not handed the old failure
 });
 
 test("boot.ts asks as lib/tauri.ts does, or the app would ask twice", () => {
