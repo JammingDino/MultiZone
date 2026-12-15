@@ -488,7 +488,24 @@ fn in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
     SET.get_or_init(Default::default)
 }
 
-/// Is a run of this trigger going now? Its folder events are dropped meanwhile.
+/// Record a firing that won't run, and why: what was let go by must be findable.
+pub async fn skip(app: &AppHandle, trigger_id: &str, source: String, event: Value, why: &str) {
+    let db = app.state::<AppState>().db.clone();
+    let id = crate::commands::new_id();
+    let now = now_ts();
+    let _ = sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, event, status, error) VALUES (?1, ?2, ?3, ?3, ?4, ?5, 'skipped', ?6)")
+        .bind(&id)
+        .bind(trigger_id)
+        .bind(now)
+        .bind(&source)
+        .bind(event.to_string())
+        .bind(why)
+        .execute(&db)
+        .await;
+    changed(app, json!({ "id": trigger_id, "runId": id }));
+}
+
+/// Is a run of this trigger going now? Its folder events don't fire it meanwhile.
 pub fn busy(trigger_id: &str) -> bool {
     in_flight().lock().map(|f| f.contains(trigger_id)).unwrap_or(false)
 }

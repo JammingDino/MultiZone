@@ -112,6 +112,10 @@ pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
     if let Err(e) = r {
         tracing::warn!("could not keep queued message {id}: {e}");
     }
+    // Delivered while it was being written: its `forget` found no row yet, and this one would come back after a restart.
+    if !list(chat_id).iter().any(|p| p.id == id) {
+        forget(db, &[id.to_string()]).await;
+    }
 }
 
 /// The messages were delivered or discarded: drop their rows.
@@ -362,6 +366,21 @@ mod tests {
 
     async fn rows(db: &SqlitePool, chat: &str) -> Vec<(String, String)> {
         sqlx::query_as("SELECT id, state FROM pending_messages WHERE chat_id = ?1 ORDER BY seq").bind(chat).fetch_all(db).await.unwrap()
+    }
+
+    /// A steer can be delivered before its row is written; the row then stayed, and a restart offered it again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_delivered_at_once_leaves_no_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('quick', 't', 0, 0)").execute(&db).await.unwrap();
+        for _ in 0..300 {
+            let id = push("quick", None, "hi".into(), vec![], Mode::Steer);
+            let drain = { let db = db.clone(); tokio::spawn(async move { forget(&db, &take_steers("quick").into_iter().map(|p| p.id).collect::<Vec<_>>()).await }) };
+            persist(&db, "quick", &id).await;
+            drain.await.unwrap();
+        }
+        assert_eq!(rows(&db, "quick").await, []);
     }
 
     #[tokio::test]
