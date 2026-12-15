@@ -139,7 +139,7 @@ fn mark(result: String, fenced: bool) -> String {
         v["sandbox_blocked"] = json!(
             "Blocked by the shell sandbox: a write to a Windows drive outside the project was refused (\"Read-only file system\"). \
              A sandboxed wsl_exec sees only the project folder on the Windows drives. Do not try to get round it. The user can \
-             allow the folder for this zone (POST /api/zones/<zone id>/sandbox-allow) or turn the shell sandbox off for this zone or in Settings, Chat."
+             allow the folder for this zone (POST /api/zones/<zone id>/sandbox-allow) or turn the shell sandbox off for this zone or in Settings, Runs."
         );
     }
     v.to_string()

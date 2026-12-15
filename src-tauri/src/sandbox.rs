@@ -348,7 +348,7 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
             "Blocked by the shell sandbox: a write{what} was refused (\"Operation not permitted\"). A sandboxed command may write only \
              inside the project folder{place}, folders added to this chat or allowed for this zone, the temp folder and tool caches \
              (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and similar); it can read anywhere and use the network. Do not try to get \
-             round it. {how} Or the user can turn the shell sandbox off for this zone (Zones, Behaviour) or in Settings, Chat."
+             round it. {how} Or the user can turn the shell sandbox off for this zone (Zones, Behaviour) or in Settings, Runs."
         ));
         if let Some(p) = path {
             v["sandbox_blocked_path"] = json!(p);
@@ -442,6 +442,7 @@ mod tests {
             assert_eq!(v["sandbox"], "on");
             let why = v["sandbox_blocked"].as_str().unwrap();
             assert!(why.contains("/Users/x/app") && why.contains("ask the user"), "{why}");
+            assert!(why.contains("Settings, Runs") && !why.contains("Settings, Chat"), "the shell sandbox setting lives under Runs: {why}");
         } else {
             assert_eq!(v["sandbox"], "unavailable");
             assert!(v.get("sandbox_blocked").is_none());

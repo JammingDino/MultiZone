@@ -262,7 +262,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
     try { await api.deleteBoard(boardId); } catch (e) { setErr(errorText(e)); }
   };
   return (
-    <span className="flex items-center gap-1 text-xs" data-joined={joined.ended ? "ended" : "live"}>
+    <span className="flex max-w-full flex-wrap items-center gap-1 text-xs" data-joined={joined.ended ? "ended" : "live"}>
       <span className={`flex items-center gap-1 rounded p-1.5 ${joined.ended ? "text-[var(--color-text-muted)]" : "text-[var(--color-accent)]"}`}
         title={joined.ended ? "The share has ended: this copy is read-only." : `Joined from ${joined.host} as ${joined.name}`}>
         <Users size={16} />

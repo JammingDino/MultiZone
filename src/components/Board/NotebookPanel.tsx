@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, ChevronDown, ChevronUp, Circle, FileAudio, FileText, Mic, Pencil, Plus, RotateCw, Send, Square, Trash2, X } from "lucide-react";
 import * as api from "@/lib/tauri";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { plainError } from "@/lib/errors";
 import { isRemote } from "@/lib/remote/transport";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
@@ -104,9 +105,11 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
   const fail = (e: unknown) => setError(plainError(e));
   /** Folded to its title line: it does this by itself once the write-up lands, so the board shows. */
   const [folded, setFolded] = useState(false);
+  const [ask, askDialog] = useConfirmDelete();
   const was = useRef<Notebook["status"] | null>(null);
   useEffect(() => {
-    if (nb && was.current && busy(was.current) && nb.status === "ready") setFolded(true);
+    // Folds when the write-up lands, and when a finished notebook is opened (it is first seen already ready).
+    if (nb && nb.status === "ready" && (was.current === null || busy(was.current))) setFolded(true);
     was.current = nb?.status ?? null;
   }, [nb?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -168,11 +171,11 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
     return () => window.clearInterval(t);
   }, [recording]);
 
-  const replaces = () => !nb?.segments.length || window.confirm("Replace this notebook's recording and transcript? The board keeps anything you added.");
+  const replaces = async () => !nb?.segments.length || ask({ name: nb.title, action: "Replace", detail: "Replace this notebook's recording and transcript? The board keeps anything you added." });
   const record = async () => {
     setError(null);
     try { if (!localStorage.getItem(CONSENT_KEY)) { setConsent(true); return; } } catch { /* private window */ }
-    if (!computer && !replaces()) return; // a phone adds a new recording on its computer: nothing is replaced
+    if (!computer && !(await replaces())) return; // a phone adds a new recording on its computer: nothing is replaced
     try {
       if (recordsHere()) { setPage(await recordWav()); setNb(await api.startNotebookRecording(notebookId, null, true)); setSent(null); }
       else setNb(await api.startNotebookRecording(notebookId));
@@ -190,8 +193,8 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
       else setNb(await api.stopNotebookRecording(notebookId));
     } catch (e) { setPage(null); fail(e); void api.stopNotebookRecording(notebookId).then(setNb).catch(() => {}); }
   };
-  const importFile = (f: File | undefined) => {
-    if (!f || !replaces()) return;
+  const importFile = async (f: File | undefined) => {
+    if (!f || !(await replaces())) return;
     const fr = new FileReader();
     fr.onload = () => void api.setNotebookAudio(notebookId, { src: String(fr.result), name: f.name }).then(setNb).catch(fail);
     fr.readAsDataURL(f);
@@ -219,7 +222,7 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
     void api.updateNotebook(notebookId, { speakers: { [String(naming.speaker)]: naming.value.trim() } }).then(setNb).catch(fail);
     setNaming(null);
   };
-  const dropAudio = () => { if (window.confirm("Delete the audio? The transcript, write-up, board and reminders stay.")) void api.deleteNotebookAudio(notebookId).then(setNb).catch(fail); };
+  const dropAudio = async () => { if (await ask({ name: "the audio", detail: "The transcript, write-up, board and reminders stay." })) void api.deleteNotebookAudio(notebookId).then(setNb).catch(fail); };
 
   function boardIdOf(n: Notebook | null) { return n?.boardId ?? ""; }
   if (!nb) return <div className="pointer-events-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">{error ?? "Loading the notebook…"}</div>;
@@ -248,7 +251,7 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
           ? <button type="button" onClick={() => void stop()} className="flex items-center gap-1 rounded bg-[var(--color-danger,#e5484d)] px-2 py-1 text-white"><Square size={12} fill="currentColor" />Stop</button>
           : <button type="button" disabled={busy(nb.status)} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-2 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50"><Mic size={13} />Record</button>}
         <button type="button" disabled={recording || busy(nb.status)} onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50"><FileAudio size={13} />Audio file…</button>
-        <input ref={fileRef} type="file" accept="audio/*,.wav" className="hidden" onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ""; }} />
+        <input ref={fileRef} type="file" accept="audio/*,.wav" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
         {nb.hasAudio && !recording && (
           <>
             <button type="button" disabled={busy(nb.status)} onClick={() => void api.processNotebook(notebookId).then(setNb).catch(fail)} title="Transcribe and write up again" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50"><RotateCw size={13} /></button>
@@ -394,6 +397,7 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
           })}
         </section>
       )}
+      {askDialog}
     </div>
   );
 }
