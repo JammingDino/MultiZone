@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 // A canvas that only remembers: enough to check what is painted, laid down and kept.
-let made = 0, clock = 0;
+let made = 0, clock = 0, cost = 0;
 const all = []; // every canvas made
-performance.now = () => clock; // a frame is 4 ms, and painting takes no time
+performance.now = () => clock; // a frame is 4 ms, and painting a tile takes `cost`
 const context = (c) => ({ canvas: c, setTransform() {}, clearRect() {}, save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, drawImage(...a) { (c.laid ??= []).push(a); } });
 globalThis.document = { createElement: () => { made++; const c = { width: 0, height: 0, addEventListener(k, f) { (c.on ??= {})[k] = f; } }; all.push(c); c.getContext = () => (c.g ??= context(c)); return c; } };
 globalThis.window = { setTimeout: () => 0, clearTimeout: () => {} };
@@ -13,7 +13,7 @@ const { zoomAt } = await import("../src/lib/board.ts");
 
 const set = () => {
   const painted = [], added = [], asked = { n: 0 }, main = { width: 1600, height: 1000 }, ctx = context(main);
-  const t = new BoardTiles({ paint: (_g, box, r) => painted.push({ box, r }), paintAdded: (_g, box, r) => added.push({ box, r }) }, () => asked.n++);
+  const t = new BoardTiles({ paint: (_g, box, r) => { clock += cost; painted.push({ box, r }); }, paintAdded: (_g, box, r) => added.push({ box, r }) }, () => asked.n++);
   const frame = (v, ch = null, end) => { clock += 4; painted.length = added.length = 0; main.laid = []; t.draw(ctx, v, 1, 1600, 1000, ch, end); return main.laid; };
   /** The laid tiles cover the whole view, with no gap and no overlap. */
   const whole = (laid) => {
@@ -29,11 +29,58 @@ const set = () => {
 };
 const V = { x: 13, y: -40, z: 1 };
 
+test("a board put to sleep, or closed, gives its canvases back", () => { // first: nothing else is open
+  const s = set(), held = () => all.reduce((n, c) => n + c.width * c.height, 0);
+  s.frame(V);
+  assert.ok(held() >= 1600 * 1000, "the first picture");
+  s.t.free();
+  assert.equal(held(), 0, "closed on its first frame");
+  const a = set(), b = set();
+  for (const x of [a, b]) { x.settle(V); x.settle({ ...V, z: 2 }); }
+  const two = held();
+  a.t.free();
+  assert.ok(held() <= two);
+  b.t.free();
+  assert.ok(held() <= 1, "the last one closed takes the spare tiles with it");
+});
+
 test("a still board is painted once, then only laid down", () => {
   const s = set();
   s.settle(V);
   s.whole(s.frame(V));
   assert.equal(s.painted.length, 0);
+});
+
+test("the first picture is painted in one pass; then tiles take its place a few a frame, with no hole, also while it is panned", () => {
+  const s = set(), full = (laid) => { // the first picture is laid, clipped, under the cells still to come
+    const shot = laid.find(([c]) => c.width === 1600);
+    if (!shot) s.whole(laid);
+    return shot;
+  };
+  cost = 1;
+  const one = full(s.frame(V));
+  assert.ok(one, "the first frame shows the one picture");
+  assert.equal(s.painted.length, 1, "painted once, not a tile at a time");
+  assert.deepEqual(s.painted[0].box, [-13, 40, 1587, 1040]);
+  assert.deepEqual(one.slice(1), [0, 0, 1600, 1000]);
+  const laid = s.frame({ ...V, x: V.x - 30 }), shot = full(laid); // panned on while it is up: the strip it does not hold comes first
+  assert.ok(shot, "still up");
+  assert.equal(laid.filter(([c, x, , w]) => c !== shot[0] && x < 1600 && x + w >= 1600).length, 3);
+  s.settle(V);
+  assert.equal(full(s.frame(V)), undefined);
+  cost = 0;
+  assert.equal(one[0].width, 0, "and its memory is given back");
+});
+
+test("a change while the first picture is up paints it again: it never shows what is no longer so", () => {
+  const s = set();
+  cost = 1;
+  s.frame(V); s.frame(V);
+  const laid = s.frame(V, { dirty: [[100, 100, 140, 130]], added: [] });
+  assert.ok(laid.some(([c]) => c.width === 1600) && s.painted.some((p) => p.box[0] === -13 && p.box[2] === 1587), "the whole view again");
+  cost = 0;
+  s.settle(V);
+  s.whole(s.frame(V));
 });
 
 test("a pan paints only what came into view, and tiles are used again", () => {

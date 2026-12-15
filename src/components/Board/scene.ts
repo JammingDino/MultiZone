@@ -57,9 +57,10 @@ export class Scene implements Source {
   private shown = (i: number) => i !== this.now.edit && !this.lifted.has(i) && !this.hidden.has(i);
 
   private begin(scale: number) { detail.scale = scale; paperFill.c = this.now.paper; oldInk.smooth = this.now.smooth; }
-  paint(g: CanvasRenderingContext2D, at: Box, scale: number) {
+  paint(g: CanvasRenderingContext2D, at: Box, scale: number, quick = false) {
     const { items, ink } = this.now, m = SHADE / scale, box: Box = [at[0] - m, at[1] - m, at[2] + m, at[3] + m];
     this.begin(scale);
+    detail.quick = quick && items.length > 300; // fewer have their outlines made in a few ms
     startLabels(true);
     const seen: number[] = [];
     for (let i = 0; i < items.length; i++) {
@@ -71,6 +72,7 @@ export class Scene implements Source {
     paintJunctions(g, items, ink);
     startLabels(false);
     detail.scale = Infinity;
+    detail.quick = false;
   }
   paintAdded(g: CanvasRenderingContext2D, at: Box, scale: number) {
     const m = SHADE / scale, box: Box = [at[0] - m, at[1] - m, at[2] + m, at[3] + m];

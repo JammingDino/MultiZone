@@ -9,7 +9,7 @@ import type { View, Box } from "@/lib/board";
  */
 export interface Source {
   /** Paint everything in `box` (board units). The context is already clipped and scaled to `scale` pixels a unit. */
-  paint(ctx: CanvasRenderingContext2D, box: Box, scale: number): void;
+  paint(ctx: CanvasRenderingContext2D, box: Box, scale: number, quick?: boolean): void;
   /** Paint only what was just added on top (see `Change`). */
   paintAdded(ctx: CanvasRenderingContext2D, box: Box, scale: number): void;
 }
@@ -17,7 +17,6 @@ export interface Source {
 export interface Change { all?: boolean; dirty: Box[]; added: Box[] }
 
 const SIDE = 512; // device px
-const FIRST = 80; // ms the first picture may take: whole at once, not in patches, but for a very full board
 const REST = 50; // ms without a change of zoom before the sharp set for it is begun
 const STEP = 1.25; // how far a zoom may stretch the tiles before a sharper set is begun
 const WIDE = 3; // the far set: this many views across and down, at 1 / WIDE of the sharpness, for what a fast zoom out uncovers
@@ -55,6 +54,7 @@ export class BoardTiles {
   private next: Level | null = null;
   private wide: Level | null = null;
   private wideAt: { box: Box } | null = null;
+  private shot: { c: HTMLCanvasElement; g: CanvasRenderingContext2D; r: number; x: number; y: number } | null = null; // the first picture: the view in one pass, shown where its tiles are still to come
   private lastZ = 0;
   private turned = 0; // when the zoom last changed
   private idle = 0;
@@ -64,7 +64,7 @@ export class BoardTiles {
   constructor(src: Source, again: () => void) { this.src = src; this.again = again; open++; lost.add(again); }
 
   /** Forget every tile: the next frame paints them from nothing. */
-  clear() { window.clearTimeout(this.idle); give(this.show); give(this.next); give(this.wide); this.show = this.next = this.wide = null; }
+  clear() { window.clearTimeout(this.idle); give(this.show); give(this.next); give(this.wide); this.show = this.next = this.wide = null; this.drop(); }
   /** The board has closed. */
   free() { this.clear(); lost.delete(this.again); if (!--open) { for (const t of spare) t.c.width = t.c.height = 0; spare.length = 0; } }
 
@@ -122,10 +122,10 @@ export class BoardTiles {
     }
   }
 
-  /** Paint the cells of `l` in `at` not right yet, nearest the middle first, until `ms` have gone; true when all are. */
-  private fill(l: Level, at: Cells, ms: number): boolean {
+  /** Paint the cells of `l` in `at` not right yet, nearest the middle first (but `first` before any), until `ms` have gone; true when all are. */
+  private fill(l: Level, at: Cells, ms: number, first?: (i: number, j: number) => boolean): boolean {
     const need: [number, number, number][] = [], mx = (at[0] + at[2]) / 2, my = (at[1] + at[3]) / 2;
-    for (let j = at[1]; j <= at[3]; j++) for (let i = at[0]; i <= at[2]; i++) if (l.tiles.get(`${i},${j}`)?.st !== 2) need.push([i, j, Math.hypot(i - mx, j - my)]);
+    for (let j = at[1]; j <= at[3]; j++) for (let i = at[0]; i <= at[2]; i++) if (l.tiles.get(`${i},${j}`)?.st !== 2) need.push([i, j, Math.hypot(i - mx, j - my) + (first?.(i, j) ? -1e6 : 0)]);
     need.sort((a, b) => a[2] - b[2]);
     const t0 = performance.now();
     let n = 0;
@@ -165,6 +165,18 @@ export class BoardTiles {
     return bare;
   }
 
+  private drop() { if (this.shot) this.shot.c.width = this.shot.c.height = 0; this.shot = null; }
+  /** Paint the view whole, once: a line is drawn once where tiles draw it in each it crosses, and nothing waits for the pixels. */
+  private shoot(v: View, dpr: number, W: number, H: number) {
+    const r = v.z * dpr, x = Math.round(v.x * dpr), y = Math.round(v.y * dpr);
+    if (!this.shot) { const c = document.createElement("canvas"); this.shot = { c, g: c.getContext("2d")!, r, x, y }; }
+    const { c, g } = Object.assign(this.shot, { r, x, y });
+    c.width = W; c.height = H; // empties it too
+    g.setTransform(r, 0, 0, r, x, y);
+    g.lineCap = g.lineJoin = "round";
+    this.src.paint(g, [-x / r, -y / r, (W - x) / r, (H - y) / r], r, true);
+  }
+
   /** One frame: `ctx` is the whole board's canvas (W by H device px), its transform left as the identity. `end`: the view a glide is on its way to. */
   draw(ctx: CanvasRenderingContext2D, v: View, dpr: number, W: number, H: number, ch: Change | null, end: View = v) {
     if (!W || !H) return;
@@ -173,12 +185,14 @@ export class BoardTiles {
     const still = now - this.turned > REST; // between two moves of a pinch there are frames where nothing moved: those are not the end of it
     const near = (a: number) => Math.abs(a / r - 1) < 1e-6, drift = (a: number) => Math.max(a / r, r / a);
     if (ch) this.apply(ch, this.show && this.cells(this.show.r, v, dpr, W, H));
-    let more = false;
-    if (!this.show || drift(this.show.r) > JUMP) { give(this.show); this.show = { r, tiles: new Map() }; }
+    let more = false, shoot = !!ch && !!this.shot; // the first picture never outlives a change
+    if (!this.show || drift(this.show.r) > JUMP) { give(this.show); this.show = { r, tiles: new Map() }; shoot = true; }
     if (near(this.show.r)) {
       if (this.next) { give(this.next); this.next = null; }
-      const at = this.cells(this.show.r, v, dpr, W, H), first = !this.show.tiles.size;
-      more = !this.fill(this.show, at, first ? FIRST : 2);
+      const at = this.cells(this.show.r, v, dpr, W, H);
+      const s = this.shot, X = Math.round(v.x * dpr), Y = Math.round(v.y * dpr);
+      const past = (i: number, at: number, was: number, size: number) => Math.max(0, i * SIDE + at) + was - at < 0 || Math.min(size, (i + 1) * SIDE + at) + was - at > size; // in view, and not on the first picture
+      more = shoot || !this.fill(this.show, at, 2, s ? (i, j) => past(i, X, s.x, W) || past(j, Y, s.y, H) : undefined);
       if (!more) this.trim(this.show, at);
     } else {
       const aim = end.z * dpr; // a glide's sharp set is painted for where it will stop, so it is ready when it gets there
@@ -194,7 +208,17 @@ export class BoardTiles {
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const bare = this.lay(ctx, this.show, v, dpr, this.cells(this.show.r, v, dpr, W, H));
-    if (bare.length && this.wide && drift(this.wide.r) < 16) {
+    if (!bare.length) this.drop();
+    else if (this.shot || shoot) {
+      if (shoot) this.shoot(v, dpr, W, H);
+      const s = this.shot!, k = r / s.r, X = Math.round(v.x * dpr - s.x * k), Y = Math.round(v.y * dpr - s.y * k);
+      ctx.save();
+      ctx.beginPath();
+      for (const b of bare) ctx.rect(b[0], b[1], b[2], b[3]);
+      ctx.clip();
+      ctx.drawImage(s.c, X, Y, Math.round(W * k), Math.round(H * k));
+      ctx.restore();
+    } else if (this.wide && drift(this.wide.r) < 16) {
       ctx.save();
       ctx.beginPath();
       for (const b of bare) ctx.rect(b[0], b[1], b[2], b[3]);

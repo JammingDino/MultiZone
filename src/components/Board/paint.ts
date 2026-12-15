@@ -1,6 +1,6 @@
 import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
-import { strokeOutline, type PathSink } from "./strokePath";
+import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
@@ -99,7 +99,7 @@ function steady(s: BoardStroke): number[] {
 }
 
 /** Device pixels a board unit covers in the picture being painted; whoever paints small sets it, so ink thinner than a pixel is drawn as a plain line. */
-export const detail = { scale: Infinity };
+export const detail = { scale: Infinity, /** the first picture of a full board: lines with no outline yet are drawn the quick way */ quick: false };
 export const THIN_PX = 1.4; // a nib under this shows neither pressure nor taper
 const paths = new WeakMap<BoardStroke, { smooth: number; full?: Path2D; thin?: Path2D }>();
 export const centre = (out: Pick<PathSink, "moveTo" | "lineTo">, p: number[]) => {
@@ -135,6 +135,12 @@ export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string
   let c = paths.get(base);
   if (!c || c.smooth !== oldInk.smooth) paths.set(base, (c = { smooth: oldInk.smooth }));
   let path = thin ? c.thin : c.full;
+  if (!path && detail.quick && !thin && s.nib !== "chisel" && s.p.length >= 6 && ctx.globalAlpha === 1 && isLight(ctx.fillStyle as string) !== null) { // see-through ink would darken where its runs meet
+    if (from) ctx.translate(from.dx, from.dy);
+    strokeQuick(ctx, steady(base), s.w, detail.scale);
+    if (from) ctx.translate(-from.dx, -from.dy);
+    return;
+  }
   if (!path) {
     path = new Path2D();
     const p = steady(base);
