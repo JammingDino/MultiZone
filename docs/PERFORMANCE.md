@@ -53,7 +53,7 @@ Trellis is changed as it is built (`scripts/trellis-patch.ts`), never in `node_m
 
 **What it can't show.** Only the page is slowed: SQLite, the disk, raster threads and the GPU run at this M4 Pro's speed, so starting the process and drawing pixels will be slower on the Surface than here. There was no Windows machine. And slowing works by stopping the thread about 2 ms at a time, so many short frames read 2 to 2.5 ms longer than they are: for **work per frame**, the table at full speed ("1x") times 3 is the better guess.
 
-To see it on the real machine: **Settings > Data > Speed report** (or `GET /api/speed-report`) gives launch times, how long actions took, frame times on this screen, the GPU that draws, disk and battery, as text to copy. It holds no chat text, names or file paths, and is sent nowhere.
+To see it on the real machine: **Settings > Data > Speed report** (or `GET /api/speed-report`) gives launch times, how long actions took, frame times on this screen, the GPU that draws, what MultiZone used while open, state by state ([PERFORMANCE_IDLE.md](PERFORMANCE_IDLE.md#while-it-is-open-state-by-state)), disk and battery, as text to copy. It holds no chat text, names or file paths, and is sent nowhere.
 
 ## Before and after
 

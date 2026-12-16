@@ -39,6 +39,17 @@ const hush = async () => { for (const c of [live, away]) { await api(`/chats/${c
 
 const EFFECTS = ["particles", "orbs", "aurora", "grid", "stars", "shooting", "waves", "fireflies", "boids", "matrix", "topography", "puzzle", "mountains", "fish"];
 const DRIFT = { backdrop: "dusk", backdropMotion: true };
+/** The most a state may use: page and drawing together in % of one core, frames a second, timers and reads a minute. Frames, timers
+ *  and reads come out the same each time, so they sit just above what was measured; the processor's share moves with the machine's
+ *  clock and whatever else runs, so it has room for twice as much and only catches something running flat out. */
+const BUDGET = {
+  still: [10, 4, 20, 2], live: [75, 62, 2600, 40], away: [20, 2, 250, 12], drift: [20, 17, 30, 2], effect: [60, 34, 1900, 2], lively: [80, 62, 1900, 2],
+  behindLive: [60, 52, 1200, 40], behindDrift: [15, 7, 30, 2], behindEffect: [35, 16, 750, 2], unseen: [30, 6, 300, 6],
+};
+const budget = (name) => BUDGET[/^(covered|hidden)/.test(name) ? "unseen" : /elsewhere/.test(name) ? "away"
+  : /^behind.*(stars|grid|boids)/.test(name) ? "behindEffect" : /^behind.*drift/.test(name) ? "behindDrift" : /^behind.*streaming/.test(name) ? "behindLive"
+  : /streaming/.test(name) ? "live" : /shooting|boids|fish/.test(name) ? "lively" : /^effect/.test(name) ? "effect" : /drift/.test(name) ? "drift" : "still"];
+
 /** name, how it looks, what to do first, and where the window is: "front", "behind" another, "covered" by it
  *  (as Windows does it: the app is told, and the browser would draw on), or "hidden". */
 const STATES = [
@@ -118,6 +129,10 @@ for (const [name, look, setup, where] of STATES) {
   if (cover) await b.root("Target.closeTarget", { targetId: cover });
 }
 await hush(); await theme();
+const over = UNLIMITED || argv.includes("--no-budget") ? [] : rows.flatMap((r) => [["processor %", r.page + r.gpu], ["frames/s", r.fps], ["timers/min", r.timers], ["reads/min", r.reads]]
+  .map(([what, n], i) => [r.name, what, n, budget(r.name)[i]]).filter(([, , n, most]) => n > most));
+for (const [name, what, n, most] of over) console.log(`OVER BUDGET  ${name}: ${what} ${+n.toFixed(1)}, at most ${most}`);
+if (over.length) process.exitCode = 1;
 console.log(`pixels by ${gpu}; ${opt("screen", "laptop")}, ${UNLIMITED ? "no refresh limit" : "60 Hz"}`);
 if (opt("out")) writeFileSync(opt("out"), JSON.stringify(rows, null, 1));
 await b.close();
