@@ -772,7 +772,7 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
     // citation list reads `results`.
     let mut out = json!({ "query": query, "hits": hits, "budget": b.line() });
     // The engines' own reasons go with it: the error says "reasons per engine follow".
-    for k in ["error", "engine_failures", "partial_engine_failures"] {
+    for k in ["error", "note", "engine_failures", "partial_engine_failures"] {
         if let Some(e) = v.get(k) {
             out[k] = e.clone();
         }
@@ -1083,6 +1083,27 @@ pub async fn answer(db: &SqlitePool, chat_id: &str, message_id: &str) -> Option<
     .ok()?;
     let list = source_list(&ResearchRun::list(&run.sources));
     Some((list, get(db, &run.id).await.ok()?))
+}
+
+/// What a run that never wrote its answer had found: its notes and the pages it read.
+pub async fn unfinished(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let run = running(db, chat_id).await?;
+    let notes: Vec<String> = ResearchRun::list(&run.notes)
+        .iter()
+        .filter_map(|n| {
+            let cited: String = n["sources"].as_array().into_iter().flatten().map(|s| format!("[{s}]")).collect();
+            Some(format!("- {} {cited}", n["text"].as_str()?).trim_end().to_string())
+        })
+        .collect();
+    let sources = ResearchRun::list(&run.sources);
+    if notes.is_empty() && sources.is_empty() {
+        return None;
+    }
+    let mut out = if notes.is_empty() { String::new() } else { format!("**What it had noted**\n\n{}", notes.join("\n")) };
+    if !sources.is_empty() {
+        out.push_str(&source_list(&sources));
+    }
+    Some(out.trim_start().to_string())
 }
 
 /// The answer without a source list the model wrote at its end, so the one

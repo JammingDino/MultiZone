@@ -2635,6 +2635,22 @@ fn asked_for_example(api_messages: &[ChatMessage]) -> bool {
     text.is_some_and(|t| ["show me", "example", "sample", "demonstrate", "syntax", "snippet", "what would", "how would", "how do you call"].iter().any(|k| t.contains(k)))
 }
 
+/// What a turn that never wrote an answer says instead.
+fn no_answer_text(last_failure: Option<&(String, String)>, found: Option<String>) -> String {
+    let mut text = String::from("**No answer was written.** The model stopped without one, even when asked again.");
+    if let Some((tool, result)) = last_failure {
+        let v: Value = serde_json::from_str(result).unwrap_or(Value::Null);
+        let why = v.get("error").and_then(Value::as_str).unwrap_or(result);
+        text.push_str(&format!(" Its last tool call, `{tool}`, had failed: {}", crate::llm::repair::clip(why, 400)));
+    }
+    text.push_str("\n\nSend \"continue\" to have it try again from here.");
+    if let Some(found) = found {
+        text.push_str("\n\n");
+        text.push_str(&found);
+    }
+    text
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -3175,6 +3191,9 @@ async fn run_participant_turn_inner(
     // Did any step of this turn yield something the user can see? Drives the
     // empty-response check after the loop.
     let mut produced_output = false;
+    // Whether the turn, ending now, would end without a word to the user, and what its last tool step failed on.
+    let mut no_answer = false;
+    let mut last_failure: Option<(String, String)> = None;
     // A turn the user stopped is an empty result on purpose, not a failure.
     let mut cancelled_turn = false;
     // The size of the last request this turn sent, as the provider counted it
@@ -3755,7 +3774,10 @@ async fn run_participant_turn_inner(
         // long run of file reads ended in an empty bubble and how "now opening
         // the six opportunities" ended without opening anything. Cancellation
         // and the final step are real endings and are never second-guessed.
-        let stall = if agg.cancelled || agg.error.is_some() || final_step || !agg.tool_calls.is_empty() {
+        // A final step is a real ending only if it says something: one that sent
+        // nothing but thinking is asked again like any other empty reply (16 Dec).
+        let visible_empty = strip_thinking_blocks(&agg.content).trim().is_empty();
+        let stall = if agg.cancelled || agg.error.is_some() || (final_step && !visible_empty) || !agg.tool_calls.is_empty() {
             Stall::None
         } else if nudges_used >= continuity::MAX_NUDGES_PER_TURN {
             // A model that keeps stalling is stuck on something re-asking won't
@@ -3778,6 +3800,8 @@ async fn run_participant_turn_inner(
         if agg.cancelled {
             cancelled_turn = true;
         }
+        // Stands until a later step answers: a step that was only thinking, or only calls.
+        no_answer = visible_empty || !agg.tool_calls.is_empty();
 
         // A research run's answer gets the pages it read listed under it, as
         // they were numbered (0.22.x): the list matches the run, whatever the
@@ -3959,7 +3983,7 @@ async fn run_participant_turn_inner(
         // with neither content nor tool calls is rejected outright by some
         // OpenAI-compatible providers, and replaying "the model said nothing"
         // teaches it that saying nothing is an acceptable move.
-        if !skip_persist {
+        if !skip_persist && !(visible_empty && agg.tool_calls.is_empty()) {
             api_messages.push(ChatMessage {
                 role: "assistant".into(),
                 content: outgoing_content,
@@ -4084,6 +4108,7 @@ async fn run_participant_turn_inner(
             // Stalled. Ask again rather than ending a half-done task on a
             // progress note or an empty bubble.
             nudges_used += 1;
+            let nudge = if final_step { continuity::FINAL_EMPTY_NUDGE } else { continuity::stall_nudge(stall) };
             tracing::debug!(
                 "turn stalled ({stall:?}) at step {step}/{max_steps}; nudge {nudges_used}"
             );
@@ -4100,10 +4125,10 @@ async fn run_participant_turn_inner(
                 } else {
                     "The model said what it would do but did not; asked it to do it".to_string()
                 },
-                Some(serde_json::json!({ "stall": format!("{stall:?}"), "note": continuity::stall_nudge(stall) })),
+                Some(serde_json::json!({ "stall": format!("{stall:?}"), "note": nudge })),
             )
             .await;
-            push_system_note(&mut api_messages, continuity::stall_nudge(stall).to_string());
+            push_system_note(&mut api_messages, nudge.to_string());
             continue;
         }
         used_tools_this_turn = true;
@@ -4784,6 +4809,8 @@ async fn run_participant_turn_inner(
             }
         }
 
+        last_failure = step_failures.last().cloned();
+
         // The results go before the note, right behind the calls they answer.
         if replaying.is_some() {
             api_messages = build_message_history(&ctx.db, chat_id, &zone, None).await?;
@@ -4861,6 +4888,7 @@ async fn run_participant_turn_inner(
         }
 
         if asked_user || filed_plan {
+            no_answer = false;
             break;
         }
 
@@ -4995,6 +5023,32 @@ async fn run_participant_turn_inner(
              request was rejected without an error."
                 .to_string(),
         ));
+    }
+
+    // Work was done but the model never answered, even when asked again (16 Dec,
+    // a research run from the phone): say so, with what was found, rather than
+    // ending on "Thinking".
+    if no_answer && !cancelled_turn {
+        let found = if researching { crate::research::unfinished(&ctx.db, chat_id).await } else { None };
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO messages (id, chat_id, role, content, zone_id, active_zone_id, created_at, consult_id)
+             VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)",
+        )
+        .bind(&id)
+        .bind(chat_id)
+        .bind(serde_json::to_string(&vec![ContentPart::Text { text: no_answer_text(last_failure.as_ref(), found) }])?)
+        .bind(store_zone)
+        .bind(if persp.is_some() { None } else { Some(zone.id.as_str()) })
+        .bind(now_ts())
+        .bind(consult_id)
+        .execute(&ctx.db)
+        .await?;
+        let saved = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"))
+            .bind(&id)
+            .fetch_one(&ctx.db)
+            .await?;
+        sink.emit_for(chat_id, persp, StreamPayload::AssistantSaved { message: &saved });
     }
 
     crate::events::record(
