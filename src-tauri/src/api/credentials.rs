@@ -268,8 +268,42 @@ pub async fn mcp_input(db: &SqlitePool, s: &mut McpServerInput) -> AppResult<()>
     Ok(())
 }
 
-/// An agent's trigger write: a stored mail password stays with its mail server.
+/// An agent's write may only use fields the route has: a typo (`dailyCap`) would otherwise be dropped without a word.
+/// `echoed` are the read-only fields a body copied from a GET carries.
+pub fn known_fields(body: &Value, what: &str, accepted: &[&str], echoed: &[&str]) -> AppResult<()> {
+    let Some(o) = body.as_object() else { return Ok(()) };
+    let unknown: Vec<&str> = o.keys().map(String::as_str).filter(|k| !accepted.contains(k) && !echoed.contains(k)).collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    bad(format!("nothing was saved: {} {} not {} of {what}. Allowed: {}", unknown.join(", "), if unknown.len() == 1 { "is" } else { "are" }, if unknown.len() == 1 { "a field" } else { "fields" }, accepted.join(", ")))
+}
+
+pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "config", "steps", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken"];
+pub const TRIGGER_ECHOED: &[&str] = &["spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt", "updatedAt"];
+pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine"];
+
+/// An agent's goal: it names its cap (a goal without one spends without limit), and may not raise one later.
+pub fn goal_cap(creating: bool, cap: Option<f64>) -> AppResult<()> {
+    match (creating, cap) {
+        (true, None) => bad("nothing was started: give capUsd, the most the goal may spend in dollars (more than 0). A goal without a cap is the user's to start, in the Goals screen".into()),
+        (false, Some(_)) => bad("a goal's cap is raised by the user, in the Goals screen; tell them it stopped at its cap".into()),
+        _ => Ok(()),
+    }
+}
+
+/// An agent's trigger write: an automation's daily cap is never raised or removed, and a stored mail password stays with its mail server.
 pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
+    if let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? {
+        let new = t.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64);
+        if let Some(cap) = old.daily_cap_micros.filter(|cap| new.is_none_or(|n| n > *cap)) {
+            let cap = cap as f64 / 1e6;
+            return bad(format!(
+                "nothing was saved: \"{}\" has a daily spend cap of ${cap}. An edit replaces the whole automation, so send dailyCapUsd of {cap} or less (a lower number is fine). Raising or removing a cap is the user's, in Settings → Automations",
+                old.name
+            ));
+        }
+    }
     if t.kind.trim() != "imap" || t.password.as_deref().is_some_and(|p| !p.is_empty()) {
         return Ok(());
     }
@@ -472,5 +506,37 @@ mod tests {
         assert_eq!(m["googleOAuthClient"], HIDDEN);
         google_client_kept(&mut m, Some(&stored.to_string()));
         assert_eq!(Value::Object(m), stored);
+    }
+
+    #[test]
+    fn an_agents_write_names_only_known_fields_and_a_goal_needs_its_cap() {
+        let body = json!({"name": "a", "kind": "folder", "dailyCap": 1, "spentTodayUsd": 0.2});
+        let e = known_fields(&body, "the automation", TRIGGER_FIELDS, TRIGGER_ECHOED).unwrap_err().to_string();
+        assert!(e.contains("dailyCap is not a field of the automation") && e.contains("dailyCapUsd") && !e.contains("spentTodayUsd"), "{e}");
+        assert!(known_fields(&json!({"name": "a", "hookPath": "/x"}), "the automation", TRIGGER_FIELDS, TRIGGER_ECHOED).is_ok());
+        assert!(known_fields(&json!({"description": "d", "capUsd": 3}), "the goal", GOAL_FIELDS, &[]).is_ok());
+        assert!(goal_cap(true, None).unwrap_err().to_string().contains("capUsd"));
+        assert!(goal_cap(true, Some(5.0)).is_ok() && goal_cap(false, None).is_ok());
+        assert!(goal_cap(false, Some(50.0)).unwrap_err().to_string().contains("raised by the user"));
+    }
+
+    #[tokio::test]
+    async fn an_agent_may_lower_an_automations_cap_never_raise_or_remove_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let mk = |id: Option<String>, cap: Option<f64>| TriggerInput { id, kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: cap, ..Default::default() };
+        // New ones: any cap or none, as before.
+        assert!(trigger_input(&db, &mk(None, None)).await.is_ok());
+        let t = crate::triggers::upsert(&db, mk(None, Some(2.0))).await.unwrap();
+        let id = Some(t.id.clone());
+        assert!(trigger_input(&db, &mk(id.clone(), Some(2.0))).await.is_ok(), "the same");
+        assert!(trigger_input(&db, &mk(id.clone(), Some(0.5))).await.is_ok(), "lower");
+        for cap in [Some(2.5), None, Some(0.0)] {
+            let e = trigger_input(&db, &mk(id.clone(), cap)).await.unwrap_err().to_string();
+            assert!(e.contains("daily spend cap of $2") && e.contains("dailyCapUsd of 2 or less"), "{cap:?}: {e}");
+        }
+        // One with no cap stays open to an agent's edit.
+        let free = crate::triggers::upsert(&db, mk(None, None)).await.unwrap();
+        assert!(trigger_input(&db, &mk(Some(free.id), Some(9.0))).await.is_ok());
     }
 }
