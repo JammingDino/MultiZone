@@ -308,8 +308,8 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       <div className="flex flex-wrap items-center gap-1.5">
         {recording
           ? <button type="button" onClick={() => void stop()} className="flex items-center gap-1 rounded bg-[var(--color-danger,#e5484d)] px-2 py-1 text-white coarse:min-h-10"><Square size={12} fill="currentColor" />Stop</button>
-          : <button type="button" disabled={busy(nb.status)} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-2 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-10"><Mic size={13} />Record</button>}
-        <button type="button" disabled={recording || busy(nb.status)} onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-10"><FileAudio size={13} />Audio file…</button>
+          : <button type="button" disabled={busy(nb.status) || !!mine?.src} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-2 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-10"><Mic size={13} />Record</button>}
+        <button type="button" disabled={recording || busy(nb.status) || !!mine?.src} onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-10"><FileAudio size={13} />Audio file…</button>
         <input ref={fileRef} type="file" accept="audio/*,.wav" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
         {nb.hasAudio && !recording && (
           <>

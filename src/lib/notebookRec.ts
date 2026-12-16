@@ -28,14 +28,23 @@ export function usePageRecs(): ReadonlyMap<string, PageRec> {
 }
 export const setSent = (id: string, sent: PageRec["sent"]) => put(id, { rec: null, sent });
 
-export async function startPageRec(id: string): Promise<Notebook> {
+/** One go at a time: a second press of Record or Stop waits for the first. */
+const going = new Map<string, Promise<Notebook>>();
+const once = (key: string, f: () => Promise<Notebook>) => {
+  const p = going.get(key) ?? f().finally(() => going.delete(key));
+  going.set(key, p);
+  return p;
+};
+
+export const startPageRec = (id: string) => once(`start ${id}`, async () => {
+  if (recs.get(id)?.src) throw new Error("Save the recording kept here first, or use New for another.");
   const rec = await recordWav();
   put(id, { rec });
   try { return await api.startNotebookRecording(id, null, true); } catch (e) { put(id, null); void rec.stop(); throw e; }
-}
+});
 
 /** Stop this notebook's recording, wherever it runs, and hand it over: to this computer, or from a phone on its own to `computer`. One that could not be handed over stays, for another go. */
-export async function stopRec(nb: Notebook, computer: SavedConnection | null): Promise<Notebook> {
+export const stopRec = (nb: Notebook, computer: SavedConnection | null) => once(`stop ${nb.id}`, async () => {
   const r = recs.get(nb.id);
   if (!r?.rec && !r?.src) return api.stopNotebookRecording(nb.id);
   const src = r.src ?? (await r.rec!.stop());
@@ -46,4 +55,4 @@ export async function stopRec(nb: Notebook, computer: SavedConnection | null): P
     setSent(nb.id, { id: there.id, nb: null });
   } catch (e) { put(nb.id, { rec: null, src, error: plainError(e) }); }
   return api.stopNotebookRecording(nb.id); // the page has stopped: the notebook is not left saying it records
-}
+});
