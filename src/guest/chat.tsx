@@ -325,13 +325,13 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   useEffect(() => {
     const es = new EventSource(`${API}/api/guest/events?token=${encodeURIComponent(token)}`);
     const on = (name: string, f: (d: any) => void) => es.addEventListener(name, (e) => f(JSON.parse((e as MessageEvent).data)));
-    // Words arrive far faster than they can be read: drawn together, 25 times a second.
+    // The host sends words in steps of 33 ms (messages/hold.rs): what comes together is drawn together, one draw a step.
     let held: any[] = [], timer = 0;
     const flush = () => { timer = 0; const evs = held; held = []; setAsk((s) => evs.reduce(onStream, s)); };
     on("stream", (env) => {
       if (env.perspectiveZoneId) return;
       held.push(env.event);
-      timer ||= window.setTimeout(flush, 40);
+      timer ||= window.setTimeout(flush, 16);
       if (["done", "cancelled", "error"].includes(env.event?.type)) void reload();
     });
     on("share-presence", (d) => setRoom((r) => ({ ...r, people: d.people })));
