@@ -2,7 +2,7 @@
 
 `latest.json` in this directory is what shipped copies of MultiZone poll to
 discover updates. It is **generated** — the release workflow writes it via
-`scripts/rewrite-updater-manifest.mjs` and commits it alongside the version
+`scripts/write-updater-manifest.mjs` and commits it alongside the version
 bump. Do not edit it by hand; the next release will overwrite it.
 
 It lives in the repository rather than staying a release asset because the

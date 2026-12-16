@@ -23,8 +23,11 @@ jobs:
   check:
     name: Check build flag
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       should_build: ${{ steps.flag.outputs.should_build }}
+      release_id: ${{ steps.draft.outputs.release_id }}
       version: ${{ steps.flag.outputs.version }}
       android: ${{ steps.flag.outputs.android }}
 
@@ -48,7 +51,8 @@ jobs:
           if [ -n "$KEYSTORE" ]; then ANDROID=true; else ANDROID=false; fi
           # A published version is never rebuilt: its assets are what the
           # committed manifest names, and replacing them breaks every update.
-          if [ "$SHOULD_BUILD" = "true" ] && gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          # A draft is a run that failed part way, and may be built again.
+          if [ "$SHOULD_BUILD" = "true" ] && [ "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
             echo "::notice::v$VERSION is already released — not rebuilding it. Bump the version to release again."
             SHOULD_BUILD=false
           fi
@@ -56,6 +60,39 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "android=$ANDROID" >> "$GITHUB_OUTPUT"
           echo "releaseBuild=$SHOULD_BUILD  version=$VERSION  android=$ANDROID"
+
+      # The three builds run side by side and upload into this one draft, by its
+      # id. Nobody sees it until `bump-version` publishes it, when all three are
+      # in: a failed build leaves a draft, not half a release.
+      - name: Make the draft release
+        id: draft
+        if: steps.flag.outputs.should_build == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.flag.outputs.version }}
+          NOTES: |
+            ## MultiZone v${{ steps.flag.outputs.version }}
+
+            | Installer | Description |
+            |-----------|-------------|
+            | `*_x64-setup.exe` | Windows installer |
+            | `*_aarch64.dmg` | macOS (Apple silicon). Not notarised: the first time, right-click the app → Open, or allow it in System Settings → Privacy & Security. |
+            ${{ steps.flag.outputs.android == 'true' && '| `MultiZone-*.apk` | Android — works on its own (chat, web search, memory, plans, research, with your API keys), or as a remote for your computer: Settings → Phone & remote → Connect to my computer. |' || '' }}
+
+            Existing installs update themselves — see Settings → Data → Updates.
+
+            See the [commit history](https://github.com/${{ github.repository }}/commits/main)
+            for a full list of changes since the last release.
+        run: |
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.draft and .tag_name == \"v$VERSION\") | .id][0] // empty")
+          if [ -z "$ID" ]; then
+            ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA" \
+              -f name="MultiZone v$VERSION" -f body="$NOTES" -F draft=true --jq .id)
+          else
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -f target_commitish="$GITHUB_SHA" >/dev/null
+          fi
+          echo "release_id=$ID" >> "$GITHUB_OUTPUT"
 
   # ── Build MSI + NSIS installer and publish a GitHub Release ──────────────
   build:
@@ -95,9 +132,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signing keys for the auto-updater. Without these the build still
-          # produces installers, but no signed `latest.json` — and the updater
-          # refuses an unsigned manifest, so every existing install silently
-          # stops seeing updates. Generated with `tauri signer generate`; the
+          # produces installers, but unsigned: the updater refuses those, so
+          # `bump-version` stops rather than publish them. Generated with `tauri signer generate`; the
           # public half is baked into tauri.conf.json.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -108,26 +144,10 @@ jobs:
           # GITHUB_TOKEN, which expires when the job ends.
           MULTIZONE_UPDATER_TOKEN: ${{ secrets.UPDATER_READ_TOKEN }}
         with:
-          tagName: v${{ needs.check.outputs.version }}
-          releaseName: MultiZone v${{ needs.check.outputs.version }}
-          releaseBody: |
-            ## MultiZone v${{ needs.check.outputs.version }}
-
-            | Installer | Description |
-            |-----------|-------------|
-            | `*_x64-setup.exe` | Windows installer |
-            | `*_aarch64.dmg` | macOS (Apple silicon). Not notarised: the first time, right-click the app → Open, or allow it in System Settings → Privacy & Security. |
-            ${{ needs.check.outputs.android == 'true' && '| `MultiZone-*.apk` | Android — works on its own (chat, web search, memory, plans, research, with your API keys), or as a remote for your computer: Settings → Phone & remote → Connect to my computer. |' || '' }}
-
-            Existing installs update themselves — see Settings → Data → Updates.
-
-            See the [commit history](https://github.com/${{ github.repository }}/commits/main)
-            for a full list of changes since the last release.
-          releaseDraft: false
-          prerelease: false
-          # `updater` emits the signed bundle + `latest.json` the in-app updater
-          # reads; the `bump-version` job rewrites that manifest for private
-          # access and commits it.
+          releaseId: ${{ needs.check.outputs.release_id }}
+          includeUpdaterJson: false # written once all the builds are in, by bump-version
+          # `updater` emits the signed bundle the in-app updater downloads; the
+          # `bump-version` job writes the manifest that names it.
           #
           # NSIS only, no MSI. Shipping both installed the same app twice into
           # the same directory, and the MSI's Start Menu shortcut takes its icon
@@ -143,11 +163,9 @@ jobs:
   # "-"` in tauri.conf.json), not notarised: there is no Apple Developer ID, so
   # the first open of a downloaded copy needs right-click → Open. Updates are
   # fetched by the app itself, carry no quarantine flag, and install without it.
-  # tauri-action finds the release `build` made by its tag and merges this
-  # platform into that release's latest.json, which bump-version then rewrites.
   macos:
     name: Build macOS app
-    needs: [check, build]
+    needs: check
     if: needs.check.outputs.should_build == 'true'
     runs-on: macos-latest
     permissions:
@@ -204,10 +222,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           MULTIZONE_UPDATER_TOKEN: ${{ secrets.UPDATER_READ_TOKEN }}
         with:
-          tagName: v${{ needs.check.outputs.version }}
-          releaseName: MultiZone v${{ needs.check.outputs.version }}
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ needs.check.outputs.release_id }}
+          includeUpdaterJson: false
           args: --bundles app,dmg,updater --config src-tauri/tauri.bundled-whisper.conf.json
 
   # ── Build the Android APK and attach it to the same release ─────────────
@@ -216,11 +232,7 @@ jobs:
   # symlinks the built `.so` into `jniLibs`, and Windows refuses symlinks unless
   # Developer Mode is on. Rather than depend on a runner image's system
   # settings, the Android build runs where symlinks are ordinary. It is also
-  # genuinely independent work — nothing in the APK comes from the Windows job —
-  # so running it in parallel costs nothing but the runner.
-  #
-  # It waits for `build` only because it uploads into the release that job
-  # creates.
+  # genuinely independent work: nothing in the APK comes from the Windows job.
   #
   # **Signing.** A release APK Android will install has to be signed. If the
   # keystore secrets are absent the job stops with an explanation instead of
@@ -238,7 +250,7 @@ jobs:
   # can take an update.
   android:
     name: Build Android APK
-    needs: [check, build]
+    needs: check
     if: needs.check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -414,17 +426,24 @@ jobs:
           echo "new=$NEW" >> "$GITHUB_OUTPUT"
           echo "Bumped $OLD -> $NEW"
 
-      # Point the manifest's download URLs at token-authenticated asset
-      # endpoints and commit it to the path the updater polls. Runs in this job
-      # rather than its own so the manifest and the version bump land in one
-      # commit — two jobs pushing to main would race.
-      - name: Rewrite updater manifest for private access
+      # Written to the path the updater polls. In this job rather than its own so
+      # the manifest and the version bump land in one commit — two jobs pushing
+      # to main would race. It fails if a platform's bundle or signature is
+      # missing, and then nothing has been published.
+      - name: Write the updater manifest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The version this run built, not whatever main says now: main can
           # have moved on under a queued run.
-          RELEASE_TAG: v${{ needs.check.outputs.version }}
-        run: node scripts/rewrite-updater-manifest.mjs
+          RELEASE_VERSION: ${{ needs.check.outputs.version }}
+          RELEASE_ID: ${{ needs.check.outputs.release_id }}
+        run: node scripts/write-updater-manifest.mjs
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.check.outputs.release_id }}
+        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true --jq .html_url
 
       - name: Commit and push
         shell: bash

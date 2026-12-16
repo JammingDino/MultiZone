@@ -8,7 +8,7 @@
 // the lockfile, and fatal under `--locked`, which is the flag a reproducible or
 // offline build wants.
 //
-// Same treatment as rewrite-manifest-core.mjs, for the same reason: a pure
+// Same treatment as updater-manifest-core.mjs, for the same reason: a pure
 // function with tests beats YAML nobody can run.
 
 /** The next patch version. Bumps only the patch — minor/major are deliberate acts. */

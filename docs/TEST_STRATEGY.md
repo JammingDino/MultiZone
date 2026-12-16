@@ -179,7 +179,7 @@ Nothing is published, and the whole loop is repeatable on one machine in an
 afternoon.
 
 **The part that must be tested against the real pipeline** is the private-repo
-manifest rewrite — [scripts/rewrite-updater-manifest.mjs](../scripts/rewrite-updater-manifest.mjs)
+manifest rewrite — [scripts/write-updater-manifest.mjs](../scripts/write-updater-manifest.mjs)
 turns the URLs into token-authenticated asset endpoints, and that is the piece
 most likely to be wrong in a way local testing cannot see. Give it a fixture
 test: a sample `latest.json` in, the expected rewritten form out. Pure function,

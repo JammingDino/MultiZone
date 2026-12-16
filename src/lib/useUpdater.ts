@@ -5,7 +5,7 @@
 // the repository is private, the workflow then rewrites that manifest to point
 // at token-authenticated asset URLs and commits it to `updater/latest.json`,
 // which is the stable path the plugin polls (see
-// `scripts/rewrite-updater-manifest.mjs` for why it has to work that way).
+// `scripts/write-updater-manifest.mjs` for why it has to work that way).
 //
 // The plugin compares the manifest's version to the running one and verifies
 // the bundle's signature against the public key baked into `tauri.conf.json`
