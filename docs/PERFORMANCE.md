@@ -6,6 +6,41 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **In short.** With 200 chats the app is 1.1 to 9 times faster at everything you click; with 10,000 it is 3 to 107 times faster, and the number of chats hardly matters any more. Dragging, scrolling and streaming now take about 4 ms or less for a typical frame on a slowed CPU, apart from dragging a pane's edge beside a long chat (11 ms). **Not reached:** changing chat takes 50 to 80 ms, and the worst frames of a long scroll still miss. What is left is the amount of page, not the framework: see the last two sections.
 
+**Since then (16 December, 0.23.8): changing chat takes a third of the time.** See [Switching chats](#switching-chats-16-december); the tables below it are from before that.
+
+## Switching chats (16 December)
+
+w3, branch `work/w3-switch` at `cdfff96c` against `efc2ff36`, the 0.23.8 line before this work. 4K, CPU slowed 3 times, two rounds each side in turns, no compiler running. Milliseconds from the click until **the first frame that shows the chat**, before → **after**.
+
+| | small, median | p95 | heavy, median | p95 |
+|---|---|---|---|---|
+| Back to a chat seen before | 54.7 → **15.1** | 65 → 21 | 44.3 → **15.3** | 51 → 22 |
+| Back to the 2,000-message chat | – | – | 46.8 → **17.0** | 68 → 24 |
+| Ten quick switches, each | 64.9 → **18.1** | 82 → 27 | 41.5 → **11.6** | 50 → 20 |
+| Ten quick switches, long chat and short | – | – | 53.9 → **15.1** | 74 → 25 |
+| Switch while another chat streams | – | – | 48.8 → **14.8** | 74 → 21 |
+| Back to a board | 45.8 → **29.5** | 60 → 35 | 48.9 → **26.8** | 56 → 49 |
+| A chat never opened before | 124 → **51** | 184 → 63 | not taken | |
+
+At full speed on this Mac (small profile, one round): back to a seen chat 41 → **17**, ten quick switches 28 → **8.3** each. A single click reads no faster there than slowed down; why was not found. The full-speed heavy table, the laptop screen and the Mac's own window were not taken for this version.
+
+Launch, keys, scrolling, streaming, resizing, Settings and the palette are the same or a little faster. "Back to a board" includes w1's board work of the same day.
+
+**What a switch was paying for**
+
+- **Hiding a tab restyled everything in it.** Trellis hides a tab with `visibility` and `inert`, which every element inside inherits, so each switch restyled two whole chats. A tab behind another is now marked `data-behind`, and skipped by the browser until it is shown. Where the browser can't do that (Safari before 18), the old way is used.
+- **A 240 ms pane animation ran even when no pane moved.** It now runs only when the panes change.
+- **The whole window was drawn again.** Panes, side panels and sidebar each follow only their own chat now. Panels about the chat in front follow one frame later.
+- **The buttons under each message** are drawn just after the first frame. A space of the same height holds their place.
+
+Trellis is changed as it is built (`scripts/trellis-patch.ts`), never in `node_modules`. The build fails if a new Trellis no longer has the code being replaced.
+
+**If you work on something in a tab:** picking another tab no longer draws a tab's content again. Read `useInFront()` (`src/lib/paneChat.ts`) to know whether it is in front. A hidden board kept its pictures until it did.
+
+**Not reached.** The goal was 10 ms for a seen chat and 20 for a new one. A seen chat is at 15 to 18, and only quick switches at full speed fit two frames at 240 Hz: what is left is the browser bringing the tab back and laying it out. A new chat is at 51, most of it React building the messages. The 2,000-message chat now costs about the same as a short one, so a truly virtual list would help scrolling and resizing more than switching.
+
+**Reading the raw output.** "X: first frame" is the number above. The plain "X" ends one frame later, as it always has, so it compares with the older tables. "Open small chat" mixes new chats with tabs restored from the round before, so it is not the time to open a new one; the last row of the table was taken separately (two rounds of 16 chats a side, 117 and 132 before, 52 and 51 after), with each chat checked to be new.
+
 ## How it is measured
 
 `node scripts/perf/perf.mjs <release binary> --seed heavy --screen 4k --cpu 3` plays the same steps every time (`scripts/perf/driver.js`) on a release build, on a test profile of its own:
@@ -133,7 +168,7 @@ What is still over the goal, and why. "3x" numbers stand for the Surface.
 
 | Over the goal | Now | What stops it |
 |---|---|---|
-| Switching to a chat, tab or board (one or two frames, 4 to 8 ms) | 47 to 82 ms | Bringing back a tab means style, layout and paint for everything in it: the 2,000-message chat is about 30,000 elements. The docking library (Trellis) also asks for a layout in the middle of the flip. A chat kept to what is on screen does the same in 4 to 8 ms (next section). |
+| Switching to a chat, tab or board (one or two frames, 4 to 8 ms). *Since improved: see [Switching chats](#switching-chats-16-december)* | 47 to 82 ms | Bringing back a tab means style, layout and paint for everything in it: the 2,000-message chat is about 30,000 elements. The docking library (Trellis) also asks for a layout in the middle of the flip. A chat kept to what is on screen does the same in 4 to 8 ms (next section). |
 | Settings and the palette | 12 to 30 ms | Building the dialog's own contents, once each time it opens. |
 | Dragging a pane's edge beside a long chat | 11 ms, p95 13 | Every line on screen is wrapped again at each width. A short chat is at 4.3. |
 | Scrolling up a long chat | 3.8 ms, p95 23 | Forty older turns come in at once, with their code, tables and diagrams. Each diagram carries its own style sheet, which makes the browser look at the whole page again (about 2.5 ms at full speed, twice). |
