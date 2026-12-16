@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, GripVertical, LayoutList, MoveLeft, MoveRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { dropIndex, pageName, type BoardPage } from "@/lib/boardPages";
 
-const btn = "rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40";
+const btn = "rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40";
 
 /** The page strip under a board: previous and next, one tab a page, and add, rename, move and delete for the one in front;
  *  the Pages list (the original's) shows each page small, and a page dragged by its grip moves to where it is let go. */
-export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove, onReorder, onDelete, thumb, right }: {
-  pages: BoardPage[]; cur: number; hasItems: boolean; /** at the bottom right, out of the zoom bar's way, not centred */ right?: boolean;
+export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove, onReorder, onDelete, thumb, brief, tab }: {
+  pages: BoardPage[]; cur: number; hasItems: boolean; /** little room: the tabs stand in for previous and next, and the list moves pages */ brief?: boolean; /** the handle that folds the bars away */ tab?: ReactNode;
   onGo: (i: number) => void; onAdd: () => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void;
   onReorder: (from: number, to: number) => void; /** page i as a small picture's URL (revoked when the list closes) */ thumb: (i: number) => Promise<string | null>;
 }) {
@@ -16,36 +16,42 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
   const [renaming, setRenaming] = useState(false);
   const [sure, setSure] = useState(false);
   useEffect(() => { setRenaming(false); setSure(false); }, [cur, pages.length]);
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => { tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [cur, brief]); // the page in front is in sight
   const done = (v: string) => { setRenaming(false); if (v.trim() !== pages[cur].name) onRename(v.trim()); };
   return (
-    <div role="group" aria-label="Pages" onKeyDown={(e) => e.stopPropagation()}
-      className={`pointer-events-auto absolute bottom-2 ${right ? "right-2 max-w-[calc(100%-26rem)]" : "left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2"} flex items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-sm`}>
+    <div className="relative min-w-0 max-w-full" onKeyDown={(e) => e.stopPropagation()}>
+      {tab}
       {list && <PagesList pages={pages} cur={cur} thumb={thumb} onReorder={onReorder} onGo={(i) => { setList(false); onGo(i); }} onClose={() => setList(false)} />}
-      <button type="button" aria-label="Pages list" title="All pages, small: click one to go there, drag its grip to move it" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList size={14} /></button>
-      {many && <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft size={14} /></button>}
-      <div role="tablist" aria-label="Board pages" className="flex min-w-0 gap-0.5 overflow-x-auto">
+    <div role="group" aria-label="Pages" className="mz-board-bar pointer-events-auto flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-xs shadow-md">
+      <button type="button" aria-label="Pages list" title="All pages, small: click one to go there, drag its grip to move it" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList /></button>
+      {many && !brief && <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft /></button>}
+      <div ref={tabs} role="tablist" aria-label="Board pages" className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {pages.map((p, i) => i === cur && renaming ? (
           <input key={p.id} autoFocus aria-label="Page name" defaultValue={p.name} placeholder={`Page ${i + 1}`} maxLength={100}
             onBlur={(e) => done(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = p.name; e.currentTarget.blur(); } }}
-            className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none" />
+            className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 outline-none" />
         ) : (
           <button key={p.id} type="button" role="tab" aria-selected={i === cur} onClick={() => onGo(i)} onDoubleClick={() => i === cur && setRenaming(true)}
-            className={`max-w-32 shrink-0 truncate rounded px-2 py-0.5 ${i === cur ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{pageName(p, i)}</button>
+            className={`max-w-32 shrink-0 rounded px-2 ${i === cur ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><span className="truncate">{pageName(p, i)}</span></button>
         ))}
       </div>
-      {many && <button type="button" aria-label="Next page" title="Next page" disabled={cur === pages.length - 1} onClick={() => onGo(cur + 1)} className={btn}><ChevronRight size={14} /></button>}
-      <button type="button" aria-label="Add a page" title="Add a page after this one" onClick={onAdd} className={btn}><Plus size={14} /></button>
+      {many && !brief && <button type="button" aria-label="Next page" title="Next page" disabled={cur === pages.length - 1} onClick={() => onGo(cur + 1)} className={btn}><ChevronRight /></button>}
+      <button type="button" aria-label="Add a page" title="Add a page after this one" onClick={onAdd} className={btn}><Plus /></button>
       <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" aria-hidden />
-      <button type="button" aria-label="Rename page" title="Rename this page (or double-click its name)" onClick={() => setRenaming(true)} className={btn}><Pencil size={13} /></button>
+      <button type="button" aria-label="Rename page" title="Rename this page (or double-click its name)" onClick={() => setRenaming(true)} className={btn}><Pencil /></button>
       {many && <>
-      <button type="button" aria-label="Move page earlier" title="Move this page earlier" disabled={cur === 0} onClick={() => onMove(-1)} className={btn}><MoveLeft size={13} /></button>
-      <button type="button" aria-label="Move page later" title="Move this page later" disabled={cur === pages.length - 1} onClick={() => onMove(1)} className={btn}><MoveRight size={13} /></button>
+      {!brief && <>
+      <button type="button" aria-label="Move page earlier" title="Move this page earlier" disabled={cur === 0} onClick={() => onMove(-1)} className={btn}><MoveLeft /></button>
+      <button type="button" aria-label="Move page later" title="Move this page later" disabled={cur === pages.length - 1} onClick={() => onMove(1)} className={btn}><MoveRight /></button>
+      </>}
       {sure ? (
-        <button type="button" aria-label="Delete page for sure" onClick={onDelete} className="rounded bg-[var(--color-danger,#e5484d)] px-1.5 py-0.5 text-white">Delete page and its items</button>
+        <button type="button" aria-label="Delete page for sure" onClick={onDelete} className="rounded whitespace-nowrap bg-[var(--color-danger,#e5484d)] px-1.5 text-white">Delete page and its items</button>
       ) : (
-        <button type="button" aria-label="Delete page" title="Delete this page" disabled={pages.length < 2} onClick={() => (hasItems ? setSure(true) : onDelete())} className={btn}><Trash2 size={13} /></button>
+        <button type="button" aria-label="Delete page" title="Delete this page" disabled={pages.length < 2} onClick={() => (hasItems ? setSure(true) : onDelete())} className={btn}><Trash2 /></button>
       )}
       </>}
+    </div>
     </div>
   );
 }
@@ -70,7 +76,7 @@ function PagesList({ pages, cur, thumb, onGo, onReorder, onClose }: { pages: Boa
   const mids = () => rows.current.slice(0, pages.length).map((r) => { const b = r?.getBoundingClientRect(); return b ? b.top + b.height / 2 : 0; });
   return (
     <div ref={box} role="dialog" aria-label="Pages" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}
-      className="absolute bottom-full left-0 mb-2 flex max-h-[60vh] w-64 flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-lg">
+      className="pointer-events-auto absolute bottom-full left-0 z-20 mb-2 flex max-h-[60vh] w-64 flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-lg">
       <div className="flex items-baseline justify-between px-1 text-[var(--color-text-muted)]"><span>{pages.length} page{pages.length === 1 ? "" : "s"}</span>{pages.length > 1 && <small>drag the grip to reorder</small>}</div>
       <ol aria-label="Board pages, in order" className="flex flex-col gap-1">
         {pages.map((p, i) => (
