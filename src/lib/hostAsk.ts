@@ -3,6 +3,8 @@
  * (src/guest/chat.tsx), and asking the host's agent from a joined board (live sharing phase 4).
  * Pure, so the old pitfall (a missed `done` leaving the page busy for good) is tested.
  */
+import { friendlyError } from "./errors.ts";
+
 export interface HostMsg { id: string; role: "user" | "assistant"; who: string; text: string; tool?: string; at?: number;
   /** The guest who sent it: none of these is the host. */
   author?: string; authorId?: string; icon?: string;
@@ -40,6 +42,12 @@ export function fromChat(r: any): HostAsk {
     msgs: (r.messages ?? []).map(msgOf).filter(Boolean) as HostMsg[] };
 }
 
+/** A failed answer in plain words. The provider's own text is written for the host, who sees it in full. */
+function whyNot(message: unknown): string {
+  const say = friendlyError(message ?? "", { headline: "The host can see why", hint: "", action: null }).headline.replace("your API key", "the API key");
+  return /[.!?]$/.test(say) ? say : say + ".";
+}
+
 /** One `host-ask` stream event from the host. The end of a turn (done, cancelled, error) always frees the panel. */
 export function onStream(s: HostAsk, e: any): HostAsk {
   switch (e?.type) {
@@ -58,7 +66,7 @@ export function onStream(s: HostAsk, e: any): HostAsk {
       return { ...s, msgs: m ? put(s.msgs, m) : s.msgs.filter((x) => x.id !== e.message?.id) };
     }
     case "done": case "cancelled": return { ...s, busy: false, msgs: settled(s.msgs) };
-    case "error": return { ...s, busy: false, msgs: settled(s.msgs), notice: `The host's agent ran into a problem: ${e.message ?? "unknown"}` };
+    case "error": return { ...s, busy: false, msgs: settled(s.msgs), notice: `The host's agent couldn't answer. ${whyNot(e.message)}` };
     default: return s;
   }
 }

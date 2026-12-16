@@ -7,6 +7,7 @@ import { PersonAvatar, whoStyle } from "@/components/Message/PersonAvatar";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { GUEST_ICONS } from "@/lib/guestIcons";
 import { emptyAsk, fromChat, onStream, refused, sent, type HostAsk, type HostMsg } from "@/lib/hostAsk";
+import { plainError } from "@/lib/errors";
 import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
@@ -32,7 +33,8 @@ interface Room {
 async function call<T = any>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T & { error?: string } }> {
   try {
     const r = await fetch(API + "/api/guest" + path, { method, headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) }, body: body === undefined ? undefined : JSON.stringify(body) });
-    return { status: r.status, body: await r.json().catch(() => ({})) };
+    const b = await r.json().catch(() => ({}));
+    return { status: r.status, body: b.error ? { ...b, error: plainError(b.error) } : b };
   } catch {
     return { status: 0, body: { error: "Can't reach the host just now. Try again in a moment." } as T & { error?: string } };
   }
