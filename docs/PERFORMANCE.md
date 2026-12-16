@@ -142,6 +142,82 @@ What is still over the goal, and why. "3x" numbers stand for the Surface.
 | Sending in a profile of 10,000 chats | 303 ms | The server's round trip, then the whole chat list is read again. Not noticeable at 200. |
 
 
+## Boards
+
+Measured 16 December 2026 (w1), branch `work/w1-boardspeed` against the commit it started from (`efc2ff36`, 0.23.8's line).
+
+**In short.** On a board of 10,000 strokes the saves no longer stop the pen, and dragging everything, undoing many steps and rubbing out are smooth. A board of 1,500 strokes was already inside 4.17 ms at full speed for nearly everything; the gain there is dragging everything. **Still slow:** resizing or turning everything at once, and the moment after an agent changes a very full board.
+
+### How it is measured
+
+`node scripts/perf/perf.mjs <release binary> --board full,huge --screen 4k --cpu 3` (`scripts/perf/board.mjs`) opens the real app's page in Chromium and sends real pointer, wheel, touch and key events; a pen's come about 240 a second, with pressure. Nothing inside the app is called.
+
+- **Boards:** *empty*; *page* (about 150 strokes, shapes, text); *full* (1,500 strokes); *huge* (10,000, spread out); *mixed* (maths, notes, tied shapes); *pictures*; *book* (40 pages). `--only`, `--prof` and `--soak` pick steps, say where one's time goes, and go on for some minutes.
+- **A frame** is the time from its start to the next one's, with no cap, counted when the board drew or the frame ran over 4.17 ms. **Ink** is the time from the pen's own report to its ink being handed over.
+- Before and after are taken in turns through a lock, so nothing else heavy ran on the Mac; its load average was 3.5 to 5.2.
+
+**What Chromium on this Mac can't tell:** what the Iris Xe needs to put 4K on the screen (drawing off the main thread is not in these numbers), a real pen and its driver, and real 240 Hz. Settings > Data > **Speed report** now times the same things on the real machine: frames while drawing, panning and zooming, and pen to ink, by kind only.
+
+### Before and after
+
+Milliseconds, before → **after**, p95 and then the single worst frame. 3840x2160 at 100%: two rounds at full speed, one slowed 3 times. The Surface's own screen (1600x1067 at 150%), slowed 3 times: one round.
+
+| 10,000 strokes | 4K, full speed | | 4K, slowed 3x | | Surface, slowed 3x | |
+|---|---|---|---|---|---|---|
+| | p95 | worst | p95 | worst | p95 | worst |
+| Draw a long stroke | 0.4 → **0.4** | 95 → **17** | 2.4 → **2.4** | 205 → **14** | 2.5 → **2.4** | 206 → **14** |
+| A save while drawing | 0.5 → **0.5** | 88 → **17** | 2.5 → **2.4** | 199 → **17** | 2.5 → **2.4** | 201 → **17** |
+| Rub out | 2.2 → **0.9** | 93 → **10** | 9.0 → **3.0** | 208 → **6.7** | 7.3 → **3.1** | 206 → **12** |
+| Ten undos | 58 → **2.7** | 61 → **4.6** | 129 → **6.0** | 129 → **6.0** | 127 → **7.0** | 127 → **7.0** |
+| Drag a few | 0.7 → **0.8** | 92 → **4.2** | 3.1 → **4.1** | 196 → **13** | 3.1 → **4.1** | 7.8 → **18** |
+| Drag everything | 47 → **0.4** | 86 → **13** | 1,226 → **3.2** | 1,226 → **25** | 1,205 → **2.3** | 1,205 → **28** |
+| Drag everything, zoomed out | 114 → **2.7** | 166 → **27** | 856 → **6.9** | 856 → **101** | 826 → **7.2** | 826 → **57** |
+| Pan with the wheel | 0.4 → **0.4** | 86 → **4.3** | 2.3 → **2.3** | 194 → **58** | 2.3 → **6.0** | 39 → **54** |
+| Wheel zoom, far to near | 3.0 → **2.4** | 25 → **28** | 6.9 → **3.9** | 23 → **6.4** | 6.9 → **7.0** | 12 → **11** |
+| Pinch | 0.6 → **0.7** | 11 → **13** | 2.8 → **3.3** | 14 → **6.5** | 2.3 → **2.3** | 17 → **5.8** |
+
+Ink behind the pen while dragging everything: median 30 → **0.5**, p95 62 → **0.7** (4K, full speed). First ink of the eraser: 25 → **5.5**.
+
+| 1,500 strokes | 4K, full speed, p95 | 4K, slowed 3x, p95 | Surface, slowed 3x, p95 |
+|---|---|---|---|
+| Draw a long stroke | 0.4 → **0.4** | 2.4 → **2.4** | 2.4 → **2.5** |
+| Rub out | 0.6 → **0.5** | 2.4 → **2.9** | 2.2 → **2.2** (taken again; one earlier round read 9.7) |
+| Drag everything | 2.7 → **0.4** | 15 → **2.4** | 8.7 → **2.3** |
+| Drag everything, zoomed out | 5.2 → **0.5** | 15 → **2.9** | 14 → **2.7** |
+| Wheel zoom, far to near | 2.2 → **2.3** | 4.0 → **3.9** | 5.7 → **5.7** |
+| Pan, pinch, highlighter, drag a few | 0.6 or less, as before | 2.6 or less, as before | 2.4 or less, as before |
+
+**An agent changes the board while you draw** (10,000 strokes, 4K, full speed, two rounds): the longest stop 725 and 753 → **281 and 302**. After five such changes the page held 118 and 131 MB with the fix, 250 and 105 without: two samples each and wide apart, so count on up to about 25 MB more, not on a saving.
+
+**A board behind another tab** gives its painted pictures back: ten boards at 4K held 981 MB, now **178 MB**. Ten more minutes of every step on the 10,000-stroke board took the page from 49 to 59 MB and its pictures from 141 to 156 MB (4K, one run, after only).
+
+**The other boards** (empty, page, mixed, pictures, book; 4K, full speed, one round): drawing, highlighter, eraser, lasso, pan and pinch were at 3 ms or less at p95 before and are the same now. On *mixed*, whose maths and tied shapes are worked out again at each step, dragging everything is level too (4.4 → 4.2, zoomed out 6.1 → 6.8), and resizing everything is 41 ms a frame in both.
+
+### What made the difference
+
+| Change | What it did |
+|---|---|
+| **A save sends what changed** | It sent the whole board, 10 MB for one line. The app checks the number of items it counts from, and asks for the whole board when anything doesn't add up. |
+| **Dragging everything moves one picture** | The painted tiles go along with the pen; what was dragged is painted into place bit by bit after the drop, not all in one frame. |
+| **The eraser looks only at lines near it** | It went through every point of every line at each report. |
+| **Big jobs are cut up** | Writing out many changed items, and painting tiles after a zoom, stop after about 2 ms and go on in the next frame. |
+| **A merge writes each item out once** | It did so three or four times for each of 10,000 items, at every change of an agent's. |
+
+Nothing is drawn in another way: `board-fuzz.mjs` compares every pixel with a fresh painting (1,200 steps, none different). Saves were compared with the app's stored list after each of 1,326 saves, on boards whose items were frozen, with agents, restored versions and lost answers mixed in: none differed. (Both are in the test harness, not in the repository.)
+
+### What is left
+
+| Over the goal | Now | What stops it |
+|---|---|---|
+| Resizing or turning everything at once | 1,500 strokes: 13 to 15 ms a frame at full speed (p95 16). 10,000, turning: 0.1 to 0.8 s | Every line gets new points and is painted again at each step. Moving could use the painted picture; turned or resized it would look soft until the drop. |
+| After an agent changes a board of 10,000 strokes | one stop of about 0.3 s at full speed | The whole board is sent, read and checked again, and everything is painted afresh. Sending what changed, as saves now do, would end it. |
+| A picture of the board, for an agent | 0.2 s (1,500 strokes), 0.9 s (10,000) | Painted in one go on the main thread. |
+| To a chat and back | frames of 20 to 35 ms | The tab flip: see "What stops the rest". |
+| A single frame of about 17 ms now and then | in most steps | Chromium's own drop to 60 frames a second for a moment; it is in both columns. |
+
+**After a kill of the app** (`kill -9`), what was lifted within the last 40 ms can be missing, or longer when the last save was slow: a save waits 20 times as long as the one before it took, as it did before.
+
+
 ## Would another framework be faster?
 
 Settled with prototypes rather than opinion. Each has a sidebar of 10,000 chats, tabs and panes, a composer that streams, and the same 2,000-message chat with markdown, code and tables, driven by the same steps against the same data. **None draws maths or diagrams**, so they have less to do than the app.
