@@ -772,7 +772,7 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
     // citation list reads `results`.
     let mut out = json!({ "query": query, "hits": hits, "budget": b.line() });
     // The engines' own reasons go with it: the error says "reasons per engine follow".
-    for k in ["error", "engine_failures", "partial_engine_failures"] {
+    for k in ["error", "note", "engine_failures", "partial_engine_failures"] {
         if let Some(e) = v.get(k) {
             out[k] = e.clone();
         }
@@ -1085,6 +1085,27 @@ pub async fn answer(db: &SqlitePool, chat_id: &str, message_id: &str) -> Option<
     Some((list, get(db, &run.id).await.ok()?))
 }
 
+/// What a run that never wrote its answer had found: its notes and the pages it read.
+pub async fn unfinished(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let run = running(db, chat_id).await?;
+    let notes: Vec<String> = ResearchRun::list(&run.notes)
+        .iter()
+        .filter_map(|n| {
+            let cited: String = n["sources"].as_array().into_iter().flatten().map(|s| format!("[{s}]")).collect();
+            Some(format!("- {} {cited}", n["text"].as_str()?).trim_end().to_string())
+        })
+        .collect();
+    let sources = ResearchRun::list(&run.sources);
+    if notes.is_empty() && sources.is_empty() {
+        return None;
+    }
+    let mut out = if notes.is_empty() { String::new() } else { format!("**What it had noted**\n\n{}", notes.join("\n")) };
+    if !sources.is_empty() {
+        out.push_str(&source_list(&sources));
+    }
+    Some(out.trim_start().to_string())
+}
+
 /// The answer without a source list the model wrote at its end, so the one
 /// appended (the pages actually read) is the only one. Only a trailing block
 /// goes: a "Sources"/"References" heading line and, after it, nothing but list
@@ -1224,6 +1245,22 @@ mod tests {
         let held = crate::chat_lock::as_holder(crate::chat_lock::Holder::Nobody, get_open(&db, "r")).await;
         assert!(held.is_err());
         assert!(get(&db, "r").await.is_ok(), "the runner's own read is unchanged");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_never_answered_still_shows_what_it_found() {
+        let db = pool().await;
+        let add = |sources: &'static str, notes: &'static str| {
+            sqlx::query("INSERT OR REPLACE INTO research_runs (id, chat_id, question, status, max_searches, max_fetches, sources, notes, created_at, updated_at) VALUES ('r', 'c1', 'q', 'running', 1, 1, ?1, ?2, 0, 0)")
+                .bind(sources).bind(notes).execute(&db)
+        };
+        add("[]", "[]").await.unwrap();
+        assert_eq!(unfinished(&db, "c1").await, None);
+        add(r#"[{"n":1,"url":"https://a.org/","title":"A"}]"#, r#"[{"text":"It is blue.","sources":[1]},{"text":"Unsure why.","sources":[]}]"#).await.unwrap();
+        assert_eq!(
+            unfinished(&db, "c1").await.unwrap(),
+            "**What it had noted**\n\n- It is blue. [1]\n- Unsure why.\n\n**Sources**\n\n- [1] [A](https://a.org/)"
+        );
     }
 
     fn budget(s: i64, f: i64) -> Budget {

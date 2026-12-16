@@ -2,29 +2,30 @@
 //!
 //! Hound-based searching tool: <https://github.com/dondai1234/master-fetch>.
 //! Hound fans out to ~10 engines and merges them with an ONNX neural
-//! cross-encoder. This is the simplified take on the same idea: seven keyless
-//! engines queried in parallel through the browser-emulating client and merged
-//! with Reciprocal Rank Fusion — no API key, no neural model, no headless
-//! browser. The engines are DuckDuckGo, Bing, Brave, Yandex, Ecosia, Yahoo, and
-//! Wikipedia. (Hound's Google / Startpage / Qwant were dropped: all three answer
-//! a keyless HTTP client with a challenge or 403 that only a stealth browser
-//! clears, and Mojeek serves a captcha to non-residential IPs — including one
-//! anyway would just add a dead engine and a failure line.)
+//! cross-encoder. This is the simplified take on the same idea: keyless engines
+//! read through the browser-emulating client and merged with Reciprocal Rank
+//! Fusion, with no API key, no neural model and no headless browser.
 //!
-//! The point is resilience and breadth. MultiZone's original single-engine
-//! `web_search` went silently empty whenever DuckDuckGo served an anti-bot
-//! challenge. Here, one engine being blocked doesn't sink the query: whatever
-//! engines answer are fused, the same URL found by several engines is rewarded
-//! and deduped, and the result reports which engines contributed (and which
-//! failed and why), so a total wipeout is visible instead of masquerading as
-//! "no results".
+//! The engines don't want programs searching them, and asking all of them every
+//! time got every one of them to refuse within a few searches (16 Dec). So two
+//! are asked at a time and others only if those bring nothing, one that refuses
+//! is left alone for a growing while by every chat, requests to one engine are
+//! spaced out, and an answer is reused for a while. Wikipedia, whose API is made
+//! for programs, is the one that can be counted on and is asked last.
+//!
+//! What an engine really sent is told apart (a challenge, hidden links, decoys,
+//! a changed page, nothing found), and when none answers the model is told when
+//! one will and what it can do meanwhile. A challenge is never worked around.
 
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
 use crate::tools::web_util::{client, percent_decode};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use scraper::{Html, Selector};
 use serde_json::{json, Value};
-use std::pin::Pin;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 // ── Result type ───────────────────────────────────────────────────────────────
 
@@ -41,12 +42,11 @@ pub fn definition() -> Tool {
         function: ToolFunction {
             name: "smart_search".into(),
             description:
-                "Search the web across seven independent engines at once (DuckDuckGo, Bing, Brave, \
-                 Yandex, Ecosia, Yahoo, Wikipedia) and merge the results. More resilient than a \
-                 single-engine search: if one engine is rate-limiting or blocked, the others still \
-                 return results, so you rarely get a false 'no results'. Keyless and local — no API \
-                 key or paid service. Returns ranked results with title, url, and snippet, plus \
-                 which engines found each."
+                "Search the web. Asks a few independent engines (DuckDuckGo, Bing, Brave, Yandex, Ecosia, \
+                 Yahoo) and merges the results, with Wikipedia when none of them answers. Keyless: no API key or \
+                 paid service. Engines limit automated searches, so make each query count and don't repeat one. \
+                 Returns ranked results with title, url, and snippet, plus which engines found each. If it says \
+                 search is unavailable, do as it says rather than searching again."
                     .into(),
             parameters: json!({
                 "type": "object",
@@ -67,7 +67,7 @@ pub fn definition() -> Tool {
 }
 
 pub async fn run(args: &Value) -> AppResult<String> {
-    let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let query = crate::tools::web_util::collapse_ws(args.get("query").and_then(|v| v.as_str()).unwrap_or(""));
     let n = args
         .get("num_results")
         .and_then(|v| v.as_u64())
@@ -83,93 +83,383 @@ pub async fn run(args: &Value) -> AppResult<String> {
     // a real install, and read per call so a test instance can be launched
     // with it without a rebuild.
     if let Ok(stub) = std::env::var("MULTIZONE_SEARCH_STUB") {
-        return stub_search(&stub, query, n).await;
+        return stub_search(&stub, &query, n).await;
+    }
+    static ENGINES: LazyLock<Engines> = LazyLock::new(Engines::default);
+    Ok(ENGINES.search(&query, n).await.to_string())
+}
+
+// ── Asking the engines ────────────────────────────────────────────────────────
+
+/// The web engines, best first. Wikipedia is asked only when none of them answers.
+const WEB: [&str; 6] = ["duckduckgo", "bing", "brave", "yahoo", "ecosia", "yandex"];
+const WIKIPEDIA: &str = "wikipedia";
+/// Engines asked together; the next ones only if these bring nothing.
+const AT_ONCE: usize = 2;
+/// How long a second engine may still add to an answer that is already there.
+const GRACE: Duration = Duration::from_secs(3);
+/// An engine's rest after it refuses: this, then four times as long each time, up to `MAX_REST`.
+const FIRST_REST: Duration = Duration::from_secs(120);
+const MAX_REST: Duration = Duration::from_secs(3600);
+/// The longest `Retry-After` believed.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 3600);
+/// Results kept from one engine's page.
+const PER_ENGINE: usize = 20;
+
+type Lists = Vec<(&'static str, Vec<Hit>)>;
+
+enum Miss {
+    /// The engine answered: nothing matches.
+    Empty,
+    /// It refused, broke, or sent a page we can't read. Left alone for a while (at least its `Retry-After`).
+    Refused(String, Option<Duration>),
+    /// Never reached, most likely because this device is offline, so not held against the engine.
+    Unreached(String),
+}
+
+#[derive(Default)]
+struct Engine {
+    /// Refusals in a row.
+    strikes: u32,
+    rest_until: Option<Instant>,
+    /// Its latest request, which may be one still waiting for its turn.
+    last: Option<Instant>,
+    why: String,
+}
+
+impl Engine {
+    fn rest_left(&self, now: Instant) -> Option<Duration> {
+        self.rest_until.and_then(|t| t.checked_duration_since(now)).filter(|d| !d.is_zero())
+    }
+}
+
+#[derive(Default)]
+struct State {
+    engines: HashMap<&'static str, Engine>,
+    answers: HashMap<String, (Instant, Lists)>,
+}
+
+/// Every chat's searches go through one of these, so an engine that refused one
+/// agent is left alone by all of them. In memory: a restart starts afresh.
+struct Engines {
+    /// Tests: a local server standing in for every engine, at `/<name>`.
+    base: Option<String>,
+    /// Between two requests to the same engine.
+    gap: Duration,
+    first_rest: Duration,
+    /// How long an answer is reused for the same query.
+    keep: Duration,
+    timeout: Duration,
+    state: Mutex<State>,
+}
+
+impl Default for Engines {
+    fn default() -> Self {
+        Engines {
+            base: None,
+            gap: Duration::from_secs(3),
+            first_rest: FIRST_REST,
+            keep: Duration::from_secs(30 * 60),
+            timeout: Duration::from_secs(12),
+            state: Default::default(),
+        }
+    }
+}
+
+impl Engines {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    // Fan out to every engine in parallel. Each over-fetches a little (n + 5) so
-    // the fusion has room to reorder before we cut to n. Boxed futures let the
-    // engine list live in a Vec despite each async fn having a distinct type.
-    let want = n + 5;
-    // `+ Send` matters: these futures are awaited inside a Tauri command handler,
-    // whose future must be Send. Each engine parses `scraper` (non-Send) types
-    // only in a synchronous span after its last await, so the futures stay Send.
-    type EngineFut<'a> = Pin<
-        Box<dyn std::future::Future<Output = (&'static str, Result<Vec<Hit>, String>)> + Send + 'a>,
-    >;
-    let searches: Vec<EngineFut> = vec![
-        Box::pin(tagged("duckduckgo", search_duckduckgo(query, want))),
-        Box::pin(tagged("bing", search_bing(query, want))),
-        Box::pin(tagged("brave", search_brave(query, want))),
-        Box::pin(tagged("yandex", search_yandex(query, want))),
-        Box::pin(tagged("ecosia", search_ecosia(query, want))),
-        Box::pin(tagged("yahoo", search_yahoo(query, want))),
-        Box::pin(tagged("wikipedia", search_wikipedia(query, want))),
-    ];
-    let engine_results = futures_util::future::join_all(searches).await;
+    async fn search(&self, query: &str, n: usize) -> Value {
+        let key = query.to_lowercase();
+        let kept = self.state().answers.get(&key).filter(|(at, _)| at.elapsed() < self.keep).map(|(_, l)| l.clone());
+        let (lists, failures, empty) = match kept {
+            Some(lists) => (lists, Vec::new(), false),
+            None => {
+                let found = self.ask_around(query).await;
+                if !found.0.is_empty() {
+                    let mut st = self.state();
+                    st.answers.retain(|_, (at, _)| at.elapsed() < self.keep);
+                    st.answers.insert(key, (Instant::now(), found.0.clone()));
+                }
+                found
+            }
+        };
+        if lists.is_empty() {
+            return self.nothing(query, failures, empty);
+        }
+        let results: Vec<Value> = fuse(&lists, n)
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                json!({
+                    "ref": i + 1,
+                    "title": m.hit.title,
+                    "url": m.hit.url,
+                    "snippet": m.hit.snippet,
+                    "found_by": m.engines,
+                })
+            })
+            .collect();
+        let mut out = json!({
+            "query": query,
+            "engines_used": lists.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            "results": results,
+            "citation_instructions": "When you use information from a result, cite it inline with its \
+                `ref` number in square brackets immediately after the claim, e.g. \"The crate is \
+                memory-safe [1].\" Combine multiple sources as [1][3]. Only cite results you used.",
+        });
+        if lists.iter().all(|(e, _)| *e == WIKIPEDIA) {
+            out["note"] = json!("Only Wikipedia answered: the web search engines are refusing automated searches from this \
+                connection for now. For what an encyclopedia lacks (prices, news, products), read pages whose address you \
+                know with smart_fetch, such as an official site, and tell the user web search was limited.");
+        }
+        if !failures.is_empty() {
+            // Non-fatal: some engine answered, but say which didn't.
+            out["partial_engine_failures"] = json!(failures);
+        }
+        out
+    }
 
-    let mut engine_lists: Vec<(&str, Vec<Hit>)> = Vec::new();
-    let mut failures: Vec<String> = Vec::new();
-    for (name, res) in engine_results {
-        match res {
-            Ok(hits) if !hits.is_empty() => engine_lists.push((name, hits)),
-            Ok(_) => failures.push(format!("{name}: no results")),
-            Err(e) => failures.push(format!("{name}: {e}")),
+    /// Two engines at a time until one has results, then Wikipedia. Returns what
+    /// was found, what failed, and whether some engine answered "nothing matches".
+    async fn ask_around(&self, query: &str) -> (Lists, Vec<String>, bool) {
+        let mut asked: Vec<&'static str> = Vec::new();
+        let (mut lists, mut failures, mut empty): (Lists, Vec<String>, bool) = Default::default();
+        while lists.is_empty() {
+            let round = self.pick(&asked);
+            if round.is_empty() {
+                break;
+            }
+            asked.extend(round.iter().map(|(e, _)| *e));
+            let mut running: FuturesUnordered<_> =
+                round.into_iter().map(|(e, at)| async move { (e, self.ask(e, at, query).await) }).collect();
+            loop {
+                let wait = if lists.is_empty() { self.timeout * 4 } else { GRACE.min(self.timeout) };
+                let Ok(Some((engine, res))) = tokio::time::timeout(wait, running.next()).await else { break };
+                match res {
+                    Ok(hits) => lists.push((engine, hits)),
+                    Err(Miss::Empty) => {
+                        empty = true;
+                        failures.push(format!("{engine}: no results"));
+                    }
+                    Err(Miss::Refused(why, _) | Miss::Unreached(why)) => failures.push(format!("{engine}: {why}")),
+                }
+            }
+        }
+        (lists, failures, empty)
+    }
+
+    /// The next engines to ask, each with the moment its turn comes: those not
+    /// resting, the longest unused first, so a run of searches spreads over all.
+    fn pick(&self, asked: &[&'static str]) -> Vec<(&'static str, Instant)> {
+        let now = Instant::now();
+        let mut st = self.state();
+        let ready = |st: &State, e: &'static str| !asked.contains(&e) && st.engines.get(e).is_none_or(|s| s.rest_left(now).is_none());
+        let mut next: Vec<&'static str> = WEB.into_iter().filter(|e| ready(&st, e)).collect();
+        next.sort_by_key(|e| st.engines.get(e).and_then(|s| s.last));
+        next.truncate(AT_ONCE);
+        if next.is_empty() && ready(&st, WIKIPEDIA) {
+            next.push(WIKIPEDIA);
+        }
+        next.into_iter()
+            .map(|e| {
+                let engine = st.engines.entry(e).or_default();
+                let at = engine.last.map_or(now, |l| (l + self.gap).max(now));
+                engine.last = Some(at);
+                (e, at)
+            })
+            .collect()
+    }
+
+    async fn ask(&self, engine: &'static str, at: Instant, query: &str) -> Result<Vec<Hit>, Miss> {
+        tokio::time::sleep_until(at.into()).await;
+        // Another chat's search may have been refused while this one waited.
+        if let Some(s) = self.state().engines.get(engine).filter(|s| s.rest_left(Instant::now()).is_some()) {
+            return Err(Miss::Refused(s.why.clone(), None));
+        }
+        let mut res = self.fetch(engine, query).await;
+        if engine == WIKIPEDIA && matches!(res, Err(Miss::Empty)) {
+            if let Some(q) = any_word(query) {
+                res = self.fetch(engine, &q).await;
+            }
+        }
+        let now = Instant::now();
+        let mut st = self.state();
+        let s = st.engines.entry(engine).or_default();
+        match &res {
+            // Requests already on their way when it refused count as that one refusal.
+            Err(Miss::Refused(..)) if s.rest_left(now).is_some() => {}
+            Err(Miss::Refused(why, retry_after)) => {
+                let rest = (self.first_rest * 4u32.pow(s.strikes.min(6))).min(MAX_REST);
+                s.rest_until = Some(now + rest.max(retry_after.unwrap_or_default().min(MAX_RETRY_AFTER)));
+                s.strikes += 1;
+                s.why = why.clone();
+            }
+            Err(Miss::Unreached(_)) => {}
+            Ok(_) | Err(Miss::Empty) => s.strikes = 0,
+        }
+        res
+    }
+
+    async fn fetch(&self, engine: &str, query: &str) -> Result<Vec<Hit>, Miss> {
+        let (url, params): (&str, Vec<(&str, &str)>) = match engine {
+            "duckduckgo" => ("https://html.duckduckgo.com/html/", vec![("q", query), ("kl", "en-us")]),
+            "bing" => ("https://www.bing.com/search", vec![("q", query), ("setlang", "en-us")]),
+            "brave" => ("https://search.brave.com/search", vec![("q", query), ("source", "web")]),
+            "yahoo" => ("https://search.yahoo.com/search", vec![("p", query)]),
+            "ecosia" => ("https://www.ecosia.org/search", vec![("q", query)]),
+            "yandex" => ("https://yandex.com/search/", vec![("text", query)]),
+            _ => (
+                "https://en.wikipedia.org/w/api.php",
+                vec![("action", "query"), ("list", "search"), ("format", "json"), ("srlimit", "10"), ("srsearch", query)],
+            ),
+        };
+        let url = self.base.as_ref().map_or(url.to_string(), |b| format!("{b}/{engine}"));
+        // reqwest and wreq have the same shape but not the same types.
+        macro_rules! get {
+            ($client:expr) => {{
+                let resp = $client.get(&url).query(&params).timeout(self.timeout).send().await.map_err(|e| {
+                    if e.is_connect() {
+                        Miss::Unreached("could not be reached".into())
+                    } else {
+                        Miss::Refused(if e.is_timeout() { "took too long" } else { "the request failed" }.into(), None)
+                    }
+                })?;
+                let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(retry_after);
+                let status = resp.status().as_u16();
+                (status, retry, resp.text().await.map_err(|_| Miss::Refused("its answer broke off".into(), None))?)
+            }};
+        }
+        // Wikipedia's API wants a client that says what it is, and refuses one that poses as a browser.
+        let (status, retry, body) = if engine == WIKIPEDIA { get!(plain_client()) } else { get!(client()) };
+        // DuckDuckGo sends its challenge page as a 202.
+        if !(200..300).contains(&status) {
+            return Err(Miss::Refused(format!("HTTP {status}"), retry));
+        }
+        match parse(engine, query, &body) {
+            Ok(hits) if hits.is_empty() => Err(Miss::Empty),
+            Ok(hits) => Ok(hits),
+            Err(why) => Err(Miss::Refused(why, retry)),
         }
     }
 
-    if engine_lists.is_empty() {
-        // Every engine failed — surface the reasons rather than an empty set, so
-        // the model doesn't tell the user a well-covered topic has no coverage.
-        return Ok(json!({
-            "query": query,
-            "results": [],
-            "error": "All search engines failed or returned nothing. This is almost certainly \
-                temporary rate-limiting / anti-bot blocking of this IP, NOT evidence that the topic \
-                has no results. Do not retry immediately. Reasons per engine follow.",
-            "engine_failures": failures,
-        })
-        .to_string());
-    }
-
-    let merged = fuse(&engine_lists, n);
-    let engines_used: Vec<&str> = engine_lists.iter().map(|(n, _)| *n).collect();
-
-    let results: Vec<Value> = merged
-        .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            json!({
-                "ref": i + 1,
-                "title": m.hit.title,
-                "url": m.hit.url,
-                "snippet": m.hit.snippet,
-                "found_by": m.engines,
+    /// No results: either nothing matches, or no engine would answer, and then when one will.
+    fn nothing(&self, query: &str, failures: Vec<String>, empty: bool) -> Value {
+        if empty {
+            return json!({
+                "query": query,
+                "results": [],
+                "note": "The engines that answered found nothing for these words. Try fewer or different ones.",
+                "partial_engine_failures": failures,
+            });
+        }
+        let now = Instant::now();
+        let st = self.state();
+        let mut resting: Vec<(Duration, String)> = WEB
+            .into_iter()
+            .chain([WIKIPEDIA])
+            .filter_map(|e| {
+                let s = st.engines.get(e)?;
+                let left = s.rest_left(now)?;
+                Some((left, format!("{e}: {}, ready again in about {} min", s.why, minutes(left))))
             })
-        })
-        .collect();
-
-    let mut out = json!({
-        "query": query,
-        "engines_used": engines_used,
-        "results": results,
-        "citation_instructions": "When you use information from a result, cite it inline with its \
-            `ref` number in square brackets immediately after the claim, e.g. \"The crate is \
-            memory-safe [1].\" Combine multiple sources as [1][3]. Only cite results you used.",
-    });
-    if !failures.is_empty() {
-        // Non-fatal: some engines answered, but say which didn't so a thin result
-        // set is understood as partial coverage, not the whole web.
-        out["partial_engine_failures"] = json!(failures);
+            .collect();
+        resting.sort_by_key(|(left, _)| *left);
+        let error = match resting.first() {
+            Some((left, _)) => format!(
+                "Search is unavailable for about {} min: the engines are refusing automated searches from this \
+                 connection. This does NOT mean the topic has no results. Don't search again before then. You can \
+                 still read pages with smart_fetch when you know the address, such as a project's or company's own \
+                 site, its documentation, or https://en.wikipedia.org/wiki/<Topic>. Otherwise answer from what you \
+                 already have, and tell the user that search was unavailable.",
+                minutes(*left)
+            ),
+            None => "No search engine could be reached: this device may be offline. This does NOT mean the topic has \
+                     no results. Answer from what you already have, and tell the user that search was unavailable."
+                .into(),
+        };
+        let why: Vec<String> = if resting.is_empty() { failures } else { resting.into_iter().map(|(_, l)| l).collect() };
+        json!({ "query": query, "results": [], "error": error, "engine_failures": why })
     }
-    Ok(out.to_string())
 }
 
-/// Tag an engine's future with its name so `join_all` returns labelled results.
-async fn tagged(
-    name: &'static str,
-    fut: impl std::future::Future<Output = Result<Vec<Hit>, String>>,
-) -> (&'static str, Result<Vec<Hit>, String>) {
-    (name, fut.await)
+fn minutes(d: Duration) -> u64 {
+    d.as_secs().div_ceil(60).max(1)
+}
+
+/// `Retry-After`: seconds, or a date.
+fn retry_after(v: &str) -> Option<Duration> {
+    let v = v.trim();
+    v.parse().ok().map(Duration::from_secs).or_else(|| {
+        let at = chrono::DateTime::parse_from_rfc2822(v).ok()?;
+        (at.with_timezone(&chrono::Utc) - chrono::Utc::now()).to_std().ok()
+    })
+}
+
+/// A client that says it is a program, for the one engine that is an API.
+fn plain_client() -> &'static reqwest::Client {
+    static C: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        reqwest::Client::builder().user_agent("desktop-research-assistant/1.0").build().unwrap_or_default()
+    });
+    &C
+}
+
+// ── Reading what came back ────────────────────────────────────────────────────
+
+/// An engine's page as results. `Ok(empty)` only when it says nothing matches; a
+/// challenge, hidden links, decoys or changed markup are an `Err` saying which.
+fn parse(engine: &str, query: &str, body: &str) -> Result<Vec<Hit>, String> {
+    let hits = match engine {
+        WIKIPEDIA => return parse_wikipedia(body),
+        "duckduckgo" => parse_duckduckgo(body),
+        "bing" => parse_bing(body),
+        "yahoo" => parse_yahoo(body),
+        // Organic titles only; these engines' enrichment cards use other classes.
+        "brave" => parse_direct_anchors(body, "a.l1", "brave.com"),
+        "ecosia" => parse_direct_anchors(body, "a.result__link", "ecosia.org"),
+        _ => parse_direct_anchors(body, "a.OrganicTitle-Link", "yandex"),
+    }?;
+    if !hits.is_empty() {
+        return if related(query, &hits) { Ok(hits) } else { Err("sent results that have nothing to do with the query".into()) };
+    }
+    // Brave replaces every result's address with a coded one for a client it takes for a program.
+    if body.contains("href=\"/go/v1/") {
+        return Err("hides its result links from automated searches".into());
+    }
+    let lower = body.to_lowercase();
+    if ["captcha", "not a robot", "unusual traffic", "anomaly", "checking your browser", "challenge-platform"].iter().any(|m| lower.contains(m)) {
+        return Err("asked for proof that a person is searching".into());
+    }
+    if ["class=\"b_no\"", "class=\"no-results\"", "did not find results for"].iter().any(|m| lower.contains(m)) {
+        return Ok(hits);
+    }
+    Err("sent a page with no results this app can read".into())
+}
+
+/// Whether a page of results is about the query at all. Bing answers a client it
+/// takes for a program with ten pages matching one word of it ("history of the
+/// bicycle": Google's My Activity, Edge's browser history). Real results carry
+/// several of the words; one page in five is enough.
+fn related(query: &str, hits: &[Hit]) -> bool {
+    let mut terms: Vec<String> = crate::tools::web_util::query_terms(query);
+    terms.sort();
+    terms.dedup();
+    // The start of a word, so "bicycles" finds "bicycle".
+    let stems: Vec<String> = terms.iter().map(|t| t.chars().take(5).collect()).collect();
+    if stems.len() < 2 {
+        return true;
+    }
+    let need = (stems.len() * 2).div_ceil(5).max(2);
+    let on_topic = hits
+        .iter()
+        .filter(|h| {
+            let text = format!("{} {} {}", h.title, h.snippet, h.url).to_lowercase();
+            stems.iter().filter(|s| text.contains(s.as_str())).count() >= need
+        })
+        .count();
+    on_topic * 5 >= hits.len()
 }
 
 // ── Reciprocal Rank Fusion ────────────────────────────────────────────────────
@@ -260,31 +550,8 @@ fn norm_url(url: &str) -> String {
 
 // ── Engine: DuckDuckGo (html.duckduckgo.com) ──────────────────────────────────
 
-async fn search_duckduckgo(query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let resp = client()
-        .get("https://html.duckduckgo.com/html/")
-        .header("Referer", "https://duckduckgo.com/")
-        .query(&[("q", query), ("kl", "en-us")])
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("request failed: {e}"))?;
-
-    let status = resp.status();
-    let html = resp.text().await.map_err(|e| format!("read failed: {e}"))?;
-    if !status.is_success() && !status.is_redirection() {
-        // DDG answers a throttle with 202 carrying a challenge page, not an error
-        // code, so check the body rather than trusting the status alone.
-        return Err(format!("HTTP {status}"));
-    }
-    let lower = html.to_lowercase();
-    if (status.as_u16() == 202 || !lower.contains("result__a"))
-        && (lower.contains("anomaly") || lower.contains("challenge-platform") || lower.contains("unusual traffic"))
-    {
-        return Err("anti-bot challenge (rate-limited, not an empty result set)".into());
-    }
-
-    let doc = Html::parse_document(&html);
+fn parse_duckduckgo(html: &str) -> Result<Vec<Hit>, String> {
+    let doc = Html::parse_document(html);
     let link_sel = Selector::parse("a.result__a").map_err(|e| e.to_string())?;
     let snip_sel = Selector::parse(".result__snippet").map_err(|e| e.to_string())?;
     let links: Vec<_> = doc.select(&link_sel).collect();
@@ -292,7 +559,7 @@ async fn search_duckduckgo(query: &str, n: usize) -> Result<Vec<Hit>, String> {
 
     let mut hits = Vec::new();
     for (i, link) in links.iter().enumerate() {
-        if hits.len() >= n {
+        if hits.len() >= PER_ENGINE {
             break;
         }
         let title = link.text().collect::<String>().trim().to_string();
@@ -327,22 +594,6 @@ fn decode_ddg_url(href: &str) -> String {
 
 // ── Generic HTML helpers ──────────────────────────────────────────────────────
 
-/// GET an engine's HTML through the emulated client, erroring on non-success.
-async fn fetch_html(url: &str, query: &[(&str, &str)]) -> Result<String, String> {
-    let resp = client()
-        .get(url)
-        .query(query)
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("request failed: {e}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format!("HTTP {status}"));
-    }
-    resp.text().await.map_err(|e| format!("read failed: {e}"))
-}
-
 /// Parse an engine whose organic result is a single title anchor with a *direct*
 /// (non-redirect) href, matched by `title_css`. `skip_host` drops the engine's
 /// own links. Snippets aren't paired (engine-specific); fusion fills them in
@@ -351,14 +602,13 @@ fn parse_direct_anchors(
     html: &str,
     title_css: &str,
     skip_host: &str,
-    n: usize,
 ) -> Result<Vec<Hit>, String> {
     let doc = Html::parse_document(html);
     let sel = Selector::parse(title_css).map_err(|e| e.to_string())?;
     let mut hits = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for a in doc.select(&sel) {
-        if hits.len() >= n {
+        if hits.len() >= PER_ENGINE {
             break;
         }
         let href = a.value().attr("href").unwrap_or("");
@@ -378,47 +628,19 @@ fn parse_direct_anchors(
     Ok(hits)
 }
 
-// ── Engine: Brave ─────────────────────────────────────────────────────────────
-// Independent index. Organic result titles are `<a class="… l1">` with a direct
-// href; the enrichment / deep-link / "similar page" cards use other classes, so
-// selecting `a.l1` skips the noise.
-
-async fn search_brave(query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let html = fetch_html("https://search.brave.com/search", &[("q", query), ("source", "web")]).await?;
-    parse_direct_anchors(&html, "a.l1", "brave.com", n)
-}
-
-// ── Engine: Yandex ────────────────────────────────────────────────────────────
-// Fully independent (non-Bing/Google) index. Organic titles are
-// `<a class="… OrganicTitle-Link">` with direct hrefs.
-
-async fn search_yandex(query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let html = fetch_html("https://yandex.com/search/", &[("text", query)]).await?;
-    parse_direct_anchors(&html, "a.OrganicTitle-Link", "yandex", n)
-}
-
-// ── Engine: Ecosia ────────────────────────────────────────────────────────────
-// Bing-backed but independently presented; direct result links `a.result__link`.
-
-async fn search_ecosia(query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let html = fetch_html("https://www.ecosia.org/search", &[("q", query)]).await?;
-    parse_direct_anchors(&html, "a.result__link", "ecosia.org", n)
-}
-
 // ── Engine: Yahoo ─────────────────────────────────────────────────────────────
 // Result titles are `<h3 ...> <a>` whose href is an `r.search.yahoo.com/…/RU=…`
 // redirect wrapping the real target (percent-encoded in the `RU=` path segment).
 // The anchor text prepends a breadcrumb URL to the title; we keep it as-is
 // (display only — fusion keys on the decoded URL).
 
-async fn search_yahoo(query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let html = fetch_html("https://search.yahoo.com/search", &[("p", query)]).await?;
-    let doc = Html::parse_document(&html);
+fn parse_yahoo(html: &str) -> Result<Vec<Hit>, String> {
+    let doc = Html::parse_document(html);
     let sel = Selector::parse("h3 a[href]").map_err(|e| e.to_string())?;
     let mut hits = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for a in doc.select(&sel) {
-        if hits.len() >= n {
+        if hits.len() >= PER_ENGINE {
             break;
         }
         let href = a.value().attr("href").unwrap_or("");
@@ -452,51 +674,29 @@ fn decode_yahoo_url(href: &str) -> String {
 }
 
 // ── Engine: Wikipedia ─────────────────────────────────────────────────────────
-// Not a web engine — the encyclopedia's keyless OpenSearch JSON API. Adds an
-// authoritative reference result to the mix (Hound carries Wikipedia too). The
-// response is `[query, [titles…], [descriptions…], [urls…]]`.
+// Not a web engine: the encyclopedia's own search API, which welcomes programs
+// that say what they are. It searches the text of the articles, so an ordinary
+// question finds the pages about it.
 
-async fn search_wikipedia(query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let resp = client()
-        .get("https://en.wikipedia.org/w/api.php")
-        .query(&[
-            ("action", "opensearch"),
-            ("format", "json"),
-            ("limit", &n.to_string()),
-            ("search", query),
-        ])
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("request failed: {e}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format!("HTTP {status}"));
-    }
-    // wreq's Response has no typed `.json()`; parse the body text ourselves.
-    let body = resp.text().await.map_err(|e| format!("read failed: {e}"))?;
-    let data: Value = serde_json::from_str(&body).map_err(|e| format!("json parse failed: {e}"))?;
-    let titles = data.get(1).and_then(|v| v.as_array());
-    let descs = data.get(2).and_then(|v| v.as_array());
-    let urls = data.get(3).and_then(|v| v.as_array());
-    let (Some(titles), Some(urls)) = (titles, urls) else {
-        return Ok(Vec::new());
-    };
-    let mut hits = Vec::new();
-    for (i, url) in urls.iter().enumerate() {
-        if hits.len() >= n {
-            break;
-        }
-        let Some(url) = url.as_str() else { continue };
-        let title = titles.get(i).and_then(|t| t.as_str()).unwrap_or("").to_string();
-        let snippet = descs
-            .and_then(|d| d.get(i))
-            .and_then(|s| s.as_str())
-            .unwrap_or("")
-            .to_string();
-        hits.push(Hit { title, url: url.to_string(), snippet });
-    }
-    Ok(hits)
+fn parse_wikipedia(body: &str) -> Result<Vec<Hit>, String> {
+    let data: Value = serde_json::from_str(body).map_err(|_| "sent an answer this app can't read".to_string())?;
+    let rows = data.pointer("/query/search").and_then(Value::as_array).ok_or("sent an answer this app can't read")?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let title = r["title"].as_str()?.to_string();
+            let snippet = Html::parse_fragment(r["snippet"].as_str().unwrap_or("")).root_element().text().collect();
+            // `?curid=` needs no escaping of the title, but a readable address makes a better citation.
+            let url = format!("https://en.wikipedia.org/wiki/{}", title.replace(' ', "_").replace('%', "%25").replace('?', "%3F").replace('#', "%23"));
+            Some(Hit { title, url, snippet })
+        })
+        .collect())
+}
+
+/// The words of a query with any of them enough: for a long question no one article answers whole.
+fn any_word(query: &str) -> Option<String> {
+    let terms = crate::tools::web_util::query_terms(query);
+    (terms.len() > 1).then(|| terms.join(" OR "))
 }
 
 // ── Engine: Bing ──────────────────────────────────────────────────────────────
@@ -504,16 +704,15 @@ async fn search_wikipedia(query: &str, n: usize) -> Result<Vec<Hit>, String> {
 // in a bing.com/ck/a tracking redirect whose real target is a base64url `u=a1…`
 // parameter, which we decode.
 
-async fn search_bing(query: &str, n: usize) -> Result<Vec<Hit>, String> {
-    let html = fetch_html("https://www.bing.com/search", &[("q", query), ("setlang", "en-us")]).await?;
-    let doc = Html::parse_document(&html);
+fn parse_bing(html: &str) -> Result<Vec<Hit>, String> {
+    let doc = Html::parse_document(html);
     let item_sel = Selector::parse("li.b_algo").map_err(|e| e.to_string())?;
     let title_sel = Selector::parse("h2 a").map_err(|e| e.to_string())?;
     let snip_sel = Selector::parse(".b_caption p, p").map_err(|e| e.to_string())?;
 
     let mut hits = Vec::new();
     for li in doc.select(&item_sel) {
-        if hits.len() >= n {
+        if hits.len() >= PER_ENGINE {
             break;
         }
         let Some(a) = li.select(&title_sel).next() else {
@@ -615,25 +814,6 @@ mod tests {
         assert_eq!(decode_bing_url("/ck/a?u=a1garbage"), "");
     }
 
-    /// Live smoke test — hits the real engines through the emulated client.
-    /// Ignored by default (needs network); run with:
-    ///   cargo test --lib smart_search::tests::live_smoke -- --ignored --nocapture
-    #[tokio::test]
-    #[ignore = "hits the live network"]
-    async fn live_smoke() {
-        let args = json!({ "query": "rust programming language", "num_results": 5 });
-        let out = super::run(&args).await.unwrap();
-        println!("{out}");
-        let v: Value = serde_json::from_str(&out).unwrap();
-        let got_results = v
-            .get("results")
-            .and_then(|r| r.as_array())
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-        // Either we got results, or an honest engine-failure report — never a silent empty.
-        assert!(got_results || v.get("error").is_some());
-    }
-
     #[test]
     fn yahoo_url_decodes() {
         let href = "https://r.search.yahoo.com/_ylt=Awr;_ylu=abc/RU=https%3A%2F%2Frust-lang.org%2F/RK=2/RS=xyz";
@@ -651,22 +831,239 @@ mod tests {
             <a class="l1" href="/relative">rel</a>
             <a class="l1" href="https://en.wikipedia.org/wiki/Rust">Wiki</a>
         </body></html>"#;
-        let hits = parse_direct_anchors(html, "a.l1", "brave.com", 10).unwrap();
+        let hits = parse_direct_anchors(html, "a.l1", "brave.com").unwrap();
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].url, "https://rust-lang.org/");
         assert_eq!(hits[1].url, "https://en.wikipedia.org/wiki/Rust");
     }
 
-    /// Live diversity check — confirms several engines actually answer, not one.
-    /// Run with: cargo test --lib smart_search::tests::live_diversity -- --ignored --nocapture
+    const BING_DECOY: &str = include_str!("testdata/search/bing-decoy.html");
+    const BRAVE_CLOAKED: &str = include_str!("testdata/search/brave-cloaked.html");
+    const DDG_CHALLENGE: &str = include_str!("testdata/search/duckduckgo-challenge.html");
+    const BICYCLE: &str = "history of the bicycle";
+
+    /// The pages saved on 16 Dec 2026: each says what it is instead of "no results".
+    #[test]
+    fn real_refusals_are_told_apart() {
+        let err = |e: &str, body: &str| parse(e, BICYCLE, body).err().unwrap_or_else(|| panic!("{e} read as results"));
+        assert!(err("duckduckgo", DDG_CHALLENGE).contains("proof"));
+        assert!(err("ecosia", include_str!("testdata/search/ecosia-challenge.html")).contains("proof"));
+        assert!(err("yandex", include_str!("testdata/search/yandex-challenge.html")).contains("proof"));
+        assert!(err("brave", BRAVE_CLOAKED).contains("hides"));
+        assert_eq!(parse_bing(BING_DECOY).unwrap().len(), 6, "the decoys do parse");
+        assert!(err("bing", BING_DECOY).contains("nothing to do with"));
+        assert!(err("bing", "<html><body>A new design</body></html>").contains("can read"));
+        assert!(parse("bing", BICYCLE, r#"<ol><li class="b_no">none</li></ol>"#).unwrap().is_empty());
+    }
+
+    #[test]
+    fn related_allows_real_results_and_single_words() {
+        let hit = |t: &str| Hit { title: t.into(), url: "https://e.com/".into(), snippet: "".into() };
+        assert!(related("bicycles history", &[hit("The history of the bicycle"), hit("Bikes")]));
+        assert!(!related("bicycles history", &[hit("Clear your browser history"), hit("HISTORY channel")]));
+        assert!(related("rust", &[hit("Anything")]), "one word can't be told apart");
+        assert!(related("自転車の歴史", &[hit("自転車")]), "no spaces to split on");
+    }
+
+    #[test]
+    fn retry_after_reads_seconds_and_dates() {
+        assert_eq!(retry_after("90"), Some(Duration::from_secs(90)));
+        let at = (chrono::Utc::now() + chrono::Duration::seconds(600)).to_rfc2822();
+        assert!(retry_after(&at).is_some_and(|d| (590..=600).contains(&d.as_secs())));
+        assert_eq!(retry_after("soon"), None);
+    }
+
+    type Reply = (u16, &'static str, String);
+
+    /// A local server standing in for every engine: `/<engine>?…`. Returns the
+    /// engines asked so far, in order.
+    async fn fake(reply: impl Fn(&str, usize) -> Reply + Send + Sync + 'static) -> (Engines, std::sync::Arc<Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let (log, reply) = (seen.clone(), std::sync::Arc::new(reply));
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (log, reply) = (log.clone(), reply.clone());
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let engine = head.split('/').nth(1).unwrap_or("").split(['?', ' ']).next().unwrap_or("").to_string();
+                    let nth = {
+                        let mut l = log.lock().unwrap();
+                        l.push(engine.clone());
+                        l.iter().filter(|e| **e == engine).count()
+                    };
+                    let (status, header, body) = reply(&engine, nth);
+                    if status == 0 {
+                        tokio::time::sleep(Duration::from_secs(30)).await; // never answers
+                    }
+                    let _ = sock
+                        .write_all(format!("HTTP/1.1 {status} X\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes())
+                        .await;
+                });
+            }
+        });
+        let engines = Engines {
+            base: Some(base),
+            gap: Duration::from_millis(5),
+            timeout: Duration::from_millis(700),
+            ..Default::default()
+        };
+        (engines, seen)
+    }
+
+    fn bing_page() -> String {
+        r#"<li class="b_algo"><h2><a href="https://cycling.org/h">The history of the bicycle</a></h2><p>Early bicycle history.</p></li>"#.into()
+    }
+    fn wiki_page() -> String {
+        json!({ "query": { "search": [{ "title": "Why a bicycle?", "snippet": "a <span class=\"searchmatch\">bicycle</span> &amp; more" }] } }).to_string()
+    }
+    fn refused() -> Reply {
+        (429, "", "no".into())
+    }
+
+    #[tokio::test]
+    async fn asks_two_engines_and_reuses_the_answer() {
+        let (e, seen) = fake(|engine, _| if engine == "bing" { (200, "", bing_page()) } else { (202, "", DDG_CHALLENGE.into()) }).await;
+        let out = e.search(BICYCLE, 8).await;
+        assert_eq!(out["engines_used"], json!(["bing"]));
+        assert_eq!(out["results"][0]["url"], "https://cycling.org/h");
+        assert!(out["partial_engine_failures"][0].as_str().unwrap().contains("proof"));
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(e.search("History of the Bicycle", 3).await["results"][0]["url"], "https://cycling.org/h");
+        assert_eq!(seen.lock().unwrap().len(), 2, "the same question is not asked again");
+    }
+
+    /// The user's run: every web engine refuses. Twenty searches still get
+    /// something, and each engine is asked once, not twenty times.
+    #[tokio::test]
+    async fn twenty_searches_with_the_web_engines_down() {
+        let (e, seen) = fake(|engine, _| match engine {
+            WIKIPEDIA => (200, "", wiki_page()),
+            "bing" => (200, "", BING_DECOY.into()),
+            "brave" => (200, "", BRAVE_CLOAKED.into()),
+            "yahoo" => (500, "", String::new()),
+            _ => refused(),
+        })
+        .await;
+        for i in 0..20 {
+            let out = e.search(&format!("{BICYCLE} {i}"), 8).await;
+            assert_eq!(out["results"][0]["url"], "https://en.wikipedia.org/wiki/Why_a_bicycle%3F", "search {i}: {out}");
+            assert_eq!(out["results"][0]["snippet"], "a bicycle & more");
+            assert!(out["note"].as_str().unwrap().contains("Only Wikipedia"));
+        }
+        let seen = seen.lock().unwrap();
+        for engine in WEB {
+            assert_eq!(seen.iter().filter(|s| *s == engine).count(), 1, "{engine}");
+        }
+    }
+
+    /// Nothing answers: the model is told when to come back and what to do, and nobody is asked again.
+    #[tokio::test]
+    async fn all_refusing_says_when_they_are_ready() {
+        let (e, seen) = fake(|engine, _| if engine == "bing" { (429, "Retry-After: 900\r\n", String::new()) } else { refused() }).await;
+        let out = e.search(BICYCLE, 8).await;
+        let error = out["error"].as_str().unwrap();
+        assert!(error.contains("about 2 min") && error.contains("smart_fetch"), "{error}");
+        let why: Vec<&str> = out["engine_failures"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(why.len(), 7);
+        assert!(why[6].contains("bing: HTTP 429, ready again in about 15 min"), "its Retry-After is honoured: {why:?}");
+        e.search("another bicycle question", 8).await;
+        assert_eq!(seen.lock().unwrap().len(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_rest_grows_and_ends_with_an_answer() {
+        let (mut e, _) = fake(|engine, nth| if engine == "bing" && nth == 3 { (200, "", bing_page()) } else { refused() }).await;
+        e.first_rest = Duration::from_millis(60);
+        let rest = |e: &Engines| e.state().engines["bing"].rest_left(Instant::now()).unwrap_or_default();
+        e.search("bicycle history one", 8).await;
+        assert!(rest(&e) <= Duration::from_millis(60));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        e.search("bicycle history two", 8).await;
+        assert!(rest(&e) > Duration::from_millis(100), "four times as long after a second refusal");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let out = e.search("bicycle history three", 8).await;
+        assert_eq!(out["engines_used"], json!(["bing"]), "{out}");
+        assert_eq!(e.state().engines["bing"].strikes, 0);
+    }
+
+    #[tokio::test]
+    async fn slow_empty_and_unreachable() {
+        // A slow engine doesn't hold up one that answered.
+        let (e, _) = fake(|engine, _| if engine == "bing" { (200, "", bing_page()) } else { (0, "", String::new()) }).await;
+        let t = Instant::now();
+        assert_eq!(e.search(BICYCLE, 8).await["engines_used"], json!(["bing"]));
+        assert!(t.elapsed() < Duration::from_secs(2));
+
+        // Everyone answers "nothing": that is not an outage, and no engine rests for it.
+        let nothing = r#"<li class="b_no"></li><div class="no-results"></div>"#;
+        let (e, _) = fake(move |engine, _| (200, "", if engine == WIKIPEDIA { r#"{"query":{"search":[]}}"#.into() } else { nothing.into() })).await;
+        let out = e.search(BICYCLE, 8).await;
+        assert!(out.get("error").is_none() && out["note"].as_str().unwrap().contains("different"), "{out}");
+        assert!(e.state().engines.values().all(|s| s.rest_until.is_none()));
+
+        // Offline: no engine is blamed, so search works as soon as the network is back.
+        let e = Engines { base: Some("http://127.0.0.1:9".into()), ..Default::default() };
+        let out = e.search(BICYCLE, 8).await;
+        assert!(out["error"].as_str().unwrap().contains("offline"), "{out}");
+        assert!(e.state().engines.values().all(|s| s.rest_until.is_none()));
+    }
+
+    /// Agents searching at once share the engines out, and no engine is asked faster than its gap.
+    #[tokio::test]
+    async fn parallel_searches_are_spaced_out() {
+        let (mut e, seen) = fake(|_, _| (200, "", bing_page())).await;
+        e.gap = Duration::from_millis(100);
+        let qs: Vec<String> = (0..9).map(|i| format!("bicycle history {i}")).collect();
+        let t = Instant::now();
+        // Only bing's page parses as bing's; the others read it as a changed page, so all end at bing.
+        futures_util::future::join_all(qs.iter().map(|q| e.search(q, 8))).await;
+        let asked = seen.lock().unwrap().iter().filter(|s| *s == "bing").count() as u32;
+        assert!(asked >= 2 && t.elapsed() >= e.gap * (asked - 1), "{asked} in {:?}", t.elapsed());
+    }
+
+    /// A few real searches through the real engines, spaced as the app spaces them.
+    ///   cargo test --lib smart_search::tests::live -- --ignored --nocapture
     #[tokio::test]
     #[ignore = "hits the live network"]
-    async fn live_diversity() {
-        let args = json!({ "query": "rust programming language", "num_results": 8 });
-        let out = super::run(&args).await.unwrap();
-        println!("{out}");
-        let v: Value = serde_json::from_str(&out).unwrap();
-        let engines = v.get("engines_used").and_then(|e| e.as_array()).cloned().unwrap_or_default();
-        assert!(engines.len() >= 3, "expected several engines to answer, got {engines:?}");
+    async fn live() {
+        let e = Engines::default();
+        for q in ["history of the bicycle", "how do heat pump water heaters compare with gas", "best materials for a touring bicycle frame"] {
+            let t = Instant::now();
+            let out = e.search(q, 5).await;
+            println!("{q} ({:?}): {}", t.elapsed(), serde_json::to_string_pretty(&out).unwrap());
+            assert!(!out["results"].as_array().unwrap().is_empty() || out.get("error").is_some());
+        }
+    }
+
+    /// Saves what each engine really sends, to build fixtures from. One request an engine.
+    ///   SEARCH_PROBE_DIR=/some/dir cargo test --lib smart_search::tests::probe -- --ignored
+    #[tokio::test]
+    #[ignore = "hits the live network"]
+    async fn probe() {
+        let dir = std::env::var("SEARCH_PROBE_DIR").expect("SEARCH_PROBE_DIR");
+        let q = std::env::var("SEARCH_PROBE_QUERY").unwrap_or_else(|_| "history of the bicycle".into());
+        for (name, url, args) in [
+            ("duckduckgo", "https://html.duckduckgo.com/html/", vec![("q", q.as_str()), ("kl", "en-us")]),
+            ("bing", "https://www.bing.com/search", vec![("q", &q), ("setlang", "en-us")]),
+            ("brave", "https://search.brave.com/search", vec![("q", &q), ("source", "web")]),
+            ("yandex", "https://yandex.com/search/", vec![("text", &q)]),
+            ("ecosia", "https://www.ecosia.org/search", vec![("q", &q)]),
+            ("yahoo", "https://search.yahoo.com/search", vec![("p", &q)]),
+        ] {
+            match client().get(url).query(&args).timeout(std::time::Duration::from_secs(15)).send().await {
+                Ok(r) => {
+                    let (status, retry) = (r.status(), r.headers().get("retry-after").cloned());
+                    let body = r.text().await.unwrap_or_default();
+                    println!("{name}: {status} retry-after={retry:?} {} bytes", body.len());
+                    std::fs::write(format!("{dir}/{name}.html"), body).unwrap();
+                }
+                Err(e) => println!("{name}: {e}"),
+            }
+        }
     }
 }

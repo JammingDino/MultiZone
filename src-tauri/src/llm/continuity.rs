@@ -178,6 +178,11 @@ pub fn stall_nudge(stall: Stall) -> &'static str {
     }
 }
 
+/// The same for a step that had no tools: there is nothing left to call.
+pub const FINAL_EMPTY_NUDGE: &str = "Your last message had no text in it, so the user has no answer. Write the \
+    final answer now, as plain text, from what is already above. If the work could not be finished, say what you \
+    found and what went wrong. You have no more tools.";
+
 /// Phrases that ask leave to do the work (not a decision between options).
 const PERMISSION_PHRASES: &[&str] = &[
     "shall i",
