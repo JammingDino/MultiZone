@@ -1,7 +1,7 @@
 // Drawing that could not be saved (src/lib/boardUnsaved.ts): kept small on the device, and put back on to the board as it is by then.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergePlain } from "../src/lib/boardLive.ts";
+import { keyOf, mergePlain } from "../src/lib/boardLive.ts";
 import { applyUnsaved, dropUnsaved, forgetUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey } from "../src/lib/boardUnsaved.ts";
 
 const line = (x, u) => ({ t: "stroke", c: "ink", w: 2, p: Array.from({ length: 300 }, (_, i) => x + i), ...(u ? { u } : {}) });
@@ -58,4 +58,9 @@ test("on the device: a tab's own copy, no room, one still open left alone, the b
   held.set("mz.board.offline.b", "{}");
   forgetUnsaved("b");
   assert.deepEqual([...held.keys()], [other]);
+});
+
+test("an item reads as the same text as in versions before: copies kept on a device are told by it", () => {
+  const before = (v) => JSON.stringify(v, (_k, x) => (typeof x === "number" ? Math.round(x * 1e6) / 1e6 : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+  for (const v of [{ t: "stroke", p: [1.23456789, -0, 1e-9, 2], c: "ink", pg: undefined }, { t: "x", b: { z: [1, { y: null, a: NaN }], a: [undefined, "ü\n"] } }, [], {}, "a", 1.00000049, null, undefined]) for (let i = 0; i < 2; i++) assert.equal(keyOf(v), before(v));
 });
