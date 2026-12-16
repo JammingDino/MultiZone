@@ -4,6 +4,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { saveTextFile } from "@/lib/saveFile";
 import { errorText } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
 import { PickList } from "./controls";
 import { LibrarySourceField } from "../Zones/PackLibrary";
 import { KIND_LABEL, packFileName, packFromText, usePackRequest, type Pack, type PackInstallResult, type PackPreview, type PackSelection } from "@/lib/packs";
@@ -71,7 +72,7 @@ export function PacksSection() {
         setMsg(`Saved “${pack.name}”. No keys or tokens are in it.`);
       }
     } catch (e) {
-      setMsg(`Not saved. ${errorText(e)}`);
+      reportError("Couldn't save the pack")(e);
     } finally {
       setBusy(false);
     }

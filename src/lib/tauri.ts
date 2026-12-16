@@ -3,7 +3,7 @@
 // desktop and HTTP + SSE when this window is a remote for one. Every binding
 // below is unchanged — that was the point of there being a single seam.
 import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
 import type { PdfReadPage } from "@/lib/pdf";
@@ -764,10 +764,13 @@ export const openPath = (path: string) => invoke<void>("open_path", { path });
  */
 export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
 /** Let the viewer load `path` over `mzfile` (see `previewUrl`): it serves only what the window opened. */
-/** Print a page that runs no scripts from a window of its own (the Mac's WKWebView ignores a page's print()). Desktop only. */
-export const printHtml = (html: string, title: string) => invoke<void>("print_html", { html, title });
-/** Whether a page's own print() opens a print dialog here: not in the Mac's window (WKWebView), yes in a browser. */
-export const pagePrintWorks = () => isRemote() || !/Mac/.test(navigator.platform ?? navigator.userAgent);
+/** Print a page that runs no scripts from a window of its own, where a page's print() is ignored (`pagePrintWorks`). On
+ *  this device always, never the paired computer: a phone's print screen is where "Save as PDF" is. */
+export const printHtml = (html: string, title: string) => shellInvoke<void>("print_html", { html, title });
+/** The phone app: what it prints is cut into paper-sized pages by Android's print screen. */
+export const printsOnPhone = () => isTauri() && /Android/.test(navigator.userAgent);
+/** Whether a page's own print() opens a print dialog here: not in the Mac's window (WKWebView) or the phone app, yes in a browser. */
+export const pagePrintWorks = () => !isTauri() || !/Mac|Android/.test(navigator.userAgent);
 /** In a browser tab on this machine it answers the URL to load `path` from instead (`/api/local/file/…`). */
 export const allowPreview = (path: string, project?: string | null) =>
   invoke<string | null>("allow_preview", { path, project: project ?? null });

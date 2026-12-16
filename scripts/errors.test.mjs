@@ -16,6 +16,8 @@ test("backend AppError strings get a plain headline, raw kept", () => {
   assert.equal(f.headline, "The file or folder couldn't be found");
   assert.equal(f.raw, raw);
   assert.equal(headline("io error: Access is denied. (os error 5)"), "Windows denied access");
+  assert.doesNotMatch(headline("io error: Permission denied (os error 13)"), /Windows|went wrong/); // a phone or a Mac
+  assert.equal(headline("invalid input: folder does not exist: /private/tmp/claude-502/a"), "The file or folder couldn't be found"); // not a server's 502
   assert.equal(headline("io error: The process cannot access the file because it is being used by another process. (os error 32)"), "The file is open in another program");
   assert.equal(
     headline("database error: error returned from database: (code: 2067) UNIQUE constraint failed: providers.name"),

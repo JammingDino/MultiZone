@@ -112,8 +112,9 @@ export function useZoneActions({
 
   function onExport(zone: Zone) {
     setMenu(null);
-    exportZoneJson(zone);
-    onNotify?.(`Exported “${zone.name}”`);
+    exportZoneJson(zone)
+      .then((saved) => { if (saved) onNotify?.(`Exported “${zone.name}”`); })
+      .catch(reportError("Couldn't export the zone"));
   }
 
   const menuElement = menu ? (

@@ -559,8 +559,7 @@ function SettingsTransferSection() {
       );
       if (saved) setMsg(`Exported ${describeCounts(bundleCounts(bundle))}.`);
     } catch (e) {
-      console.error(e);
-      setMsg(`Export failed. ${errorText(e)}`);
+      reportError("Couldn't export your settings")(e);
     } finally {
       setBusy(false);
     }

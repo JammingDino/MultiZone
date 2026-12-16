@@ -1,5 +1,5 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 /**
  * Save text to a user-chosen location.
@@ -10,6 +10,8 @@ import { invoke } from "@tauri-apps/api/core";
  * a plain browser (dev server) where the dialog plugin is unavailable.
  *
  * Returns false when the user cancelled the dialog, true when a file was written.
+ * Throws when it could not be: the caller shows it (`reportError`), or the
+ * user is left with an empty file and no word why.
  */
 export async function saveTextFile(
   defaultName: string,
@@ -19,7 +21,8 @@ export async function saveTextFile(
   let path: string | null;
   try {
     path = await save({ defaultPath: defaultName, filters });
-  } catch {
+  } catch (e) {
+    if (isTauri()) throw e; // the app's own window, where a download goes nowhere
     // Not running in the Tauri shell (e.g. plain browser dev server).
     downloadFallback(defaultName, contents);
     return true;
@@ -38,7 +41,8 @@ export async function saveBytesFile(defaultName: string, bytes: Uint8Array, filt
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   const b64 = btoa(bin);
   let path: string | null;
-  try { path = await save({ defaultPath: defaultName, filters }); } catch {
+  try { path = await save({ defaultPath: defaultName, filters }); } catch (e) {
+    if (isTauri()) throw e;
     const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
     const a = document.createElement("a"); a.href = url; a.download = defaultName; document.body.appendChild(a); a.click(); a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);

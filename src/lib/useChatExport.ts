@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import {
   exportChatMarkdown,
   exportChatPdf,
@@ -111,7 +112,7 @@ export function useChatExport(chatId: string) {
             { detail: pdfExportDetail, sessionLog: pdfExportSessionLog },
           );
       } catch (e) {
-        console.error("chat export failed", e);
+        reportError("Couldn't export the chat")(e);
       } finally {
         setBusy(null);
       }

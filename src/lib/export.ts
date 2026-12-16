@@ -29,7 +29,8 @@ import { mediaNote, parseFileAttachments, type FileAttachment } from "@/lib/atta
 import type { Chat, ContentPart, Message, SessionEvent } from "@/lib/types";
 import { saveTextFile } from "@/lib/saveFile";
 import { escapeTurnHeaders } from "@/lib/turnHeader";
-import { pagePrintWorks, printHtml } from "@/lib/tauri";
+import { pagePrintWorks, printHtml, printsOnPhone } from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { chatContextEstimate, estimateTokens } from "@/lib/tokens";
 import {
   buildTrace,
@@ -1689,6 +1690,17 @@ export async function buildChatPrintHtml(
 </html>`;
 }
 
+/** On paper-sized pages (the phone): the document's own margins go to the page, so a page break is not up against the edge,
+ *  and what reads as one thing is not cut in two. Older WebViews leave a dark page's margin white. */
+export const pagedCss = (bg: string) => `<style>
+  @page { margin: 12mm; background: ${bg}; }
+  html { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { width: auto; padding: 0; }
+  .who, .subhead, .thead, .text h1, .text h2, .text h3, .text h4 { break-after: avoid; }
+  .chart, .diagram, .plot, .filecard, .stat, .text tr, .text pre, .text blockquote, .text img { break-inside: avoid; }
+  .text p, .text li { orphans: 3; widows: 3; }
+</style>`;
+
 /** Render the themed document into a hidden iframe, size the page to the full
  *  content height (so the PDF is one continuous page with no breaks), then open
  *  the print dialog. */
@@ -1698,6 +1710,8 @@ export async function exportChatPdf(
   options: ExportOptions = DEFAULT_OPTIONS,
 ): Promise<void> {
   const html = await buildChatPrintHtml(data, theme, options);
+  const title = data.chat.title || "Untitled chat";
+  if (printsOnPhone()) return printHtml(html.replace("</head>", `${pagedCss(PALETTE[theme.mode].bg)}</head>`), title);
   const iframe = document.createElement("iframe");
   // Off-screen but laid out at the real page width so height measures correctly.
   iframe.style.position = "fixed";
@@ -1712,7 +1726,7 @@ export async function exportChatPdf(
   iframe.onload = () => {
     const win = iframe.contentWindow;
     const doc = win?.document;
-    if (!win || !doc) { cleanup(); return; }
+    if (!win || !doc) { cleanup(); reportError("Couldn't export the chat")(new Error("the page to print would not load")); return; }
     // Size the single page to the full rendered height → no pagination.
     const height = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
     const style = doc.createElement("style");
@@ -1720,8 +1734,8 @@ export async function exportChatPdf(
     doc.head.appendChild(style);
     // The Mac's window ignores a page's print(): measured here, printed from a window of its own.
     if (!pagePrintWorks()) {
-      void printHtml(`<!doctype html>${doc.documentElement.outerHTML}`, data.chat.title || "Untitled chat")
-        .catch((e) => console.error("print failed", e))
+      void printHtml(`<!doctype html>${doc.documentElement.outerHTML}`, title)
+        .catch(reportError("Couldn't export the chat"))
         .finally(cleanup);
       return;
     }
@@ -1738,5 +1752,6 @@ export async function exportChatPdf(
     doc.close();
   } else {
     iframe.remove();
+    throw new Error("the page to print would not load");
   }
 }
