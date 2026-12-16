@@ -1106,7 +1106,7 @@ pub async fn board_image(State(st): State<ApiState>, Extension(ctx): Extension<G
 
 /// The chat page runs the app's own files and talks to this app, and that is all: no script of anyone else's, no
 /// picture, font or style from elsewhere (it would tell that place the guest's address), no frames.
-const GUEST_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; \
+const GUEST_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; \
                          base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const NOT_OPEN: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not shared</title>
