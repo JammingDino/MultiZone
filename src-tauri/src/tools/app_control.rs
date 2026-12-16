@@ -64,6 +64,8 @@ fn control_definition() -> Tool {
                  Planner\",\"icon\":\"Leaf\",\"accentColor\":\"#22c55e\",\"directory\":\"<absolute path>\",\
                  \"defaultZoneId\":\"<zone id>\",\"approvals\":{\"categories\":{\"edit\":true},\
                  \"editAllow\":[\"{project}\"]}}; PATCH /api/projects/<id> changes only the fields sent. \
+                 Automations (POST /api/triggers) and goals (POST /api/goals): app_read \
+                 \"/api/routes?q=trigger\" or \"?q=goal\" for the fields and an example. \
                  Changes are live in the open window immediately."
                     .into(),
             parameters: json!({
@@ -119,6 +121,13 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     }
     if p.starts_with("/api/secrets") && !method.eq_ignore_ascii_case("GET") {
         return Some("saving, changing or deleting a secret is the user's to do, in Settings → Secrets");
+    }
+    // Signing in or out of an account, and a goal's review cards, are the user's own yes.
+    if p == "/api/google/connect" || p == "/api/google/disconnect" {
+        return Some("signing in to or out of Google is the user's, in Settings → Automations → Google");
+    }
+    if p.starts_with("/api/goal-cards/") && !method.eq_ignore_ascii_case("GET") {
+        return Some("a goal's cards are the user's review: only they rate, tick and answer them");
     }
     let last = p.rsplit('/').next().unwrap_or("");
     // Firing a schedule runs its turn now; Teach next sends one (its `send` is in the body, unseen here).
@@ -312,6 +321,12 @@ mod tests {
         assert!(refusal("POST", "/api/settings/theme").is_none());
         assert!(refusal("POST", "/api/zones").is_none());
         assert!(refusal("POST", "/api/chats").is_none());
+        // Sign-in and a goal's cards are the user's.
+        assert!(refusal("POST", "/api/google/connect").unwrap().contains("Google"));
+        assert!(refusal("POST", "/api/google/disconnect").is_some());
+        assert!(refusal("POST", "/api/goal-cards/c1").unwrap().contains("cards"));
+        assert!(refusal("GET", "/api/google").is_none());
+        assert!(refusal("POST", "/api/triggers").is_none() && refusal("POST", "/api/goals/g1/resume").is_none());
         // A file is written by the edit tools, under the user's edit rules; reading one is fine.
         assert!(refusal("PUT", "/api/fs/file").is_some());
         assert!(refusal("PUT", "/api/fs/file?x=1").is_some());

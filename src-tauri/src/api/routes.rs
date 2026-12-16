@@ -59,7 +59,7 @@ pub const ROUTES: &[RouteDef] = &[
     // setup cannot be asked to authenticate to find out that its token is the
     // thing that is wrong.
     open("GET", "/api/health", "Whether the API is enabled, bound, answering, and whether your token was accepted; also this machine's name (`machine`) and the address your request came from (`clientAddress`)"),
-    open("GET", "/api/routes", "Every route this build serves, with a one-line description"),
+    open("GET", "/api/routes", "Every route this build serves, with a one-line description; ?q=word keeps those whose path or description has it (?q=trigger, ?q=goal)"),
     open("POST", "/api/pair", "Redeem a pairing code shown on the desktop for a per-device token ({code, name?, platform?}). Refused through app_control"),
     open("POST", "/api/pair/request", "Ask a waiting desktop to show a pairing code for this device ({name?, platform?}). Refused unless somebody armed it there."),
     open("POST", "/api/hooks/:id", "A trigger's webhook: no bearer token, its own ?token= (or X-Hook-Token header) instead. The body (up to 1 MB) is the event: {{body}} the text, {{json.field}} when it is JSON. Answers only this computer, the network and Tailscale unless the trigger's config.public is on → 202 {runId}; 404 for a wrong id or token"),
@@ -118,7 +118,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/schedules/:id", "Delete a scheduled run"),
     r("POST", "/api/schedules/:id/run", "Fire a scheduled run now"),
     r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar|github, zoneId, projectId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, carryOn, catchUp, dailyCapUsd (null: no cap), spentTodayUsd, hookPath (webhooks: POST there, token included), hasPassword (imap, github), nextRunAt (schedule), lastFiredAt, lastError}"),
-    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step), config, steps?, enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), carryOn? (default false: a run that a quit, crash or restart cuts off is failed; true: it goes on from its last finished step when MultiZone starts again, and waits and asks first where something with an effect was half done), catchUp? (default 0: off; n, at most 50: when MultiZone starts again it runs for the newest n of what came while it was closed, the rest is one skipped line in the history; for folder, imap, gmail, github and calendar new; a schedule whose time passed always runs once, and webhook calls are never caught up), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default"),
+    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step), config, steps?, enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), carryOn? (default false: a run that a quit, crash or restart cuts off is failed; true: it goes on from its last finished step when MultiZone starts again, and waits and asks first where something with an effect was half done), catchUp? (default 0: off; n, at most 50: when MultiZone starts again it runs for the newest n of what came while it was closed, the rest is one skipped line in the history; for folder, imap, gmail, github and calendar new; a schedule whose time passed always runs once, and webhook calls are never caught up), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default. An agent's write names only these fields, and may lower a daily cap but never raise or remove one. Example: {\"name\":\"New scans\",\"kind\":\"folder\",\"zoneId\":\"<zone id>\",\"prompt\":\"Summarise {{name}}\",\"config\":{\"path\":\"/abs/folder\",\"globs\":[\"*.pdf\"]},\"dailyCapUsd\":2,\"steps\":[{\"type\":\"approval\",\"message\":\"Carry on?\"}]}"),
     r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password"),
     r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger"),
     r("POST", "/api/triggers/:id/fire", "Fire a trigger now, never capped: {event?} fills the prompt's fields → {runId}"),
@@ -163,15 +163,15 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/guest/board/cursor", "Guest token of a board share only: {x, y, pg?, sel?} → everyone sees the guest's cursor and selection"),
     // Goals (docs/GOALS.md): multi-day code goals a lead plans and workers build in git worktrees
     r("GET", "/api/goals", "Every goal, newest first, with itemsTotal, itemsMerged, openCards and spentUsd"),
-    r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true)}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
+    r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true), kind? (code|general: a goal with no folder is general), finishLine?}. An agent must give capUsd and may not raise it later. Example: {\"description\":\"Tidy the docs\",\"folder\":\"/abs/git/repo\",\"capUsd\":5,\"testCommand\":\"npm test\"}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
     r("GET", "/api/goals/:id", "One goal: its fields (status planning|running|paused|done|capped|cancelled, goalBranch, note), items (the plan; each with status pending|working|merged|failed|skipped, branch, workDir, chatId (the worker's chat), attempts, note), cards (newest first) and spentUsd/tokens"),
     r("DELETE", "/api/goals/:id", "Cancel a goal if it is live and delete its record (branches and chats are kept; a general goal's results board is kept unless ?deleteBoard=true)"),
     r("POST", "/api/goals/:id/pause", "Pause: workers finish the item in hand, nothing new starts, check-ins stop"),
-    r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap)"),
+    r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap; the user's to do, an agent's is refused)"),
     r("POST", "/api/goals/:id/cancel", "Cancel: workers stop, worktrees are removed, branches kept"),
     r("POST", "/api/goals/:id/checkin", "Check in now: the lead reads the board and the user's new card answers, may re-plan or ask, and writes a check-in card"),
     r("POST", "/api/goals/:id/items", "Replace the items not yet started ({items: [{title|step, detail?, acceptance?, model? (this item's own model; default the worker zone's)}]}); finished and working items stay"),
-    r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}. It reaches the lead at the next check-in"),
+    r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}. It reaches the lead at the next check-in. The user's own review: an agent's is refused"),
 
     // Projects the model sets up, and the icons it draws
     r("POST", "/api/projects/:id/setup", "Name a new project, pick its icon and colour, and make its folder, from its opening message ({chatId, prompt, iconIds, colors})"),
@@ -1056,11 +1056,13 @@ const NO_CONTENT: StatusCode = StatusCode::NO_CONTENT;
 
 /// Every route this build serves. Unauthenticated on purpose: a caller working
 /// out why nothing else answers should not have to authenticate to read the map.
-pub async fn routes() -> impl IntoResponse {
+pub async fn routes(Query(q): Query<std::collections::HashMap<String, String>>) -> impl IntoResponse {
+    let word = q.get("q").map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty());
+    let all = || ROUTES.iter().filter(|r| word.as_ref().is_none_or(|w| r.path.to_lowercase().contains(w) || r.description.to_lowercase().contains(w)));
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "routeSetVersion": ROUTE_SET_VERSION,
-        "routes": ROUTES,
+        "routes": all().collect::<Vec<_>>(),
     }))
 }
 
@@ -1520,12 +1522,18 @@ pub async fn get_chat_share(State(st): State<ApiState>, Path(id): Path<String>) 
     Ok(Json(commands::share::get_chat_share(app_state(&st), id).await?).into_response())
 }
 
-pub async fn start_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn start_chat_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+    }
     let hours = b.get("hours").and_then(Value::as_i64);
     Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
 }
 
-pub async fn update_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn update_chat_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+    }
     let hours = b.get("hours").and_then(Value::as_i64);
     let new_code = b.get("newCode").and_then(Value::as_bool);
     Ok(Json(commands::share::update_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, new_code, b.get("public").and_then(Value::as_bool)).await?).into_response())
@@ -1549,7 +1557,10 @@ pub async fn get_board_share(State(st): State<ApiState>, Path(id): Path<String>)
     Ok(Json(commands::share::get_board_share(app_state(&st), id).await?).into_response())
 }
 
-pub async fn start_board_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn start_board_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+    }
     let hours = b.get("hours").and_then(Value::as_i64);
     Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
 }
@@ -1591,7 +1602,11 @@ pub async fn list_goals(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::goals::list_goals(app_state(&st)).await?).into_response())
 }
 
-pub async fn create_goal(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn create_goal(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::api::credentials::known_fields(&body, "the goal", crate::api::credentials::GOAL_FIELDS, &[])?;
+        crate::api::credentials::goal_cap(true, body.get("capUsd").and_then(Value::as_f64))?;
+    }
     let goal = serde_json::from_value(body).map_err(|e| ApiError(crate::error::AppError::Invalid(format!("not a goal: {e}"))))?;
     Ok(Json(commands::goals::create_goal(st.app.clone(), app_state(&st), goal).await?).into_response())
 }
@@ -1609,8 +1624,11 @@ pub async fn pause_goal(State(st): State<ApiState>, Path(id): Path<String>) -> A
     Ok(Json(commands::goals::pause_goal(st.app.clone(), id).await?).into_response())
 }
 
-pub async fn resume_goal(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+pub async fn resume_goal(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
     let cap = body.and_then(|Json(b)| b.get("capUsd").and_then(Value::as_f64));
+    if agent.is_some() {
+        crate::api::credentials::goal_cap(false, cap)?;
+    }
     Ok(Json(commands::goals::resume_goal(st.app.clone(), id, cap).await?).into_response())
 }
 
@@ -3843,7 +3861,7 @@ pub async fn set_setting(
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
         // A whole row without a rule field would reset it to its default, which is the loosest.
         let mut incoming = whole.as_object().cloned().unwrap_or_default();
-        for k in RULE_KEYS {
+        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS) {
             incoming.entry(k).or_insert(Value::Null);
         }
         agent_settings_check(&st, &incoming).await?;
@@ -3897,8 +3915,37 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     if RULE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k) != Some(v))) {
         return Err(agent_rules_refused("Approval settings"));
     }
+    if let Some(what) = spending_loosened(incoming, &current) {
+        return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
+    }
     tailnet_on_refused(incoming, &current)?;
     Ok(())
+}
+
+const SPEND_KEYS: [&str; 3] = ["modelPrices", "shareGuestDailyCapUsd", "planUsagePauseAt"];
+
+/// What in an agent's `app_settings` write would let more be spent. Every cap is counted with `modelPrices`, so a lowered price is a raised cap.
+fn spending_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
+    let now = |k: &str| current.get(k).unwrap_or(&Value::Null);
+    if let Some(new) = incoming.get("modelPrices") {
+        let old = now("modelPrices").as_object();
+        if old.is_some_and(|o| o.iter().any(|(model, price)| new.get(model) != Some(price))) {
+            return Some("changing or removing a model's price (send the prices already set as they are, with any new ones)");
+        }
+        let paid = |p: &Value| ["input", "output"].iter().all(|k| p.get(*k).and_then(Value::as_f64).is_some_and(|n| n > 0.0));
+        if new.as_object().is_some_and(|n| n.iter().any(|(model, price)| old.is_none_or(|o| !o.contains_key(model)) && !paid(price))) {
+            return Some("pricing a model as free");
+        }
+    }
+    let guest = |v: &Value| v.as_f64().unwrap_or(1.0);
+    if incoming.get("shareGuestDailyCapUsd").is_some_and(|v| guest(v) > guest(now("shareGuestDailyCapUsd"))) {
+        return Some("raising what a guest may spend a day");
+    }
+    let pause = now("planUsagePauseAt").as_f64();
+    if pause.is_some_and(|at| incoming.get("planUsagePauseAt").is_some_and(|v| v.as_f64().is_none_or(|n| n > at))) {
+        return Some("pausing later, or never, on plan usage");
+    }
+    None
 }
 
 /// Putting the app on the tailnet is the user's call; switching it off is not risky.
@@ -4725,6 +4772,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_agent_may_tighten_spending_never_loosen_it() {
+        let price = |i: f64| json!({ "input": i, "output": 2.0 });
+        let current = json!({ "modelPrices": { "a": price(1.0) }, "shareGuestDailyCapUsd": 2, "planUsagePauseAt": 0.9 });
+        let w = |v: Value| spending_loosened(v.as_object().unwrap(), &current).is_some();
+        assert!(!w(json!({ "theme": "x" })) && !w(json!({ "shareGuestDailyCapUsd": 1, "planUsagePauseAt": 0.5 })));
+        assert!(!w(json!({ "modelPrices": { "a": price(1.0), "b": price(3.0) } })), "a new price beside the old");
+        for bad in [
+            json!({ "modelPrices": { "a": price(0.0) } }),
+            json!({ "modelPrices": {} }),
+            json!({ "modelPrices": null }),
+            json!({ "modelPrices": { "a": price(1.0), "b": price(0.0) } }),
+            json!({ "shareGuestDailyCapUsd": 5 }),
+            json!({ "planUsagePauseAt": null }),
+            json!({ "planUsagePauseAt": 0.95 }),
+        ] {
+            assert!(w(bad.clone()), "{bad}");
+        }
+        assert!(spending_loosened(json!({ "shareGuestDailyCapUsd": 1.5 }).as_object().unwrap(), &json!({})).is_some(), "above the default");
+        assert!(spending_loosened(json!({ "modelPrices": null, "shareGuestDailyCapUsd": null, "planUsagePauseAt": null }).as_object().unwrap(), &json!({})).is_none());
+    }
+
+    #[test]
     fn an_agent_may_switch_tailnet_https_off_but_never_on() {
         let w = |v: bool| json!({ "apiTailnetHttps": v }).as_object().cloned().unwrap();
         assert!(tailnet_on_refused(&w(true), &json!({ "apiTailnetHttps": false })).is_err());
@@ -5163,6 +5232,9 @@ pub async fn upsert_trigger(
     agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::api::credentials::known_fields(&body, "the automation", crate::api::credentials::TRIGGER_FIELDS, crate::api::credentials::TRIGGER_ECHOED)?;
+    }
     let t = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
     if agent.is_some() {
         crate::api::credentials::trigger_input(&st.db, &t).await?;

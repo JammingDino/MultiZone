@@ -231,6 +231,23 @@ async fn default_cap_micros(db: &SqlitePool) -> i64 {
     (usd.unwrap_or(DEFAULT_CAP_USD) * 1e6).round() as i64
 }
 
+/// An agent's `capUsd` for a chat's or a board's share: up to what the user set, on the live share or else as the default.
+pub async fn agent_cap(db: &SqlitePool, id: &str, cap_usd: Option<f64>) -> AppResult<()> {
+    let Some(cap) = cap_usd else { return Ok(()) };
+    let live = match active(db, id).await? {
+        Some(s) => Some(s),
+        None => active_board(db, id).await?,
+    };
+    let most = match live {
+        Some(s) => s.daily_cap_micros,
+        None => default_cap_micros(db).await,
+    };
+    if usd_to_micros(cap)? > most {
+        return Err(AppError::Invalid(format!("nothing was changed: a guest may spend up to ${} a day here, and raising that is the user's to do. Send that or less, or leave capUsd out", most as f64 / 1e6)));
+    }
+    Ok(())
+}
+
 pub async fn active(db: &SqlitePool, chat_id: &str) -> AppResult<Option<Share>> {
     Ok(sqlx::query_as::<_, Share>(&format!(
         "SELECT {SHARE_COLS} FROM chat_shares WHERE chat_id = ?1 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1"
@@ -1660,6 +1677,15 @@ mod tests {
         assert!(authenticate(&db, &token2).await.is_none(), "sharing stopped");
         assert!(join(&db, &after.code, "Late", None, false).await.is_err());
         assert!(!is_shared(&db, "c").await);
+    }
+
+    #[tokio::test]
+    async fn an_agent_never_raises_a_guests_cap() {
+        let db = db().await;
+        assert!(agent_cap(&db, "c", Some(1.0)).await.is_ok() && agent_cap(&db, "c", Some(1.5)).await.is_err(), "the default, before a share");
+        start(&db, "c", Some(3.0), None).await.unwrap();
+        assert!(agent_cap(&db, "c", Some(3.0)).await.is_ok() && agent_cap(&db, "c", None).await.is_ok());
+        assert!(agent_cap(&db, "c", Some(3.01)).await.unwrap_err().to_string().contains("$3 a day"));
     }
 
     #[tokio::test]

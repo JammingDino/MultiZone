@@ -16,6 +16,7 @@ import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { ALL_TOOLS, TOOL_CATEGORIES, mcpToolEnableId } from "@/lib/types";
 import { zoneMcpGroups, type McpGap } from "@/lib/zoneMcp";
 import { useApp } from "@/store/app";
+import { PriceCell } from "@/components/Settings/tabs/UsageTab";
 import { IS_MAC } from "@/lib/shortcuts";
 import { resolveZoneRun } from "@/lib/baseZone";
 import { DEFAULT_ZONES } from "@/lib/defaultZones";
@@ -870,6 +871,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           </Popover>
         </Group>
 
+        <CostGroup model={effModel} local={isLocalUrl(run.provider?.baseUrl)} />
+
         <Group
           label="Instructions"
           labelFor="zone-system-prompt"
@@ -1533,6 +1536,36 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 }
 
 /** One of the editor's groups: a quiet heading, an optional action on its right, and room below. */
+/** localhost, loopback and private-network addresses: models there cost nothing unless a price is set. */
+const isLocalUrl = (u?: string) => /^https?:\/\/(localhost|127\.|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u ?? "");
+
+/** The price of this zone's model: the one shared price, edited with the Usage tab's inputs. */
+function CostGroup({ model, local }: { model: string; local: boolean }) {
+  const priced = useApp((s) => !!model && !!s.appSettings.modelPrices?.[model]);
+  const setSettingsTab = useApp((s) => s.setSettingsTab);
+  return (
+    <Group label="Cost">
+      <div data-zone-cost="" className="flex flex-col gap-2 text-xs">
+        {model ? (
+          <>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="text-[var(--color-text-muted)]">{model}, $ per 1M tokens (input · cached · output)</span>
+              <PriceCell model={model} />
+            </div>
+            <p className="text-[var(--color-text-muted)]">
+              {!priced && local ? "Runs on your own computer, so it counts as free. " : ""}
+              Shared by every zone on this model. A cost the provider reports is used first.{" "}
+              <button type="button" onClick={() => setSettingsTab("usage")} className="text-[var(--color-accent)] hover:underline">All prices</button>
+            </p>
+          </>
+        ) : (
+          <p className="text-[var(--color-text-muted)]">This zone uses the chat&apos;s model. Pick one above to set its price.</p>
+        )}
+      </div>
+    </Group>
+  );
+}
+
 function Group({
   label,
   labelFor,

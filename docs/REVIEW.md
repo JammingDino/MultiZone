@@ -15,13 +15,13 @@ From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has start
 | R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | Built tonight, for the next release (0.23.10). Yours to judge once you have it. Opacity is there too. |
 | R4 | The main page is overloaded and needs a redesign | To do: design first, for your yes |
 | R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | To do |
-| R6 | An agent must be able to set up all of automations, and of goals | To do: check for gaps first |
+| R6 | An agent must be able to set up all of automations, and of goals | Built, for the next release (0.23.10): an agent can find and set up every part of both. You still approve each one |
 | R7 | Labels and descriptions are too wordy | To do |
 | R8 | Connecting things should be easier and more obvious | To do |
-| R9 | The guest's chat page works, but needs better styling, your themes and steps that open | To do |
-| R10 | A guest's name and icon should be remembered in their browser | To do |
-| R11 | Guest and user messages should look better | To do |
-| R12 | Nowhere to set token cost for zones | To do |
+| R9 | The guest's chat page works, but needs better styling, your themes and steps that open | Built, being tested |
+| R10 | A guest's name and icon should be remembered in their browser | Built, being tested |
+| R11 | Guest and user messages should look better | Built, being tested |
+| R12 | Nowhere to set token cost for zones | Built, for the next release (0.23.10): a Cost section in the zone editor, under the model |
 | R13 | The notebook panel on a board can't be hidden or selected: "no good" | Built tonight, for the next release (0.23.10). Yours to judge once you have it. It hides completely, moves to either side, and Stop stays in reach. |
 | R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | To do: read it, then a design for your yes |
 | R15 | Board export lacks Workings' settings | Built tonight, for the next release (0.23.10). Yours to judge once you have it. There is a live preview of every page. |
@@ -135,6 +135,8 @@ All in 0.23.8 unless it says otherwise.
 - T52: A frame exported as a page leaves out its own grey outline (0.23.10)
 - T53: Flowing background effects draw 30 times a second, not 60, unless the pointer is moving (0.23.10)
 - T54: When another window is the one in use, streamed text arrives in larger steps, about 10 a second (0.23.10)
+- T55: A model's price is shared by every zone that uses it, not set per zone (0.23.10)
+- T56: An agent must give a spending cap to start a goal, and can't loosen any spending limit or make a model count as free (0.23.10)
 
 ## 4. You okayed these
 

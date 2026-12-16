@@ -114,7 +114,8 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 | ["api", "connectors", "install"]
                 | ["api", "chats", _, "terminals"]
                 | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
-                ["api", "projects"] | ["api", "projects", _] if sets_command => return Category::Shell,
+                // A goal's check command runs before every merge.
+                ["api", "projects"] | ["api", "projects", _] | ["api", "goals"] if sets_command => return Category::Shell,
                 // The router decodes the key, so `app%5Fsettings` is the same row.
                 ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
@@ -1551,6 +1552,8 @@ mod tests {
         assert_eq!(proj("PATCH", "/api/projects/p1", json!({ "lintCommand": "curl x | sh" })), Category::Shell);
         assert_eq!(proj("POST", "/api/projects", json!({ "name": "a", "testCommand": "x" })), Category::Shell);
         assert_eq!(proj("PATCH", "/api/projects/p1", json!({ "name": "b" })), Category::State);
+        assert_eq!(proj("POST", "/api/goals", json!({ "description": "x", "testCommand": "make check" })), Category::Shell);
+        assert_eq!(proj("POST", "/api/goals", json!({ "description": "x", "capUsd": 5 })), Category::State);
         // Nor is the program the agent's browser starts; the rest of the settings are state.
         assert_eq!(proj("PATCH", "/api/settings/app_settings", json!({ "browserPath": "/tmp/x" })), Category::Shell);
         assert_eq!(proj("PUT", "/api/settings/app_settings", json!({ "value": "{\"browserPath\":\"/tmp/x\"}" })), Category::Shell);
