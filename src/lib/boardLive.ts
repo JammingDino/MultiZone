@@ -77,7 +77,14 @@ export function merge3(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]
 }
 
 /** An item as text, whatever order its fields are kept in (the app's database keeps its own), and to a millionth: the app reads a number of many digits back with its last one changed now and then. */
-export const keyOf = (v: unknown): string => JSON.stringify(v, (_k, x) => (typeof x === "number" ? Math.round(x * 1e6) / 1e6 : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+export function keyOf(v: unknown): string {
+  if (!v || typeof v !== "object") return JSON.stringify(tidy(v));
+  let k = keys.get(v);
+  if (k === undefined) keys.set(v, (k = JSON.stringify(tidy(v)))); // an item is never changed in place, and a full board has 10,000 to tell apart at every merge
+  return k;
+}
+const keys = new WeakMap<object, string>();
+const tidy = (x: unknown): unknown => (typeof x === "number" ? Math.round(x * 1e6) / 1e6 : Array.isArray(x) ? x.map(tidy) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, y]) => [k, tidy(y)])) : x);
 export const tally = (keys: string[]) => { const m = new Map<string, number>(); for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1); return m; };
 export const take = (m: Map<string, number>, k: string) => { const n = m.get(k) ?? 0; if (n) m.set(k, n - 1); return n > 0; };
 
