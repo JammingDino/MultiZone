@@ -19,6 +19,10 @@
 //! second launch, the taskbar, any focus — marks it visible again, and a redundant
 //! "visible" is free.
 
+//! Between the two is a window covered by another one. macOS tells the page it can't be seen; Windows does not. There the
+//! page is only told (`window-covered`), so that what moves for show stops, and never made invisible: one that is wrongly
+//! thought covered then has a still background, not a blank window.
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
 
@@ -41,7 +45,54 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             }
         }
         WindowEvent::Focused(true) => set_hidden(window.app_handle(), false),
+        #[cfg(windows)]
+        WindowEvent::Focused(false) => watch_cover(window),
         _ => {}
+    }
+}
+
+/// While the window is not the one being worked in, look once a second whether any of it shows, and tell the page when that changes.
+#[cfg(windows)]
+fn watch_cover<R: Runtime>(window: &Window<R>) {
+    use tauri::Emitter;
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    if WATCHING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut said = false;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let focused = window.is_focused().unwrap_or(true);
+            let now = !focused && (HIDDEN.load(Ordering::Relaxed) || covered(&window));
+            if now != said {
+                said = now;
+                let _ = window.emit_to(window.label(), "window-covered", now);
+            }
+            if focused {
+                break;
+            }
+        }
+        WATCHING.store(false, Ordering::Relaxed);
+    });
+}
+
+/// Whether other windows lie over every one of 64 points spread across this one.
+#[cfg(windows)]
+fn covered<R: Runtime>(window: &Window<R>) -> bool {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetWindowRect, WindowFromPoint, GA_ROOT};
+    const N: i32 = 8;
+    let Ok(hwnd) = window.hwnd() else { return false };
+    let mut r = RECT::default();
+    // SAFETY: plain queries about windows, with a rectangle of ours to fill in; a window that has gone answers with an error or none.
+    unsafe {
+        GetWindowRect(hwnd, &mut r).is_ok()
+            && (0..N * N).all(|i| {
+                let at = |from: i32, to: i32, k: i32| from + (to - from) * (2 * k + 1) / (2 * N);
+                GetAncestor(WindowFromPoint(POINT { x: at(r.left, r.right, i % N), y: at(r.top, r.bottom, i / N) }), GA_ROOT) != hwnd
+            })
     }
 }
 

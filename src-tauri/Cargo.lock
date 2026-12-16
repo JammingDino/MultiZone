@@ -3550,6 +3550,7 @@ dependencies = [
  "webpki-roots 1.0.7",
  "webview2-com",
  "window-vibrancy",
+ "windows 0.61.3",
  "windows-core 0.61.2",
  "wreq",
  "wreq-util",

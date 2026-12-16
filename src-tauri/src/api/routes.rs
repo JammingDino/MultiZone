@@ -959,6 +959,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("board_snapshot::resolve_board_snapshot", Route("POST /api/board-snapshots/:id")),
     ("speed::speed_report", Route("GET /api/speed-report -> text")),
     ("speed::resolve_speed_report", Route("POST /api/speed-report/:id")),
+    ("speed::app_usage", GuiOnly("the desktop window adding up what it uses while open; read it with GET /api/speed-report")),
     ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),

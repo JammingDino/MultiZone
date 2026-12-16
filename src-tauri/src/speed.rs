@@ -35,6 +35,73 @@ pub async fn speed_launch(state: State<'_, AppState>, at: HashMap<String, f64>) 
     save_launch(&state.db, &marks, at).await
 }
 
+/// What one of the app's processes has used since it started: processor time in ms, and the memory it holds for itself in MB.
+#[derive(serde::Serialize)]
+pub struct Use {
+    kind: &'static str,
+    cpu: f64,
+    mb: f64,
+}
+
+/// The app's processes: itself, the page, the one that draws, and the rest of the webview's. The window asks now and then, and
+/// adds up what each state cost (lib/speed.ts). Only Windows can say which webview processes are ours; elsewhere it is empty.
+#[tauri::command]
+pub async fn app_usage(window: tauri::WebviewWindow) -> Vec<Use> {
+    #[cfg(windows)]
+    return windows_usage(window).await;
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Vec::new()
+    }
+}
+
+#[cfg(windows)]
+async fn windows_usage(window: tauri::WebviewWindow) -> Vec<Use> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment8, COREWEBVIEW2_PROCESS_KIND, COREWEBVIEW2_PROCESS_KIND_GPU, COREWEBVIEW2_PROCESS_KIND_RENDERER};
+    use windows_core::Interface;
+    let (tx, rx) = oneshot::channel();
+    let asked = window.with_webview(move |platform| {
+        // SAFETY: plain COM calls on the environment wry created, on the thread that owns it, filling in locals of ours.
+        let list = || unsafe {
+            let all = platform.environment().cast::<ICoreWebView2Environment8>()?.GetProcessInfos()?;
+            let (mut n, mut out) = (0, vec![("app", std::process::id())]);
+            all.Count(&mut n)?;
+            for i in 0..n {
+                let (one, mut pid, mut kind) = (all.GetValueAtIndex(i)?, 0, COREWEBVIEW2_PROCESS_KIND::default());
+                one.ProcessId(&mut pid)?;
+                one.Kind(&mut kind)?;
+                out.push((if kind == COREWEBVIEW2_PROCESS_KIND_RENDERER { "page" } else if kind == COREWEBVIEW2_PROCESS_KIND_GPU { "drawing" } else { "rest" }, pid as u32));
+            }
+            windows_core::Result::Ok(out)
+        };
+        let _ = tx.send(list().unwrap_or_default());
+    });
+    if asked.is_err() {
+        return Vec::new();
+    }
+    rx.await.unwrap_or_default().into_iter().filter_map(|(kind, pid)| process_use(pid).map(|(cpu, mb)| Use { kind, cpu, mb })).collect()
+}
+
+#[cfg(windows)]
+fn process_use(pid: u32) -> Option<(f64, f64)> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let ms = |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) as f64 / 10_000.0;
+    let (mut made, mut gone, mut kernel, mut user) = Default::default();
+    let mut memory = PROCESS_MEMORY_COUNTERS::default();
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: the handle is ours and closed here; the calls only fill in the locals above, whose size is given.
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let read = GetProcessTimes(p, &mut made, &mut gone, &mut kernel, &mut user).and_then(|()| GetProcessMemoryInfo(p, &mut memory, size));
+        let _ = CloseHandle(p);
+        read.ok()?;
+    }
+    Some((ms(kernel) + ms(user), memory.PagefileUsage as f64 / 1_048_576.0))
+}
+
 async fn save_launch(db: &SqlitePool, marks: &[(String, f64)], at: HashMap<String, f64>) -> AppResult<()> {
     let Some(start) = marks.first().map(|m| m.1) else { return Ok(()) };
     let mut steps: Vec<(String, f64)> = marks.iter().skip(1).cloned().chain(at).map(|(k, t)| (k.chars().take(40).collect(), (t - start).round())).collect();
