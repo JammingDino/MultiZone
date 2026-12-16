@@ -86,8 +86,8 @@ export function zoneTeamName(name: string): string | null {
   return teamByZoneName.get(name.trim().toLowerCase()) ?? null;
 }
 
-/** Export a live zone as a JSON file to a user-chosen path (re-importable via Add zones). */
-export async function exportZoneJson(zone: Zone): Promise<void> {
+/** Export a live zone as a JSON file to a user-chosen path (re-importable via Add zones); false when cancelled. */
+export async function exportZoneJson(zone: Zone): Promise<boolean> {
   const data = {
     name: zone.name,
     icon: zone.icon,
@@ -107,7 +107,7 @@ export async function exportZoneJson(zone: Zone): Promise<void> {
     approvals: zone.approvals ? parseApprovals(zone.approvals) : null,
   };
   const slug = zone.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "zone";
-  await saveTextFile(`${slug}.json`, JSON.stringify(data, null, 2), [
+  return saveTextFile(`${slug}.json`, JSON.stringify(data, null, 2), [
     { name: "JSON", extensions: ["json"] },
   ]);
 }

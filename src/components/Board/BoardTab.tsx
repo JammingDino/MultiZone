@@ -9,6 +9,7 @@ import { useApp } from "@/store/app";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
 import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
@@ -1928,7 +1929,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const out = lists.current.flatMap((items) => { const b = printBox(items); return b ? [{ items, box: [b[0] - 24, b[1] - 24, b[2] + 24, b[3] + 24] as Box }] : []; });
       if (!out.length) { setNote("There is nothing on the board to save."); return; }
       if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, await boardPdf(out, { paper: metaRef.current.paper, background: "#ffffff", ink: "#111827", units: metaRef.current, dpi: prefs.current.boardExportDpi }), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
-    } catch (e) { setNote(`Could not save: ${plainError(e)}`); }
+    } catch (e) { reportError("Couldn't save the board")(e); }
   };
   /** Save what is chosen (a frame: what it frames) as a PNG, or a one-page PDF the size of the paper. */
   const savePicture = async (kind: "png" | "pdf") => {
@@ -1945,7 +1946,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (!jpg) throw new Error("could not make the page");
       const pdf = pdfWithJpeg(new Uint8Array(await jpg.arrayBuffer()), c.width, c.height, +(pic.w * 0.75).toFixed(2), +(pic.h * 0.75).toFixed(2));
       if (await saveBytesFile(`${base}.pdf`, pdf, [{ name: "PDF", extensions: ["pdf"] }])) setNote("Saved");
-    } catch (e) { setNote(`Could not save: ${plainError(e)}`); }
+    } catch (e) { reportError("Couldn't save the board")(e); }
   };
 
   /** A text block whose lines are sums, each answered beside it; opened for typing. */

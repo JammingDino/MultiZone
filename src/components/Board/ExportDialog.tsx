@@ -10,7 +10,7 @@ import { inkBox, printBox } from "./paint";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { saveBytesFile } from "@/lib/saveFile";
 import { useApp } from "@/store/app";
-import { plainError } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
 import { boardPng, pngZoom } from "./exportPng";
 import { boardSvg } from "./svgCtx";
 import { boardPdf, PAPER_PT } from "./pdfCtx";
@@ -104,16 +104,18 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
       let ok = false;
       if (format === "svg") {
         const s = sheets[0]!, svg = await boardSvg(s.items, clear ? null : look.background, look.ink, host.units, s.box);
-        ok = !!svg && (await saveBytesFile(`${name}.svg`, new TextEncoder().encode(svg), [{ name: "SVG", extensions: ["svg"] }]));
+        if (!svg) throw new Error("the board could not be drawn");
+        ok = await saveBytesFile(`${name}.svg`, new TextEncoder().encode(svg), [{ name: "SVG", extensions: ["svg"] }]);
       } else if (format === "png") {
         const s = sheets[0]!, png = await boardPng(s.items, host.paper, bg, look.ink, host.units, { box: s.box, maxSide: 0, scale });
-        ok = !!png && (await saveBytesFile(`${name}.png`, new Uint8Array(await png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }]));
+        if (!png) throw new Error("the board could not be drawn");
+        ok = await saveBytesFile(`${name}.png`, new Uint8Array(await png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }]);
       } else {
         const pdf = await boardPdf(sheets.map((s) => ({ ...s, paper: usable === "board" ? undefined : paperFor(s.box, paper) })), { paper: host.paper, ...look, units: host.units, dpi });
         ok = await saveBytesFile(`${name}.pdf`, pdf, [{ name: "PDF", extensions: ["pdf"] }]);
       }
       if (ok) { say("Saved"); onClose(); }
-    } catch (e) { say(`Could not save: ${plainError(e)}`); } finally { setBusy(false); }
+    } catch (e) { reportError("Couldn't save the board")(e); } finally { setBusy(false); }
   };
 
   const seg = (on: boolean) => `rounded px-2 py-0.5 ${on ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`;

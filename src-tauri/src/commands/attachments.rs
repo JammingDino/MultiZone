@@ -218,37 +218,115 @@ fn guess_image_mime(path: &str) -> &'static str {
     }
 }
 
-/// Write bytes (base64 over the wire) to a path the user picked in a save dialog: a board frame exported as PNG or PDF.
-#[tauri::command]
-pub async fn write_export_bytes(path: String, b64: String) -> AppResult<()> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim())?;
-    let p = PathBuf::from(&path);
-    if let Some(parent) = p.parent() {
-        if !parent.exists() {
-            return Err(AppError::Invalid(format!("folder does not exist: {}", parent.display())));
-        }
+/// Where an export goes: a file, or on Android the document its save dialog made.
+#[derive(Debug, PartialEq)]
+enum ExportTarget {
+    File(PathBuf),
+    Document(tauri::Url),
+}
+
+/// Read what the save dialog returned. Android's only ever returns the `content://` URI of a document in some other app's
+/// store (Downloads, Drive), so there anything else is refused, this app's own provider included. Elsewhere it is a path.
+fn export_target(picked: &str, android: bool) -> AppResult<ExportTarget> {
+    if android {
+        return tauri::Url::parse(picked)
+            .ok()
+            .filter(|u| u.scheme() == "content")
+            .filter(|u| u.host_str().is_some_and(|h| !h.is_empty() && !h.contains('%') && !h.starts_with("com.multizone.")))
+            .map(ExportTarget::Document)
+            .ok_or_else(|| AppError::Invalid("that is not a place the save dialog offers".into()));
     }
-    crate::util::atomic::write(std::path::Path::new(&p), &bytes)?;
+    let p = PathBuf::from(picked);
+    match p.parent() {
+        Some(parent) if !parent.exists() => Err(AppError::Invalid(format!("folder does not exist: {}", parent.display()))),
+        _ => Ok(ExportTarget::File(p)),
+    }
+}
+
+/// Both export commands' write. The fs plugin scopes writes to a small set of app dirs, so a path returned by the native
+/// save dialog is rejected there. Exports are always an explicit user action against a place the user just picked in the
+/// OS dialog, so it is written directly here rather than widening the plugin scope to the whole disk.
+async fn write_export(app: tauri::AppHandle, picked: &str, bytes: Vec<u8>) -> AppResult<()> {
+    match export_target(picked, cfg!(target_os = "android"))? {
+        ExportTarget::File(p) => Ok(crate::util::atomic::write(&p, &bytes)?),
+        ExportTarget::Document(uri) => write_document(app, uri, bytes).await,
+    }
+}
+
+/// Fill the document the save dialog created, emptied first: the user may have picked one that was there already.
+#[cfg(target_os = "android")]
+async fn write_document(app: tauri::AppHandle, uri: tauri::Url, bytes: Vec<u8>) -> AppResult<()> {
+    use std::io::Write;
+    use tauri_plugin_fs::{FsExt, OpenOptions};
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut opts = OpenOptions::new();
+        opts.write(true).truncate(true);
+        app.fs().open(uri, opts)?.write_all(&bytes)
+    })
+    .await
+    .map_err(|_| AppError::Other("the phone would not open the file for writing".into()))??;
     Ok(())
 }
 
-/// Write text to a user-chosen path from an export flow.
-///
-/// The fs plugin scopes writes to a small set of app dirs, so a path returned by
-/// the native save dialog is rejected there. Exports are always an explicit user
-/// action against a path the user just picked in the OS dialog, so we write it
-/// directly here rather than widening the plugin scope to the whole disk.
+#[cfg(not(target_os = "android"))]
+async fn write_document(_app: tauri::AppHandle, uri: tauri::Url, _bytes: Vec<u8>) -> AppResult<()> {
+    Err(AppError::Invalid(format!("not a file: {uri}")))
+}
+
+/// Write bytes (base64 over the wire) to a place the user picked in a save dialog: a board frame exported as PNG or PDF.
 #[tauri::command]
-pub async fn write_export_file(path: String, contents: String) -> AppResult<()> {
-    let p = PathBuf::from(&path);
-    if let Some(parent) = p.parent() {
-        if !parent.exists() {
-            return Err(AppError::Invalid(format!(
-                "folder does not exist: {}",
-                parent.display()
-            )));
+pub async fn write_export_bytes(app: tauri::AppHandle, path: String, b64: String) -> AppResult<()> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim())?;
+    write_export(app, &path, bytes).await
+}
+
+/// Write text to a place the user picked in a save dialog, from an export flow.
+#[tauri::command]
+pub async fn write_export_file(app: tauri::AppHandle, path: String, contents: String) -> AppResult<()> {
+    write_export(app, &path, contents.into_bytes()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_writes_to_the_document_its_save_dialog_made() {
+        // As Downloads and Drive hand them back; the escapes must survive, or the document is not found.
+        for uri in [
+            "content://com.android.providers.downloads.documents/document/msf%3A1000012",
+            "content://com.google.android.apps.docs.storage/document/acc%3D1%3Bdoc%3Dencoded%3Dab%2Bcd%3D%3D",
+        ] {
+            match export_target(uri, true).unwrap() {
+                ExportTarget::Document(u) => assert_eq!(u.as_str(), uri),
+                t => panic!("{uri} read as {t:?}"),
+            }
         }
     }
-    crate::util::atomic::write(std::path::Path::new(&p), contents.as_bytes())?;
-    Ok(())
+
+    #[test]
+    fn a_phone_refuses_what_its_save_dialog_never_returns() {
+        for bad in [
+            "/data/data/com.multizone.desktop/multizone.db",
+            "file:///sdcard/a.md",
+            "a.md",
+            "",
+            "content:///document/1",
+            "https://example.com/a.md",
+            "content://com.multizone.desktop.fileprovider/my_images/a.md",
+            "content://0@com.multizone.desktop.fileprovider/my_images/a.md",
+            "content://com%2Emultizone.desktop.fileprovider/my_images/a.md",
+        ] {
+            assert!(export_target(bad, true).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_computer_still_writes_to_a_path() {
+        let dir = std::env::temp_dir();
+        let p = dir.join("export target.md");
+        assert_eq!(export_target(p.to_str().unwrap(), false).unwrap(), ExportTarget::File(p));
+        assert!(export_target(dir.join("no such folder/a.md").to_str().unwrap(), false).is_err());
+        assert!(export_target("content://downloads/document/1", false).is_err());
+    }
 }

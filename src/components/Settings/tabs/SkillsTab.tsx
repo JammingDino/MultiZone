@@ -433,7 +433,7 @@ function SkillEditor({
     // only `content` was written and the description was lost on import.
     await saveTextFile(`${slug}.md`, serializeSkill(name, description, content), [
       { name: "Markdown", extensions: ["md"] },
-    ]);
+    ]).catch(reportError("Couldn't export the skill"));
   }
 
   return (
