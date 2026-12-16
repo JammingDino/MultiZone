@@ -50,6 +50,17 @@ open class BuildTask : DefaultTask() {
         val release = release ?: throw GradleException("release cannot be null")
         val args = listOf("run", "--", "tauri", "android", "android-studio-script");
 
+        // Tauri's build scripts and its asset macro write these files and have cargo watch them. Cargo dates a
+        // build from its start, so on a fresh checkout they look edited since, and the target that
+        // `tauri android build` compiled just before this would be compiled a second time.
+        val profile = if (release) "release" else "debug"
+        val builds = File(project.projectDir, "$rootDirRel/target").listFiles().orEmpty().map { File(it, "$profile/build") }
+        val macroFile = Regex("[0-9a-f]{64}(\\.\\w+)?") // named by what is in them
+        val written = project.files("tauri.build.gradle.kts", project.rootProject.file("tauri.settings.gradle")) +
+            project.fileTree("src/main/java") { include("**/generated/*") } +
+            project.files(builds.map { project.fileTree(it) { include("multizone*/**") } }).filter { macroFile.matches(it.name) }
+        written.forEach { it.setLastModified(it.lastModified() - 86_400_000) }
+
         project.exec {
             workingDir(File(project.projectDir, rootDirRel))
             executable(executable)
