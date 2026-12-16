@@ -32,7 +32,7 @@ test("no endless animation follows the screen", () => {
   const BRIEF = ["mz-indeterminate"];
   for (const f of readdirSync(src, { recursive: true })) if (/\.(css|tsx?)$/.test(f)) {
     const text = readFileSync(new URL(f.replaceAll("\\", "/"), src), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    for (const [line] of text.matchAll(/(?:animation|--animate-[\w-]+)\s*:[^;\n]*\binfinite\b[^;\n]*/g)) if (!/steps\(/.test(line) && !BRIEF.some((n) => line.includes(n)) && !line.includes("${steps(")) loose.push(`${f}: ${line}`);
+    for (const [line] of text.matchAll(/(?:animation|--animate-[\w-]+)\s*:[^;\n]*\binfinite\b[^;\n]*/g)) if (!/steps\(/.test(line) && !BRIEF.some((n) => line.includes(n))) loose.push(`${f}: ${line}`);
     assert.ok(!/animate-(ping|bounce)\b/.test(text), `${f}: Tailwind's ping and bounce have no limit; add one in styles.css first`);
   }
   assert.deepEqual(loose, []);

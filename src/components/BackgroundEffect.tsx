@@ -318,6 +318,9 @@ const CANVAS_EFFECTS = [
   "aurora", "matrix", "topography", "puzzle", "mountains", "fish",
 ];
 
+/** These are the same picture for the same `t`, however it was reached: nothing in them moves step by step. */
+const BY_CLOCK = new Set(["stars", "aurora", "waves", "topography", "puzzle", "mountains"]);
+
 const MATRIX_GLYPHS = "アカサタナハマヤラワイキシチニヒミリヰウクスツヌフムユルエケセテネヘメレヱオコソトノホモヨロヲ0123456789ABCDEFXYZ<>=*+-/|".split("");
 
 export function BackgroundEffect() {
@@ -1702,7 +1705,10 @@ export function BackgroundEffect() {
     const lively = () => pointing() || effect === "boids" || effect === "fish" || !!dataRef.current.shooters?.length;
 
     function frame(steps: number) {
-      if (steps > 1) { ctx = nowhere; step(); ctx = screen; }
+      if (steps > 1) {
+        if (BY_CLOCK.has(effect)) dataRef.current.t += steps - 1;
+        else { ctx = nowhere; step(); ctx = screen; }
+      }
       step();
     }
     function step() {
@@ -1752,8 +1758,9 @@ function GridEffect({ rgb, opacity, speed, cellSize, mx, my }: {
 }) {
   const cell = Math.max(15, Math.min(150, cellSize));
   const dur = 3 / speed, sweepDur = 7 / speed;
-  // 30 steps a second, 10 behind another window (see styles.css, Endless motion); the pulse's keyframes are 12 to a round.
-  const steps = (secs: number, fps: number) => `steps(${Math.max(1, Math.round(secs * fps))})`;
+  // About 30 steps a second, 10 behind another window (see styles.css, Endless motion). The pulse's keyframes are 12 to a
+  // round and the sweep takes 28 of them, so counted from those the two step together, and the window is drawn once for both.
+  const steps = (fps: number) => Math.max(1, Math.round((dur / 12) * fps));
   const bpX = ((mx * 0.35) % cell).toFixed(1);
   const bpY = ((my * 0.35) % cell).toFixed(1);
 
@@ -1762,11 +1769,11 @@ function GridEffect({ rgb, opacity, speed, cellSize, mx, my }: {
       <style>{`
         @keyframes mz-grid{0%,100%{opacity:0.4;}8.333%,91.667%{opacity:0.434;}16.667%,83.333%{opacity:0.539;}25%,75%{opacity:0.7;}33.333%,66.667%{opacity:0.861;}41.667%,58.333%{opacity:0.966;}50%{opacity:1;}}
         @keyframes mz-sweep{0%{transform:translateX(-40%);}100%{transform:translateX(140%);}}
-        .mz-grid{animation:mz-grid ${dur.toFixed(2)}s ${steps(dur / 12, 30)} infinite}
-        .mz-sweep{animation:mz-sweep ${sweepDur.toFixed(2)}s ${steps(sweepDur, 30)} infinite}
+        .mz-grid{animation:mz-grid ${dur.toFixed(2)}s steps(${steps(30)}) infinite}
+        .mz-sweep{animation:mz-sweep ${sweepDur.toFixed(2)}s steps(${steps(30) * 28}) infinite}
         html[data-unseen] :is(.mz-grid,.mz-sweep){animation-play-state:paused}
-        html[data-behind] .mz-grid{animation-timing-function:${steps(dur / 12, 10)}}
-        html[data-behind] .mz-sweep{animation-timing-function:${steps(sweepDur, 10)}}
+        html[data-behind] .mz-grid{animation-timing-function:steps(${steps(10)})}
+        html[data-behind] .mz-sweep{animation-timing-function:steps(${steps(10) * 28})}
       `}</style>
       <div className="mz-grid" style={{
         position: "absolute", inset: 0,

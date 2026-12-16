@@ -22,6 +22,7 @@ export async function browser({ width, height, scale, cpu = 3, capped = false })
     // No 60 Hz cap: a frame starts as soon as the last one is done, so the gap between two frames is what a frame costs.
     ...(capped ? [] : ["--disable-frame-rate-limit", "--disable-gpu-vsync"]), "--enable-gpu-rasterization", "about:blank"], { stdio: "ignore" });
   process.on("exit", () => p.kill()); // a run that fails must not leave one going flat out
+  for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => process.exit(1));
   const portFile = join(dir, "DevToolsActivePort");
   for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
   await sleep(100);
