@@ -6,9 +6,10 @@ import { strokeOutline } from "./strokePath";
 const PIECE = 16; // samples to a box
 
 /**
- * The line under the pen, on a canvas of its own over the board that the browser may put on screen without waiting for the
- * page (`desynchronized`). Only the part that changed since the last time is painted: the new samples, and the tip, which
- * runs on to where the pen is and is drawn again each time. The rest of the board is not touched while the pen is down.
+ * The line under the pen, on a canvas of its own over the board, shown only while a line is on it. Not `desynchronized`:
+ * on Windows the browser may give such a canvas a screen layer of its own, which can hide the board under it in black.
+ * Only the part that changed since the last time is painted: the new samples, and the tip, which runs on to where the pen
+ * is and is drawn again each time. The rest of the board is not touched while the pen is down.
  */
 export class LiveInk {
   private g: CanvasRenderingContext2D;
@@ -20,14 +21,16 @@ export class LiveInk {
   /** Frames left before the line goes: it stays until the board has been seen with it on. */
   left = 0;
 
-  constructor(private cv: HTMLCanvasElement) { this.g = cv.getContext("2d", { desynchronized: true })!; }
+  constructor(private cv: HTMLCanvasElement) { this.g = cv.getContext("2d")!; this.show(false); }
+  private show(on: boolean) { this.cv.style.visibility = on ? "" : "hidden"; }
   get busy() { return !!this.of; }
-  size(w: number, h: number) { if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; } this.of = null; }
+  size(w: number, h: number) { this.clear(); if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; } }
   clear() {
     if (!this.of) return;
     this.of = this.tip = null;
     this.g.setTransform(1, 0, 0, 1, 0, 0);
     this.g.clearRect(0, 0, this.cv.width, this.cv.height);
+    this.show(false);
   }
 
   /** `s` as it is now; `ahead`: the samples from its end to the pen's point, which may all be different next time. */
@@ -37,6 +40,7 @@ export class LiveInk {
     if (this.of !== s || v.x !== this.view.x || v.y !== this.view.y || v.z !== this.view.z) {
       this.clear();
       Object.assign(this, { of: s, view: v, done: 0, boxes: [], tip: null });
+      this.show(true);
     }
     this.left = 0;
     const m = s.w * 2 + 2 / r; // past a sample's own point: the widest nib, chisel included

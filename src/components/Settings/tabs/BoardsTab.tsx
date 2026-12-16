@@ -100,7 +100,7 @@ export function BoardsTab() {
             display={s.boardHoldMs === 0 ? "Off" : `${s.boardHoldMs} ms`}
             onChange={(boardHoldMs) => set({ boardHoldMs })}
           />
-          <ToggleRow label="Fast ink" description="The line under the pen goes to the screen ahead of the rest of the page. Turn it off if the line flickers as you write." checked={s.boardFastInk} onChange={(boardFastInk) => set({ boardFastInk })} />
+          <ToggleRow label="Fast ink" description="Draws the line under the pen without redrawing the board. Turn it off if the line flickers as you write." checked={s.boardFastInk} onChange={(boardFastInk) => set({ boardFastInk })} />
           <ToggleRow label="Scribble to erase" description="Scrubbing over drawing rubs it out." checked={s.boardScribbleErase} onChange={(boardScribbleErase) => set({ boardScribbleErase })} />
         </div>
       </section>

@@ -438,7 +438,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Hold to snap to a shape",
       "Off",
       "Fast ink",
-      "The line under the pen goes to the screen ahead of the rest of the page. Turn it off if the line flickers as you write.",
+      "Draws the line under the pen without redrawing the board. Turn it off if the line flickers as you write.",
       "Scribble to erase",
       "Scrubbing over drawing rubs it out."
     ]
