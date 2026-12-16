@@ -256,7 +256,8 @@ function pick(accept: string, what: "image" | "pdf") {
         for (const p of r.pages) {
           if (!p.image) continue;
           const w = 320, h = (w * (p.height ?? 420)) / (p.width ?? 320);
-          await upload(await (await fetch(p.image)).blob(), x, by - h / 2, w, h);
+          // Not fetch(): the page's content policy allows no connection to a data: address.
+          await upload(new Blob([Uint8Array.from(atob(p.image.slice(p.image.indexOf(",") + 1)), (c) => c.charCodeAt(0))]), x, by - h / 2, w, h);
           x += w + 20;
         }
       }

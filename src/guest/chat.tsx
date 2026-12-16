@@ -325,16 +325,12 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   useEffect(() => {
     const es = new EventSource(`${API}/api/guest/events?token=${encodeURIComponent(token)}`);
     const on = (name: string, f: (d: any) => void) => es.addEventListener(name, (e) => f(JSON.parse((e as MessageEvent).data)));
-    // The host sends words in steps of 33 ms (messages/hold.rs): what comes together is drawn together, one draw a step.
-    let held: any[] = [], timer = 0;
-    const flush = () => { timer = 0; const evs = held; held = []; setAsk((s) => evs.reduce(onStream, s)); };
     on("stream", (env) => {
       if (env.perspectiveZoneId) return;
-      held.push(env.event);
-      timer ||= window.setTimeout(flush, 16);
+      setAsk((s) => onStream(s, env.event)); // words come in steps of 33 ms (messages/hold.rs): one draw each
       if (["done", "cancelled", "error"].includes(env.event?.type)) void reload();
     });
-    on("share-presence", (d) => setRoom((r) => ({ ...r, people: d.people })));
+    on("share-presence", (d) => { setRoom((r) => ({ ...r, people: d.people })); if (d.changed) void reload(); });
     on("chat-title-updated", (d) => d.title && setRoom((r) => ({ ...r, chat: { ...r.chat, title: d.title } })));
     on("theme", wear);
     es.addEventListener("lagged", () => void reload(true));
@@ -350,7 +346,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     // Closing the page ends the stream at once, and with it the guest's place in "who's here".
     const bye = () => es.close();
     addEventListener("pagehide", bye);
-    return () => { removeEventListener("pagehide", bye); clearTimeout(timer); clearTimeout(again); es.close(); };
+    return () => { removeEventListener("pagehide", bye); clearTimeout(again); es.close(); };
   }, [end, reload, wear, tries]);
 
   useEffect(() => { document.title = `${room.chat.title || "Shared chat"} · shared`; }, [room.chat.title]);

@@ -18,6 +18,7 @@ use crate::commands::messages::{run_send_entry, InputPart, StreamSink, TurnOverr
 use crate::commands::{new_id, now_ts};
 use crate::db::models::Message;
 use crate::error::{AppError, AppResult};
+use crate::llm::thinking::{strip_thinking_blocks, strip_thinking_so_far};
 use crate::llm::types::Tool;
 use axum::{
     extract::{Query, State},
@@ -707,7 +708,8 @@ pub fn changed(app: &AppHandle, chat_id: &str, ended: bool) {
     if ended {
         clear(app, chat_id);
     } else {
-        announce(app, chat_id);
+        // `changed`: a guest's page reads again what it may do and spend.
+        let _ = app.emit("share-presence", json!({ "chatId": chat_id, "people": people(chat_id), "changed": true }));
     }
 }
 
@@ -1313,12 +1315,49 @@ fn guest_message(m: &mut Value, shown: &HashSet<String>) {
     m["steps"] = calls.iter().filter_map(|c| c.pointer("/function/name")?.as_str()).filter(|n| shown.contains(*n)).collect();
     m["toolCalls"] = Value::Null;
     m["reasoning"] = Value::Null;
+    let answer = m["role"] == "assistant";
     if let Some(Value::Array(mut parts)) = m["content"].as_str().and_then(|c| serde_json::from_str(c).ok()) {
         // Plain text that happens to be a JSON list is no list of parts.
         if parts.iter().any(|p| p["type"].is_string()) {
             parts.retain(|p| p["type"] == "text");
+            if answer {
+                for p in &mut parts {
+                    p["text"] = strip_thinking_blocks(p["text"].as_str().unwrap_or_default()).into();
+                }
+            }
             m["content"] = json!(Value::Array(parts).to_string());
+            return;
         }
+    }
+    if let Some(text) = m["content"].as_str().filter(|_| answer).map(strip_thinking_blocks) {
+        m["content"] = text.into();
+    }
+}
+
+/// The answer being streamed to one guest: its text so far, and how much of what they may see has gone out. Some models
+/// think aloud in the answer itself (`<think>`), and that stays here like any other thinking. `None` when the start was
+/// not seen (they came in half way, or events were lost), since it may be in the middle of a thought: the page gets that
+/// answer whole when it is saved.
+#[derive(Default)]
+struct Words(Option<(String, usize)>);
+
+impl Words {
+    fn pass(&mut self, payload: String) -> Option<String> {
+        let Ok(mut v) = serde_json::from_str::<Value>(&payload) else { return Some(payload) };
+        match v.pointer("/event/type").and_then(Value::as_str) {
+            Some("assistant_start") => self.0 = Some(Default::default()),
+            Some("token") => {
+                let (text, sent) = self.0.as_mut()?;
+                text.push_str(v["event"]["delta"].as_str().unwrap_or_default());
+                let may_see = strip_thinking_so_far(text);
+                let more = may_see.get(*sent..).filter(|m| !m.is_empty())?.to_string();
+                *sent = may_see.len();
+                v["event"]["delta"] = more.into();
+                return Some(v.to_string());
+            }
+            _ => {}
+        }
+        Some(payload)
     }
 }
 
@@ -1470,6 +1509,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
         }
     }
     let shown = shown_steps(&db, &ctx).await;
+    let mut words = Words::default();
     let stream = async_stream::stream! {
         let _leave = Leave(app.clone(), ctx.chat_id.clone(), ctx.guest.id.clone());
         yield Ok::<Event, std::convert::Infallible>(Event::default().event("ready").data(json!({ "people": people(&ctx.chat_id) }).to_string()));
@@ -1488,12 +1528,13 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                             yield Ok(Event::default().event("theme").data(guest_theme(&db).await.to_string()));
                         }
                         if for_chat(ev.name, &ev.payload, &ctx.chat_id, ctx.board_id.as_deref()) {
-                            if let Some(p) = guest_payload(ev.payload, &shown) {
+                            if let Some(p) = words.pass(ev.payload).and_then(|p| guest_payload(p, &shown)) {
                                 yield Ok(Event::default().event(ev.name).data(p));
                             }
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        words = Words::default();
                         yield Ok(Event::default().event("lagged").data(json!({ "missed": n }).to_string()));
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -1757,6 +1798,29 @@ mod tests {
         // Narrowed by the host's setting, so is what they are told.
         assert!(guest_payload(start("smart_search"), &guest_tool_set(&json!({ "guestTools": ["render_chart"] }), "{}")).is_none());
         assert!(!for_chat("stream", r#"{"chatId":"c","perspectiveZoneId":"z","event":{"type":"token","delta":"Hi"}}"#, "c", None));
+    }
+
+    #[test]
+    fn thinking_written_into_an_answer_stays_with_the_host() {
+        let ev = |t: &str, d: &str| json!({ "chatId": "c", "event": { "type": t, "delta": d } }).to_string();
+        let said = |words: &mut Words, parts: &[&str]| -> String {
+            parts.iter().filter_map(|d| words.pass(ev("token", d))).map(|p| serde_json::from_str::<Value>(&p).unwrap()["event"]["delta"].as_str().unwrap().to_string()).collect()
+        };
+        let mut w = Words::default();
+        assert_eq!(said(&mut w, &["secret</think>", "Hi"]), "", "came in half way through a thought");
+        w.pass(ev("assistant_start", ""));
+        assert_eq!(said(&mut w, &["Well <", "th", "ink>sec", "ret</thi", "nk>the é", " wind < 5 <b> fine"]), "Well the é wind < 5 <b> fine");
+        w.pass(ev("assistant_start", ""));
+        assert_eq!(said(&mut w, &["<thinking>secret"]), "");
+        for content in ["<think>secret</think>Hi".to_string(), json!([{ "type": "text", "text": "<think>secret</think>Hi" }]).to_string()] {
+            let mut m = json!({ "role": "assistant", "content": content });
+            guest_message(&mut m, &HashSet::new());
+            let c = m["content"].as_str().unwrap();
+            assert!(!c.contains("secret") && c.contains("Hi"), "{c}");
+            m = json!({ "role": "user", "content": "how does <think> work?" });
+            guest_message(&mut m, &HashSet::new());
+            assert_eq!(m["content"], "how does <think> work?");
+        }
     }
 
     #[test]
