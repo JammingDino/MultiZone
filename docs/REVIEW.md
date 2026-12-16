@@ -30,7 +30,7 @@ Said earlier, still open:
 
 | # | What you said | Where it is |
 |---|---|---|
-| R16 | The app uses too much processor and memory while open (16 Dec) | Started 17 Dec: measuring each state, then cutting it |
+| R16 | The app uses too much processor and memory while open (16 Dec) | Processor use cut, for the next release (0.23.10): streaming while covered by other windows 34% to 7% of a core, moving backdrop 16% to 6%, in our Mac test. Memory not cut yet. Your laptop's Speed report (Settings > Data), after about an hour's use, will show the Windows result |
 | R17 | Switching chats didn't improve much (16 Dec) | Faster in 0.23.8 (55 to 15 ms in our test). The goal is 10 ms, and you haven't said how it feels |
 | R18 | The whole app 100x faster, at startup and in use (15 Dec) | Part done in 0.23.8. Other native frameworks still to be tried |
 | R19 | Smart search barely ever works (16 Dec) | Better in 0.23.8, but it needs a search service to be dependable: see Q3 |
@@ -133,6 +133,8 @@ All in 0.23.8 unless it says otherwise.
 - T50: A board's notebook starts hidden, even on boards that already have one (0.23.10)
 - T51: A4, A3 and Letter now apply to "Every page" when you export a board as PDF (0.23.10)
 - T52: A frame exported as a page leaves out its own grey outline (0.23.10)
+- T53: Flowing background effects draw 30 times a second, not 60, unless the pointer is moving (0.23.10)
+- T54: When another window is the one in use, streamed text arrives in larger steps, about 10 a second (0.23.10)
 
 ## 4. You okayed these
 
