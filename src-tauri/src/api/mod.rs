@@ -43,7 +43,7 @@ pub mod routes;
 
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon";
 
 /// Cheap-to-clone state shared by every request handler.
 #[derive(Clone)]
@@ -261,7 +261,7 @@ pub(crate) const BOARD_BODY: usize = 32 << 20;
 /// which `auth_mw` never accepts — so every other route answers them 401.
 fn guest_routes(state: &ApiState) -> Router<ApiState> {
     Router::new()
-        .route("/api/guest/me", get(crate::remote::share::me))
+        .route("/api/guest/me", get(crate::remote::share::me).patch(crate::remote::share::set_me))
         .route("/api/guest/messages", get(crate::remote::share::messages).post(crate::remote::share::say))
         .route("/api/guest/typing", post(crate::remote::share::typing))
         .route("/api/guest/key", post(crate::remote::share::set_key_route).delete(crate::remote::share::forget_key_route))

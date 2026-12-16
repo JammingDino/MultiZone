@@ -68,6 +68,11 @@ fn public_chats() -> Vec<String> {
     PUBLIC.lock().map(|p| p.1.iter().flatten().cloned().collect()).unwrap_or_default()
 }
 
+/// Is anything shared on the open internet now?
+pub fn any_public() -> bool {
+    !public_chats().is_empty()
+}
+
 // ─── The Tailscale CLI ──────────────────────────────────────────────────────
 
 /// `MULTIZONE_TAILSCALE` (tests point it at a fake), else `tailscale` on PATH,
@@ -343,7 +348,7 @@ pub fn public_allowed(method: &Method, path: &str) -> bool {
         ("GET", "/api/guest/me" | "/api/guest/messages" | "/api/guest/events" | "/api/guest/board") => true,
         ("POST", "/api/guest/messages" | "/api/guest/typing" | "/api/guest/board/cursor" | "/api/guest/board/image" | "/api/guest/key") => true,
         ("PUT", "/api/guest/board") => true,
-        ("DELETE", "/api/guest/key") => true,
+        ("DELETE", "/api/guest/key") | ("PATCH", "/api/guest/me") => true,
         _ => false,
     }
 }
@@ -358,17 +363,13 @@ pub async fn allow_only(mut req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// The public listener's fallback: a shared board's guest page loads the app's
-/// scripts from `/assets/`, served only while a public share is a board's, and
+/// The public listener's fallback: a guest page loads the app's
+/// scripts from `/assets/`, served only while something is shared publicly, and
 /// never a page (the resolver would hand back the app's `index.html` for an
 /// unknown path).
 pub async fn public_asset(State(st): State<ApiState>, uri: Uri) -> Response {
     let p = uri.path();
-    let mut board = false;
-    for c in public_chats() {
-        board |= crate::remote::share::room_board(&st.db, &c).await.is_some();
-    }
-    if board && (p.starts_with("/assets/") || p == "/pdf.worker.min.mjs") {
+    if any_public() && (p.starts_with("/assets/") || p == "/pdf.worker.min.mjs") {
         let res = crate::remote::local::asset(State(st), uri).await;
         let html = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.contains("html"));
         if res.status().is_success() && !html {
