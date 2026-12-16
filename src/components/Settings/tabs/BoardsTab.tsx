@@ -129,7 +129,7 @@ export function BoardsTab() {
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Export</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">What a board&apos;s Export dialog starts with. Changing a choice there changes it here too.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">What a board&apos;s Export window starts with. Changing a choice there changes it here too.</p>
         <div className="flex flex-col gap-3">
           <OptionCards value={s.boardExportTheme} onChange={(boardExportTheme) => set({ boardExportTheme })} options={[["auto", "Match the app", "Ink and paper of a PNG or SVG as the app shows them now."], ["light", "Light"], ["dark", "Dark"]]} />
           <OptionCards value={s.boardExportClear ? 1 : 0} onChange={(v) => set({ boardExportClear: v === 1 })} options={[[1, "Transparent background", "Only what is on the board, ready for a slide of any colour."], [0, "Paper colour"]]} />

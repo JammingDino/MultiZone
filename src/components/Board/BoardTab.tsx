@@ -3108,6 +3108,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const segCls = (on: boolean) => `flex-1 rounded-md px-1.5 py-1 coarse:min-h-9 ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`;
 
   return (
+    <>
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
       onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); }}
       onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
@@ -3511,13 +3512,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph}
         onPreview={(g) => { const next = [...strokes.current]; graphBase.current ??= strokes.current; next[sel.current[0]!] = g; strokes.current = next; redraw(); }}
         onApply={(g) => { if (graphBase.current) { strokes.current = graphBase.current; graphBase.current = null; } const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
-      {exportOn && canvasRef.current && wrapRef.current && createPortal((() => {
-        const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
-        lists.current[cur.current] = strokes.current;
-        return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
-          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current,
-          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })) }} />;
-      })(), wrapRef.current)}
       {regionPick && canvasRef.current && wrapRef.current && createPortal(<RegionPick canvas={canvasRef.current} view={view} redraw={redraw} done={regionPick} />, wrapRef.current)}
       {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); canvasRef.current?.focus(); }} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
@@ -3718,6 +3712,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
           : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(32rem,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
     </div>
+      {/* beside the board, not in it: its keys, pastes and drops are not the board's */}
+      {exportOn && canvasRef.current && (() => {
+        const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
+        lists.current[cur.current] = strokes.current;
+        return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
+          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current,
+          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })) }} />;
+      })()}
+    </>
   );
 }
 

@@ -482,7 +482,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "boards",
     "tabLabel": "Boards",
     "heading": "Export",
-    "description": "What a board's Export dialog starts with. Changing a choice there changes it here too.",
+    "description": "What a board's Export window starts with. Changing a choice there changes it here too.",
     "keywords": [
       "Match the app",
       "Ink and paper of a PNG or SVG as the app shows them now.",
