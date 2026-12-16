@@ -15,11 +15,12 @@ export const SCREENS = {
   "4k-150": { width: 2560, height: 1440, scale: 1.5, budget: 1000 / 240 },
 };
 
-export async function browser({ width, height, scale, cpu = 3 }) {
+/** `capped`: a 60 Hz screen, as it would really be shown, for what the page uses rather than how fast it could go. */
+export async function browser({ width, height, scale, cpu = 3, capped = false }) {
   const dir = mkdtempSync(join(tmpdir(), "mz-perf-chromium-"));
   const p = spawn(CHROMIUM, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, `--window-size=${width},${height}`, "--no-first-run", "--no-default-browser-check", "--hide-scrollbars=false", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
     // No 60 Hz cap: a frame starts as soon as the last one is done, so the gap between two frames is what a frame costs.
-    "--disable-frame-rate-limit", "--disable-gpu-vsync", "--enable-gpu-rasterization", "about:blank"], { stdio: "ignore" });
+    ...(capped ? [] : ["--disable-frame-rate-limit", "--disable-gpu-vsync"]), "--enable-gpu-rasterization", "about:blank"], { stdio: "ignore" });
   process.on("exit", () => p.kill()); // a run that fails must not leave one going flat out
   const portFile = join(dir, "DevToolsActivePort");
   for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
@@ -36,6 +37,13 @@ export async function browser({ width, height, scale, cpu = 3 }) {
   };
   const cdp = (method, params = {}) => new Promise((r, j) => { waiting.set(++id, { r, j }); ws.send(JSON.stringify({ id, method, params })); });
   const on = (method, f) => handlers.set(method, [...(handlers.get(method) ?? []), f]);
+  /** One command to the browser itself rather than the page. */
+  const root = async (method, params = {}) => {
+    const v = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(), w = new WebSocket(v.webSocketDebuggerUrl);
+    await new Promise((r) => (w.onopen = r));
+    const got = new Promise((r) => (w.onmessage = (m) => r(JSON.parse(m.data)))); w.send(JSON.stringify({ id: 1, method, params }));
+    const { result } = await got; w.close(); return result ?? {};
+  };
   await cdp("Page.enable"); await cdp("Runtime.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
   await cdp("Emulation.setCPUThrottlingRate", { rate: cpu });
@@ -44,14 +52,15 @@ export async function browser({ width, height, scale, cpu = 3 }) {
     cdp, on,
     screen: (s) => cdp("Emulation.setDeviceMetricsOverride", { width: s.width, height: s.height, deviceScaleFactor: s.scale, mobile: false }),
     /** The renderer behind the pixels, e.g. "ANGLE Metal Renderer: Apple M4 Pro": a software one makes raster numbers meaningless. */
-    gpu: async () => { const v = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); const w = new WebSocket(v.webSocketDebuggerUrl); await new Promise((r) => (w.onopen = r)); const got = new Promise((r) => (w.onmessage = (m) => r(JSON.parse(m.data)))); w.send(JSON.stringify({ id: 1, method: "SystemInfo.getInfo" })); const i = (await got).result?.gpu; w.close(); return `${i?.auxAttributes?.glRenderer ?? "?"}; rasterization ${i?.featureStatus?.rasterization ?? i?.featureStatus?.gpu_rasterization ?? "?"}`; },
+    gpu: async () => { const i = (await root("SystemInfo.getInfo")).gpu; return `${i?.auxAttributes?.glRenderer ?? "?"}; rasterization ${i?.featureStatus?.rasterization ?? i?.featureStatus?.gpu_rasterization ?? "?"}`; },
+    root,
     evaluate: async (expression) => (await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.value,
     shot: async () => Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64"),
     /** Record a trace until the returned function is called; resolves its events. */
-    trace: async (profile = false) => {
+    trace: async (profile = false, categories = ["devtools.timeline", "blink.user_timing", "v8.execute", "viz", "disabled-by-default-devtools.timeline", ...(profile ? ["disabled-by-default-v8.cpu_profiler"] : [])]) => {
       const events = []; let recording = true; on("Tracing.dataCollected", (d) => { if (recording) events.push(...d.value); });
       // Room for the whole round: the default buffer fills after the first few steps and drops the rest without a word.
-      await cdp("Tracing.start", { transferMode: "ReportEvents", traceConfig: { traceBufferSizeInKb: 800000, includedCategories: ["devtools.timeline", "blink.user_timing", "v8.execute", "viz", "disabled-by-default-devtools.timeline", ...(profile ? ["disabled-by-default-v8.cpu_profiler"] : [])] } });
+      await cdp("Tracing.start", { transferMode: "ReportEvents", traceConfig: { traceBufferSizeInKb: 800000, includedCategories: categories } });
       return async () => { const end = new Promise((r) => on("Tracing.tracingComplete", r)); await cdp("Tracing.end"); await end; recording = false; return events; };
     },
     close: async () => { const gone = new Promise((r) => p.on("exit", r)); p.kill("SIGTERM"); await gone; rmSync(dir, { recursive: true, force: true }); },
