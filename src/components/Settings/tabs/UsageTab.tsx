@@ -141,7 +141,10 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
         <tbody>
           {sorted.map(([key, g]) => (
             <tr key={key} className="border-b border-[var(--color-border)]/50">
-              <td className="px-2 py-1">{key}</td>
+              <td className="px-2 py-1">
+                {key}
+                {priced && <ZoneLinks zones={[...new Map(rows.filter((d) => keyOf(d) === key && d.zoneId && d.zoneName).map((d) => [d.zoneId, d.zoneName!]))]} />}
+              </td>
               <td className="px-2 py-1 text-right">{g.requests}</td>
               <td className="px-2 py-1 text-right">{formatTokens(g.input)}</td>
               <td className="px-2 py-1 text-right">{formatTokens(g.cached)}</td>
@@ -161,8 +164,26 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
   );
 }
 
+/** The zones that ran a model, each a link to its editor, where the same price can be set. */
+function ZoneLinks({ zones }: { zones: [string, string][] }) {
+  const openZoneEditor = useApp((s) => s.openZoneEditor);
+  if (!zones.length) return null;
+  return (
+    <div className="text-[11px] text-[var(--color-text-muted)]">
+      Zones:{" "}
+      {zones.slice(0, 4).map(([id, name], i) => (
+        <span key={id}>
+          {i > 0 && ", "}
+          <button data-zone-link="" onClick={() => openZoneEditor(id)} className="text-[var(--color-accent)] hover:underline">{name}</button>
+        </span>
+      ))}
+      {zones.length > 4 && ` +${zones.length - 4}`}
+    </div>
+  );
+}
+
 /** A model's price, edited in place: input, cached input and output, dollars per million tokens. Clearing it removes it. */
-function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) {
+export function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) {
   const prices = useApp((s) => s.appSettings.modelPrices) ?? {};
   const setAppSettings = useApp((s) => s.setAppSettings);
   const price = prices[model];
@@ -195,7 +216,7 @@ function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) 
     onSaved?.();
   }
   return (
-    <span className="flex items-center gap-1">
+    <span className="flex flex-wrap items-center gap-1">
       {["input", "cached", "output"].map((label, i) => (
         <input
           key={label}
@@ -211,6 +232,7 @@ function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) 
       ))}
       <button onClick={save} className="rounded px-1.5 py-0.5 text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]">Save</button>
       <button onClick={() => { setDraft(null); setBad(false); }} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+      {bad && <span role="alert" className="w-full text-red-500">Numbers of 0 or more; input and output are both needed.</span>}
     </span>
   );
 }

@@ -76,6 +76,8 @@ The newest ones run first, up to the number you set. The rest don't run; one lin
 
 ## Over the API
 
+An agent in the app reaches all of this through `app_control` (find the fields with `app_read "/api/routes?q=trigger"`). Its writes name only known fields, and it may lower an automation's daily cap but never raise or remove it; answering approvals and signing in to Google are refused.
+
 Everything is in `GET /api/routes`. In short:
 
 | Route | Does |
