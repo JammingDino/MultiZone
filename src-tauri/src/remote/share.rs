@@ -1482,6 +1482,11 @@ fn guest_payload(payload: String, shown: &HashSet<String>) -> Option<String> {
             guest_message(&mut v["event"]["message"], shown);
             Some(v.to_string())
         }
+        // A provider's error can name the host's account, address or files: the guest only learns that it failed.
+        Ok(mut v) if v.pointer("/event/type").is_some_and(|t| t == "error") => {
+            v["event"] = json!({ "type": "error", "message": "" });
+            Some(v.to_string())
+        }
         Ok(v) if v.pointer("/event/type").is_some_and(|t| t == "tool_call_start") => {
             v.pointer("/event/name").and_then(Value::as_str).is_some_and(|n| shown.contains(n)).then_some(payload)
         }
@@ -1795,6 +1800,9 @@ mod tests {
         assert_eq!(guest_payload(token.into(), &shown).as_deref(), Some(token));
         let start = |name: &str| json!({ "chatId": "c", "event": { "type": "tool_call_start", "index": 0, "id": "t", "name": name } }).to_string();
         assert!(guest_payload(start("smart_search"), &shown).is_some() && guest_payload(start("read"), &shown).is_none());
+        let failed = json!({ "chatId": "c", "event": { "type": "error", "message": "401 for org-abc at /Users/me", "detail": "sk-1" } }).to_string();
+        let told: Value = serde_json::from_str(&guest_payload(failed, &shown).unwrap()).unwrap();
+        assert_eq!(told, json!({ "chatId": "c", "event": { "type": "error", "message": "" } }));
         // Narrowed by the host's setting, so is what they are told.
         assert!(guest_payload(start("smart_search"), &guest_tool_set(&json!({ "guestTools": ["render_chart"] }), "{}")).is_none());
         assert!(!for_chat("stream", r#"{"chatId":"c","perspectiveZoneId":"z","event":{"type":"token","delta":"Hi"}}"#, "c", None));
