@@ -1521,12 +1521,18 @@ pub async fn get_chat_share(State(st): State<ApiState>, Path(id): Path<String>) 
     Ok(Json(commands::share::get_chat_share(app_state(&st), id).await?).into_response())
 }
 
-pub async fn start_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn start_chat_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+    }
     let hours = b.get("hours").and_then(Value::as_i64);
     Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
 }
 
-pub async fn update_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn update_chat_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+    }
     let hours = b.get("hours").and_then(Value::as_i64);
     let new_code = b.get("newCode").and_then(Value::as_bool);
     Ok(Json(commands::share::update_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, new_code, b.get("public").and_then(Value::as_bool)).await?).into_response())
@@ -1550,7 +1556,10 @@ pub async fn get_board_share(State(st): State<ApiState>, Path(id): Path<String>)
     Ok(Json(commands::share::get_board_share(app_state(&st), id).await?).into_response())
 }
 
-pub async fn start_board_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn start_board_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+    }
     let hours = b.get("hours").and_then(Value::as_i64);
     Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
 }
@@ -3851,7 +3860,7 @@ pub async fn set_setting(
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
         // A whole row without a rule field would reset it to its default, which is the loosest.
         let mut incoming = whole.as_object().cloned().unwrap_or_default();
-        for k in RULE_KEYS {
+        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS) {
             incoming.entry(k).or_insert(Value::Null);
         }
         agent_settings_check(&st, &incoming).await?;
@@ -3905,8 +3914,37 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     if RULE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k) != Some(v))) {
         return Err(agent_rules_refused("Approval settings"));
     }
+    if let Some(what) = spending_loosened(incoming, &current) {
+        return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
+    }
     tailnet_on_refused(incoming, &current)?;
     Ok(())
+}
+
+const SPEND_KEYS: [&str; 3] = ["modelPrices", "shareGuestDailyCapUsd", "planUsagePauseAt"];
+
+/// What in an agent's `app_settings` write would let more be spent. Every cap is counted with `modelPrices`, so a lowered price is a raised cap.
+fn spending_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
+    let now = |k: &str| current.get(k).unwrap_or(&Value::Null);
+    if let Some(new) = incoming.get("modelPrices") {
+        let old = now("modelPrices").as_object();
+        if old.is_some_and(|o| o.iter().any(|(model, price)| new.get(model) != Some(price))) {
+            return Some("changing or removing a model's price (send the prices already set as they are, with any new ones)");
+        }
+        let paid = |p: &Value| ["input", "output"].iter().all(|k| p.get(*k).and_then(Value::as_f64).is_some_and(|n| n > 0.0));
+        if new.as_object().is_some_and(|n| n.iter().any(|(model, price)| old.is_none_or(|o| !o.contains_key(model)) && !paid(price))) {
+            return Some("pricing a model as free");
+        }
+    }
+    let guest = |v: &Value| v.as_f64().unwrap_or(1.0);
+    if incoming.get("shareGuestDailyCapUsd").is_some_and(|v| guest(v) > guest(now("shareGuestDailyCapUsd"))) {
+        return Some("raising what a guest may spend a day");
+    }
+    let pause = now("planUsagePauseAt").as_f64();
+    if pause.is_some_and(|at| incoming.get("planUsagePauseAt").is_some_and(|v| v.as_f64().is_none_or(|n| n > at))) {
+        return Some("pausing later, or never, on plan usage");
+    }
+    None
 }
 
 /// Putting the app on the tailnet is the user's call; switching it off is not risky.
@@ -4731,6 +4769,28 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_may_tighten_spending_never_loosen_it() {
+        let price = |i: f64| json!({ "input": i, "output": 2.0 });
+        let current = json!({ "modelPrices": { "a": price(1.0) }, "shareGuestDailyCapUsd": 2, "planUsagePauseAt": 0.9 });
+        let w = |v: Value| spending_loosened(v.as_object().unwrap(), &current).is_some();
+        assert!(!w(json!({ "theme": "x" })) && !w(json!({ "shareGuestDailyCapUsd": 1, "planUsagePauseAt": 0.5 })));
+        assert!(!w(json!({ "modelPrices": { "a": price(1.0), "b": price(3.0) } })), "a new price beside the old");
+        for bad in [
+            json!({ "modelPrices": { "a": price(0.0) } }),
+            json!({ "modelPrices": {} }),
+            json!({ "modelPrices": null }),
+            json!({ "modelPrices": { "a": price(1.0), "b": price(0.0) } }),
+            json!({ "shareGuestDailyCapUsd": 5 }),
+            json!({ "planUsagePauseAt": null }),
+            json!({ "planUsagePauseAt": 0.95 }),
+        ] {
+            assert!(w(bad.clone()), "{bad}");
+        }
+        assert!(spending_loosened(json!({ "shareGuestDailyCapUsd": 1.5 }).as_object().unwrap(), &json!({})).is_some(), "above the default");
+        assert!(spending_loosened(json!({ "modelPrices": null, "shareGuestDailyCapUsd": null, "planUsagePauseAt": null }).as_object().unwrap(), &json!({})).is_none());
+    }
 
     #[test]
     fn an_agent_may_switch_tailnet_https_off_but_never_on() {

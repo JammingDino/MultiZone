@@ -1553,13 +1553,13 @@ function CostGroup({ model, local }: { model: string; local: boolean }) {
               <PriceCell model={model} />
             </div>
             <p className="text-[var(--color-text-muted)]">
-              {!priced && local ? "A model on your own computer counts as free unless you set a price. " : ""}
-              This price is shared: it applies to every zone using {model}. When the provider reports a cost (OpenRouter does), that is used instead.{" "}
-              <button type="button" onClick={() => setSettingsTab("usage")} className="text-[var(--color-accent)] hover:underline">All prices in Settings &gt; Usage</button>
+              {!priced && local ? "Runs on your own computer, so it counts as free. " : ""}
+              Shared by every zone on this model. A cost the provider reports is used first.{" "}
+              <button type="button" onClick={() => setSettingsTab("usage")} className="text-[var(--color-accent)] hover:underline">All prices</button>
             </p>
           </>
         ) : (
-          <p className="text-[var(--color-text-muted)]">This zone follows the chat, so it has no model of its own to price. Pick a provider above to set one.</p>
+          <p className="text-[var(--color-text-muted)]">This zone uses the chat&apos;s model. Pick one above to set its price.</p>
         )}
       </div>
     </Group>
