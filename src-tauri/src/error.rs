@@ -70,14 +70,19 @@ impl Serialize for AppError {
 
 pub type AppResult<T> = Result<T, AppError>;
 
-/// reqwest's own text ("error sending request for url (…)") leaves out why it
-/// failed; the cause is the last error in its chain ("Connection refused").
-fn describe_http(e: &reqwest::Error) -> String {
+/// The last error in reqwest's chain ("Connection refused"); it never names the address.
+pub fn http_cause(e: &reqwest::Error) -> String {
     let mut root: &dyn std::error::Error = e;
     while let Some(next) = root.source() {
         root = next;
     }
-    let why = root.to_string();
+    root.to_string()
+}
+
+/// reqwest's own text ("error sending request for url (…)") leaves out why it
+/// failed; the cause is the last error in its chain ("Connection refused").
+fn describe_http(e: &reqwest::Error) -> String {
+    let why = http_cause(e);
     let url = e.url().map(|u| u.as_str()).unwrap_or("the server");
     if e.is_connect() {
         format!("couldn't connect to {url}: {why}")

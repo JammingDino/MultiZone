@@ -110,7 +110,7 @@ function PhoneMode() {
         description={
           on
             ? "Chats, files and tools are the computer's, over your network or Tailscale. Turn off to use the phone on its own."
-            : "Chat, web search, memory, knowledge, plans and research run here, with API-key providers saved on this phone. Files, the shell, MCP servers and CLI providers need the computer."
+            : "Chat, web search, memory, knowledge, plans, research and hosted MCP servers run here, with API-key providers saved on this phone. Files, the shell, MCP servers that start a program and CLI providers need the computer."
         }
         checked={on}
         onChange={(v) => void setPhoneMode(v ? "computer" : "standalone")}

@@ -84,7 +84,7 @@ export function SlashMenu({
   // `resources/list` reach a live process, so this is not something to do on
   // every keystroke.
   const enabledIds = useMemo(
-    () => servers.filter((s) => s.enabled).map((s) => ({ id: s.id, name: s.name })),
+    () => servers.filter((s) => s.enabled && s.trust?.state !== "needsComputer").map((s) => ({ id: s.id, name: s.name })),
     [servers],
   );
 

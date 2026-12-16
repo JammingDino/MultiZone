@@ -327,7 +327,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/memories/map", "The memory topic map this chat's system prompt carries ({text, tokens}; text null when there is none): app and project top-level topics made before the chat started"),
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
-    r("GET", "/api/mcp/servers", "MCP servers with their tools and live status. An agent reads env and header values, and keys in a url or command, as \"(hidden: set)\""),
+    r("GET", "/api/mcp/servers", "MCP servers with their tools, live status and `trust.state`: trusted, pending (waits for approval), notNeeded (hosted), or needsComputer (it starts a program and this is the phone app on its own, which never starts it or offers its tools). An agent reads env and header values, and keys in a url or command, as \"(hidden: set)\""),
     r("POST", "/api/mcp/servers", "Create or update an MCP server. A stdio one starts only once the user approves its command in Settings > MCP, and again after any change to it. From an agent, a value left as \"(hidden: set)\", or env or headers left out, keeps what is stored, and a new command or url needs its own env and headers (\"{}\" for none)"),
     r("DELETE", "/api/mcp/servers/:id", "Delete an MCP server"),
     r("POST", "/api/mcp/servers/:id/connect", "Connect and re-read the server's tool list"),

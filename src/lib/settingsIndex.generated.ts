@@ -1253,8 +1253,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "mcp",
     "tabLabel": "MCP",
     "heading": "MCP servers",
-    "description": "Local commands or remote endpoints. Enable their tools per zone.",
+    "description": "",
     "keywords": [
+      "Hosted servers (a web address) run on this phone, and connect only when used. One that starts a program needs a computer. Tick their tools in a zone.",
+      "Local commands or remote endpoints. Enable their tools per zone.",
       "Browse catalog",
       "Add manually",
       "From Claude Code",
@@ -1381,7 +1383,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "On: this phone is a remote for your computer",
       "Off: this phone works on its own",
       "Chats, files and tools are the computer's, over your network or Tailscale. Turn off to use the phone on its own.",
-      "Chat, web search, memory, knowledge, plans and research run here, with API-key providers saved on this phone. Files, the shell, MCP servers and CLI providers need the computer."
+      "Chat, web search, memory, knowledge, plans, research and hosted MCP servers run here, with API-key providers saved on this phone. Files, the shell, MCP servers that start a program and CLI providers need the computer."
     ]
   },
   {

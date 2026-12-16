@@ -12,11 +12,12 @@
 |---|---|---|
 | Build (`Cargo.toml`, `lib.rs`) | `#[cfg(desktop)]` / desktop-only target deps | BoringSSL (`wreq`: the phone's smart search uses reqwest with a browser user-agent), microphone capture (`cpal`), tray, quick window, window bounds, updater, single-instance, global shortcut, drag-drop bridge, screen lock, launch paths |
 | Small `cfg` seams | a few functions | quick window and shortcut are no-ops; `set_window` answers "a phone's window is the whole screen"; no folder picker; mic capture says the phone records in its window |
-| Tools (run time) | `tools::needs_computer`, applied to the offered tool list and again in `dispatch` | files (read/write/edit/glob/grep/move/copy/delete/present), shell, WSL, terminals, teamwork claims, `app_control`/`app_read`, schedules, compete, every MCP tool. A unit test keeps the list in step with the tool groups |
-| Never started on the phone | `mobile::run` | MCP servers, schedules, limit resume, the knowledge watcher, folder mirroring, checkpoint pruning |
+| Tools (run time) | `tools::needs_computer`, applied to the offered tool list and again in `dispatch` | files (read/write/edit/glob/grep/move/copy/delete/present), shell, WSL, terminals, teamwork claims, `app_control`/`app_read`, schedules, compete. A unit test keeps the list in step with the tool groups |
+| MCP (16 Dec) | `mcp::trust::needs_computer` in `Manager::connect`, and the query behind the offered tools | a server that starts a program (stdio); hosted ones work, see *MCP on the phone* |
+| Never started on the phone | `mobile::run` | schedules, limit resume, the knowledge watcher, folder mirroring, checkpoint pruning |
 | Providers | `upsert_provider` refuses `cli://` on mobile; the presets list hides the CLIs on a standalone phone | Claude Code, Codex |
 | Dictation | the phone records in the WebView (`MediaRecorder`) and calls `transcribe_audio_upload` on its own backend, which sends the webm as it is (no ffmpeg) | the local whisper engine refuses on a phone and its panel is hidden |
-| Settings | the MCP and Schedules tabs are hidden on a standalone phone; "Phone & remote" comes first | |
+| Settings | the Schedules, Automations and Secrets tabs are hidden on a standalone phone; "Phone & remote" comes first | |
 
 **How the mode switch works.** `src/lib/remote/phone.ts`. The mode is `standalone` (default) or `computer`, kept in localStorage because the transport decides where every call goes before React mounts. Standalone: the transport ignores the saved computer and `invoke` goes to the phone's backend. Computer: the saved computer becomes the session (the pairing screen if there is none), exactly the remote of 0.17–0.23. Flipping it reloads the window; a saved computer stays saved, so switching back is one tap. The switch is the first section of Settings → Phone & remote, and the pairing screen has "Use this phone on its own". **API:** the phone's backend mirrors the mode in the setting `phone_mode` (`"standalone"` | `"computer"`); `PUT /api/settings/phone_mode` on the phone's own API changes it, and the app adopts it at its next start (`syncPhoneMode`, `main.tsx`).
 
@@ -49,10 +50,25 @@ Checked live with two fresh instances (10 Dec): a 4 MB message pushed; a chat de
 
 **Checked:** unit tests (both sides see both, re-sync idempotent, delete vs edit both ways, both-sides edit keeps both branches, later edit wins with clock skew corrected), and live with two desktop instances (one as the computer, one with the phone's standalone mode as the phone, mock provider): a chat on each side, sync, both see both; delete on the phone, gone on both; a turn on each side in the same chat, both see the chat plus its "(this phone)" branch; sync again changes nothing; off reports "Sync is off." The Settings section was checked through Vite at 390 px with `?phone=1`.
 
+## MCP on the phone
+
+*16 Dec 2026.* A phone paired to a computer shows and manages the computer's servers, and they run there. A phone on its own runs **hosted** servers (`http`/`sse`) itself.
+
+- **A server that starts a program (`stdio`) needs a computer.** It can arrive by a settings import, a pack or the API; it is kept, shown as "Needs a computer" (`trust.state: "needsComputer"`), never started (`Manager::connect` refuses it, even one approved before), never offered to a model, and not installable from the catalogue, which lists only hosted connectors.
+- **Same rules as the computer otherwise:** a zone has a tool only once it is ticked, each tool keeps its danger level and the approval that goes with it, and *Load MCP tools on demand* works the same.
+- **Lazy.** Nothing connects at start. A server connects when it is saved, tested (Connect, Diagnose), or first used by a chat or the `/` menu; its saved tools are brought up to date then. No socket is kept between requests and there is no background listener.
+- **Network loss.** 10 s to connect, 60 s for an answer, 120 s for a tool call; the message names the server, never its full address. The next use connects again, and a session the server has forgotten is opened again by itself (on a computer too).
+- **Sign-in** is a pasted token (Access token in the server's form, sent as `Authorization: Bearer`) or headers, as on the computer, which has no browser sign-in for MCP either. The token is stored in the app's private database, like provider keys.
+- **Plain `http://`** is allowed, as on the computer. Android's cleartext rule covers the WebView and Java, not Rust's sockets, and `network_security_config.xml` permits it anyway.
+- **Zone editor:** every server that is on is listed; one with no tools says why, with Try again (a computer and a paired phone too).
+- **Not supported, on either:** the older two-connection SSE transport (a `GET` stream plus a separate post address).
+
+To drive these rules on a computer, start a debug build with `MULTIZONE_PHONE=1` and open it with `?phone=1`.
+
 ## What was tested where
 
 - **On the Mac:** `npm run check:android` now checks the whole shared backend for `aarch64-linux-android`. There is no NDK here, so `scripts/android-stub/` stands in for the C compiler and archiver: `cargo check` never links, so every line of Rust is checked, and the C (SQLite, ring) is compiled for real by the APK job in CI (which has the NDK). The desktop build and tests are unchanged.
-- **Through Vite, with `?phone=1`** (forces the phone paths in a desktop browser at a phone-sized viewport): the Settings → Phone & remote switch, the hidden MCP/Schedules tabs, the provider presets without the CLIs, the Dictation tab without the local engine.
+- **Through Vite, with `?phone=1`** (forces the phone paths in a desktop browser at a phone-sized viewport): the Settings → Phone & remote switch, the hidden Schedules tab, the provider presets without the CLIs, the Dictation tab without the local engine.
 - **Needs a real phone:** everything that depends on the APK actually linking and running: the backend starting, the database on the phone, a real provider call, dictation, the mode switch's reload.
 
 ## Phone checklist (one sitting, phone on the Mac mini's network)
@@ -74,10 +90,13 @@ Checked live with two fresh instances (10 Dec): a 4 MB message pushed; a chat de
 15. Airplane mode, send in a chat the Mac mini also has; on the Mac mini send in the same chat; Wi-Fi back on: both devices show the chat with the Mac mini's turn and a "(this phone)" branch with the phone's.
 16. Turn Sync chats off: the status reads "Sync is off." and nothing more is copied.
 
+17. MCP: Settings → MCP → Add manually, a hosted server's address and token: it connects and lists its tools. Settings → Zones → a zone → Choose tools: tick them, go back in: still ticked. Ask the zone to use one: it asks for approval as usual and answers.
+18. Airplane mode, ask for the same tool: a clear "couldn't reach" message. Back online, ask again: it works.
+
 ## Phase A: what remains
 
 - The checklist above on a real phone (nothing here has run on Android yet).
 - Onboarding on a fresh standalone phone was walked through Vite at 390 px (10 Dec): it no longer offers the localhost model presets or the Ollama defaults, the "Risky actions" step (the phone has no file or shell tools) or "Import settings" (a file path from the phone's storage); the same import button is gone from the no-provider banner.
-- Computer-only controls outside Settings are hidden on a standalone phone (10 Dec): Add folder in the composer and the home screen, "Give it another folder", the project's directory, checks, reviewer and directory index, Study's Add files, the Files and Term workspace tabs, the zone editor's file, shell, terminal, schedule, app-control and teamwork tool groups and every MCP tool, and Settings → Knowledge's folder index. A connected phone and the desktop show them all, as before.
+- Computer-only controls outside Settings are hidden on a standalone phone (10 Dec): Add folder in the composer and the home screen, "Give it another folder", the project's directory, checks, reviewer and directory index, Study's Add files, the Files and Term workspace tabs, the zone editor's file, shell, terminal, schedule, app-control and teamwork tool groups, and Settings → Knowledge's folder index. A connected phone and the desktop show them all, as before.
 - The keyless search engines may refuse reqwest's fingerprint more often than wreq's; if search is poor on the phone, add an API-key search provider.
-- Phone API keys are in the phone's SQLite (app-private storage), as on the desktop; not the Android keystore.
+- Phone API keys and MCP tokens are in the phone's SQLite (app-private storage), as on the desktop; not the Android keystore. The manifest does not set `android:allowBackup`, so Android's own backup may include that database.

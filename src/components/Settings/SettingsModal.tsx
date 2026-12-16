@@ -36,7 +36,7 @@ type Tab = "providers" | "zones" | "appearance" | "chat" | "boards" | "notificat
 
 const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data"];
 /** On the phone (0.24) "Phone & remote" comes first: it holds "Connect to my
- *  computer". On its own, a phone has no MCP servers or schedules to set up. */
+ *  computer". On its own, a phone has no schedules to set up. */
 const PHONE = isPhoneApp();
 const PHONE_ALONE = phoneStandalone();
 
@@ -190,7 +190,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavItem active={tab === "skills"} icon={<Sparkles size={14} />} label="Skills" onClick={() => setTab("skills")} />
       <NavItem active={tab === "knowledge"} icon={<Library size={14} />} label="Knowledge" onClick={() => setTab("knowledge")} />
       <NavItem active={tab === "memory"} icon={<Brain size={14} />} label="Memory" onClick={() => setTab("memory")} />
-      {!PHONE_ALONE && <NavItem active={tab === "mcp"} icon={<Plug size={14} />} label="MCP" onClick={() => setTab("mcp")} />}
+      <NavItem active={tab === "mcp"} icon={<Plug size={14} />} label="MCP" onClick={() => setTab("mcp")} />
       {!PHONE_ALONE && <NavItem active={tab === "secrets"} icon={<KeyRound size={14} />} label="Secrets" onClick={() => setTab("secrets")} />}
 
       <NavGroup label="System" />

@@ -110,6 +110,14 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
     }
     checks.push(pass("enabled", "on"));
 
+    if mcp::trust::needs_computer(server) {
+        checks.push(fail("computer", "it starts a program, which a phone can't do"));
+        stop!(
+            "this server needs a computer".into(),
+            Some("use it from a chat on your computer, or add a hosted server (an https address) here".into())
+        );
+    }
+
     match server.transport.as_str() {
         "stdio" => {
             let command = server.command.as_deref().unwrap_or("").trim().to_string();
