@@ -478,6 +478,9 @@ export async function renameThisDevice(name: string): Promise<void> {
 
 // ─── invoke ──────────────────────────────────────────────────────────────────
 
+/** How often each command was sent, for the speed report (lib/idleUse.ts). */
+export const asked = new Map<string, number>();
+
 /** Reads sent before the app was there to ask for them (`boot.ts`), each handed over once. */
 const ahead = new Map<string, Promise<unknown>>();
 const askedAs = (command: string, args: Record<string, any>) => command + JSON.stringify(args);
@@ -497,6 +500,7 @@ export function readAhead(command: string, args: Record<string, any> = {}) {
  * `src/lib/tauri.ts` change two import lines and nothing else.
  */
 export function invoke<T>(command: string, args: Record<string, any> = {}): Promise<T> {
+  asked.set(command, (asked.get(command) ?? 0) + 1);
   if (ahead.size) {
     const key = askedAs(command, args), answer = ahead.get(key);
     if (answer) { ahead.delete(key); return answer as Promise<T>; }

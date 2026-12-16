@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { usePoll } from "@/lib/usePoll";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import * as api from "@/lib/tauri";
@@ -11,6 +12,7 @@ const EMPTY: never[] = [];
  *  move when a message is saved, so this is about keeping a long fan-out honest,
  *  not about smoothness. */
 const REFRESH_MS = 5000;
+const IDLE_REFRESH_MS = 30_000;
 
 /**
  * Everything the context readout knows, in one place (0.17.9).
@@ -59,6 +61,9 @@ export function useContextUsage(chatId: string, live: boolean) {
     [messages, summary, summaryThrough],
   );
 
+  // Sub-agents stream in chats of their own, and their figures show here too.
+  const anyLive = useApp((s) => Object.keys(s.streamingByChat).length > 0);
+  const again = useRef(() => {});
   const [usage, setUsage] = useState<SessionUsage | null>(null);
   // Only a change of chat invalidates what we're holding. Clearing it whenever
   // the fetch effect re-runs would blank the popover's figures each time it was
@@ -72,14 +77,14 @@ export function useContextUsage(chatId: string, live: boolean) {
         .catch(() => { /* a chat deleted mid-poll is not worth a banner */ });
     };
     load();
-    // Between turns the baseline is static and the conversation half is already
-    // live locally, so there is nothing to poll for.
-    if (!streaming && !live) return () => { cancelled = true; };
-    const id = setInterval(load, REFRESH_MS);
-    return () => { cancelled = true; clearInterval(id); };
+    again.current = load;
+    return () => { cancelled = true; };
     // `chat` so a compaction (which re-pulls the chat list) re-reads the
     // backend's trimmed figure straight away.
-  }, [chatId, streaming, live, chat]);
+  }, [chatId, streaming, live, chat, anyLive]);
+  // Between turns the conversation half is already live locally and the baseline
+  // only moves with a setting, so a panel that is looking asks now and then.
+  usePoll(() => again.current(), anyLive ? REFRESH_MS : IDLE_REFRESH_MS, streaming || live);
 
   const current: AgentUsage | null = usage?.agents.find((a) => a.isCurrent) ?? null;
   const baseline = current?.overheadTokens ?? 0;

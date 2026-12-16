@@ -8,6 +8,7 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { ToggleRow } from "@/components/common/Toggle";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
+import { usePoll } from "@/lib/usePoll";
 import { GUEST_SAFE } from "@/lib/zoneGuestSandbox";
 import { isPhoneApp, phoneMode, phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 
@@ -128,13 +129,9 @@ function PhoneSync() {
   const enabled = useApp((s) => s.appSettings.phoneSync);
   const setAppSettings = useApp((s) => s.setAppSettings);
   const [st, setSt] = useState<api.SyncStatus | null>(null);
-  useEffect(() => {
-    let live = true;
-    const load = () => void api.syncStatus().then((v) => live && setSt(v)).catch(() => {});
-    load();
-    const t = setInterval(load, 3000);
-    return () => { live = false; clearInterval(t); };
-  }, [enabled]); // re-read on a switch, or "Sync is off." lingers up to 3 s after turning it on
+  const load = () => void api.syncStatus().then(setSt).catch(() => {});
+  usePoll(load, 3000);
+  useEffect(load, [enabled]); // re-read on a switch, or "Sync is off." lingers up to 3 s after turning it on
   const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
   const line = !st ? "" : st.running ? "Syncing…" : st.blocked && enabled
     ? st.blocked

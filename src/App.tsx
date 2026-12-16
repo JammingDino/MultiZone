@@ -29,7 +29,8 @@ import { part, warmParts } from "./lib/part";
 import { resolveBaseProvider } from "./lib/baseZone";
 import * as api from "./lib/tauri";
 import { installPerfHandle, mark, markInteractive } from "./lib/perf";
-import { serveSpeedReports, watchSpeed } from "./lib/speed";
+import { serveSpeedReports, watchSpeed, watchUse } from "./lib/speed";
+import { setCovered } from "./lib/appActivity";
 import { useBackDismiss } from "./lib/useBackDismiss";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
@@ -129,7 +130,10 @@ export default function App() {
     installPerfHandle();
     mark("app mounted");
     watchSpeed();
-    return serveSpeedReports();
+    const live = (s = useApp.getState()) => Object.keys(s.streamingByChat).length > 0;
+    const offs = [serveSpeedReports(), watchUse(live, (changed) => useApp.subscribe((s, was) => { if (live(s) !== live(was)) changed(); }))];
+    const covered = api.onWindowCovered(setCovered);
+    return () => { offs.forEach((off) => off()); void covered.then((off) => off()); };
   }, []);
   // "Interactive" is providers *and* settings resolved: before both, the window
   // is drawn but every control in it is still guessing.

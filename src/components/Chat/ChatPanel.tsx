@@ -1,6 +1,8 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
+import { usePoll } from "@/lib/usePoll";
+import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
@@ -41,7 +43,7 @@ import { ShareButton, ShareDialogHost } from "@/components/Chat/ShareChat";
 import { BoardOptionsHost } from "@/components/Sidebar/BoardOptions";
 import { resolveBaseModel } from "@/lib/baseZone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
-import type { FileDiff, Message, StreamEnvelope } from "@/lib/types";
+import type { FileDiff, Message } from "@/lib/types";
 import { canReadDropPaths, splitDrop } from "@/lib/dropPaths";
 import { grantAll, grantDroppedFolders, missedFoldersNotice } from "./GrantChip";
 import { INLINE_LIMIT_BYTES, placeLarge, referenceNote } from "@/lib/largeDrop";
@@ -58,8 +60,6 @@ const PlanTab = part(() => import("./PlanTab").then((m) => m.PlanTab));
 const ProjectsPanel = part(() => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel));
 const ReplayView = part(() => import("@/components/Chat/ReplayView").then((m) => m.ReplayView));
 
-/** How long stream events are collected before being applied as one batch. */
-const STREAM_DRAIN_MS = 16;
 
 // One empty list each, so a pane with nothing of the kind isn't handed a new one on every store change.
 const NO_APPROVALS: PendingApproval[] = [];
@@ -168,30 +168,11 @@ export function ChatPanel() {
     let unlistenShow: (() => void) | undefined;
     let unlistenBoards: (() => void) | undefined;
     let unlistenLayout: (() => void) | undefined;
-    // Stream events arrive one per token, and applying each on arrival meant a
-    // store write and a React pass per token — with two zones answering at once
-    // the app spent its whole frame budget re-rendering and visibly stuttered.
-    // Buffer arrivals and drain the queue in one task instead: the same events
-    // in the same order, but React coalesces the burst into a single render.
-    // A timer rather than requestAnimationFrame, so a minimised window still
-    // drains (rAF stops entirely when the window isn't painting).
-    let queue: StreamEnvelope[] = [];
-    let drainTimer: number | undefined;
-    const drain = () => {
-      drainTimer = undefined;
-      const batch = queue;
-      queue = [];
-      // One notification per subscriber for the whole burst (lib/batchStore).
-      batchUpdates(() => {
-        for (const env of batch) {
-          actionsRef.current.applyStreamEvent(env.chatId, env.event, env.perspectiveZoneId);
-        }
-      });
-    };
-    api.onStream((env) => {
-      queue.push(env);
-      if (drainTimer === undefined) drainTimer = window.setTimeout(drain, STREAM_DRAIN_MS);
-    }).then((u) => {
+    // Held and applied in bursts, by who is looking (lib/streamDrain), each burst with one notification per subscriber.
+    const drain = streamDrain((batch) => batchUpdates(() => {
+      for (const env of batch) actionsRef.current.applyStreamEvent(env.chatId, env.event, env.perspectiveZoneId);
+    }));
+    api.onStream(drain.push).then((u) => {
       if (cancelled) u();
       else unlistenStream = u;
     });
@@ -322,8 +303,7 @@ export function ChatPanel() {
       cancelled = true;
       // Apply anything still queued — the store outlives this component, and a
       // dropped batch would strand a chat mid-stream.
-      if (drainTimer !== undefined) window.clearTimeout(drainTimer);
-      drain();
+      drain.stop();
       unlistenStream?.();
       unlistenTitle?.();
       unlistenTags?.();
@@ -484,20 +464,16 @@ function ChatPane({ chatId }: { chatId: string }) {
   // for a window or phone that joined after it was asked).
   const liveQuestion = useApp((s) => (chatId ? s.questionsByChat[chatId]?.[0] : undefined)) ?? null;
   const turnLive = useApp((s) => (chatId ? Boolean(s.streamingByChat[chatId]) : false));
-  useEffect(() => {
-    if (!chatId || !turnLive) return;
-    let off = false;
-    const read = () =>
-      api.pendingQuestions(chatId).then((list) => {
-        if (off) return;
+  const readQuestions = useCallback(() => {
+    if (chatId) void api.pendingQuestions(chatId).then((list) => {
         const cur = useApp.getState().questionsByChat;
         if ((cur[chatId]?.map((q) => q.id).join() ?? "") !== list.map((q) => q.id).join())
           useApp.setState({ questionsByChat: { ...cur, [chatId]: list } });
       }).catch(() => {});
-    void read();
-    const t = setInterval(read, 3000);
-    return () => { off = true; clearInterval(t); };
-  }, [chatId, turnLive]);
+  }, [chatId]);
+  useEffect(() => { if (turnLive) readQuestions(); }, [turnLive, readQuestions]);
+  // One answered elsewhere says nothing here; with none waiting this only covers an event that was missed.
+  usePoll(readQuestions, liveQuestion ? 3000 : 15_000, turnLive);
 
   // Detect a pending ask_user that hasn't been answered yet.
   // Walk the tail of the message list: if the most recent non-user messages

@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef } from "react";
 import { setStreamTickBase, subscribeStreamTick } from "./streamTick";
 import { step } from "./streamReveal";
+import { useInFront } from "./paneChat";
 import { useApp } from "@/store/app";
 
 /**
@@ -18,11 +19,15 @@ import { useApp } from "@/store/app";
  * switches (turns and text blocks are keyed by index), which once left the
  * previous chat's answer under the new chat's prompt. For the same reason a
  * `source` that does not continue what is on screen starts fully shown.
+ *
+ * Behind another tab of its pane it draws nothing, and shows all there is when that tab is picked.
  */
 export function useThrottledStreaming(source: string, streaming: boolean): string {
   const smoothMs = useApp((s) => s.appSettings.streamSmoothingMs ?? 0);
   const unit = useApp((s) => s.appSettings.streamUnit ?? "char");
   const [, repaint] = useReducer((n: number) => n + 1, 0);
+  const inFront = useInFront();
+  const missed = useRef(false);
   const r = useRef({ pos: source.length, shown: source, at: 0 });
   const latest = useRef(source);
   latest.current = source;
@@ -32,6 +37,8 @@ export function useThrottledStreaming(source: string, streaming: boolean): strin
 
   useEffect(() => {
     if (!live) return;
+    if (!inFront) { missed.current = true; return; }
+    if (missed.current) { missed.current = false; r.current = { pos: latest.current.length, shown: latest.current, at: 0 }; repaint(); }
     setStreamTickBase(smoothMs > 0 ? 33 : 60);
     r.current.at = performance.now();
     return subscribeStreamTick(() => {
@@ -46,7 +53,7 @@ export function useThrottledStreaming(source: string, streaming: boolean): strin
         repaint();
       }
     });
-  }, [live, smoothMs, unit]);
+  }, [live, inFront, smoothMs, unit]);
 
   return live ? r.current.shown : source;
 }

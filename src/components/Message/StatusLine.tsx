@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2, Wrench, Cog, Brain, ShieldQuestion } from "lucide-react";
 import { LIVE_RATE_WINDOW_MS, useApp, type StreamingState, type TurnAggregate } from "@/store/app";
 import { formatTokens } from "@/lib/format";
+import { useInFront } from "@/lib/paneChat";
+import { usePoll } from "@/lib/usePoll";
 import { laneZone } from "@/lib/grouping";
 
 /**
@@ -136,7 +138,7 @@ function ZoneStatusLine({
   // So: the rate over the last few seconds while output is arriving, and the
   // turn average once it stops (during a tool run, an approval, or a gap), where
   // a rolling window would read a truthful but useless 0.
-  const rollingTps = useRollingRate(recentChars);
+  const rollingTps = rollingRate(recentChars);
   const averageTps =
     genElapsed > 300 && liveTokens > 0 ? liveTokens / (genElapsed / 1000) : null;
   const liveTps = rollingTps ?? averageTps;
@@ -204,16 +206,10 @@ export function PerspectiveStatusLine({
  * impression about the provider. The caller falls back to the turn average,
  * which is the honest number when nothing is streaming.
  *
- * The window is re-evaluated on a timer rather than only when samples arrive,
- * so the reading decays as output stops instead of freezing at its last value.
+ * The caller's clock draws it again four times a second (useLiveElapsed), so
+ * the reading decays as output stops instead of freezing at its last value.
  */
-function useRollingRate(samples: [number, number][] | undefined): number | null {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => tick((n) => n + 1), 250);
-    return () => window.clearInterval(id);
-  }, []);
-
+function rollingRate(samples: [number, number][] | undefined): number | null {
   if (!samples?.length) return null;
   const now = Date.now();
   const cutoff = now - LIVE_RATE_WINDOW_MS;
@@ -236,11 +232,8 @@ function useRollingRate(samples: [number, number][] | undefined): number | null 
  */
 function useLiveElapsed(origin: number | null): number {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (origin === null) return;
-    const id = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [origin]);
+  const inFront = useInFront();
+  usePoll(() => setNow(Date.now()), 250, origin !== null && inFront);
   if (origin === null) return 0;
   return Math.max(0, now - origin);
 }

@@ -9,6 +9,8 @@ import { ActionsReady } from "@/components/Message/MessageActions";
 import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
 import { groupThread, type RenderUnit } from "@/lib/grouping";
+import { useInFront } from "@/lib/paneChat";
+import { watchChat } from "@/lib/streamDrain";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
@@ -36,6 +38,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // Selected per-chat (rather than destructuring the whole store) so a token
   // streaming into a different chat, or any unrelated store update, doesn't
   // force this thread — and its whole message list — to re-render.
+  const inFront = useInFront();
+  useEffect(() => (inFront ? watchChat(chatId) : undefined), [inFront, chatId]);
   const messages = useApp((s) => s.messagesByChat[chatId] ?? EMPTY_MESSAGES);
   const messagesLoaded = useApp((s) => s.messagesByChat[chatId] !== undefined);
   const streaming = useApp((s) => s.streamingByChat[chatId]);

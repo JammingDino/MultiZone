@@ -5,7 +5,9 @@
  * person: actions are labelled by kind.
  */
 import * as api from "@/lib/tauri";
-import { isLocalBrowser } from "@/lib/remote/transport";
+import { asked, isLocalBrowser } from "@/lib/remote/transport";
+import { appActivity, onAppActivity } from "@/lib/appActivity";
+import { idleUse } from "@/lib/idleUse";
 
 const now = () => performance.now();
 /** Once the frame holding the current state has been drawn. */
@@ -69,10 +71,34 @@ export function watchSpeed() {
   observe("event", { durationThreshold: 16 }, (e) => { if (e.name === "keydown" || e.name === "click") add(slow[e.name], e.duration); });
 }
 
+const inShell = () => "__TAURI_INTERNALS__" in window && !isLocalBrowser();
+/** What endless motion is called in the report, by its keyframes. */
+const MOTION: Record<string, string> = { spin: "a spinner", "mz-pulse": "a pulse", "mz-backdrop-drift": "the backdrop's drift", "mz-grid": "effect grid", "mz-sweep": "effect grid", "mz-indeterminate": "a progress bar" };
+function moving(): string[] {
+  const css = document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).map((a) => (a as CSSAnimation).animationName);
+  const effect = appActivity().hidden ? undefined : document.querySelector<HTMLElement>("canvas[data-effect]")?.dataset.effect;
+  return [...new Set([...css.map((n) => MOTION[n] ?? n ?? "an animation"), ...(effect ? [`effect ${effect}`] : [])])];
+}
+let answering = () => false;
+const use = idleUse({
+  state: () => { const a = appActivity(); return `${document.hidden ? "Hidden" : a.hidden ? "Covered by other windows" : a.focused ? "In front" : "Behind another window"}${answering() ? ", answering" : ""}`; },
+  processes: () => (inShell() ? api.appUsage() : Promise.resolve([])),
+  asked: () => asked,
+  moving,
+});
+/** Adds up what each state uses from here on; `live` says whether an answer is streaming, and `onLive` tells when that changes. */
+export function watchUse(live: () => boolean, onLive: (changed: () => void) => () => void): () => void {
+  answering = live;
+  const look = () => void use.look();
+  look();
+  const offs = [onAppActivity(look), onLive(look)], timer = window.setInterval(look, 60_000);
+  return () => { offs.forEach((off) => off()); window.clearInterval(timer); };
+}
+
 let told = false;
 /** The app is on screen and usable: this launch's times are kept, after everything else has had its turn. */
 export function launched() {
-  if (told || !("__TAURI_INTERNALS__" in window) || isLocalBrowser() || api.WINDOW !== "main") return;
+  if (told || !inShell() || api.WINDOW !== "main") return;
   told = true;
   void painted().then((ready) => {
     const origin = performance.timeOrigin;
@@ -125,6 +151,7 @@ export function actionLines(all: Iterable<[string, number[]]>): string[] {
 
 /** The window's half of the report. */
 export async function windowReport(check: boolean): Promise<string> {
+  await use.look();
   const g = await gaps(60);
   const hz = 1000 / quantile(g, 0.5);
   const root = document.documentElement;
@@ -149,6 +176,9 @@ export async function windowReport(check: boolean): Promise<string> {
       ...inputs("keydown", "Keys pressed"),
       ...inputs("click", "Clicks"),
     ].map((l) => `  ${l}`),
+    "",
+    `While open, by state (processor: a share of all of it${inShell() && /Windows/.test(navigator.userAgent) ? ", as Task Manager has it" : "; only Windows can say"})`,
+    ...use.lines(navigator.hardwareConcurrency || 1).map((l) => `  ${l}`),
     "",
     "Actions since the page opened",
     ...(taken.size ? actionLines(taken) : ["none yet"]).map((l) => `  ${l}`),

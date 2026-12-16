@@ -10,12 +10,17 @@
  * slightly coarser repaint rather than a proportional drop in frame rate.
  */
 
+import { appActivity, onAppActivity } from "./appActivity";
+
 /** Repaint interval with a single stream running. */
 let BASE_MS = 60;
 /** Added per additional concurrent stream. */
 const PER_STREAM_MS = 40;
 /** Coarsest we will ever get, however many zones are answering. */
 const MAX_MS = 200;
+
+/** While the window is behind another: the same text, in fewer and larger steps. Hidden, the browser holds timers back itself. */
+const BEHIND_MS = 100;
 
 type Tick = () => void;
 
@@ -24,7 +29,7 @@ let timer: number | undefined;
 let currentMs = 0;
 
 function intervalFor(count: number): number {
-  return Math.min(BASE_MS + (count - 1) * PER_STREAM_MS, MAX_MS);
+  return Math.max(Math.min(BASE_MS + (count - 1) * PER_STREAM_MS, MAX_MS), appActivity().focused ? 0 : BEHIND_MS);
 }
 
 function reschedule() {
@@ -41,6 +46,8 @@ function reschedule() {
     for (const fn of [...subscribers]) fn();
   }, wanted);
 }
+
+onAppActivity(reschedule);
 
 /**
  * Set the single-stream interval. Paced text (streamReveal) wants ~30fps to

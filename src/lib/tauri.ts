@@ -6,6 +6,7 @@ import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transpor
 import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
+import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
 import type { RecEvent } from "@/lib/boardPages";
 import type {
@@ -1078,6 +1079,9 @@ export const onBoardSnapshotRequest = (handler: (req: BoardSnapshotRequest) => v
 // The speed report (lib/speed.ts).
 export const speedReport = (check: boolean) => invoke<string>("speed_report", { check });
 export const speedLaunch = (at: Record<string, number>) => invoke<void>("speed_launch", { at });
+export const appUsage = () => invoke<ProcessUse[]>("app_usage");
+/** Windows only: another window came to lie over all of this one, or went. */
+export const onWindowCovered = (handler: (covered: boolean) => void): Promise<UnlistenFn> => listen<boolean>("window-covered", (e) => handler(e.payload));
 export const resolveSpeedReport = (id: string, text: string) => invoke<void>("resolve_speed_report", { id, text });
 export const onSpeedReportRequest = (handler: (req: { id: string; check: boolean }) => void): Promise<UnlistenFn> =>
   listen<{ id: string; check: boolean }>("speed-report-request", (e) => handler(e.payload));

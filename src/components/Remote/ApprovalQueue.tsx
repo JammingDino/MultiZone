@@ -21,6 +21,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
+import { usePoll } from "@/lib/usePoll";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
 /** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name. */
@@ -33,9 +34,10 @@ const toolName = (t: string) => humanizeTool(parseMcpName(t)?.tool ?? t);
  *
  *  Polled rather than driven purely by events because an approval that expires
  *  emits nothing — the engine simply stops waiting — and a row that sits at
- *  "0s left" forever is worse than no row. Only runs while the queue is
- *  non-empty or a turn is live, so an idle phone is not asking every second. */
+ *  "0s left" forever is worse than no row. */
 const POLL_MS = 2000;
+/** While a turn runs with nothing waiting, its event says when something does: this only covers one that was missed. */
+const BACKSTOP_MS = 15_000;
 
 export function ApprovalQueue() {
   const [queue, setQueue] = useState<PendingApproval[]>([]);
@@ -55,27 +57,20 @@ export function ApprovalQueue() {
     }
   }, []);
 
-  // What the comment above always said, and the code did not: it polled every
-  // two seconds for the life of the app, desktop included. A new approval is
-  // announced by its stream event below; the poll is only for expiry and for
-  // answers given elsewhere, so it runs while there is something to expire.
+  // A new approval is announced by its stream event below; the poll is only for
+  // expiry and for answers given elsewhere, so it runs while there is something to expire.
   const anyLive = useApp((s) => Object.keys(s.streamingByChat).length > 0);
   // Over another chat, the bar says whose question it is.
   const activeChatId = useApp((s) => s.activeChatId);
   const chats = useApp((s) => s.chats);
   const where = (item: PendingApproval) =>
     item.chatId === activeChatId ? "" : ` in “${chats.find((c) => c.id === item.chatId)?.title ?? "another chat"}”`;
-  const polling = anyLive || queue.length > 0;
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    if (!polling) return;
-    const id = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(id);
-  }, [refresh, polling]);
+  usePoll(refresh, queue.length ? POLL_MS : BACKSTOP_MS, anyLive || queue.length > 0);
 
   // The stream is what makes the first appearance immediate rather than up to
   // two seconds late — the poll is the backstop for expiry, not the mechanism.

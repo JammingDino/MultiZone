@@ -6,6 +6,7 @@ import type { ApplyOutcome, StagedEdit } from "@/lib/types";
 import { DiffView } from "@/components/common/DiffView";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import { usePoll } from "@/lib/usePoll";
 import { reportError } from "@/lib/reportError";
 
 /**
@@ -39,17 +40,14 @@ export function useStagedEdits(chatId: string) {
   // navigating away and back. Polling rather than a new event: the queue is off
   // for most people, the cost is one indexed query, and it also catches an edit
   // staged by a background sub-agent in another chat of the same session.
-  // Only while some turn is running — nothing stages an edit between turns —
-  // with one last read when the last one ends.
+  // Only while some turn is running — nothing stages an edit between turns, nor
+  // with the queue off — with one last read when the last one ends.
   const anyLive = useApp((s) => Object.keys(s.streamingByChat).length > 0);
+  const queueOn = useApp((s) => s.appSettings.reviewQueue);
   useEffect(() => {
-    if (!anyLive) {
-      void refresh();
-      return;
-    }
-    const t = setInterval(() => void refresh(), 2000);
-    return () => clearInterval(t);
+    if (!anyLive) void refresh();
   }, [refresh, anyLive]);
+  usePoll(refresh, 2000, anyLive && queueOn);
   return { edits, refresh };
 }
 

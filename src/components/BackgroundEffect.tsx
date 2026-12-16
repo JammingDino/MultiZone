@@ -3,36 +3,39 @@ import { useApp } from "@/store/app";
 import { appActivity, onAppActivity } from "@/lib/appActivity";
 
 /**
- * Frame pacing for the ambient effects. They are pure decoration, so they
- * never run faster than 60 fps (a 144 Hz screen used to draw them 144 times a
- * second, and ran them 2.4x as fast), slow to 20 fps while the window is behind
- * another one, and stop outright while it is hidden or minimised.
- *
- * The effects advance one step per drawn frame, so a slower rate also slows the
- * motion — which is the right look for something nobody is working in.
+ * Pacing for the ambient effects. They are pure decoration and each draws the
+ * whole window again, so they move at 60 steps a second whatever the screen
+ * does, and most are drawn at every second step: they drift less than a pixel
+ * a step, and no one can tell. What follows the pointer, or is quick (`lively`),
+ * is drawn at every step. Behind another window they move at a third of the
+ * speed and are drawn ten times a second; hidden or minimised, not at all.
  */
-const FOCUSED_FRAME_MS = 1000 / 60;
-const UNFOCUSED_FRAME_MS = 1000 / 20;
+const STEP_MS = 1000 / 60;
+const BEHIND_STEP_MS = 1000 / 20;
 
 /**
- * Run `draw` on animation frames, paced as above. Returns the stop function.
+ * Run `draw(steps)` on that clock: `steps` is how far to move on. Returns the stop function.
  * A hidden page gets no frames at all; the loop restarts when it is shown.
  */
-function pacedLoop(draw: () => void): () => void {
+function pacedLoop(draw: (steps: number) => void, lively: () => boolean): () => void {
   let raf = 0;
+  let nap = 0;
   let last = 0;
   let running = false;
   const tick = (now: number) => {
-    raf = 0;
     const a = appActivity();
     if (a.hidden) { running = false; return; }
-    raf = requestAnimationFrame(tick);
+    const steps = a.focused && lively() ? 1 : 2, gap = steps * (a.focused ? STEP_MS : BEHIND_STEP_MS);
     // A couple of ms of slack: rAF timestamps jitter, and on a 60 Hz screen a
     // strict comparison would drop every other frame.
-    const gap = (a.focused ? FOCUSED_FRAME_MS : UNFOCUSED_FRAME_MS) - 2;
-    if (now - last < gap) return;
-    last = now;
-    draw();
+    const due = now - last >= gap - 2;
+    if (due) { last = now; draw(steps); }
+    // Sleep until shortly before the next one: asking for every frame of a fast
+    // screen costs something even when nothing is drawn in it. Windows' timers
+    // can be late by some ms, hence the margin.
+    const wait = due ? gap - 12 : 0;
+    if (wait > 8) nap = window.setTimeout(() => { raf = requestAnimationFrame(tick); }, wait);
+    else raf = requestAnimationFrame(tick);
   };
   const start = () => {
     if (running) return;
@@ -43,7 +46,8 @@ function pacedLoop(draw: () => void): () => void {
   if (!appActivity().hidden) start();
   return () => {
     unsubscribe();
-    if (raf) cancelAnimationFrame(raf);
+    window.clearTimeout(nap);
+    cancelAnimationFrame(raf);
     running = false;
   };
 }
@@ -346,6 +350,9 @@ export function BackgroundEffect() {
     return () => window.removeEventListener("mousemove", onMove);
   }, []);
 
+  /** The pointer moved within the last second and a half: the effects that answer it are still settling. */
+  const pointing = () => performance.now() - mouseRef.current.lastMove < 1500;
+
   // Smoothed parallax for the grid. Its motion is CSS; only the pointer offset
   // comes from here, and once the offset has caught up with the pointer there
   // is nothing to render — this used to set state, and so re-render, every
@@ -360,7 +367,7 @@ export function BackgroundEffect() {
       sm.x += dx * 0.045;
       sm.y += dy * 0.045;
       setCssAnim({ mx: (sm.x - 0.5) * 28, my: (sm.y - 0.5) * 16 });
-    });
+    }, pointing);
   }, [effect]);
 
   // Canvas animation loop
@@ -368,8 +375,9 @@ export function BackgroundEffect() {
     if (!CANVAS_EFFECTS.includes(effect)) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const screen = canvas.getContext("2d");
+    if (!screen) return;
+    let ctx: CanvasRenderingContext2D | null = screen;
 
     const rgb = hexToRgb(colorHex);
     const tint = makeTint(colorHex, hueSpread);
@@ -1689,7 +1697,15 @@ export function BackgroundEffect() {
       dataRef.current.t = tt;
     }
 
-    function frame() {
+    /** Where a step no one sees is drawn: the same code moves and draws, and only the last step is for the screen. */
+    const nowhere = new Proxy({}, { get: () => () => ({ addColorStop() {} }), set: () => true }) as CanvasRenderingContext2D;
+    const lively = () => pointing() || effect === "boids" || effect === "fish" || !!dataRef.current.shooters?.length;
+
+    function frame(steps: number) {
+      if (steps > 1) { ctx = nowhere; step(); ctx = screen; }
+      step();
+    }
+    function step() {
       switch (effect) {
         case "particles":  drawParticles();  break;
         case "orbs":       drawOrbs();       break;
@@ -1709,7 +1725,7 @@ export function BackgroundEffect() {
 
     window.addEventListener("resize", resize);
     resize();
-    const stop = pacedLoop(frame);
+    const stop = pacedLoop(frame, lively);
     return () => {
       window.removeEventListener("resize", resize);
       stop();
@@ -1725,7 +1741,7 @@ export function BackgroundEffect() {
   }
 
   return (
-    <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-0" style={{ opacity }} />
+    <canvas ref={canvasRef} data-effect={effect} className="pointer-events-none fixed inset-0 z-0" style={{ opacity }} />
   );
 }
 
@@ -1735,18 +1751,24 @@ function GridEffect({ rgb, opacity, speed, cellSize, mx, my }: {
   rgb: string; opacity: number; speed: number; cellSize: number; mx: number; my: number;
 }) {
   const cell = Math.max(15, Math.min(150, cellSize));
-  const dur = (3 / speed).toFixed(2);
-  const sweepDur = (7 / speed).toFixed(2);
+  const dur = 3 / speed, sweepDur = 7 / speed;
+  // 30 steps a second, 10 behind another window (see styles.css, Endless motion); the pulse's keyframes are 12 to a round.
+  const steps = (secs: number, fps: number) => `steps(${Math.max(1, Math.round(secs * fps))})`;
   const bpX = ((mx * 0.35) % cell).toFixed(1);
   const bpY = ((my * 0.35) % cell).toFixed(1);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-0" style={{ opacity }}>
       <style>{`
-        @keyframes mz-grid{0%,100%{opacity:0.4;}50%{opacity:1;}}
+        @keyframes mz-grid{0%,100%{opacity:0.4;}8.333%,91.667%{opacity:0.434;}16.667%,83.333%{opacity:0.539;}25%,75%{opacity:0.7;}33.333%,66.667%{opacity:0.861;}41.667%,58.333%{opacity:0.966;}50%{opacity:1;}}
         @keyframes mz-sweep{0%{transform:translateX(-40%);}100%{transform:translateX(140%);}}
+        .mz-grid{animation:mz-grid ${dur.toFixed(2)}s ${steps(dur / 12, 30)} infinite}
+        .mz-sweep{animation:mz-sweep ${sweepDur.toFixed(2)}s ${steps(sweepDur, 30)} infinite}
+        html[data-unseen] :is(.mz-grid,.mz-sweep){animation-play-state:paused}
+        html[data-behind] .mz-grid{animation-timing-function:${steps(dur / 12, 10)}}
+        html[data-behind] .mz-sweep{animation-timing-function:${steps(sweepDur, 10)}}
       `}</style>
-      <div style={{
+      <div className="mz-grid" style={{
         position: "absolute", inset: 0,
         backgroundImage: [
           `linear-gradient(rgba(${rgb},0.18) 1px, transparent 1px)`,
@@ -1754,14 +1776,12 @@ function GridEffect({ rgb, opacity, speed, cellSize, mx, my }: {
         ].join(", "),
         backgroundSize: `${cell}px ${cell}px`,
         backgroundPosition: `${bpX}px ${bpY}px`,
-        animation: `mz-grid ${dur}s ease-in-out infinite`,
       }} />
       {/* A soft highlight band sweeping across, lighting up the lines it crosses. */}
-      <div style={{
+      <div className="mz-sweep" style={{
         position: "absolute", top: 0, bottom: 0, width: "45%",
         background: `linear-gradient(90deg, transparent, rgba(${rgb},0.12) 45%, rgba(${rgb},0.2) 50%, rgba(${rgb},0.12) 55%, transparent)`,
         mixBlendMode: "screen",
-        animation: `mz-sweep ${sweepDur}s linear infinite`,
       }} />
     </div>
   );

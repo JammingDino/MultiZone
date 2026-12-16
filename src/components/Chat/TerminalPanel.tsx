@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Square, TerminalSquare, X } from "lucide-react";
 import * as api from "@/lib/tauri";
+import { usePoll } from "@/lib/usePoll";
 import { useInFront } from "@/lib/paneChat";
 import { useApp } from "@/store/app";
 import type { TerminalInfo } from "@/lib/types";
@@ -62,11 +63,9 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
   // Behind another tab of its pane the list stops polling; it re-reads when shown again.
   const hidden = !useInFront();
   useEffect(() => {
-    if (hidden) return;
-    void refresh();
-    const id = window.setInterval(() => void refresh(), 4000);
-    return () => window.clearInterval(id);
+    if (!hidden) void refresh();
   }, [refresh, hidden]);
+  usePoll(refresh, terms.some((t) => t.running) ? 4000 : 15_000, !hidden);
 
   const start = async () => {
     setError(null);
