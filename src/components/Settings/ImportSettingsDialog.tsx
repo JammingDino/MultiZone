@@ -351,6 +351,7 @@ function keptWords(keys: string[]): string {
     : k === "openIn" || k === "restoreWindow" ? "how the app opens"
     : k === "defaultDirectory" || k === "markdownMirrorDir" || k === "skillPackDirs" ? "its folders"
     : k === "browserPath" ? "the agent's browser"
+    : k === "searxngUrl" ? "its SearXNG address"
     : k;
   return [...new Set(keys.map(word))].join(", ");
 }

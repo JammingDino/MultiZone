@@ -2637,7 +2637,7 @@ fn asked_for_example(api_messages: &[ChatMessage]) -> bool {
 
 /// What a turn that never wrote an answer says instead.
 fn no_answer_text(last_failure: Option<&(String, String)>, found: Option<String>) -> String {
-    let mut text = String::from("**No answer was written.** The model stopped without one, even when asked again.");
+    let mut text = String::from("**No answer was written.** The model stopped without writing one.");
     if let Some((tool, result)) = last_failure {
         let v: Value = serde_json::from_str(result).unwrap_or(Value::Null);
         let why = v.get("error").and_then(Value::as_str).unwrap_or(result);

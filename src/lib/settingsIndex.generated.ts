@@ -590,6 +590,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Web search",
+    "description": "Search engines often refuse automated searches. If you have a SearXNG server, put its address here and agents search there first; one on your own network or Tailscale works. It needs \"json\" under search.formats in its settings.yml. One run at home asks the same engines from the same connection, so they can refuse it too. Leave empty to use the built-in engines.",
+    "keywords": []
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "Agent browser",
     "description": "Zones with the \"Use a browser\" tools drive this browser in a throwaway profile with none of your logins, deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed. Submitting a form, signing in or paying follows the Submit approval rule. A zone can keep its sign-in profile between runs; wipe it below.",
     "keywords": [

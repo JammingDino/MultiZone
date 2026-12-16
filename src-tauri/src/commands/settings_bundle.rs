@@ -34,7 +34,7 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 pub const BUNDLE_VERSION: i64 = 2;
 
 /// App-settings keys an export never writes and an import never takes.
-pub const LOCAL_ONLY_SETTINGS: [&str; 24] = [
+pub const LOCAL_ONLY_SETTINGS: [&str; 25] = [
     // How this machine is reached and opened (5 Dec): an import must not turn
     // its API off, change its token or move it to another port or address.
     "apiEnabled",
@@ -51,6 +51,8 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 24] = [
     "markdownMirrorDir",
     // A program on this machine, which a file must not choose.
     "browserPath",
+    // Where every web search goes: usually an address on this network, and never a file's choice.
+    "searxngUrl",
     // Extra skill folders: paths on this machine.
     "skillPackDirs",
     "sttInputDevice",

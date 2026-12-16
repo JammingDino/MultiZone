@@ -739,7 +739,7 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
         .to_string());
     }
     let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let raw = crate::tools::smart_search::run(args).await?;
+    let raw = crate::tools::smart_search::run(db, args).await?;
     let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
     let read: Vec<Value> = ResearchRun::list(&run.sources);
     let hits: Vec<Value> = v
