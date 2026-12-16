@@ -265,7 +265,7 @@ use crate::db::models::ZONE_COLS;
 // then failed to decode a Chat row and the send silently did nothing.
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1593,8 +1593,8 @@ async fn run_send(
     let user_msg_id = new_id();
     let user_now = now_ts();
     sqlx::query(
-        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author)
-         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6)",
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
+         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
     )
     .bind(&user_msg_id)
     .bind(chat_id)
@@ -1602,6 +1602,8 @@ async fn run_send(
     .bind(user_now)
     .bind(agents_asked)
     .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
+    .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
+    .bind(ov.guest.as_ref().and_then(|g| g.icon.as_deref()))
     .execute(&ctx.db)
     .await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
@@ -5566,6 +5568,8 @@ mod tests {
             consult_id: None,
             agents_asked: false,
             author: None,
+            author_id: None,
+            author_icon: None,
             created_at: 0,
         }
     }
@@ -6164,7 +6168,7 @@ mod guest_busy_tests {
 
     #[test]
     fn a_guest_message_into_a_running_turn_is_refused_not_queued_as_the_hosts() {
-        let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into() }), ..TurnOverride::default() };
+        let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into(), icon: None }), ..TurnOverride::default() };
         assert!(!queues_when_busy(&guest));
         assert!(queues_when_busy(&TurnOverride::default()));
     }

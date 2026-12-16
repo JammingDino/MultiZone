@@ -386,9 +386,9 @@ pub async fn network_asset(State(st): State<ApiState>, headers: axum::http::Head
             .ok()
             .flatten();
     let settings = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
-    // A shared board's guest page is a page of the app's build: its scripts come from /assets/ while a board is shared.
+    // The guest pages are pages of the app's build: their scripts come from /assets/ while something is shared.
     let guest_assets = (uri.path().starts_with("/assets/") || uri.path() == "/pdf.worker.min.mjs")
-        && sqlx::query_scalar::<_, i64>("SELECT 1 FROM chat_shares WHERE board_id IS NOT NULL AND ended_at IS NULL LIMIT 1").fetch_optional(&st.db).await.ok().flatten().is_some();
+        && crate::remote::share::any_active(&st.db).await;
     let tailnet = crate::remote::tailnet::is_host(headers.get(header::HOST).and_then(|h| h.to_str().ok()));
     if !guest_assets && !network_serves_ui(&settings, tailnet, uri.path()) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such route" }))).into_response();

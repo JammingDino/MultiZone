@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, Eye, Loader2, Pencil, Users, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { PersonAvatar } from "@/components/Message/PersonAvatar";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -90,7 +91,7 @@ export function ShareButton({ chatId }: { chatId: string }) {
       title={share?.active ? `Shared: ${guests.map((g) => g.name).join(", ") || "nobody here yet"}` : "Share this chat with someone on your network"}
       aria-label={share?.active ? "Sharing: who's here" : "Share chat"}
     >
-      <Users size={13} />
+      {guests.length ? guests.slice(0, 3).map((g) => <PersonAvatar key={g.id} id={g.id} icon={g.icon} className="h-4 w-4 rounded" />) : <Users size={13} />}
       {share?.active ? (
         <span data-share-people className="max-w-[200px] truncate whitespace-nowrap">
           {guests.length === 0 ? "Shared" : guests.map((g) => g.name).join(", ")}
@@ -233,7 +234,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
       </div>
       <div ref={log} className="flex-1 space-y-2 overflow-y-auto px-3 py-2 text-[13px]">
         {st.msgs.length === 0 && <p className="text-[var(--color-text-muted)]">This is the host's chat for the board. Your question goes to their agent, on their models; everyone on the board sees it. Your own agent is "Ask my agent".</p>}
-        {st.msgs.map((m) => (
+        {st.msgs.filter((m) => m.text || m.tool).map((m) => (
           <div key={m.id} data-host-msg={m.role}>
             <div className="text-[11px] text-[var(--color-text-muted)]">{m.who}</div>
             <div className="whitespace-pre-wrap">{m.text}{m.tool && <span className="text-[var(--color-text-muted)]"> Using {m.tool}…</span>}</div>
@@ -409,6 +410,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                   {share.guests!.map((g) => (
                     <li key={g.id} className="flex items-center gap-2 text-xs" data-guest={g.name}>
                       <span className={`h-2 w-2 rounded-full ${g.here ? "bg-[var(--color-success,#3a3)]" : "bg-[var(--color-border)]"}`} title={g.here ? "Here now" : "Away"} />
+                      <PersonAvatar id={g.id} icon={g.icon} className="h-5 w-5 rounded" />
                       <span className="flex-1 truncate">{g.name}</span>
                       <span className={g.capped ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"} title={g.unpriced ? "Some of this guest's use has no price (set one in Settings → Usage), so the limit can't count it" : undefined}>
                         ${g.spentUsd.toFixed(2)} of ${g.capUsd.toFixed(2)} today{g.capped ? " · limit reached" : ""}{g.unpriced ? " · unpriced" : ""}

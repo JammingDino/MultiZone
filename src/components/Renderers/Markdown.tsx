@@ -1,11 +1,7 @@
-import { useMemo, type ReactElement } from "react";
+import { createContext, useContext, useMemo, type ReactElement } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-// Registers `\ce{…}` and `\pu{…}` on the KaTeX instance rehype-katex uses —
-// chemistry is half of what a study project is about for some people.
-import "katex/contrib/mhchem";
 import { appActivity } from "@/lib/appActivity";
 import { fadeSteps, rehypeReveal, type RevealUnit } from "@/lib/streamReveal";
 import type { Components } from "react-markdown";
@@ -13,6 +9,7 @@ import { CodeBlock } from "./CodeBlock";
 import { MarkdownTable } from "./DataTable";
 import type { Citation } from "@/lib/citations";
 import { citationPlugin } from "@/lib/remarkCitations";
+import { ownMacros, rehypeKatexLenient } from "@/lib/markdownMath";
 import { normalizeMath } from "@/lib/normalizeMath";
 import { openPath, revealPath } from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -21,6 +18,19 @@ import { reportError } from "@/lib/reportError";
  *  the OS default browser. Other hrefs (in-page anchors) fall through to default. */
 function isExternal(href: unknown): href is string {
   return typeof href === "string" && /^https?:\/\//i.test(href);
+}
+
+/**
+ * False in a chat a guest has written in: an answer there may say what a stranger asked it to, and a picture from
+ * another site tells that site this computer's address the moment it is drawn. It is a link instead.
+ */
+export const RemotePictures = createContext(true);
+
+function Picture({ src, alt, ...rest }: React.ImgHTMLAttributes<HTMLImageElement>) {
+  const remote = useContext(RemotePictures);
+  if (!remote && src && !/^(data|blob):/i.test(src))
+    return <a href={src} target="_blank" rel="noopener noreferrer" onClick={(e) => { if (isExternal(src)) { e.preventDefault(); openPath(src).catch(reportError("Couldn't open it")); } }}>{alt || "Picture"}</a>;
+  return <img src={src} alt={alt} {...rest} />;
 }
 
 // Defined at module level so the reference is stable across renders.
@@ -60,6 +70,7 @@ const MD_COMPONENTS: Components = {
   // Falls back to the plain table for anything that is not the shape GFM
   // produces.
   table: MarkdownTable,
+  img: ({ node: _, ...props }) => <Picture {...props} />,
 };
 
 /**
@@ -87,61 +98,6 @@ const MD_COMPONENTS_PLAIN_TABLES: Components = {
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 
-/**
- * Shorthands models reach for that KaTeX does not define — the blackboard
- * sets, physics-style derivatives, siunitx-style units. Without them the whole
- * equation renders as a red error over one unknown command.
- */
-const KATEX_MACROS: Record<string, string> = {
-  "\\R": "\\mathbb{R}",
-  "\\N": "\\mathbb{N}",
-  "\\Z": "\\mathbb{Z}",
-  "\\Q": "\\mathbb{Q}",
-  "\\C": "\\mathbb{C}",
-  "\\E": "\\mathbb{E}",
-  "\\abs": "\\left\\lvert #1 \\right\\rvert",
-  "\\norm": "\\left\\lVert #1 \\right\\rVert",
-  "\\set": "\\left\\{ #1 \\right\\}",
-  "\\dd": "\\mathrm{d}",
-  "\\dv": "\\frac{\\mathrm{d} #1}{\\mathrm{d} #2}",
-  "\\pdv": "\\frac{\\partial #1}{\\partial #2}",
-  "\\Var": "\\operatorname{Var}",
-  "\\Cov": "\\operatorname{Cov}",
-  "\\argmax": "\\operatorname*{arg\\,max}",
-  "\\argmin": "\\operatorname*{arg\\,min}",
-  "\\sgn": "\\operatorname{sgn}",
-  "\\tr": "\\operatorname{tr}",
-  "\\rank": "\\operatorname{rank}",
-  "\\degree": "^{\\circ}",
-  "\\celsius": "{}^{\\circ}\\mathrm{C}",
-  "\\ohm": "\\Omega",
-  "\\unit": "\\,\\mathrm{#1}",
-  "\\si": "\\mathrm{#1}",
-  "\\SI": "#1\\,\\mathrm{#2}",
-  "\\num": "#1",
-};
-
-/**
- * KaTeX settings. Lenient: a model's LaTeX is close to LaTeX, not KaTeX, and
- * one unsupported command should cost that command, not the equation.
- * `macros` is a fresh object each time the processor is built — every render
- * — so a `\newcommand` reaches the rest of its message, and neither leaks into
- * other messages nor collides with itself when a streaming message re-renders.
- */
-function rehypeKatexLenient(this: unknown) {
-  return (rehypeKatex as (this: unknown, o: object) => unknown).call(this, {
-    strict: "ignore",
-    throwOnError: false,
-    trust: false,
-    macros: { ...KATEX_MACROS },
-  });
-}
-
-/** `\newcommand{\R}` on a name defined above would be an error; make it a redefinition. */
-const OURS = new RegExp(
-  `\\\\newcommand(\\s*\\{?\\s*\\\\(?:${Object.keys(KATEX_MACROS).map((k) => k.slice(1)).join("|")})(?![a-zA-Z]))`,
-  "g",
-);
 /**
  * Parsed answers, so coming back to a chat draws it without parsing it again. React elements are plain data and can be
  * drawn any number of times; the same text always parses to the same ones. Least recently used go first.
@@ -175,8 +131,6 @@ const parse = (text: string, remarkPlugins: unknown[], rehypePlugins: unknown[],
     rehypePlugins: rehypePlugins as never,
     components: plainTables ? MD_COMPONENTS_PLAIN_TABLES : MD_COMPONENTS,
   });
-
-const ownMacros = (src: string) => (src.includes("\\newcommand") ? src.replace(OURS, "\\renewcommand$1") : src);
 
 /** A streaming group's reveal animation — see lib/streamReveal.ts. */
 export type Reveal = { unit: RevealUnit; animation: string; ms: number };

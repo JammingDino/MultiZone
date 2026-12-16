@@ -11,7 +11,11 @@ Share one chat with friends on your network or your Tailscale tailnet. They open
 3. Set the daily limit per guest (default $1; Settings → Phone & remote → Live sharing sets the default) and press **Share this chat**.
 4. Send the link, e.g. `http://100.101.102.103:8765/guest#ABCD-EFGH-JKMN`. The code is in it, and shown on its own. It lets new people join for 24 hours.
 
-A guest types their name and is in. They see the whole chat so far, who is here and who is typing, and what they've spent today against their limit.
+A guest gives a name, picks an icon, and is in. They see the whole chat so far, who is here and who is typing, and what they've spent today against their limit.
+
+- **It looks like your app.** The page takes your theme and follows it as you change it; the sun and moon button is the guest's own light or dark. Answers are drawn properly: headings, lists, tables, code with Copy, links, maths.
+- **Steps fold.** Thinking and the tools used are one row that opens. It names only the tools your guest setting allows; what a tool was given, what it found and the thinking itself are never sent.
+- **Their name and icon are remembered** in that browser, for this computer's address. They can change both on the page; messages already sent keep the old ones.
 
 ## While it is shared
 
@@ -30,7 +34,9 @@ A guest types their name and is in. They see the whole chat so far, who is here 
 
 ## How it is kept apart
 
-A guest's token is its own kind, stored as a hash in `chat_guests`, and only the five guest routes accept it. The app's own sign-in never looks at it, so every other route answers a guest 401: other chats, settings, files, providers, memories, the event stream, `/api/local/invoke`. The guest routes are pinned to the shared chat, and the guest's event stream carries only that chat's turn, title and presence. The guest page is a small page of its own (`/guest`), not the app.
+A guest's token is its own kind, stored as a hash in `chat_guests`, and only the guest routes accept it. The app's own sign-in never looks at it, so every other route answers a guest 401: other chats, settings, files, providers, memories, the event stream, `/api/local/invoke`. The guest routes are pinned to the shared chat, and the guest's event stream carries only that chat's turn, title and presence. The guest page is a small page of its own (`/guest`, `src/guest/chat.tsx`), not the app, though it uses the app's renderers and theme.
+
+Guests are strangers, so what they write is never trusted. Names lose invisible and direction-changing characters and can't be Host, Agent or You; an icon is a name looked up in a fixed list. People's own text is shown as typed, not as Markdown. In answers, HTML is text, only web and mail links open, and a picture from the web is a link, not loaded (in your window too, in a chat a guest has written in), so nobody's address leaks. The page's content policy allows only its own scripts, styles and fonts, and no other server. The theme sent to guests is a fixed list of checked colours and looks, never your wallpaper or other settings.
 
 ## Share a board
 
@@ -59,8 +65,9 @@ The board's format is unchanged but for the optional `u` (old clients keep it as
 | `GET/POST/PATCH/DELETE /api/chats/:id/share` | the share: status (link, code, guests with spend, who's here, the tool set); start `{capUsd?, hours?}`; change `{capUsd?, hours?, newCode?}`; stop |
 | `DELETE /api/chats/:id/share/guests/:guestId` | remove a guest |
 | `POST /api/chats/:id/share/presence` | the host is here `{typing?}` |
-| `GET /guest`, `POST /api/guest/join` | the guest page; join `{code, name}` → token |
-| `GET /api/guest/me`, `GET/POST /api/guest/messages`, `POST /api/guest/typing`, `GET /api/guest/events` | a guest's own routes (Bearer token; `?token=` on the event stream). A message arrives as its text only: attached files' text, a skill's instructions, tool arguments and reasoning stay with the host, as do queued and held messages |
+| `GET /guest`, `POST /api/guest/join` | the guest page; join `{code, name, icon?}` → token |
+| `PATCH /api/guest/me` | a guest changes their own `{name, icon?}` |
+| `GET /api/guest/me`, `GET/POST /api/guest/messages`, `POST /api/guest/typing`, `GET /api/guest/events` | a guest's own routes (Bearer token; `?token=` on the event stream). `me` carries the host's `theme`, and the stream a `theme` event when it changes. A message arrives as its text, its author's name, id and icon, and `steps` (the names of the tools used, of those guests may use): attached files' text, a skill's instructions, tool arguments and reasoning (also what a model thinks aloud in `<think>` in its answer) stay with the host, as do queued and held messages |
 | `GET/POST/DELETE /api/boards/:id/share` | a board's share (its room chat's status plus `chatId`, `boardId`); share `{capUsd?, hours?}`; stop. Change it, or remove a guest, on `/api/chats/:chatId/share…` |
 | `PATCH /api/chats/:id/share/guests/:guestId` | `{canEdit: false}` view-only, `true` can draw and ask again |
 | `POST /api/boards/:id/share/cursor` | the host's cursor `{x, y, pg?, sel?}` (board units, page id, the `u` of each selected item) |
@@ -69,7 +76,7 @@ The board's format is unchanged but for the optional `u` (old clients keep it as
 | `POST/DELETE /api/guest/key` | a guest's own key `{key}` → `{ownKey, keyFor: {provider, host}}` (409 when the chat's provider can't take one); forget it. `GET /api/guest/me` adds `ownKey`, `keyFor` (or `keyWhy`) and `busy` (the agent is answering: the chat page re-reads it when its stream reconnects, so a missed `done` cannot leave it stuck) |
 | `GET /guest/board`, `GET/PUT /api/guest/board`, `POST /api/guest/board/cursor` | a board guest's page; the board (`{board: {id, title, updatedAt, paper, pages, items}, me: {canEdit}, people}`); save `{items, pages?, baseRev}` → `{rev}` (409 stale, 403 view-only); the guest's cursor |
 
-App settings: `guestTools` (list), `shareGuestDailyCapUsd` (number). Migration 150: `chat_shares`, `chat_guests`, `messages.author`; migration 170: `chat_shares.board_id`, `chat_guests.can_edit`. Events: `share-presence {chatId, people}`, `board-cursor {chatId, boardId, id, name, kind, x, y, pg, sel}`; a board guest's stream also carries `boards-changed` for that board only.
+App settings: `guestTools` (list), `shareGuestDailyCapUsd` (number). Migration 150: `chat_shares`, `chat_guests`, `messages.author`; migration 170: `chat_shares.board_id`, `chat_guests.can_edit`; migration 350: `chat_guests.icon`, `messages.author_id`, `messages.author_icon`. Events: `share-presence {chatId, people}`, `board-cursor {chatId, boardId, id, name, kind, x, y, pg, sel}`; `share-presence` has `changed: true` when the host changed the share (a limit, someone's access), and the guest's page then reads `me` again; a board guest's stream also carries `boards-changed` for that board only.
 
 ## A public link, for friends without Tailscale (13 Dec 2026, w1)
 
@@ -134,8 +141,8 @@ Public link and own key, 13 Dec 2026, profile `ww1p` on the mock with a fake `ta
 - One turn's cost can take a guest past their limit; the next message is the one refused.
 - A model with no price and no reported cost doesn't count against the limit (marked "unpriced").
 - The join route on the network has no rate limit (the code is about 60 bits and expires); on the public link it does.
-- The guest page shows text, not the app's full rendering (no charts drawn, tool steps as a line).
-- Boards: the agent's drawing is `board_write` only (marks, nodes, edges; no new boards, no other board). A guest's pictures go up to 4 MB (a PDF's first 3 pages, from a file up to 10 MB, are read in the guest's own browser and go up as pictures, so the host's window need not be open). The guest page loads the app's own scripts from `/assets/`, which the network address serves only while a board is shared.
+- The guest page draws no charts or diagrams: a diagram is shown as its code, and a chart the agent made is named as a step.
+- Boards: the agent's drawing is `board_write` only (marks, nodes, edges; no new boards, no other board). A guest's pictures go up to 4 MB (a PDF's first 3 pages, from a file up to 10 MB, are read in the guest's own browser and go up as pictures, so the host's window need not be open). The guest page loads the app's own scripts from `/assets/`, which the network address serves only while something is shared.
 - Public link: Tailscale Funnel only (no other tunnel); one profile at a time (two app profiles on one computer would share port 8443); the public state is kept in memory, so a restart leaves every share network-only. A guest's own key is the chat provider's kind of key only (no picking another provider or model), and requests outside the guest's turn proper (a title, a summary) still use the host's key.
 
 **Checked (follow-ups, w3, 13 Dec 2026):** `pw/two-apps-w3.mjs` on `ww3a`/`ww3b`: the host's mouse in its own window reaches a browser guest and the joined app; a small picture from the joined app reaches the host once; over 4 MB refused (joined app and a browser guest's save); restart live and restart after the share ended; Leave. Shots in `MultiZone2-shots/two-apps-2/`. Not checked: two computers; a real model.

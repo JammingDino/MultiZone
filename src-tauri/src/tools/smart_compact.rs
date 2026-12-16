@@ -336,6 +336,8 @@ mod tests {
             consult_id: None,
             agents_asked: false,
             author: None,
+            author_id: None,
+            author_icon: None,
             created_at: at,
         }
     }

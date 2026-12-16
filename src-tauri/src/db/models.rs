@@ -398,6 +398,11 @@ pub struct Message {
     /// `None` is the host.
     #[sqlx(default)]
     pub author: Option<String>,
+    /// That guest's id (names repeat) and icon, as they were when it was sent.
+    #[sqlx(default)]
+    pub author_id: Option<String>,
+    #[sqlx(default)]
+    pub author_icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

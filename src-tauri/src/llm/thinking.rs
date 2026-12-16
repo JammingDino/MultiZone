@@ -668,6 +668,15 @@ pub fn strip_thinking_blocks(input: &str) -> String {
     working
 }
 
+/// The same for an answer still arriving: an ending that may yet turn out to open such a block is left off too.
+pub fn strip_thinking_so_far(input: &str) -> String {
+    let mut out = strip_thinking_blocks(input);
+    if let Some(at) = out.rfind('<').filter(|&at| TAG_PAIRS.iter().any(|(open, _)| open.starts_with(&out[at..]))) {
+        out.truncate(at);
+    }
+    out
+}
+
 fn strip_pair(input: &str, open: &str, close: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;

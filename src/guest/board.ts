@@ -9,6 +9,7 @@ import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/l
 import { paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
+import { keepWho, who } from "./who";
 
 const KEY = "mz-guest-board";
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
@@ -255,7 +256,8 @@ function pick(accept: string, what: "image" | "pdf") {
         for (const p of r.pages) {
           if (!p.image) continue;
           const w = 320, h = (w * (p.height ?? 420)) / (p.width ?? 320);
-          await upload(await (await fetch(p.image)).blob(), x, by - h / 2, w, h);
+          // Not fetch(): the page's content policy allows no connection to a data: address.
+          await upload(new Blob([Uint8Array.from(atob(p.image.slice(p.image.indexOf(",") + 1)), (c) => c.charCodeAt(0))]), x, by - h / 2, w, h);
           x += w + 20;
         }
       }
@@ -391,13 +393,15 @@ function setup() {
     e.preventDefault();
     const code = ($<HTMLInputElement>("code")).value, name = ($<HTMLInputElement>("name")).value;
     try {
-      const r = await call("POST", "/api/guest/join", { code, name });
+      const r = await call("POST", "/api/guest/join", { code, name, icon: who().icon });
+      keepWho({ ...who(), name });
       if (!r.boardId) { location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board
       token = r.token;
       store({ token, code });
       await enter();
     } catch (err) { $("joinErr").textContent = err instanceof Error ? err.message : String(err); }
   };
+  ($<HTMLInputElement>("name")).value = who().name; // from last time
   const code = decodeURIComponent(location.hash.slice(1));
   const kept = stored();
   if (kept && (!code || kept.code === code)) { token = kept.token; void enter().catch(() => { token = ""; store(null); $("ended").classList.add("hidden"); $("join").classList.remove("hidden"); }); }

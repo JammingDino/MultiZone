@@ -25,7 +25,9 @@ test("done, cancelled and error each clear busy, so the next question can go", (
     const s = run(sent(emptyAsk), [...answer, end]);
     assert.equal(s.busy, false, end.type);
   }
-  assert.match(run(sent(emptyAsk), [{ type: "error", message: "model offline" }]).notice, /model offline/);
+  assert.match(run(sent(emptyAsk), [{ type: "error", message: "model offline" }]).notice, /Model offline\.$/);
+  const raw = 'provider error: chat/completions 400 Bad Request: {"error":{"message":"org-123 at https://gateway.example"}}';
+  assert.equal(run(sent(emptyAsk), [{ type: "error", message: raw }]).notice, "The host's agent couldn't answer. The host can see why.");
 });
 
 test("a missed done: the host's own word on a re-read frees the panel", () => {

@@ -984,6 +984,9 @@ export interface Message {
   agentsAsked?: boolean;
   /** A guest's name on their message in a shared chat (docs/LIVE_SHARING.md); null is you. */
   author?: string | null;
+  /** That guest's id (two may share a name) and the icon they picked (lib/guestIcons.ts). */
+  authorId?: string | null;
+  authorIcon?: string | null;
 }
 
 export type ContentPart =
@@ -3587,8 +3590,8 @@ export interface Reminder {
 }
 
 /** A chat's live share, as `GET /api/chats/:id/share` answers (docs/LIVE_SHARING.md). */
-export interface SharePerson { id: string; name: string; kind: "host" | "guest"; typing: boolean }
-export interface ShareGuest { id: string; name: string; here: boolean; spentUsd: number; capUsd: number; capped: boolean; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
+export interface SharePerson { id: string; name: string; kind: "host" | "guest" | "agent"; icon?: string | null; typing: boolean }
+export interface ShareGuest { id: string; name: string; icon?: string | null; here: boolean; spentUsd: number; capUsd: number; capped: boolean; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
 export interface ChatShare {
   active: boolean;
   code?: string;

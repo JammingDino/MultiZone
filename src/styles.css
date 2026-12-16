@@ -540,6 +540,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 :where(.mz-thread[data-wide]) .mz-user-row {
   margin-right: -2.5rem;
 }
+:where(.mz-thread[data-wide]) .mz-user-row[data-guest] {
+  margin-right: 0;
+  margin-left: -2.5rem;
+}
 /* Once the avatar is outside the column, the action bar has no avatar column
    to clear — flush is what keeps it under the rule / the bubble's edge. */
 :where(.mz-thread[data-wide]) .msg-row .mz-actions-inset {
@@ -1892,7 +1896,7 @@ html.mz-editorial .mz-queue-chip {
 }
 
 /* Bubble: your message, its tokens and its run drawer. */
-.mz-user-avatar { background: linear-gradient(135deg, var(--mz-deep), var(--mz-deep2)); }
+.mz-user-avatar { background: var(--mz-deep); }
 .mz-user-stack { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; max-width: 100%; }
 /* With a drawer the bubble is at least as wide as one, so a one-word message
    does not sit on a drawer that sticks out past it. In cqw of its own row,
@@ -1907,12 +1911,33 @@ html.mz-editorial .mz-queue-chip {
   font-size: 0.875rem;
   line-height: 1.65;
   color: #fff;
-  background: linear-gradient(135deg, var(--mz-deep), var(--mz-deep2));
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.18),
-    0 14px 30px -14px color-mix(in srgb, var(--mz-deep2) 85%, transparent),
-    0 2px 4px rgb(0 0 0 / 0.18);
+  background: var(--mz-deep);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.16);
 }
+/* Someone else in a shared chat (docs/LIVE_SHARING.md), here and on the guest's page: on the left, in a colour of
+   their own (--who, PersonAvatar.tsx) mixed into the theme's so their words read on any of them. The host, on a
+   guest's page, has no --who: the plain panel. */
+.mz-guest-bubble {
+  padding: 0.55rem 0.9rem;
+  border: 1px solid color-mix(in oklab, var(--who, var(--color-border-strong)) 34%, var(--color-border));
+  border-radius: 6px 18px 18px 18px;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--color-text);
+  background: color-mix(in oklab, var(--who, var(--color-panel)) 13%, var(--color-panel));
+}
+.mz-who-name { font-weight: 600; color: color-mix(in oklab, var(--who, var(--color-text)) 45%, var(--color-text)); }
+.mz-who-avatar { color: #fff; background: var(--mz-deep); }
+.mz-who-avatar[data-kind="guest"] { background: color-mix(in oklab, var(--who) 80%, #000); }
+.mz-who-avatar[data-kind="host"] { color: var(--color-bg); background: var(--color-text); }
+.mz-who-avatar[data-kind="agent"] { color: var(--color-accent-ink); background: color-mix(in oklab, var(--color-accent) 18%, var(--color-panel)); }
+.mz-icon-pick { color: var(--color-text-muted); transition: color 120ms ease, background-color 120ms ease; }
+.mz-icon-pick:hover { color: var(--color-text); background: var(--color-panel-hover); }
+.mz-icon-pick[aria-pressed="true"] { color: #fff; background: var(--mz-deep); }
+/* The guest's page reads on the same pane the app's chat does, so a bright backdrop stays behind the words. */
+.mz-guest-page { background: color-mix(in srgb, var(--color-bg) var(--mz-pane-alpha, 100%), transparent); }
+html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--color-bg) 78%, transparent); }
+.mz-guest-note { border: 1px solid color-mix(in oklab, var(--color-notice) 45%, var(--color-border)); background: color-mix(in oklab, var(--color-notice) 12%, var(--color-panel)); }
 .mz-sent-command {
   padding: 2px 7px;
   border-radius: 6px;
