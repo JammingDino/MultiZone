@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.print.PageRange
 import android.print.PrintAttributes
@@ -62,13 +64,16 @@ class PrintPlugin(private val activity: Activity) : Plugin(activity) {
           override fun onPageFinished(view: WebView, url: String) {
             if (asked) return
             asked = true
-            try {
-              val title = args.title.ifBlank { "MultiZone" }
-              pm.print(title, pages(view, title), PrintAttributes.Builder().build())
-              invoke.resolve()
-            } catch (e: Exception) {
-              invoke.reject(e.message ?: "the print screen would not open")
-            }
+            // Fonts carried in the page are still being read as it finishes; maths drawn without them is blank.
+            Handler(Looper.getMainLooper()).postDelayed({
+              try {
+                val title = args.title.ifBlank { "MultiZone" }
+                pm.print(title, pages(view, title), PrintAttributes.Builder().build())
+                invoke.resolve()
+              } catch (e: Exception) {
+                invoke.reject(e.message ?: "the print screen would not open")
+              }
+            }, 300)
           }
         }
         w.loadUrl(PAGE)
