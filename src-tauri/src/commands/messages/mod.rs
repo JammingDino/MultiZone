@@ -5358,6 +5358,15 @@ pub(crate) async fn resolve_working_dir(db: &SqlitePool, chat_id: &str) -> AppRe
 mod inherit_tests {
     use super::*;
 
+    #[test]
+    fn a_turn_without_an_answer_says_what_failed_and_what_was_found() {
+        let plain = no_answer_text(None, None);
+        assert!(plain.starts_with("**No answer was written.**") && !plain.contains("failed"));
+        let failed = ("smart_search".to_string(), r#"{"error":"Search is unavailable for about 2 min"}"#.to_string());
+        let text = no_answer_text(Some(&failed), Some("**Sources**".into()));
+        assert!(text.contains("`smart_search`, had failed: Search is unavailable for about 2 min") && text.ends_with("**Sources**"), "{text}");
+    }
+
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&pool).await.unwrap();

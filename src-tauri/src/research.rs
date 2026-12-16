@@ -1247,6 +1247,22 @@ mod tests {
         assert!(get(&db, "r").await.is_ok(), "the runner's own read is unchanged");
     }
 
+    #[tokio::test]
+    async fn a_run_that_never_answered_still_shows_what_it_found() {
+        let db = pool().await;
+        let add = |sources: &'static str, notes: &'static str| {
+            sqlx::query("INSERT OR REPLACE INTO research_runs (id, chat_id, question, status, max_searches, max_fetches, sources, notes, created_at, updated_at) VALUES ('r', 'c1', 'q', 'running', 1, 1, ?1, ?2, 0, 0)")
+                .bind(sources).bind(notes).execute(&db)
+        };
+        add("[]", "[]").await.unwrap();
+        assert_eq!(unfinished(&db, "c1").await, None);
+        add(r#"[{"n":1,"url":"https://a.org/","title":"A"}]"#, r#"[{"text":"It is blue.","sources":[1]},{"text":"Unsure why.","sources":[]}]"#).await.unwrap();
+        assert_eq!(
+            unfinished(&db, "c1").await.unwrap(),
+            "**What it had noted**\n\n- It is blue. [1]\n- Unsure why.\n\n**Sources**\n\n- [1] [A](https://a.org/)"
+        );
+    }
+
     fn budget(s: i64, f: i64) -> Budget {
         Budget { searches: 0, fetches: 0, max_searches: s, max_fetches: f }
     }
