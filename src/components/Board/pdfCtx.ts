@@ -103,6 +103,12 @@ const deflate = async (b: Uint8Array) => new Uint8Array(await new Response(new B
 
 export interface PdfSheet { items: BoardItem[]; box: [number, number, number, number]; /** the page in points, when fitted to paper; the box at its own size when absent */ paper?: [number, number] }
 
+/** Where a sheet's box lands on its page, in points: the page's size, the box's scale and its corner (centred; a fitted one keeps half an inch round it). */
+export function pageFit({ box, paper }: Pick<PdfSheet, "box" | "paper">) {
+  const [bw, bh] = [(box[2] - box[0]) * PT, (box[3] - box[1]) * PT], [W, H] = paper ?? [bw, bh], z = paper ? Math.min((W - 36) / bw, (H - 36) / bh) : 1;
+  return { W, H, z, x: (W - bw * z) / 2, y: (H - bh * z) / 2 };
+}
+
 /** The sheets as one vector PDF: each its own page, the drawing at actual size (1 px = 0.75 pt) or fitted to `paper`, centred. */
 export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; background: string; ink: string; units: Units; dpi?: number }): Promise<Uint8Array> {
   const enc = new TextEncoder(), objs: (string | Uint8Array[])[] = [], add = (o: string | Uint8Array[]) => (objs.push(o), objs.length);
@@ -110,10 +116,8 @@ export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; ba
   objs.push("<< /Type /Catalog /Pages 2 0 R >>", ""); // 1, and 2 filled in at the end
   for (const s of sheets) {
     await picturesIn(s.items);
-    const [bw, bh] = [(s.box[2] - s.box[0]) * PT, (s.box[3] - s.box[1]) * PT];
-    const [W, H] = s.paper ?? [bw, bh], z = s.paper ? Math.min((W - 36) / bw, (H - 36) / bh) : 1; // a fitted drawing keeps half an inch round it
+    const { W, H, z, x: ox, y: oy } = pageFit(s);
     const ctx = new PdfCtx(H, look.dpi ?? 200), c = ctx as unknown as CanvasRenderingContext2D, k = PT * z;
-    const [ox, oy] = [(W - bw * z) / 2, (H - bh * z) / 2];
     paperFill.c = look.background === "transparent" ? "" : look.background;
     if (look.background && look.background !== "transparent") { ctx.fillStyle = look.background; ctx.fillRect(0, 0, W, H); }
     ctx.setTransform(k, 0, 0, k, ox - s.box[0] * k, oy - s.box[1] * k);

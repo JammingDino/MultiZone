@@ -7,6 +7,8 @@ import type { BoardItem } from "./types.ts";
 export const SIZES = [1.2, 2.2, 4.2, 6.9, 12.3];
 /** The highlighter's widths, by pen size. */
 export const HIGHLIGHT = [10, 22, 40, 56, 72];
+/** A highlighter's opacity when it has none of its own, the original's. */
+export const MARKER_O = 0.4;
 const W_MIN = 0.4, W_MAX = 120, TEXT_MIN = 6, TEXT_MAX = 400;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -123,14 +125,14 @@ export function paintLook(items: BoardItem[], ix: number[], look: Look): BoardIt
     return restyleOne(n as unknown as BoardItem, extraOf({ t: "shape", ...look } as BoardItem));
   });
 }
-/** Set a fill, line style, opacity, corner radius, hatching or head size where it means something: fill and hatching on closed shapes, corners on boxes, head size on lines, line style on shapes, opacity on shapes and pen strokes. A fill of "", a style of 0, hatching false or a head size of 1 takes it off; opacity 1 is none. */
+/** Set a fill, line style, opacity, corner radius, hatching or head size where it means something: fill and hatching on closed shapes, corners on boxes, head size on lines, line style on shapes, opacity on shapes and strokes. A fill of "", a style of 0, hatching false or a head size of 1 takes it off; opacity 1 is none. */
 function restyleOne(it: BoardItem, p: Look): BoardItem {
-  if (it.t !== "shape" && !(it.t === "stroke" && !it.e)) return it;
+  if (it.t !== "shape" && it.t !== "stroke") return it;
   const n = { ...it } as Record<string, unknown>, closed = it.t === "shape" && it.k !== "line" && it.k !== "arrow";
   const put = (k: string, v: unknown, ok: boolean, none: unknown) => { if (v === undefined || !ok) return; if (v === none) delete n[k]; else n[k] = v; };
   put("f", p.f, closed, "");
   put("dash", p.dash, it.t === "shape", 0);
-  put("o", p.o === undefined ? undefined : clamp(p.o, 0.1, 1), true, 1);
+  put("o", p.o === undefined ? undefined : clamp(p.o, 0.1, 1), true, it.t === "stroke" && it.e ? MARKER_O : 1);
   put("rr", p.rr, it.t === "shape" && it.k === "rect", 0);
   put("hatch", p.hatch, closed, false);
   put("hz", p.hz, it.t === "shape" && !closed, 1);

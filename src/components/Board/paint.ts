@@ -1,3 +1,4 @@
+import { MARKER_O } from "@/lib/boardStyle";
 import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
@@ -146,7 +147,7 @@ export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string
   if (typeof CanvasRenderingContext2D === "undefined" || !(ctx instanceof CanvasRenderingContext2D)) { // an export's context takes the same outline, piece by piece
     const p = steady(s);
     ctx.beginPath();
-    if (s.e) { ctx.globalAlpha = 0.4; ctx.lineWidth = s.w; centre(ctx, p); ctx.stroke(); ctx.globalAlpha = 1; return; }
+    if (s.e) { ctx.globalAlpha = s.o ?? MARKER_O; ctx.lineWidth = s.w; centre(ctx, p); ctx.stroke(); ctx.globalAlpha = 1; return; }
     if (s.nib === "chisel") chisel(ctx, p, s.w); else strokeOutline(ctx, p, s.w);
     ctx.fill();
     return;
@@ -162,7 +163,7 @@ export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string
   const path = outline(base, thin);
   if (from) ctx.translate(from.dx, from.dy);
   if (thin) { // one path at one width, so see-through ink does not darken where it crosses itself
-    if (s.e) ctx.globalAlpha = 0.4;
+    if (s.e) ctx.globalAlpha = s.o ?? MARKER_O;
     ctx.lineWidth = s.e ? s.w : Math.max(s.w, 0.9 / detail.scale);
     ctx.stroke(path);
     if (s.e) ctx.globalAlpha = 1;

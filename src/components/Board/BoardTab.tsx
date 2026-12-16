@@ -10,10 +10,10 @@ import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
-import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
+import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, MARKER_O, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
 import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
@@ -54,7 +54,7 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3 } from "@/lib/graph";
-import { inkPressure, laserWidth, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
+import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -95,6 +95,8 @@ const penSeen = (now = false) => {
 /** This window's name in `boards-changed`, so it skips reloading what it saved itself. */
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
 /** "ink" is the theme's text colour, so a board reads in light and dark. */
+const NOTEBOOK_W = 336; // the notebook's panel and the gap beside it
+const FIVE = "grid grid-cols-5 items-center justify-items-center gap-y-1.5"; // the style panel's dots and sizes, in one set of columns
 const COLOURS = PEN_COLOURS;
 /** The original's palette on a dark board: the same hues, lighter. */
 const COLOURS_DARK = PEN_COLOURS_DARK;
@@ -212,7 +214,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const prefs = useRef(useApp.getState().appSettings);
   useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
   const penList = useApp((st) => st.appSettings.boardPens);
-  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize }; }));
+  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser, notebook: a.boardNotebookShown, notebookSide: a.boardNotebookSide }; }));
+  const holdWas = useRef(HOLD_MS); // how long a hold was, for when snapping is turned on again
+  /** The pressure to keep for a press, by the board's hand (light, firm) and the Pressure setting. */
+  const pressOf = (kind: string, p: number) => withAmount(inkPressure(kind, p, (q) => pressureCurve(q, metaRef.current.pressure)), pressureAmount(prefs.current));
   const setApp = (p: Partial<AppSettings>) => void useApp.getState().setAppSettings(p);
   const [tool, setTool] = useState<Tool>(() => prefs.current.boardTool ?? "pen");
   const [nib, setNib] = useState<"round" | "chisel">(() => prefs.current.boardNib ?? "round");
@@ -231,7 +236,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
   /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
-  const [narrow, setNarrow] = useState(false), [midW, setMidW] = useState(false), [compact, setCompact] = useState(false); // under 560 px; under 1000 px (the page strip moves right of the zoom bar's way)
+  const [narrow, setNarrow] = useState(false), [tight, setTight] = useState(false), [compact, setCompact] = useState(false); // phone width; the zoom bar and the page strip share a line only cut short; each has a line of its own
+  /** No mouse or trackpad: a tablet, a phone, or a laptop with its keyboard folded away, which changes while a board is open. */
+  const [coarse, setCoarse] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
@@ -266,14 +273,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [styleHere, setStyleHere] = useState(false);
   /** How big the controls are, and the same for the drawing code. */
   const [wide, setWide] = useState(1), uiK = shown.size || wide;
-  const layerRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null), refit = useRef(() => {});
   /** The rail's flyout that is open, and the tool each rail group last had. */
   const [fly, setFly] = useState<{ g: string; top: number } | null>(null);
   const [groupPick, setGroupPick] = useState<Record<string, Tool>>({ select: "select", shapes: "rect", link: "connector", measure: "measure", insert: "graph" });
   /** The look new shapes, strokes and text get, from the style panel. */
   const [fillIn, setFillIn] = useState("");
   const [dashIn, setDashIn] = useState<0 | 1 | 2 | 3 | 4>(0);
-  const [opacity, setOpacity] = useState(1);
+  const [opacity, setOpacity] = useState(() => prefs.current.boardOpacity ?? 1), [markerO, setMarkerO] = useState(() => prefs.current.boardHighlighterOpacity ?? MARKER_O);
   const [corners, setCorners] = useState(10);
   const [textSize, setTextSize] = useState(20);
   const [textFont, setTextFont] = useState<"hand" | undefined>(undefined), [textAl, setTextAl] = useState<"c" | "r" | undefined>(undefined);
@@ -309,8 +316,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cur = useRef(0);
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
-  const [panel, setPanel] = useState<"history" | "notebook" | null>(null);
-  /** The meeting notebook on this board (docs/NOTEBOOK.md); its panel opens with the board. */
+  const [panel, setPanel] = useState<"history" | null>(null);
+  /** The meeting notebook on this board (docs/NOTEBOOK.md). */
   const [notebookId, setNotebookId] = useState<string | null>(null);
   /** Joined from another app's share (live sharing phase 4): live with its host, read-only once it has ended. */
   const [joined, setJoined] = useState<Board["joined"]>();
@@ -803,7 +810,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   takeRef.current = takeNow;
   const noteMeta = (b: Board) => {
     sound.setMs(b.recordingMs ?? null);
-    setNotebookId((had) => { if (!had && b.notebookId) setPanel("notebook"); return b.notebookId ?? null; });
+    setNotebookId(b.notebookId ?? null);
     theme.current = null;
     metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
     setMeta(metaRef.current);
@@ -1147,9 +1154,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
       off = next;
       pane!.style.translate = `${off[0]}px ${off[1]}px`;
     };
+    const finger = window.matchMedia("(pointer: coarse)");
     const fit = () => {
       if (asleep.current) return;
-      setNarrow(wrap.clientWidth < 560); setMidW(wrap.clientWidth < 1000); setCompact(wrap.clientWidth < 760); // under 760 the style panel would cover the toolbar: it starts folded
+      const c = finger.matches, w0 = wrap.clientWidth / ui.current; // in the controls' own px; a finger's buttons are wider
+      setCoarse(c); setNarrow(w0 < 560); setTight(w0 < (c ? 1120 : 900)); setCompact(w0 < (c ? 800 : 760)); // compact: the style panel would cover the toolbar, so it starts folded
       const dpr = window.devicePixelRatio || 1;
       onPixel();
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
@@ -1161,6 +1170,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       draw();
     };
     wake.current = () => { asleep.current = false; fit(); };
+    refit.current = fit;
+    finger.addEventListener("change", fit);
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     const moved = new MutationObserver(onPixel); // the layout moves a pane by its style
@@ -1296,7 +1307,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       [x, y] = [ed[0] + t * dx, ed[1] + t * dy];
     }
     // A line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters), more the slower the pen goes, as the original does.
-    const r = raw.current, n = r.length, z = view.current.z, pr = !s.e && prefs.current.boardPressure !== false ? inkPressure(kind, e.pressure, (q) => pressureCurve(q, metaRef.current.pressure)) : 0.5 // the original's: a pen without pressure 0.35, a finger 0.6;
+    const r = raw.current, n = r.length, z = view.current.z, pr = s.e ? 0.5 : pressOf(kind, e.pressure) // the original's: a pen without pressure 0.35, a finger 0.6;
     // A sample nearer the last than half a screen pixel, or than the nib can show, only takes the harder press.
     if (n >= 3 && Math.hypot(x - r[n - 3], y - r[n - 2]) < Math.max(0.55 / z, s.w * 0.065)) { r[n - 1] = Math.max(r[n - 1], pr); return; }
     r.push(x, y, pr);
@@ -1710,7 +1721,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A colour picked from the palette, the any-colour well or the recent row: the pen comes back from the eraser or pan, and an any-colour pick is kept in the recent row. */
   /** A stroke with the pen's (or highlighter's) colour, width and look, no points yet. */
-  const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
+  const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true, ...(markerO !== MARKER_O ? { o: markerO } : {}) } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
   /** Rub out from the last place to here (board units), along the way, so a fast rub leaves nothing between samples. */
   const rubTo = (x: number, y: number, r: number) => {
     const last = eraseLast.current, way: [number, number][] = [];
@@ -1740,7 +1751,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     rubAt: (x, y, px) => { eraseBase.current = strokes.current; eraseLast.current = null; rubTo(x, y, ERASER_PX * px); },
     rubTo: (x, y, px) => rubTo(x, y, ERASER_PX * px),
     rubEnd: () => rubEnd(),
-    pressure: (e) => (tool !== "highlighter" && prefs.current.boardPressure !== false ? inkPressure(e.pointerType, e.pressure, (q) => pressureCurve(q, metaRef.current.pressure)) : 0.5),
+    pressure: (e) => (tool === "highlighter" ? 0.5 : pressOf(e.pointerType, e.pressure)),
     add: (s, px) => { s.p = settle(s.p, undefined, relaxPx(prefs.current.boardSmoothing ?? 0.5) * px); commit([...strokes.current, s]); },
     redraw: () => redraw(),
   };
@@ -1826,7 +1837,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setSize(SIZES[pen.size]);
     setNib(pen.nib ?? "round");
     const patch: Partial<AppSettings> = {};
-    if (pen.pressure !== undefined) patch.boardPressure = pen.pressure;
+    if (pen.pressure !== undefined) Object.assign(patch, pressurePatch(Number(pen.pressure === true ? PRESSURE_AMOUNT : pen.pressure)));
+    if (pen.opacity !== undefined) (pen.tool === "highlighter" ? setMarkerO : setOpacity)(pen.opacity);
     if (pen.smoothing !== undefined) patch.boardSmoothing = pen.smoothing;
     if (pen.holdMs !== undefined) patch.boardHoldMs = pen.holdMs;
     if (Object.keys(patch).length) void useApp.getState().setAppSettings(patch);
@@ -1836,7 +1848,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const keepPen = () => {
     const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as BoardPen["size"];
     if (pens.some((q) => isPen(q, t, colour, sz))) { setNote("That pen is kept already."); return; }
-    void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pr.boardPressure, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
+    void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pressureAmount(pr), opacity: t === "highlighter" ? markerO : opacity, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
     setNote(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
   };
 
@@ -2117,7 +2129,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const openNotebook = async () => {
     try {
       if (!notebookId) setNotebookId((await api.createNotebook({ boardId })).id);
-      setPanel("notebook");
+      setApp({ boardNotebookShown: true }); setMoreOpen(false);
     } catch (e) { setNote(plainError(e)); }
   };
   /** The chosen items scaled about their middle. */
@@ -2991,7 +3003,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   if (ui.current !== uiK) { ui.current = uiK; redraw(); }
   findRef.current = find;
   cropRef.current = cropOn && selN === 1 && chosen()[0]?.t === "image";
-  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  useEffect(() => refit.current(), [uiK]);
   const darkUi = useApp((st) => st.theme.mode) === "dark";
   const palette = tool === "highlighter" ? HIGHLIGHTER_COLOURS : darkUi ? COLOURS_DARK : COLOURS;
   const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
@@ -3000,6 +3012,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const padLast = useRef<number | null>(null);
   const barOn = barMode === "always" || (barMode === "touch" && (coarse || narrow));
   const divider = <span className="mx-1 h-5 w-px bg-[var(--color-border)]" aria-hidden />;
+  // Every bar's button is one cell (`.mz-board-bar`), so a bar's height, and where the things over it start, follow from that.
+  const cell = coarse ? 40 : 28, barH = cell + 10, EDGE = 8;
   // ── The original's chrome: a tool rail on the left, a style panel on the right, a zoom bar bottom left ──
   const railCls = (on: boolean) => `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${on ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
@@ -3038,15 +3052,36 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const textCtx = picked.length ? picked.some((i) => i.t === "text") : tool === "text";
   const noteCtx = picked.length ? picked.some((i) => i.t === "note") : tool === "note";
   const firstShape = picked.find((i): i is BoardShape => i.t === "shape");
-  const firstInk = picked.find((i) => i.t === "shape" || (i.t === "stroke" && !i.e)) as (BoardShape | (BoardStroke & { t: "stroke" })) | undefined;
+  const firstInk = picked.find((i): i is BoardShape | (BoardStroke & { t: "stroke" }) => i.t === "shape" || i.t === "stroke");
+  const penCtx = (tool === "pen" || tool === "highlighter") && !picked.length, markerCtx = firstInk ? firstInk.t === "stroke" && !!firstInk.e : tool === "highlighter";
+  const opacityNow = firstInk ? firstInk.o ?? (markerCtx ? MARKER_O : 1) : markerCtx ? markerO : opacity;
   const colourNow = picked.length ? sharedInk(strokes.current, pickedIx) : colour;
   const onColour = (c: string, kept = false) => { if (picked.length) applyAll((all, k) => recolour(all, k, c)); pickColour(c, kept); };
   const onLook = (p: Look) => { if (picked.length) applyAll((all, k) => restyle(all, k, p)); };
   const FILLS = ["", "paper", "#eef1ff", "#e8f7ee", "#fff4e0", "#fde8e8", "#f3ebff", "ink"];
   const up = chrome && !present, toolsOn = up && shown.tools, topOn = up && shown.top, bottomOn = up && shown.bottom;
-  const panelOpen = up && (compact ? styleHere : shown.style);
-  const foldPanel = (open: boolean) => (compact ? setStyleHere(open) : setApp({ boardStyleShown: open }));
+  const under = bottomOn ? EDGE + barH * (compact ? 2 : 1) + (compact ? 6 : 0) : EDGE, over = EDGE + barH; // how far the bars reach in from the bottom and the top
+  // The notebook takes a side of the board; on its own side the style panel stands beside it, or, with no room for both, waits behind its handle.
+  const notebookOut = up && !!notebookId && shown.notebook, notebookTakes = notebookOut && !compact, styleOver = notebookTakes && shown.notebookSide !== "left" ? NOTEBOOK_W : 0;
+  const panelOpen = up && !(styleOver && tight) && (compact ? styleHere : shown.style);
+  const foldPanel = (open: boolean) => (open && styleOver && tight ? setApp({ boardStyleShown: true, boardNotebookShown: false }) : compact ? setStyleHere(open) : setApp({ boardStyleShown: open }));
+  const dockTab = <EdgeTab side="bottom" what="zoom bar and pages" open onToggle={() => setApp({ boardBottomShown: false })} className="bottom-full left-1/2 -ml-6" />;
+  const fewActions = narrow || (coarse && compact); // the top bar's less used buttons sit behind More
+  const fingerWords = !narrow && (compact || !tight || !coarse);
   const head = (t: string) => <h4 className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
+  /** A slider as the original's: its name, its value, the track. One that changes what is chosen (`held`) is a single undo step, taken as it is let go. */
+  const slider = (label: string, shows: string, r: { min: number; max: number; step: number; value: number }, set: (v: number) => void, held = false) => (
+    <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
+      <span className="flex justify-between">{label}<span className="tabular-nums">{shows}</span></span>
+      <input type="range" aria-label={label} aria-valuetext={shows} {...r} onChange={(e) => set(Number(e.target.value))}
+        onPointerDown={() => { if (held && picked.length) eraseBase.current = strokes.current; }}
+        onPointerUp={() => { if (held && picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
+    </label>
+  );
+  const tryLook = (p: Look) => { strokes.current = restyle(strokes.current, pickedIx, p); redraw(); };
+  const check = (label: string, on: boolean, set: (on: boolean) => void) => (
+    <label className="flex cursor-pointer items-center gap-2 py-1 coarse:min-h-9"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{label}</label>
+  );
   /** The original's Calibrate: a length on the board is really … (a number, or with mm, cm, m or in) sets the board's scale. */
   const calibrateForm = (len: number, label: string) => {
     const m = metaRef.current;
@@ -3066,13 +3101,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const swatch = (c: string, on: boolean, label: string, pick: () => void) => (
     <button key={c || "none"} type="button" aria-label={label} title={label} aria-pressed={on} onClick={pick}
-      className={`h-5 w-5 shrink-0 rounded-full border-2 ${on ? "border-[var(--color-accent)]" : "border-transparent"}`}>
+      className={`h-5 w-5 shrink-0 rounded-full border-2 coarse:h-7 coarse:w-7 ${on ? "border-[var(--color-accent)]" : "border-transparent"}`}>
       <span className="block h-full w-full rounded-full border border-[var(--color-border)]" style={{ background: c === "ink" ? "var(--color-text)" : c === "paper" ? "var(--color-bg)" : c || "transparent", ...(c ? {} : { backgroundImage: "linear-gradient(135deg, transparent 45%, var(--color-danger,#e5484d) 45%, var(--color-danger,#e5484d) 55%, transparent 55%)" }) }} />
     </button>
   );
-  const segCls = (on: boolean) => `flex-1 rounded-md px-1.5 py-1 ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`;
+  const segCls = (on: boolean) => `flex-1 rounded-md px-1.5 py-1 coarse:min-h-9 ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`;
 
   return (
+    <>
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
       onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); }}
       onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
@@ -3090,7 +3126,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (p && !phoneStandalone()) setPdf({ path: p, pages: "1" }); else setNote("This window can't read where a dropped PDF lives: use the PDF button.");
         });
       }}
-      style={meta.paperColor ? { background: meta.paperColor } : undefined}
+      style={{ "--cell": `${cell}px`, ...(meta.paperColor ? { background: meta.paperColor } : {}) } as React.CSSProperties}
       className={`overflow-hidden bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
       <canvas
         ref={canvasRef}
@@ -3112,7 +3148,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {ctx && <BoardMenu key={`${ctx.x},${ctx.y}`} x={ctx.x / uiK} y={ctx.y / uiK} model={buildMenu(ctx)} held={ctx.held} big={coarseNow()} onClose={() => setCtx(null)} />}
       {up && !toolsOn && <EdgeTab side="left" what="tools" open={false} onToggle={() => setApp({ boardToolsShown: true })} className="left-0 top-1/2 -mt-6" />}
       {toolsOn && (
-        <div className={`absolute left-2 z-10 flex ${narrow ? "bottom-14 top-2 items-start" : compact ? "bottom-24 top-14 items-center" : "inset-y-14 items-center"}`}>
+        <div style={{ top: narrow ? EDGE : over + 6, bottom: under + 6 }} className={`absolute left-2 z-10 flex ${narrow ? "items-start" : "items-center"}`}>
         <div className="relative flex max-h-full min-h-0">
         <EdgeTab side="left" what="tools" open onToggle={() => setApp({ boardToolsShown: false })} className="left-full top-1/2 -mt-6" />
         <div ref={railRef} role="toolbar" aria-label="Board tools" aria-orientation="vertical"
@@ -3152,49 +3188,52 @@ export function BoardTab({ boardId }: { boardId: string }) {
           )}
         </div>
       )}
-      {up && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} className="right-0 top-1/2 -mt-6" />}
+      {up && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} style={{ right: styleOver && styleOver - EDGE }} className="top-1/2 -mt-6" />}
       {panelOpen && (
-        <div className={`absolute right-2 z-10 flex items-center ${padOn ? "inset-y-32" : "inset-y-14"}`}>
+        <div style={{ top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className="absolute z-10 flex items-center">
         <div className="relative flex max-h-full min-h-0">
         <EdgeTab side="right" what="style panel" open onToggle={() => foldPanel(false)} className="right-full top-1/2 -mt-6" />
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto flex max-h-full w-56 flex-col overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-xs shadow-md">
+          onClick={(e) => { if (e.detail && (e.target as HTMLElement).matches('input[type="range"], input[type="checkbox"]')) wrapRef.current?.focus({ preventScroll: true }); }} // set by hand: the board's own keys go on working
+          className="pointer-events-auto flex max-h-full w-56 flex-col overflow-y-auto coarse:w-64 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-xs shadow-md">
           {inkCtx && (<>
             {head(picked.length ? "Colour" : tool === "highlighter" ? "Highlighter" : shapeCtx ? "Shape" : tool === "text" ? "Text" : "Pen")}
-            <div className="flex flex-wrap items-center gap-[3px]">
+            <div className={FIVE}>
               {palette.map((c) => swatch(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
-              <label title="Any colour" className="relative h-5 w-5 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--color-border)]" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
+              <label title="Any colour" className="relative h-5 w-5 shrink-0 coarse:h-7 coarse:w-7 cursor-pointer overflow-hidden rounded-full border border-[var(--color-border)]" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
                 <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} onChange={(e) => onColour(e.target.value, true)} className="absolute inset-0 cursor-pointer opacity-0" />
               </label>
               <button type="button" aria-label="Pick a colour from the board" title="Pick a colour from the board" aria-pressed={dropper} onClick={() => setDropper((d) => !d)}
-                className={`grid h-5 w-5 place-items-center rounded-full ${dropper ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Pipette size={13} /></button>
+                className={`grid h-5 w-5 place-items-center rounded-full coarse:h-7 coarse:w-7 ${dropper ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Pipette size={13} /></button>
             </div>
-            {recent.length > 0 && <div className="mt-1 flex flex-wrap gap-1" aria-label="Colours picked before">{recent.map((c) => swatch(c, colourNow === c, `Colour ${c}`, () => onColour(c)))}</div>}
+            {recent.length > 0 && <div className={`mt-1.5 ${FIVE}`} aria-label="Colours picked before">{recent.map((c) => swatch(c, colourNow === c, `Colour ${c}`, () => onColour(c)))}</div>}
           </>)}
           {closedCtx && (<>
             {head("Fill")}
-            <div className="flex flex-wrap gap-1">{FILLS.map((f) => swatch(f, (picked.length ? firstShape?.f ?? "" : fillIn) === f, f ? (f === "ink" ? "Fill with ink" : f === "paper" ? "Fill with the paper" : `Fill ${f}`) : "No fill", () => { setFillIn(f); onLook({ f }); }))}</div>
+            <div className={FIVE}>{FILLS.map((f) => swatch(f, (picked.length ? firstShape?.f ?? "" : fillIn) === f, f ? (f === "ink" ? "Fill with ink" : f === "paper" ? "Fill with the paper" : `Fill ${f}`) : "No fill", () => { setFillIn(f); onLook({ f }); }))}</div>
           </>)}
           {sizeCtx && (<>
             {head(shapeCtx && tool !== "pen" ? "Weight" : "Size")}
-            <div className="flex items-center justify-between">
+            <div className={FIVE}>
               {SIZES.map((w, i) => (
                 <button key={w} type="button" aria-label={`Size ${i + 1}`} aria-pressed={!picked.length && size === w} onClick={() => { setSize(w); if (picked.length) applyAll((all, k) => sizeTo(all, k, i)); }}
-                  className={`flex h-8 w-8 items-center justify-center rounded-md ${!picked.length && size === w ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
-                  <span className="rounded-full bg-[var(--color-text)]" style={{ width: Math.min(16, w + 2), height: Math.min(16, w + 2) }} />
+                  className={`flex h-8 w-8 items-center justify-center rounded-md coarse:h-10 coarse:w-10 ${!picked.length && size === w ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
+                  <span className="rounded-full bg-[var(--color-text)]" style={{ width: Math.min(16, Math.round(w + 2)), height: Math.min(16, Math.round(w + 2)) }} />
                 </button>
               ))}
             </div>
           </>)}
-          {(sizeCtx && tool !== "highlighter") && (
-            <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
-              <span className="flex justify-between">Opacity<span className="tabular-nums">{Math.round((picked.length ? firstInk?.o ?? 1 : opacity) * 100)}%</span></span>
-              <input type="range" aria-label="Opacity" min={10} max={100} step={5} value={Math.round((picked.length ? firstInk?.o ?? 1 : opacity) * 100)}
-                onChange={(e) => { const v = Number(e.target.value) / 100; setOpacity(v); if (picked.length) { strokes.current = restyle(strokes.current, pickedIx, { o: v }); redraw(); } }}
-                onPointerDown={() => { if (picked.length) eraseBase.current = strokes.current; }}
-                onPointerUp={() => { if (picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
-            </label>
-          )}
+          {sizeCtx && slider("Opacity", `${Math.round(opacityNow * 100)}%`, { min: 0.1, max: 1, step: 0.05, value: opacityNow }, (v) => { (markerCtx ? setMarkerO : setOpacity)(v); if (picked.length) tryLook({ o: v }); }, true)}
+          {penCtx && (<>
+            {tool === "pen" && slider("Pressure", percentOr(shown.pressure, "Off"), { min: 0, max: 0.95, step: 0.05, value: shown.pressure }, (v) => setApp(pressurePatch(v)))}
+            {slider("Smoothing", percentOr(shown.smooth, "Off"), { min: 0, max: 1, step: 0.05, value: shown.smooth }, (boardSmoothing) => setApp({ boardSmoothing }))}
+          </>)}
+          {penCtx && tool === "pen" && (<>
+            {head("Behaviour")}
+            {check("Hold to snap shapes", shown.hold > 0, (on) => { if (!on) holdWas.current = shown.hold; setApp({ boardHoldMs: on ? holdWas.current : 0 }); })}
+            {check("Scribble to erase", shown.scribble, (boardScribbleErase) => setApp({ boardScribbleErase }))}
+            {check("Chisel nib", nib === "chisel", (on) => setNib(on ? "chisel" : "round"))}
+          </>)}
           {shapeCtx && (<>
             {head("Line")}
             <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
@@ -3228,15 +3267,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <button type="button" className="mt-3 w-full rounded-lg bg-[var(--color-bg)] px-2 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               onClick={() => applyAll((all, ix) => all.map((it, i) => (ix.includes(i) && it.t === "shape" && it.cv ? { ...it, cv: undefined } : it)))}>Straighten</button>
           )}
-          {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (
-            <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
-              <span className="flex justify-between">Corners<span className="tabular-nums">{picked.length ? firstShape?.rr ?? 0 : corners}</span></span>
-              <input type="range" aria-label="Corners" min={0} max={40} step={1} value={picked.length ? firstShape?.rr ?? 0 : corners}
-                onChange={(e) => { const v = Number(e.target.value); setCorners(v); if (picked.length) { strokes.current = restyle(strokes.current, pickedIx, { rr: v }); redraw(); } }}
-                onPointerDown={() => { if (picked.length) eraseBase.current = strokes.current; }}
-                onPointerUp={() => { if (picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
-            </label>
-          )}
+          {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (() => { const v = picked.length ? firstShape?.rr ?? 0 : corners; return slider("Corners", `${v}`, { min: 0, max: 40, step: 1, value: v }, (rr) => { setCorners(rr); if (picked.length) tryLook({ rr }); }, true); })()}
           {textCtx && (<>
             {head("Text size")}
             <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
@@ -3299,25 +3330,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </>);
           })()}
-          {(tool === "pen" || tool === "highlighter") && !picked.length && (<>
+          {penCtx && (<>
             {head("Pen setups")}
             <div className="flex flex-col gap-0.5">
               {pens.map((q, n) => (
                 <button key={q.id} type="button" aria-pressed={isPen(q, tool, colour, Math.max(0, SIZES.indexOf(size)))} onClick={() => usePen(q)}
-                  className="flex items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]">
+                  className="flex items-center gap-2 rounded px-1.5 py-1 text-left coarse:min-h-10 hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]">
                   <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--color-border)]" style={{ background: q.colour === "ink" ? "var(--color-text)" : q.colour }} />
                   <span className="min-w-0 flex-1 truncate">{q.name}</span><span className="text-[var(--color-text-muted)]">Alt+{n + 1}</span>
                 </button>
               ))}
-              <button type="button" aria-label="Keep this pen" onClick={keepPen} className="flex items-center gap-2 rounded px-1.5 py-1 text-left text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><BookmarkPlus size={14} />Keep this pen</button>
-              {tool === "pen" && <button type="button" aria-pressed={nib === "chisel"} onClick={() => setNib(nib === "chisel" ? "round" : "chisel")} className="flex items-center gap-2 rounded px-1.5 py-1 text-left text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]"><Pencil size={14} />Chisel nib{nib === "chisel" ? " (on)" : ""}</button>}
+              <button type="button" aria-label="Keep this pen" onClick={keepPen} className="flex items-center gap-2 rounded px-1.5 py-1 text-left coarse:min-h-10 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><BookmarkPlus size={14} />Keep this pen</button>
             </div>
           </>)}
           {tool === "eraser" && !picked.length && (<>
             {head("Eraser")}
             <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
               {([["object", "Whole strokes"], ["partial", "Part of a stroke"]] as const).map(([v, l]) => (
-                <button key={v} type="button" aria-pressed={(prefs.current.boardEraser ?? "object") === v} onClick={() => void useApp.getState().setAppSettings({ boardEraser: v })} className={segCls((prefs.current.boardEraser ?? "object") === v)}>{l}</button>
+                <button key={v} type="button" aria-pressed={(shown.eraser ?? "object") === v} onClick={() => void useApp.getState().setAppSettings({ boardEraser: v })} className={segCls((shown.eraser ?? "object") === v)}>{l}</button>
               ))}
             </div>
           </>)}
@@ -3358,7 +3388,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
                 ["Delete (Del)", Trash2, deleteSelection],
               ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
                 <button key={label} type="button" aria-label={label} title={label} onClick={run}
-                  className="flex h-8 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><Icon size={15} /></button>
+                  className="flex h-8 items-center justify-center rounded-md coarse:h-10 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><Icon size={15} /></button>
               ))}
             </div>
           </>)}
@@ -3367,34 +3397,47 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
         </div>
       )}
-      {up && <EdgeTab side="bottom" what="zoom bar and pages" open={shown.bottom} onToggle={() => setApp({ boardBottomShown: !shown.bottom })} className={`left-1/2 -ml-6 ${shown.bottom ? (compact ? "bottom-[5.6rem]" : "bottom-10") : "bottom-0"}`} />}
+      {up && !bottomOn && <EdgeTab side="bottom" what="zoom bar and pages" open={false} onToggle={() => setApp({ boardBottomShown: true })} className="bottom-0 left-1/2 -ml-6" />}
       {!present && (shown.clear || !bottomOn) && (
-        <button type="button" aria-label={shown.clear ? "Show the panels" : "Clear the board"} title={`${shown.clear ? "Bring the panels back" : "Put every panel away"} (${MOD}\\)`} onClick={() => setApp({ boardClear: !shown.clear })}
-          className="pointer-events-auto absolute bottom-2 left-2 z-30 grid h-9 w-9 place-items-center rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] opacity-70 shadow-md hover:text-[var(--color-text)] hover:opacity-100 focus-visible:opacity-100">{shown.clear ? <PanelsTopLeft size={17} /> : <Expand size={17} />}</button>
+        <button type="button" aria-label={shown.clear ? "Show the panels" : "Clear the board"} title={`${shown.clear ? "Bring the panels back" : "Put every panel away"} (${MOD}\\)`} onClick={() => setApp({ boardClear: !shown.clear })} style={{ width: barH, height: barH }}
+          className="pointer-events-auto absolute bottom-2 left-2 z-30 grid place-items-center rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] opacity-70 shadow-md hover:text-[var(--color-text)] hover:opacity-100 focus-visible:opacity-100">{shown.clear ? <PanelsTopLeft size={17} /> : <Expand size={17} />}</button>
       )}
-      {bottomOn && (
-        <div role="toolbar" aria-label="Zoom"
-          className={`pointer-events-auto absolute left-2 z-30 flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-md ${compact ? "bottom-14" : "bottom-2"}`}
-          style={stripOn ? { bottom: "calc(min(34%, 220px) + 1rem)" } : undefined}>
-          <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => zoomMid(0.8)} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus size={15} /></button>
-          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[3rem] rounded px-1 py-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
-          <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => zoomMid(1.25)} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus size={15} /></button>
+      {bottomOn && ( // one line: the zoom bar at the left and the pages in the middle, pushed along when that is too near; under that, a line each
+        <div className={`pointer-events-none absolute inset-x-2 z-30 grid items-end ${compact ? "grid-cols-1 gap-1.5" : "grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(0,1fr)]"}`}
+          style={{ bottom: stripOn ? "calc(min(34%, 220px) + 1rem)" : EDGE }}>
+        <div className={`w-max max-w-full ${compact ? "" : "pr-2"}`}>
+        <div className="relative">
+        {compact && dockTab}
+        <div role="toolbar" aria-label="Zoom" className="mz-board-bar pointer-events-auto flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-xs shadow-md">
+          <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => zoomMid(0.8)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus /></button>
+          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[3rem] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
+          <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => zoomMid(1.25)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus /></button>
           {(coarse || navigator.maxTouchPoints > 0) && (
             <button type="button" aria-label={`One finger ${fingerPans() ? "pans" : "draws"}`} aria-pressed={fingerPans()} title={fingerPans() ? "One finger moves the board; a pen draws. Press for a finger that draws." : "One finger draws. Press for a finger that moves the board, with a pen to draw."}
               onClick={() => { const boardTouch = fingerPans() ? "draw" : "pan"; setApp({ boardTouch }); setNote(boardTouch === "pan" ? "One finger moves the board now, and a pen draws" : "One finger draws now; two move the board"); }}
-              className={`flex items-center gap-1 rounded px-1.5 py-1.5 ${fingerPans() ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Pointer size={15} />{!narrow && <span>{fingerPans() ? "Finger pans" : "Finger draws"}</span>}</button>
+              className={`flex items-center gap-1 rounded px-1.5 ${fingerPans() ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Pointer />{fingerWords && <span className="whitespace-nowrap">{fingerPans() ? "Finger pans" : "Finger draws"}</span>}</button>
           )}
-          <button type="button" aria-label="Ruler stencil" title="Ruler: draw along its edge; drag it to move, the knob to turn" aria-pressed={stencilOn === "ruler"} onClick={() => toggleStencil("ruler")} className={`rounded p-1.5 ${stencilOn === "ruler" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Ruler size={15} /></button>
-          <button type="button" aria-label="Protractor stencil" title="Protractor: draw round its edge for an arc; drag it to move, the knob to turn" aria-pressed={stencilOn === "protractor"} onClick={() => toggleStencil("protractor")} className={`rounded p-1.5 ${stencilOn === "protractor" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Gauge size={15} /></button>
-          <button type="button" aria-label="Zoom pad" title="Zoom pad: write large in a strip, it lands small on the board" aria-pressed={stripOn} onClick={toggleStrip} className={`rounded p-1.5 ${stripOn ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><PenLine size={15} /></button>
+          <button type="button" aria-label="Ruler stencil" title="Ruler: draw along its edge; drag it to move, the knob to turn" aria-pressed={stencilOn === "ruler"} onClick={() => toggleStencil("ruler")} className={`rounded ${stencilOn === "ruler" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Ruler /></button>
+          <button type="button" aria-label="Protractor stencil" title="Protractor: draw round its edge for an arc; drag it to move, the knob to turn" aria-pressed={stencilOn === "protractor"} onClick={() => toggleStencil("protractor")} className={`rounded ${stencilOn === "protractor" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Gauge /></button>
+          <button type="button" aria-label="Zoom pad" title="Zoom pad: write large in a strip, it lands small on the board" aria-pressed={stripOn} onClick={toggleStrip} className={`rounded ${stripOn ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><PenLine /></button>
           {!narrow && <>
           <span aria-hidden className="mx-0.5 h-4 w-px bg-[var(--color-border)]" />
-          <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board (Shift+1)" onClick={fitNow} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
-          <button type="button" aria-label="Paper and pen" title="Paper, units, one finger, pressure (Ctrl+' steps the paper)" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)} className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
-          <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())} className={`rounded p-1.5 ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search size={15} /></button>
+          <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board (Shift+1)" onClick={fitNow} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 /></button>
+          <button type="button" aria-label="Paper and pen" title="Paper, units, one finger, pressure (Ctrl+' steps the paper)" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)} className={`rounded ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 /></button>
+          <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())} className={`rounded ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search /></button>
           </>}
-          <button type="button" aria-label="Clear the board" title={`Put every panel away (${MOD}\\)`} onClick={() => setApp({ boardClear: true })} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Expand size={15} /></button>
+          <button type="button" aria-label="Clear the board" title={`Put every panel away (${MOD}\\)`} onClick={() => setApp({ boardClear: true })} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Expand /></button>
         </div>
+        </div>
+        </div>
+        <PageStrip brief={narrow || (tight && !compact)} tab={!compact && dockTab} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} />
+        </div>
+      )}
+      {notebookId && (
+        <NotebookPanel notebookId={notebookId} boardId={boardId} out={notebookOut} side={shown.notebookSide === "left" ? "left" : "right"} full={compact} chrome={up} say={setNote}
+          onOut={(boardNotebookShown) => setApp({ boardNotebookShown })} onSide={(boardNotebookSide) => setApp({ boardNotebookSide })}
+          top={topOn ? over + (compact && moreOpen ? 2 * (cell + 2) : 0) + (shown.notebookSide === "left" || compact ? 22 : 6) : EDGE + 14 /* past the top bar's handle */} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={shown.notebookSide === "left" && toolsOn && !compact ? 80 : EDGE}
+          handle={(open, onToggle, className) => <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />} />
       )}
       {up && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
       <div className={`pointer-events-none absolute top-2 flex w-max flex-col items-start gap-1 ${toolsOn && narrow ? "left-16 max-w-[calc(100%-5rem)]" : "left-2 max-w-[calc(100%-1rem)]"}${present ? " hidden" : ""}`}>
@@ -3402,63 +3445,62 @@ export function BoardTab({ boardId }: { boardId: string }) {
       <div className="relative">
       <EdgeTab side="top" what="board actions" open onToggle={() => setApp({ boardTopShown: false })} className="left-1/2 top-full -ml-6" />
       <div role="toolbar" aria-label="Board actions"
-        className="pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-md">
+        className="mz-board-bar pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-md">
         <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!hist.u} onClick={() => step(true)}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 size={16} /></button>
+          className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 /></button>
         <button type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.r} onClick={() => step(false)}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Redo2 size={16} /></button>
+          className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Redo2 /></button>
         {divider}
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={16} /></button>
+          className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus /></button>
         {!phoneStandalone() && (joined ? <JoinedBadge boardId={boardId} joined={joined} /> : <BoardShareButton boardId={boardId} onShare={onShare} />)}
-        {narrow && (
+        {fewActions && (
           <button type="button" aria-label="More tools" title="More: PDF, flowchart, calculator, sound, history, present" aria-pressed={moreOpen} onClick={() => setMoreOpen((m) => !m)}
-            className={`rounded p-1.5 ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal size={16} /></button>
+            className={`rounded ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal /></button>
         )}
-        {(!narrow || moreOpen) && (
-        <div className={narrow ? "flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
+        {(!fewActions || moreOpen) && (
+        <div className={fewActions ? "flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
         {!phoneStandalone() && <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
-          className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={16} /></button>}
+          className={`rounded ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText /></button>}
         <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
-          className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={16} /></button>
+          className={`rounded ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow /></button>
         <button type="button" aria-label="Export" title="Export: PDF, PNG or SVG, with a look first" onClick={() => setExportOn(true)}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown size={16} /></button>
+          className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown /></button>
         {divider}
         <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={toggleCalc}
-          className={`rounded p-1.5 ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator size={16} /></button>
+          className={`rounded ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator /></button>
         {sound.mode === "recording" ? (
-          <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded p-1.5 text-[var(--color-danger,#e5484d)]"><Mic size={16} className="animate-pulse" /><span className="text-xs">Recording</span></button>
+          <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded text-[var(--color-danger,#e5484d)]"><Mic className="animate-pulse" /><span className="text-xs">Recording</span></button>
         ) : sound.ms === null ? (
           <button type="button" aria-label="Record sound" title="Record sound while you draw; playback replays the strokes in time with it" onClick={() => void sound.start()}
-            className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Mic size={16} /></button>
+            className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Mic /></button>
         ) : (
           <span role="group" aria-label="Recording" className="flex items-center gap-0.5">
             <button type="button" aria-label={sound.mode === "playing" ? "Pause replay" : "Play the recording"} title={sound.mode === "playing" ? "Pause" : "Play the sound and replay the drawing"} onClick={() => (sound.mode === "playing" ? sound.pause() : playSound())}
-              className="rounded p-1.5 text-[var(--color-accent)]">{sound.mode === "playing" ? <Pause size={16} /> : <Play size={16} />}</button>
+              className="rounded text-[var(--color-accent)]">{sound.mode === "playing" ? <Pause /> : <Play />}</button>
             {sound.mode !== "idle" && (
               <>
                 <input type="range" aria-label="Replay position" min={0} max={sound.ms} value={Math.min(sound.pos, sound.ms)} onChange={(e) => sound.seek(Number(e.target.value))} className="w-24" />
-                <button type="button" aria-label="Stop the replay" title="Stop and show the whole board" onClick={sound.finish} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>
+                <button type="button" aria-label="Stop the replay" title="Stop and show the whole board" onClick={sound.finish} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X /></button>
               </>
             )}
             <span className="text-xs tabular-nums text-[var(--color-text-muted)]">{clock(sound.mode === "idle" ? sound.ms : sound.pos)}</span>
-            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 size={13} /></button>
+            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
           </span>
         )}
-        <button type="button" aria-label="Notebook" title={notebookId ? "The meeting notebook: recording, transcript, speakers, to-dos" : "Record a meeting: transcript, speakers, a write-up with decisions and to-dos on this board"} aria-pressed={panel === "notebook"} onClick={() => (panel === "notebook" ? setPanel(null) : void openNotebook())}
-          className={`rounded p-1.5 ${panel === "notebook" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><NotebookPen size={16} /></button>
+        <button type="button" aria-label="Notebook" title={notebookId ? "The meeting notebook: recording, transcript, speakers, to-dos" : "Record a meeting: transcript, speakers, a write-up with decisions and to-dos on this board"} aria-pressed={notebookOut} onClick={() => (notebookOut ? setApp({ boardNotebookShown: false }) : void openNotebook())}
+          className={`rounded ${notebookOut ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><NotebookPen /></button>
         <button type="button" aria-label="History" title="Versions of this board: step back, restore (Ctrl+Shift+H)" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p ? null : "history"))}
-          className={`rounded p-1.5 ${panel === "history" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><History size={16} /></button>
+          className={`rounded ${panel === "history" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><History /></button>
         <button type="button" aria-label="Present" title="Present this page full-window (F5; Esc leaves)" onClick={() => startPresent()}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Presentation size={16} /></button>
+          className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Presentation /></button>
         </div>
         )}
       </div>
       </div>
       )}
       {panel && ( // clear of the tools at the left and the fold tab above
-      <div className={`flex flex-col ${topOn ? "mt-3" : ""} ${toolsOn && !narrow ? "ml-[4.5rem] max-w-[calc(100%-4.5rem)]" : "max-w-full"}`}>
-      {panel === "notebook" && notebookId && <NotebookPanel notebookId={notebookId} boardId={boardId} />}
+      <div style={{ marginLeft: (toolsOn && !narrow ? 72 : 0) + (notebookTakes && shown.notebookSide === "left" ? NOTEBOOK_W : 0) }} className={`flex flex-col ${topOn ? "mt-3" : ""}`}>
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
         setBoardAs(b);
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });
@@ -3470,13 +3512,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph}
         onPreview={(g) => { const next = [...strokes.current]; graphBase.current ??= strokes.current; next[sel.current[0]!] = g; strokes.current = next; redraw(); }}
         onApply={(g) => { if (graphBase.current) { strokes.current = graphBase.current; graphBase.current = null; } const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
-      {exportOn && canvasRef.current && wrapRef.current && createPortal((() => {
-        const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
-        lists.current[cur.current] = strokes.current;
-        return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
-          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current,
-          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })) }} />;
-      })(), wrapRef.current)}
       {regionPick && canvasRef.current && wrapRef.current && createPortal(<RegionPick canvas={canvasRef.current} view={view} redraw={redraw} done={regionPick} />, wrapRef.current)}
       {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); canvasRef.current?.focus(); }} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
@@ -3485,7 +3520,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }} />}
       {(tool === "symbol" || tool === "wire") && layerRef.current && createPortal(
         <div role="toolbar" aria-label="Parts" onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute bottom-12 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-1 text-xs shadow-md">
+          style={{ bottom: under + 20 }} className="pointer-events-auto absolute left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-1 text-xs shadow-md">
           <button type="button" aria-pressed={tool === "wire"} title="Wire: drag from a terminal to a terminal (W)" onClick={() => setTool(tool === "wire" ? "symbol" : "wire")}
             className={`flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 ${tool === "wire" ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
             <svg viewBox="0 0 32 32" width={24} height={24} aria-hidden><path d="M4 22h10V10h14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /><circle cx={4} cy={22} r={2.6} fill="currentColor" /><circle cx={28} cy={10} r={2.6} fill="currentColor" /></svg>Wire
@@ -3526,7 +3561,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {padOn && layerRef.current && createPortal(
         <div role="slider" aria-label="Zoom pad" aria-orientation="vertical" aria-valuemin={5} aria-valuemax={2400} aria-valuenow={Math.round(view.current.z * 100)} aria-valuetext={`${Math.round(view.current.z * 100)}%`} title="Zoom pad: drag up to zoom in, down to zoom out; double-tap to fit" tabIndex={0}
-          style={{ touchAction: "none" }}
+          style={{ touchAction: "none", bottom: under + 6 }}
           onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); padLast.current = e.clientY; }}
           onPointerMove={(e) => {
             if (padLast.current === null) return;
@@ -3538,7 +3573,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           onPointerUp={() => { padLast.current = null; }} onPointerCancel={() => { padLast.current = null; }}
           onDoubleClick={fitNow}
           onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { zoomMid(e.key === "ArrowUp" ? 1.15 : 1 / 1.15); e.preventDefault(); e.stopPropagation(); } }}
-          className="pointer-events-auto absolute bottom-14 right-3 z-10 flex h-16 w-16 select-none flex-col items-center justify-between rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] py-1.5 text-[var(--color-text-muted)] opacity-90 shadow-md">
+          className="pointer-events-auto absolute right-3 z-10 flex h-16 w-16 select-none flex-col items-center justify-between rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] py-1.5 text-[var(--color-text-muted)] opacity-90 shadow-md">
           <ZoomIn size={14} /><span className="h-px w-6 bg-[var(--color-border)]" /><ZoomOut size={14} />
         </div>
       , layerRef.current)}
@@ -3632,21 +3667,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       )}
       </div>
-      {bottomOn && <PageStrip right={midW && !compact} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} />}
       </div>
       {present && (
         <div role="toolbar" aria-label="Presenting"
-          className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs opacity-70 shadow-md transition-opacity focus-within:opacity-100 hover:opacity-100">
-          <button type="button" aria-label="Previous page" disabled={curN === 0 && frameN <= 0} onClick={() => presentStep(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={16} /></button>
+          className="mz-board-bar pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] text-xs opacity-70 shadow-md transition-opacity focus-within:opacity-100 hover:opacity-100">
+          <button type="button" aria-label="Previous page" disabled={curN === 0 && frameN <= 0} onClick={() => presentStep(-1)} className="rounded-full disabled:opacity-40"><ChevronLeft /></button>
           <span aria-live="polite" className="max-w-40 truncate px-1 tabular-nums">{pageName(pages[curN] ?? pages[0], curN)} · {curN + 1} / {pages.length}{frameN >= 0 && ` · frame ${frameN + 1} / ${framesOf(strokes.current).length}`}</span>
-          <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1 && (frameN < 0 || frameN >= framesOf(strokes.current).length - 1)} onClick={() => presentStep(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={16} /></button>
+          <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1 && (frameN < 0 || frameN >= framesOf(strokes.current).length - 1)} onClick={() => presentStep(1)} className="rounded-full disabled:opacity-40"><ChevronRight /></button>
           {divider}
           <button type="button" aria-label="Laser pointer" title="Laser pointer (L)" aria-pressed={laserOn} onClick={() => { presentTool.current = "laser"; setLaserOn(true); }}
-            className={`rounded p-1 ${laserOn ? "text-[var(--color-accent)]" : ""}`}><Crosshair size={15} /></button>
+            className={`rounded-full ${laserOn ? "text-[var(--color-accent)]" : ""}`}><Crosshair /></button>
           <button type="button" aria-label="Ink that fades" title="Ink that fades (I)" aria-pressed={!laserOn} onClick={() => { presentTool.current = "ink"; setLaserOn(false); }}
-            className={`rounded p-1 ${!laserOn ? "text-[var(--color-accent)]" : ""}`}><Pen size={15} /></button>
+            className={`rounded-full ${!laserOn ? "text-[var(--color-accent)]" : ""}`}><Pen /></button>
           {divider}
-          <button type="button" aria-label="Leave Present mode" title="Leave (Esc)" onClick={stopPresent} className="rounded p-1"><X size={16} /></button>
+          <button type="button" aria-label="Leave Present mode" title="Leave (Esc)" onClick={stopPresent} className="rounded-full"><X /></button>
         </div>
       )}
       {stripOn && !present && <WritingStrip host={stripHost} box={stripBox} repaint={stripPaint} onClose={toggleStrip} />}
@@ -3678,22 +3712,34 @@ export function BoardTab({ boardId }: { boardId: string }) {
           : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(32rem,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
     </div>
+      {/* beside the board, not in it: its keys, pastes and drops are not the board's */}
+      {exportOn && canvasRef.current && (() => {
+        const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
+        lists.current[cur.current] = strokes.current;
+        return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
+          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current,
+          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })) }} />;
+      })()}
+    </>
   );
 }
 
+let foldKeys: { id: string; board: HTMLElement | null } | null = null; // pressed from the keyboard: the tab that comes in its place takes it on (the setting is saved first, so it comes a moment later)
 /** The handle on a panel's inner edge: folds it away, and stays at the board's edge to bring it back. */
-function EdgeTab({ side, what, open, onToggle, className }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string }) {
+function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode }) {
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
   const shape = { left: "rounded-r-lg border-l-0", right: "rounded-l-lg border-r-0", top: "rounded-b-lg border-t-0", bottom: "rounded-t-lg border-b-0" }[side];
+  const me = useRef<HTMLButtonElement>(null), boardOfMe = () => me.current?.closest<HTMLElement>("[data-board-tab]") ?? null;
+  useEffect(() => { if (foldKeys && foldKeys.id === id && foldKeys.board === boardOfMe()) { foldKeys = null; me.current?.focus({ preventScroll: true }); } }, [id]);
   const toggle = (e: React.MouseEvent) => { // the folded tab is another button in another place: the keyboard goes on from it, and after a click the board's own keys still work
-    const board = e.currentTarget.closest<HTMLElement>("[data-board-tab]"), byKey = !e.detail;
+    const board = boardOfMe();
+    if (e.detail) board?.focus({ preventScroll: true }); else foldKeys = { id, board };
     onToggle();
-    requestAnimationFrame(() => (byKey ? board?.querySelector<HTMLElement>(`[data-edge-tab="${side}"]`) : board)?.focus({ preventScroll: true }));
   };
   return (
-    <button type="button" data-edge-tab={side} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
-      className={`pointer-events-auto absolute z-10 grid place-items-center border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm after:absolute after:-inset-1.5 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : "h-12 w-4"} ${shape} ${className}`}><Icon size={13} /></button>
+    <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
+      className={`pointer-events-auto absolute z-10 grid place-items-center border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm after:absolute after:-inset-1.5 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : `h-12 ${!open && icon ? "w-6" : "w-4"}`} ${shape} ${className}`}>{!open && icon ? icon : <Icon size={13} />}</button>
   );
 }
 

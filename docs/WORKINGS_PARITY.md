@@ -310,6 +310,11 @@ Counted from the status column when round two ended.
 - **Round three** closed the whole round-two hand-off list (above).
 - **Round four** closed round three's hand-off list (above).
 - **Round five** closed the last three small gaps (above).
+- **The user's review of 0.23.8 (16 Dec)** found what the rounds had missed. **Export** is the original's window now: a
+  large live preview of every page (the first 24, then how many more) on the paper chosen, the choices beside it, the
+  size it comes out, and a file name that follows the format. Paper works for every page too, and **Frames** (the
+  original's Pages) makes a sheet of each frame. **The pen's panel** has Opacity, Pressure, Smoothing, Hold to snap and
+  Scribble to erase. Check: `pw/r16-export.mjs <screen> <theme>`, `pw/r16-pens.mjs`.
 
 ## What's left
 
@@ -331,5 +336,4 @@ Nothing the original does that a user would miss; what differs is on purpose:
 - **Import, on purpose:** a `.dpo`'s PDF pages are left out and named in the note it leaves (place the PDF itself);
   the original's data node comes in as a box and a curved (S) connector as a straight one, as boards have no
   parallelogram or S route; everything else in the format comes across.
-- **Not checked:** real touch or a pen (no device here), the native window and WebKit, Android on a device, saving an
-  export to disk through the save dialog.
+- **Not checked:** real touch or a pen (no device here), the native window and WebKit, Android on a device.

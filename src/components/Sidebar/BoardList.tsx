@@ -23,10 +23,11 @@ export async function newBoard(title = "Untitled board", projectId?: string): Pr
   return b.id;
 }
 
-/** Start a meeting notebook on a board of its own and open it (its panel opens with the board). */
+const showNotebook = () => useApp.getState().setAppSettings({ boardNotebookShown: true });
+/** Start a meeting notebook on a board of its own and open it, with its panel out. */
 export async function newNotebook(projectId?: string): Promise<string> {
   const nb = await api.createNotebook({ projectId });
-  await useApp.getState().loadBoards();
+  await Promise.all([useApp.getState().loadBoards(), showNotebook()]);
   openBoard(nb.boardId);
   return nb.id;
 }
@@ -35,6 +36,7 @@ export async function newNotebook(projectId?: string): Promise<string> {
 export async function tryNotebook(): Promise<string> {
   const empty = (await api.listNotebooks().catch(() => [])).filter(isEmptyNotebook).sort((a, b) => b.createdAt - a.createdAt)[0];
   if (empty) {
+    void showNotebook();
     openBoard(empty.boardId);
     return empty.id;
   }

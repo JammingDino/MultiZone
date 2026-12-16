@@ -25,12 +25,25 @@ export function zoomAt(v: View, sx: number, sy: number, factor: number): View {
 
 /**
  * A stroke's drawn width at a point's pressure (0 to 1): the original app's curve (a smoothstep, thinning 0.6), scaled so the
- * middle pressure (a mouse, or a pen at rest) draws exactly `w`; the ends are 0.57 w and 1.43 w.
+ * middle pressure (a mouse, or a pen at rest) draws exactly `w`; the ends are 0.57 w and 1.43 w. A pen set to answer pressure
+ * more than that keeps samples a little past 0 and 1 (`withAmount`), where the width runs on in a straight line.
  */
 export const widthAt = (w: number, pressure: number) => {
-  const p = Math.min(1, Math.max(0, pressure));
-  return (w * (0.4 + 0.6 * p * p * (3 - 2 * p))) / 0.7;
+  const p = Math.min(1.6, Math.max(-0.6, pressure));
+  return (w * (0.4 + 0.6 * (p < 0 ? p : p > 1 ? p : p * p * (3 - 2 * p)))) / 0.7;
 };
+/** The amount today's lines are drawn with. */
+export const PRESSURE_AMOUNT = 0.6;
+/**
+ * The pressure to keep for a press of `p` when the Pressure setting is `t`, the original's thinning: a line of width
+ * `1 - t + t * ease(p)`, set so the middle press draws the pen's own width. The amount is settled as the line is written,
+ * in the pressure itself, so a line already on a board never changes; 0.6, what `widthAt` draws, keeps it as it came.
+ */
+export function withAmount(p: number, t: number): number {
+  if (t === PRESSURE_AMOUNT) return p;
+  const q = Math.min(1, Math.max(0, p)), e = ((0.7 * (1 - t + t * q * q * (3 - 2 * q))) / (1 - t / 2) - 0.4) / 0.6;
+  return Math.round((e <= 0 || e >= 1 ? e : 0.5 - Math.sin(Math.asin(1 - 2 * e) / 3)) * 1e4) / 1e4; // the ease the other way
+}
 
 /** The ends of a stroke run narrower, as the original's nib does: from 0.6 of the width at the tip to full over `2.5 w` of line. */
 export const taperAt = (along: number, total: number, w: number) => {

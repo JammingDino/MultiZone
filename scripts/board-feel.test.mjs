@@ -95,3 +95,23 @@ test("the pen's eraser end is known by its button, pressed or hovering; a mouse'
   assert.equal(isEraserEnd({ pointerType: "pen", button: 0, buttons: 1 }), false);
   assert.equal(isEraserEnd({ pointerType: "mouse", button: 4, buttons: 32 }), false);
 });
+
+test("Pressure as an amount: the middle press always draws the pen's width, 0 one width, 0.6 what came in, and the original's thinning between", async () => {
+  const { withAmount, widthAt } = await import("../src/lib/board.ts"), { pressureAmount, pressurePatch } = await import("../src/lib/boardFeel.ts");
+  const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-3, `${m}: ${a} and ${b}`);
+  for (const t of [0, 0.2, 0.6, 0.8, 0.95]) for (const p of [0, 0.1, 0.3, 0.5, 0.75, 1]) {
+    const ease = p * p * (3 - 2 * p), theirs = (q) => 1 - t + t * q; // freehand.js radius(), over its width at the middle press
+    near(widthAt(4, withAmount(p, t)), (4 * theirs(ease)) / theirs(0.5), `amount ${t}, press ${p}`);
+  }
+  assert.equal(withAmount(0.37, 0.6), 0.37, "today's setting keeps a press as it came");
+  near(widthAt(2, 5), widthAt(2, 1.6), "a wild pressure is held");
+  assert.equal(pressureAmount({ boardPressure: false, boardPressureAmount: 0.6 }), 0, "off today is none");
+  assert.equal(pressureAmount({ boardPressure: true }), 0.6, "on today is 60%");
+  assert.deepEqual(pressurePatch(0), { boardPressure: false });
+});
+
+test("a highlighter's opacity can be set, and at its own 40% is left out", async () => {
+  const { restyle } = await import("../src/lib/boardStyle.ts"), hl = [{ t: "stroke", c: "#ff0", w: 22, e: true, p: [0, 0, 0.5] }];
+  assert.equal(restyle(hl, [0], { o: 1 })[0].o, 1);
+  assert.ok(!("o" in restyle(restyle(hl, [0], { o: 0.8 }), [0], { o: 0.4 })[0]));
+});

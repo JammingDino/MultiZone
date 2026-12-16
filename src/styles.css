@@ -1409,11 +1409,9 @@ html.glass .mz-splash-tile {
     min-width: 2.5rem;
   }
 
-  /* The board's tool strip and page strip lay their buttons out themselves
-     (they wrap on a narrow board), so they are grown here, by name, not
-     button by button. */
-  [role="toolbar"][aria-label="Board tools"] button,
-  [role="group"][aria-label="Pages"] button {
+  /* The board's tool strip lays its buttons out itself, so they are grown
+     here, by name, not button by button. Its bars have `.mz-board-bar`. */
+  [role="toolbar"][aria-label="Board tools"] button {
     min-height: 2.5rem;
     min-width: 2.5rem;
     display: inline-flex;
@@ -1438,6 +1436,24 @@ html.glass .mz-splash-tile {
   input[type="number"] {
     min-height: 2.5rem;
   }
+}
+
+/* Every bar on a board (top, zoom, pages, presenting) is a row of one cell:
+   the same height, icon and middle line, with a mouse or a finger. BoardTab
+   sets `--cell` (28px, 40 for a finger) and works out the bars' height from it. */
+.mz-board-bar { padding: 4px; }
+.mz-board-bar button {
+  min-width: var(--cell);
+  height: var(--cell);
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+.mz-board-bar input { height: var(--cell); min-height: 0; }
+.mz-board-bar button > svg { width: 16px; height: 16px; flex-shrink: 0; }
+@media (pointer: coarse) {
+  .mz-board-bar button > svg { width: 18px; height: 18px; }
 }
 
 /* Nothing on a touchscreen has a hover state a finger can produce, and leaving

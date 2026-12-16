@@ -3,6 +3,7 @@ import { ToggleRow } from "@/components/common/Toggle";
 import { OptionCards, SliderRow } from "../controls";
 import { PEN_COLOURS } from "@/lib/ink";
 import { cleanPens } from "@/lib/boardPens";
+import { percentOr, pressureAmount, pressurePatch } from "@/lib/boardFeel";
 
 /**
  * Boards (Settings → Boards): what a right click does, how a pen feels, and how a new board starts.
@@ -30,6 +31,8 @@ export function BoardsTab() {
         <ToggleRow label="Colour and style" description="On the right side. Starts folded on a phone, where it would cover the board." checked={s.boardStyleShown} onChange={(boardStyleShown) => set({ boardStyleShown })} />
         <ToggleRow label="Actions" description="Undo, send to a chat, share, export and the rest, along the top." checked={s.boardTopShown} onChange={(boardTopShown) => set({ boardTopShown })} />
         <ToggleRow label="Zoom and pages" description="Along the bottom." checked={s.boardBottomShown} onChange={(boardBottomShown) => set({ boardBottomShown })} />
+        <ToggleRow label="Notebook" description="On a board with a recording or a transcript." checked={s.boardNotebookShown} onChange={(boardNotebookShown) => set({ boardNotebookShown })} />
+        <OptionCards value={s.boardNotebookSide} onChange={(boardNotebookSide) => set({ boardNotebookSide })} options={[["right", "Notebook on the right"], ["left", "Notebook on the left"]]} />
         <div className="mt-3"><OptionCards value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Control size: automatic", "Bigger on a large screen with small pixels, such as 4K at 100%."], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} /></div>
       </section>
       <section>
@@ -85,16 +88,18 @@ export function BoardsTab() {
             options={[[0, "Fine"], [1, "Medium"], [2, "Thick"], [3, "Bold"], [4, "Marker"]]}
           />
           <OptionCards value={s.boardNib} onChange={(boardNib) => set({ boardNib })} options={[["round", "Round nib"], ["chisel", "Chisel nib", "Thick across the nib, thin along it, like a calligraphy pen."]]} />
-          <ToggleRow label="Pen pressure" description="A harder press draws a wider line. Off draws one width." checked={s.boardPressure} onChange={(boardPressure) => set({ boardPressure })} />
+          <SliderRow label="Opacity" value={s.boardOpacity} min={0.1} max={1} step={0.05} display={`${Math.round(s.boardOpacity * 100)}%`} onChange={(boardOpacity) => set({ boardOpacity })} />
+          <SliderRow label="Highlighter opacity" value={s.boardHighlighterOpacity} min={0.1} max={1} step={0.05} display={`${Math.round(s.boardHighlighterOpacity * 100)}%`} onChange={(boardHighlighterOpacity) => set({ boardHighlighterOpacity })} />
+          <SliderRow label="Pressure" value={pressureAmount(s)} min={0} max={0.95} step={0.05} display={percentOr(pressureAmount(s), "Off")} onChange={(v) => set(pressurePatch(v))} />
           <SliderRow
             label="Smoothing"
             value={s.boardSmoothing}
             min={0} max={1} step={0.05}
-            display={s.boardSmoothing === 0 ? "Least" : `${Math.round(s.boardSmoothing * 100)}%`}
+            display={percentOr(s.boardSmoothing, "Off")}
             onChange={(boardSmoothing) => set({ boardSmoothing })}
           />
           <SliderRow
-            label="Hold to snap to a shape"
+            label="Hold to snap shapes"
             value={s.boardHoldMs}
             min={0} max={1500} step={50}
             display={s.boardHoldMs === 0 ? "Off" : `${s.boardHoldMs} ms`}
@@ -124,7 +129,7 @@ export function BoardsTab() {
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Export</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">What a board&apos;s Export dialog starts with. Changing a choice there changes it here too.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">What a board&apos;s Export window starts with. Changing a choice there changes it here too.</p>
         <div className="flex flex-col gap-3">
           <OptionCards value={s.boardExportTheme} onChange={(boardExportTheme) => set({ boardExportTheme })} options={[["auto", "Match the app", "Ink and paper of a PNG or SVG as the app shows them now."], ["light", "Light"], ["dark", "Dark"]]} />
           <OptionCards value={s.boardExportClear ? 1 : 0} onChange={(v) => set({ boardExportClear: v === 1 })} options={[[1, "Transparent background", "Only what is on the board, ready for a slide of any colour."], [0, "Paper colour"]]} />
@@ -179,7 +184,7 @@ function PenSetups() {
             <span className="h-4 w-4 rounded-full border border-[var(--color-border)]" style={{ background: p.colour === "ink" ? "var(--color-text)" : p.colour }} />
             <input aria-label={`Name of pen ${n + 1}`} value={p.name} maxLength={40} onChange={(e) => put(p.id, { name: e.target.value })}
               className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
-            <span className="text-[var(--color-text-muted)]">{p.tool === "pen" ? "Pen" : "Highlighter"}, {["thin", "medium", "thick"][p.size]}{p.nib === "chisel" ? ", chisel" : ""}{p.pressure === false ? ", no pressure" : ""}</span>
+            <span className="text-[var(--color-text-muted)]">{p.tool === "pen" ? "Pen" : "Highlighter"}, {["thin", "medium", "thick"][p.size]}{p.nib === "chisel" ? ", chisel" : ""}{p.pressure === false || p.pressure === 0 ? ", no pressure" : ""}</span>
             <button type="button" aria-label={`Forget ${p.name}`} onClick={() => set({ boardPens: pens.filter((q) => q.id !== p.id) })} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Forget</button>
           </li>
         ))}
