@@ -3104,7 +3104,9 @@ async fn run_participant_turn_inner(
         push_system_note(&mut api_messages, note.clone());
     }
     if let Some(run) = &research_run {
-        push_system_note(&mut api_messages, crate::research::brief(run, crate::research::required(&ctx.db).await));
+        let searches: Vec<String> = tools.iter().filter(|t| tools::smart_search::is_web_search(t)).map(|t| t.function.name.clone()).collect();
+        let brief = crate::research::brief(run, crate::research::required(&ctx.db).await);
+        push_system_note(&mut api_messages, brief + &crate::research::searches_brief(&searches));
     }
 
     // "Plan this out first" should reach the tool without the user having to
@@ -4516,6 +4518,8 @@ async fn run_participant_turn_inner(
                     let args: Value = serde_json::from_str(&call_arguments).unwrap_or(Value::Null);
                     if tc.function.name == crate::research::SPLIT {
                         crate::research_team::split(ctx, sink, chat_id, &args).await
+                    } else if crate::mcp::is_mcp_tool(&tc.function.name) {
+                        crate::research::refuse_server_search(&ctx.db, chat_id).await
                     } else {
                         crate::research::handle(&ctx.db, chat_id, &tc.function.name, &args).await
                     }
@@ -4573,6 +4577,16 @@ async fn run_participant_turn_inner(
                 if may_write {
                     crate::turn_changes::after_tool(&turn_id, &tc.id).await;
                 }
+                let out = if researching && !stopped_mid_call && crate::mcp::is_mcp_tool(&tc.function.name) {
+                    let args = serde_json::from_str(&call_arguments).unwrap_or(Value::Null);
+                    let (out, run) = crate::research::charge_server_search(&ctx.db, chat_id, &args, out).await;
+                    if let Some(run) = run {
+                        sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
+                    }
+                    out
+                } else {
+                    out
+                };
                 // Continue this turn's citation numbering. A no-op for every
                 // tool that doesn't return refs.
                 tools::citations::renumber_refs(out, &mut next_citation_ref)
@@ -4597,6 +4611,15 @@ async fn run_participant_turn_inner(
                     "error_kind": "denied"
                 })
                 .to_string()
+            };
+
+            // The engines refused: name the web search this step could call instead, if it has one.
+            let result = if matches!(tc.function.name.as_str(), "smart_search" | "web_search") {
+                let offered = req.tools.as_deref().unwrap_or_default();
+                let others = crate::research::zone_searches(&ctx.db, chat_id, &zone.id, offered).await;
+                tools::smart_search::point_to(result, &others.into_iter().map(|t| t.function.name).collect::<Vec<_>>())
+            } else {
+                result
             };
 
             // The one place a result is cleaned: every saved value (and its cheap

@@ -4,7 +4,7 @@ Read on 16 December 2026 from each company's own pages (linked). Nobody signed u
 
 Why: on the connection we tested, none of the six web engines MultiZone reads for free gives a program usable results any more, and a real browser got refused too (0 of 7). Wikipedia still works. Anything beyond an encyclopedia needs one of these, or a SearXNG server.
 
-All four below have a hosted MCP server, reached by its web address, so they should work on a phone by itself once the phone's hosted-server work is in.
+All but Brave have a hosted MCP server, reached by its web address, so they should work on a phone by itself once the phone's hosted-server work is in.
 
 | | Free each month | Card needed | After that | MCP server address and key |
 |---|---|---|---|---|

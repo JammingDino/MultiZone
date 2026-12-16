@@ -554,14 +554,49 @@ async fn set_stop(db: &SqlitePool, id: &str, reason: &str) -> AppResult<()> {
 /// the zone offers, so the budget is the only way to the web and nothing else
 /// spends steps.
 /// `split`: a team run's lead that has not split yet also gets `research_split`.
-pub fn apply(tools: &mut Vec<Tool>, split: bool) {
+/// `searches`: the zone's own web searches from connected servers, charged like the built-in one.
+pub fn apply(tools: &mut Vec<Tool>, split: bool, searches: Vec<Tool>) {
     tools.clear();
+    tools.extend(searches);
     tools.push(crate::tools::smart_search::definition());
     tools.push(crate::tools::smart_fetch::definition());
     tools.push(note_definition());
     if split {
         tools.push(split_definition());
     }
+}
+
+/// The web searches from connected servers that the zone may already call, of `tools` and those
+/// `tool_search` holds back. None in a study project, whose web is withheld.
+pub async fn zone_searches(db: &SqlitePool, chat_id: &str, zone_id: &str, tools: &[Tool]) -> Vec<Tool> {
+    if crate::study::study_project_for_chat(db, chat_id).await.is_some() {
+        return Vec::new();
+    }
+    let held = if tools.iter().any(|t| t.function.name == crate::tools::tool_search::NAME) {
+        crate::tools::tool_search::held(db, Some(zone_id)).await
+    } else {
+        Vec::new()
+    };
+    let mut out: Vec<Tool> = Vec::new();
+    for t in tools.iter().chain(&held).filter(|t| crate::tools::smart_search::is_web_search(t)) {
+        if !out.iter().any(|o| o.function.name == t.function.name) {
+            out.push(t.clone());
+        }
+    }
+    out
+}
+
+/// Added to the brief when the zone has web searches of its own.
+pub fn searches_brief(names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    format!(
+        "\n\nThis zone has a connected web search: {}. Use it for your searches, and smart_search only if it fails. \
+         Each one costs a search from the same budget, and its results are leads too: read a page before you rely on it.",
+        names.join(", ")
+    )
 }
 
 /// Whether this run's turn is offered `research_split`: a team lead that has no parts yet.
@@ -716,28 +751,82 @@ fn closed(run: &ResearchRun) -> Option<String> {
     })
 }
 
-async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
+/// The run's budget with one search spent (not yet recorded), or why there is none to spend.
+async fn spend_search(db: &SqlitePool, run: &ResearchRun) -> AppResult<Result<Budget, String>> {
     if let Some(out) = closed(run) {
-        return Ok(out);
+        return Ok(Err(out));
     }
     let mut b = run.budget();
     if !b.charge_search() {
         if !b.should_stop(true, required(db).await) {
-            return Ok(json!({
+            return Ok(Err(json!({
                 "error": format!(
                     "Every search is made ({}), and the run still requires {} more page reads: read the most useful pages from the hits you have.",
                     b.line(),
                     b.max_fetches - b.fetches
                 )
             })
-            .to_string());
+            .to_string()));
         }
         set_stop(db, &run.id, "budget").await?;
-        return Ok(json!({
+        return Ok(Err(json!({
             "error": format!("The search budget is used up ({}), so the research is closed. Write the answer now from your notes, citing pages by their [n].", b.line())
         })
-        .to_string());
+        .to_string()));
     }
+    Ok(Ok(b))
+}
+
+async fn record_search(db: &SqlitePool, run: &ResearchRun, b: &Budget, query: &str) -> AppResult<()> {
+    let mut queries = ResearchRun::list(&run.queries);
+    queries.push(json!(query));
+    sqlx::query("UPDATE research_runs SET searches = ?2, queries = ?3, updated_at = ?4 WHERE id = ?1")
+        .bind(&run.id)
+        .bind(b.searches)
+        .bind(Value::Array(queries).to_string())
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Before a connected server's search runs in a research turn: the refusal, if the run has no search for it.
+pub async fn refuse_server_search(db: &SqlitePool, chat_id: &str) -> Option<(String, ResearchRun)> {
+    let run = running(db, chat_id).await?;
+    let out = match spend_search(db, &run).await {
+        Ok(Ok(_)) => return None,
+        Ok(Err(refusal)) => refusal,
+        Err(e) => json!({ "error": e.to_string() }).to_string(),
+    };
+    Some((out, get(db, &run.id).await.unwrap_or(run)))
+}
+
+/// After it: charge it and say what is left. One that failed is not charged, like a page that could not be read.
+pub async fn charge_server_search(db: &SqlitePool, chat_id: &str, args: &Value, out: String) -> (String, Option<ResearchRun>) {
+    let Some(run) = running(db, chat_id).await else { return (out, None) };
+    if crate::commands::tool_usage::result_is_error(&out) || out.starts_with("Tool reported an error") {
+        return (out, None);
+    }
+    let Ok(Ok(b)) = spend_search(db, &run).await else { return (out, None) };
+    let query = ["query", "q"].iter().find_map(|k| args.get(k)?.as_str()).unwrap_or("").trim();
+    if let Err(e) = record_search(db, &run, &b, query).await {
+        tracing::warn!("research: a search was not recorded: {e}");
+    }
+    let links = out
+        .split(|c: char| c.is_whitespace() || "\"'<>()[]{}|\\`,".contains(c))
+        .filter(|w| crate::tools::web_util::is_http_link(w));
+    note_hits(&run.id, links);
+    let run = get(db, &run.id).await.unwrap_or(run);
+    // A result with pictures is a JSON list of parts, which a line after it would break.
+    let out = if out.contains("\"image_url\"") { out } else { format!("{out}\n\n[Research budget: {}]", b.line()) };
+    (out, Some(run))
+}
+
+async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
+    let b = match spend_search(db, run).await? {
+        Ok(b) => b,
+        Err(refusal) => return Ok(refusal),
+    };
     let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let raw = crate::tools::smart_search::run(db, args).await?;
     let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
@@ -759,20 +848,12 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
         })
         .unwrap_or_default();
     note_hits(&run.id, hits.iter().filter(|h| h.get("read_as").is_none()).filter_map(|h| h["url"].as_str()));
-    let mut queries = ResearchRun::list(&run.queries);
-    queries.push(json!(query));
-    sqlx::query("UPDATE research_runs SET searches = ?2, queries = ?3, updated_at = ?4 WHERE id = ?1")
-        .bind(&run.id)
-        .bind(b.searches)
-        .bind(Value::Array(queries).to_string())
-        .bind(now_ts())
-        .execute(db)
-        .await?;
+    record_search(db, run, &b, &query).await?;
     // `hits`, not `results`: these carry no citation number, and the window's
     // citation list reads `results`.
     let mut out = json!({ "query": query, "hits": hits, "budget": b.line() });
     // The engines' own reasons go with it: the error says "reasons per engine follow".
-    for k in ["error", "note", "engine_failures", "partial_engine_failures"] {
+    for k in ["error", "note", "web_search", "for_the_user", "engine_failures", "partial_engine_failures"] {
         if let Some(e) = v.get(k) {
             out[k] = e.clone();
         }
@@ -1261,6 +1342,28 @@ mod tests {
             unfinished(&db, "c1").await.unwrap(),
             "**What it had noted**\n\n- It is blue. [1]\n- Unsure why.\n\n**Sources**\n\n- [1] [A](https://a.org/)"
         );
+    }
+
+    #[tokio::test]
+    async fn a_connected_servers_search_spends_the_same_budget() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO research_runs (id, chat_id, question, status, max_searches, max_fetches, created_at, updated_at) VALUES ('r', 'c1', 'q', 'running', 2, 1, 0, 0)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"researchRequirement\":false}')").execute(&db).await.unwrap();
+        let args = json!({ "query": "bicycles" });
+        let found = || "1. Bicycle <https://a.org/b>".to_string();
+        assert!(refuse_server_search(&db, "c1").await.is_none());
+        let (_, run) = charge_server_search(&db, "c1", &args, "Tool reported an error: 500".into()).await;
+        assert!(run.is_none() && get(&db, "r").await.unwrap().searches == 0, "a failed one is free");
+        let (out, run) = charge_server_search(&db, "c1", &args, found()).await;
+        assert!(out.ends_with("[Research budget: searches 1/2 · pages 0/1]"), "{out}");
+        assert_eq!(run.unwrap().queries, r#"["bicycles"]"#);
+        charge_server_search(&db, "c1", &args, found()).await;
+        assert_eq!(dry("r"), 1, "the second found nothing new");
+        let (out, run) = refuse_server_search(&db, "c1").await.expect("no search left");
+        assert!(out.contains("budget is used up"), "{out}");
+        assert_eq!(run.stop_reason.as_deref(), Some("budget"));
+        assert!(refuse_server_search(&db, "none").await.is_none(), "no run, no say");
     }
 
     fn budget(s: i64, f: i64) -> Budget {

@@ -767,7 +767,8 @@ pub(super) async fn turn_toolset(
     // A research run (0.22.x) has the turn to itself: search, read, notes.
     // Before study mode, which still takes the web away from a study project.
     if let Some(run) = crate::research::running(db, chat_id).await.filter(|_| !is_perspective) {
-        crate::research::apply(&mut tools, crate::research::may_split(db, &run).await);
+        let searches = crate::research::zone_searches(db, chat_id, &zone.id, &tools).await;
+        crate::research::apply(&mut tools, crate::research::may_split(db, &run).await, searches);
     }
     // A compete run (0.23.3): the lead hands the writing to its candidates.
     if !is_perspective {

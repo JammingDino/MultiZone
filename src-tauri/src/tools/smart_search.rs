@@ -105,7 +105,7 @@ const WEB: [&str; 6] = ["duckduckgo", "bing", "brave", "yahoo", "ecosia", "yande
 const WIKIPEDIA: &str = "wikipedia";
 /// The user's own server, asked before all of them when its address is set.
 const SEARXNG: &str = "searxng";
-const ADD_SERVER: &str = " The user can get dependable web results by adding a SearXNG address in Settings, Agents, Web search, \
+const ADD_SERVER: &str = "The user can get dependable web results by adding a SearXNG address in Settings, Runs, Web search, \
     or by connecting a search service's MCP server.";
 /// Engines asked together; the next ones only if these bring nothing.
 const AT_ONCE: usize = 2;
@@ -226,12 +226,12 @@ impl Engines {
                 memory-safe [1].\" Combine multiple sources as [1][3]. Only cite results you used.",
         });
         if lists.iter().all(|(e, _)| *e == WIKIPEDIA) {
-            out["note"] = json!(format!(
+            out["note"] = json!(
                 "Only Wikipedia answered: the web search engines are refusing automated searches from this connection for \
                  now. For what an encyclopedia lacks (prices, news, products), read pages whose address you know with \
-                 smart_fetch, such as an official site, and tell the user web search was limited.{}",
-                if server.is_none() { ADD_SERVER } else { "" }
-            ));
+                 smart_fetch, such as an official site, and tell the user web search was limited."
+            );
+            unavailable(&mut out, server.is_some());
         }
         if !failures.is_empty() {
             // Non-fatal: some engine answered, but say which didn't.
@@ -409,17 +409,56 @@ impl Engines {
                  connection. This does NOT mean the topic has no results. Don't search again before then. You can \
                  still read pages with smart_fetch when you know the address, such as a project's or company's own \
                  site, its documentation, or https://en.wikipedia.org/wiki/<Topic>. Otherwise answer from what you \
-                 already have, and tell the user that search was unavailable.{}",
-                minutes(*left),
-                if server { "" } else { ADD_SERVER }
+                 already have, and tell the user that search was unavailable.",
+                minutes(*left)
             ),
             None => "No search engine could be reached: this device may be offline. This does NOT mean the topic has \
                      no results. Answer from what you already have, and tell the user that search was unavailable."
                 .into(),
         };
         let why: Vec<String> = if resting.is_empty() { failures } else { resting.into_iter().map(|(_, l)| l).collect() };
-        json!({ "query": query, "results": [], "error": error, "engine_failures": why })
+        let mut out = json!({ "query": query, "results": [], "error": error, "engine_failures": why });
+        unavailable(&mut out, server);
+        out
     }
+}
+
+/// Mark an answer the web engines had no part in, for [`point_to`], with what the user can do about it.
+fn unavailable(out: &mut Value, server: bool) {
+    out["web_search"] = json!("unavailable");
+    if !server {
+        out["for_the_user"] = json!(ADD_SERVER);
+    }
+}
+
+/// When the engines refused and this zone has a web search from a connected
+/// server, the answer sends the model there. `others`: the tools it may call.
+pub fn point_to(result: String, others: &[String]) -> String {
+    let Ok(mut v) = serde_json::from_str::<Value>(&result) else { return result };
+    if others.is_empty() || v["web_search"] != "unavailable" {
+        return result;
+    }
+    let names: Vec<String> = others.iter().map(|n| format!("`{n}`")).collect();
+    let key = if v.get("error").is_some() { "error" } else { "note" };
+    v[key] = json!(format!(
+        "The built-in web search engines are refusing automated searches from this connection for now. This does NOT mean \
+         the topic has no results. Search with {} instead: it is a web search from a server the user connected.",
+        names.join(" or ")
+    ));
+    v.as_object_mut().map(|o| o.remove("for_the_user"));
+    v.to_string()
+}
+
+/// Whether a connected server's tool searches the web, going by its name, what
+/// it says it does, and a query to fill in. A mailbox or code search is not one.
+pub fn is_web_search(t: &Tool) -> bool {
+    let f = &t.function;
+    let Some((_, name)) = crate::mcp::parse_qualified(&f.name) else { return false };
+    let name = name.to_lowercase();
+    let says = format!("{name} {}", f.description).to_lowercase();
+    name.contains("search")
+        && says.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "web" | "internet"))
+        && ["query", "q"].iter().any(|k| f.parameters["properties"].get(k).is_some())
 }
 
 fn minutes(d: Duration) -> u64 {
@@ -844,6 +883,10 @@ async fn stub_search(base: &str, query: &str, n: usize) -> AppResult<String> {
         .json()
         .await
         .map_err(|e| crate::error::AppError::Other(format!("search stub: {e}")))?;
+    // A stub can also play an outage.
+    if v.get("web_search").is_some() {
+        return Ok(v.to_string());
+    }
     let results: Vec<Value> = v["results"]
         .as_array()
         .cloned()
@@ -1091,6 +1134,36 @@ mod tests {
         let out = e.search(BICYCLE, 8, None).await;
         assert!(out["error"].as_str().unwrap().contains("offline"), "{out}");
         assert!(e.state().engines.values().all(|s| s.rest_until.is_none()));
+    }
+
+    #[test]
+    fn only_a_web_search_counts_as_one() {
+        let tool = |name: &str, description: &str, arg: &str| {
+            let mut t = definition();
+            t.function.name = name.into();
+            t.function.description = description.into();
+            t.function.parameters = json!({ "properties": { arg: { "type": "string" } } });
+            is_web_search(&t)
+        };
+        assert!(tool("mcp__0a1b2c3d__web_search_exa", "Search for any topic", "query"));
+        assert!(tool("mcp__0a1b2c3d__tavily_search", "Search the web for current information.", "query"));
+        assert!(!tool("mcp__0a1b2c3d__search_threads", "Search the user's mailbox", "query"));
+        assert!(!tool("mcp__0a1b2c3d__search_hooks", "Find webhooks", "query"));
+        assert!(!tool("mcp__0a1b2c3d__web_search_status", "Status of a web search", "id"));
+        assert!(!tool("web_search", "Search the web", "query"), "built-in, not a server's");
+    }
+
+    #[tokio::test]
+    async fn a_zones_own_web_search_is_named_when_the_engines_refuse() {
+        let (e, _) = fake(|_, _| refused()).await;
+        let out = e.search(BICYCLE, 8, None).await;
+        assert!(out["for_the_user"].as_str().unwrap().contains("SearXNG"));
+        assert_eq!(point_to(out.to_string(), &[]), out.to_string(), "a zone without one is told of none");
+        let v: Value = serde_json::from_str(&point_to(out.to_string(), &["mcp__0a1b2c3d__web_search".into()])).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("`mcp__0a1b2c3d__web_search` instead"));
+        assert!(v.get("for_the_user").is_none());
+        let fine = r#"{"results":[{}]}"#.to_string();
+        assert_eq!(point_to(fine.clone(), &["x".into()]), fine);
     }
 
     #[test]
