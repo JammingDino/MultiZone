@@ -11,8 +11,8 @@ From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has start
 | # | What you said | Where it is |
 |---|---|---|
 | R1 | **Urgent:** the board goes black once the pen is detected | Likely fix in 0.23.9. Only your laptop can confirm it |
-| R2 | Bottom bars don't line up with no keyboard attached | To do |
-| R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | To do |
+| R2 | Bottom bars don't line up with no keyboard attached | Being built |
+| R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | Being built |
 | R4 | The main page is overloaded and needs a redesign | To do: design first, for your yes |
 | R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | To do |
 | R6 | An agent must be able to set up all of automations, and of goals | To do: check for gaps first |
@@ -22,9 +22,9 @@ From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has start
 | R10 | A guest's name and icon should be remembered in their browser | To do |
 | R11 | Guest and user messages should look better | To do |
 | R12 | Nowhere to set token cost for zones | To do |
-| R13 | The notebook panel on a board can't be hidden or selected: "no good" | To do |
+| R13 | The notebook panel on a board can't be hidden or selected: "no good" | Being built |
 | R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | To do: read it, then a design for your yes |
-| R15 | Board export lacks Workings' settings | To do |
+| R15 | Board export lacks Workings' settings | Being built |
 
 Said earlier, still open:
 
