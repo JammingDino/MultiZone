@@ -308,7 +308,7 @@ Unlock; on bare paper, Paste here, Select all, Fit, Frame here, the tools, Pen s
 On touch a held finger (500 ms) opens a short one under the hand (tools, colours, sizes, pen setups, "More…"): slide to a choice and let go (`boardHoldMenu`, on; a held pen too, and the right button after 260 ms). Erase, pan, select and nothing stay as choices.
 
 **Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
-`boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure` (on or off), `boardPressureAmount` (0-0.95, 0.6), `boardOpacity` and `boardHighlighterOpacity` (0.1-1; what a board's pens start with), `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
+`boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure` (on or off), `boardPressureAmount` (0-0.95, 0.6), `boardOpacity` and `boardHighlighterOpacity` (0.1-1; what a board's pens start with), `boardNotebookShown` (on or off) and `boardNotebookSide` (left or right), `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
 `boardScribbleErase`, `boardWheel` (`pan`|`zoom`), `boardHoldPen` (a held pen opens the menu too, on),
 `boardHoldDelay` (200-1500 ms, 500), `boardToolsShown`, `boardStyleShown`, `boardTopShown`, `boardBottomShown`, `boardClear` (panels folded away), `boardControlSize` (0 = by screen, else a factor), `boardStickyTools` (keep a shape tool after drawing, on), and for new boards `boardPaper`, `boardPaperColor`; `boardTouch` (`auto`|`draw`|`pan`) is for every board. New
 boards made over the API or by an agent take the paper, colour and finger setting too. Defaults are today's, except right

@@ -31,6 +31,8 @@ export function BoardsTab() {
         <ToggleRow label="Colour and style" description="On the right side. Starts folded on a phone, where it would cover the board." checked={s.boardStyleShown} onChange={(boardStyleShown) => set({ boardStyleShown })} />
         <ToggleRow label="Actions" description="Undo, send to a chat, share, export and the rest, along the top." checked={s.boardTopShown} onChange={(boardTopShown) => set({ boardTopShown })} />
         <ToggleRow label="Zoom and pages" description="Along the bottom." checked={s.boardBottomShown} onChange={(boardBottomShown) => set({ boardBottomShown })} />
+        <ToggleRow label="Notebook" description="On a board with a recording or a transcript." checked={s.boardNotebookShown} onChange={(boardNotebookShown) => set({ boardNotebookShown })} />
+        <OptionCards value={s.boardNotebookSide} onChange={(boardNotebookSide) => set({ boardNotebookSide })} options={[["right", "Notebook on the right"], ["left", "Notebook on the left"]]} />
         <div className="mt-3"><OptionCards value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Control size: automatic", "Bigger on a large screen with small pixels, such as 4K at 100%."], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} /></div>
       </section>
       <section>

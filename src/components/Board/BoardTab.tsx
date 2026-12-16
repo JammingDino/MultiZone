@@ -95,6 +95,7 @@ const penSeen = (now = false) => {
 /** This window's name in `boards-changed`, so it skips reloading what it saved itself. */
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
 /** "ink" is the theme's text colour, so a board reads in light and dark. */
+const NOTEBOOK_W = 336; // the notebook's panel and the gap beside it
 const FIVE = "grid grid-cols-5 items-center justify-items-center gap-y-1.5"; // the style panel's dots and sizes, in one set of columns
 const COLOURS = PEN_COLOURS;
 /** The original's palette on a dark board: the same hues, lighter. */
@@ -213,7 +214,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const prefs = useRef(useApp.getState().appSettings);
   useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
   const penList = useApp((st) => st.appSettings.boardPens);
-  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser }; }));
+  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser, notebook: a.boardNotebookShown, notebookSide: a.boardNotebookSide }; }));
   const holdWas = useRef(HOLD_MS); // how long a hold was, for when snapping is turned on again
   /** The pressure to keep for a press, by the board's hand (light, firm) and the Pressure setting. */
   const pressOf = (kind: string, p: number) => withAmount(inkPressure(kind, p, (q) => pressureCurve(q, metaRef.current.pressure)), pressureAmount(prefs.current));
@@ -315,8 +316,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cur = useRef(0);
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
-  const [panel, setPanel] = useState<"history" | "notebook" | null>(null);
-  /** The meeting notebook on this board (docs/NOTEBOOK.md); its panel opens with the board. */
+  const [panel, setPanel] = useState<"history" | null>(null);
+  /** The meeting notebook on this board (docs/NOTEBOOK.md). */
   const [notebookId, setNotebookId] = useState<string | null>(null);
   /** Joined from another app's share (live sharing phase 4): live with its host, read-only once it has ended. */
   const [joined, setJoined] = useState<Board["joined"]>();
@@ -809,7 +810,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   takeRef.current = takeNow;
   const noteMeta = (b: Board) => {
     sound.setMs(b.recordingMs ?? null);
-    setNotebookId((had) => { if (!had && b.notebookId) setPanel("notebook"); return b.notebookId ?? null; });
+    setNotebookId(b.notebookId ?? null);
     theme.current = null;
     metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
     setMeta(metaRef.current);
@@ -2128,7 +2129,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const openNotebook = async () => {
     try {
       if (!notebookId) setNotebookId((await api.createNotebook({ boardId })).id);
-      setPanel("notebook");
+      setApp({ boardNotebookShown: true }); setMoreOpen(false);
     } catch (e) { setNote(plainError(e)); }
   };
   /** The chosen items scaled about their middle. */
@@ -3060,8 +3061,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const FILLS = ["", "paper", "#eef1ff", "#e8f7ee", "#fff4e0", "#fde8e8", "#f3ebff", "ink"];
   const up = chrome && !present, toolsOn = up && shown.tools, topOn = up && shown.top, bottomOn = up && shown.bottom;
   const under = bottomOn ? EDGE + barH * (compact ? 2 : 1) + (compact ? 6 : 0) : EDGE, over = EDGE + barH; // how far the bars reach in from the bottom and the top
-  const panelOpen = up && (compact ? styleHere : shown.style);
-  const foldPanel = (open: boolean) => (compact ? setStyleHere(open) : setApp({ boardStyleShown: open }));
+  // The notebook takes a side of the board; on its own side the style panel stands beside it, or, with no room for both, waits behind its handle.
+  const notebookOut = up && !!notebookId && shown.notebook, notebookTakes = notebookOut && !compact, styleOver = notebookTakes && shown.notebookSide !== "left" ? NOTEBOOK_W : 0;
+  const panelOpen = up && !(styleOver && tight) && (compact ? styleHere : shown.style);
+  const foldPanel = (open: boolean) => (open && styleOver && tight ? setApp({ boardStyleShown: true, boardNotebookShown: false }) : compact ? setStyleHere(open) : setApp({ boardStyleShown: open }));
   const dockTab = <EdgeTab side="bottom" what="zoom bar and pages" open onToggle={() => setApp({ boardBottomShown: false })} className="bottom-full left-1/2 -ml-6" />;
   const fewActions = narrow || (coarse && compact); // the top bar's less used buttons sit behind More
   const fingerWords = !narrow && (compact || !tight || !coarse);
@@ -3184,9 +3187,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
           )}
         </div>
       )}
-      {up && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} className="right-0 top-1/2 -mt-6" />}
+      {up && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} style={{ right: styleOver && styleOver - EDGE }} className="top-1/2 -mt-6" />}
       {panelOpen && (
-        <div style={{ top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6) }} className="absolute right-2 z-10 flex items-center">
+        <div style={{ top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className="absolute z-10 flex items-center">
         <div className="relative flex max-h-full min-h-0">
         <EdgeTab side="right" what="style panel" open onToggle={() => foldPanel(false)} className="right-full top-1/2 -mt-6" />
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
@@ -3429,6 +3432,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <PageStrip brief={narrow || (tight && !compact)} tab={!compact && dockTab} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} />
         </div>
       )}
+      {notebookId && (
+        <NotebookPanel notebookId={notebookId} boardId={boardId} out={notebookOut} side={shown.notebookSide === "left" ? "left" : "right"} full={compact} chrome={up} say={setNote}
+          onOut={(boardNotebookShown) => setApp({ boardNotebookShown })} onSide={(boardNotebookSide) => setApp({ boardNotebookSide })}
+          top={topOn ? over + (compact && moreOpen ? 2 * (cell + 2) : 0) + (shown.notebookSide === "left" || compact ? 22 : 6) : EDGE + 14 /* past the top bar's handle */} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={shown.notebookSide === "left" && toolsOn && !compact ? 80 : EDGE}
+          handle={(open, onToggle, className) => <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />} />
+      )}
       {up && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
       <div className={`pointer-events-none absolute top-2 flex w-max flex-col items-start gap-1 ${toolsOn && narrow ? "left-16 max-w-[calc(100%-5rem)]" : "left-2 max-w-[calc(100%-1rem)]"}${present ? " hidden" : ""}`}>
       {topOn && (
@@ -3478,8 +3487,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
           </span>
         )}
-        <button type="button" aria-label="Notebook" title={notebookId ? "The meeting notebook: recording, transcript, speakers, to-dos" : "Record a meeting: transcript, speakers, a write-up with decisions and to-dos on this board"} aria-pressed={panel === "notebook"} onClick={() => (panel === "notebook" ? setPanel(null) : void openNotebook())}
-          className={`rounded ${panel === "notebook" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><NotebookPen /></button>
+        <button type="button" aria-label="Notebook" title={notebookId ? "The meeting notebook: recording, transcript, speakers, to-dos" : "Record a meeting: transcript, speakers, a write-up with decisions and to-dos on this board"} aria-pressed={notebookOut} onClick={() => (notebookOut ? setApp({ boardNotebookShown: false }) : void openNotebook())}
+          className={`rounded ${notebookOut ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><NotebookPen /></button>
         <button type="button" aria-label="History" title="Versions of this board: step back, restore (Ctrl+Shift+H)" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p ? null : "history"))}
           className={`rounded ${panel === "history" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><History /></button>
         <button type="button" aria-label="Present" title="Present this page full-window (F5; Esc leaves)" onClick={() => startPresent()}
@@ -3490,8 +3499,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       </div>
       )}
       {panel && ( // clear of the tools at the left and the fold tab above
-      <div className={`flex flex-col ${topOn ? "mt-3" : ""} ${toolsOn && !narrow ? "ml-[4.5rem] max-w-[calc(100%-4.5rem)]" : "max-w-full"}`}>
-      {panel === "notebook" && notebookId && <NotebookPanel notebookId={notebookId} boardId={boardId} />}
+      <div style={{ marginLeft: (toolsOn && !narrow ? 72 : 0) + (notebookTakes && shown.notebookSide === "left" ? NOTEBOOK_W : 0) }} className={`flex flex-col ${topOn ? "mt-3" : ""}`}>
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
         setBoardAs(b);
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });
@@ -3714,18 +3722,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
 }
 
 /** The handle on a panel's inner edge: folds it away, and stays at the board's edge to bring it back. */
-function EdgeTab({ side, what, open, onToggle, className }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string }) {
+function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode }) {
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
   const shape = { left: "rounded-r-lg border-l-0", right: "rounded-l-lg border-r-0", top: "rounded-b-lg border-t-0", bottom: "rounded-t-lg border-b-0" }[side];
   const toggle = (e: React.MouseEvent) => { // the folded tab is another button in another place: the keyboard goes on from it, and after a click the board's own keys still work
     const board = e.currentTarget.closest<HTMLElement>("[data-board-tab]"), byKey = !e.detail;
     onToggle();
-    requestAnimationFrame(() => (byKey ? board?.querySelector<HTMLElement>(`[data-edge-tab="${side}"]`) : board)?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => (byKey ? board?.querySelector<HTMLElement>(`[data-edge-tab="${id}"]`) : board)?.focus({ preventScroll: true }));
   };
   return (
-    <button type="button" data-edge-tab={side} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
-      className={`pointer-events-auto absolute z-10 grid place-items-center border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm after:absolute after:-inset-1.5 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : "h-12 w-4"} ${shape} ${className}`}><Icon size={13} /></button>
+    <button type="button" data-edge-tab={id} style={style} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
+      className={`pointer-events-auto absolute z-10 grid place-items-center border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm after:absolute after:-inset-1.5 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : `h-12 ${!open && icon ? "w-6" : "w-4"}`} ${shape} ${className}`}>{!open && icon ? icon : <Icon size={13} />}</button>
   );
 }
 

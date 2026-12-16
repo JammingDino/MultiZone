@@ -377,6 +377,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Undo, send to a chat, share, export and the rest, along the top.",
       "Zoom and pages",
       "Along the bottom.",
+      "Notebook",
+      "On a board with a recording or a transcript.",
+      "Notebook on the right",
+      "Notebook on the left",
       "Control size: automatic",
       "Bigger on a large screen with small pixels, such as 4K at 100%."
     ]
