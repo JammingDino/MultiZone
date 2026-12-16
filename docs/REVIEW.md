@@ -1,0 +1,142 @@
+# MultiZone review list
+
+Claude keeps this list. You don't need to work through it: say what you think in chat or on a board, and Claude moves the items.
+
+**The rule:** something is okayed only when you have said so. Released, tested or not mentioned doesn't count.
+
+## 1. You said it isn't right yet
+
+From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has started.
+
+| # | What you said | Where it is |
+|---|---|---|
+| R1 | **Urgent:** the board goes black once the pen is detected | Likely fix in 0.23.9. Only your laptop can confirm it |
+| R2 | Bottom bars don't line up with no keyboard attached | To do |
+| R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | To do |
+| R4 | The main page is overloaded and needs a redesign | To do: design first, for your yes |
+| R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | To do |
+| R6 | An agent must be able to set up all of automations, and of goals | To do: check for gaps first |
+| R7 | Labels and descriptions are too wordy | To do |
+| R8 | Connecting things should be easier and more obvious | To do |
+| R9 | The guest's chat page works, but needs better styling, your themes and steps that open | To do |
+| R10 | A guest's name and icon should be remembered in their browser | To do |
+| R11 | Guest and user messages should look better | To do |
+| R12 | Nowhere to set token cost for zones | To do |
+| R13 | The notebook panel on a board can't be hidden or selected: "no good" | To do |
+| R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | To do: read it, then a design for your yes |
+| R15 | Board export lacks Workings' settings | To do |
+
+Said earlier, still open:
+
+| # | What you said | Where it is |
+|---|---|---|
+| R16 | The app uses too much processor and memory while open (16 Dec) | To do: next big job |
+| R17 | Switching chats didn't improve much (16 Dec) | Faster in 0.23.8 (55 to 15 ms in our test). The goal is 10 ms, and you haven't said how it feels |
+| R18 | The whole app 100x faster, at startup and in use (15 Dec) | Part done in 0.23.8. Other native frameworks still to be tried |
+| R19 | Smart search barely ever works (16 Dec) | Better in 0.23.8, but it needs a search service to be dependable: see Q3 |
+
+## 2. Waiting for your answer
+
+Nothing here changes until you say.
+
+| # | Question | Claude suggests |
+|---|---|---|
+| Q1 | How should boards look: A Drafting, B Ink or C Named? (Pictures at the end of the web page) | B, Ink |
+| Q2 | Stay on React, and draw only what's on screen? | Yes |
+| Q3 | Which search service should web search use? And may Claude run five test searches on it? | Exa, and yes |
+| Q4 | Should new automations carry on by themselves after a restart? | Yes: it asks before repeating anything risky |
+| Q5 | Stop Android backing up the app's saved keys? Your chats would no longer come back that way on a new phone | No suggestion: your call |
+| Q6 | Keep the new board limit of 24 MB, up from 8? | Yes |
+| Q7 | Leave the app's own API token out of settings-backup.json? | Yes |
+
+**Only you can do these:** make the Google sign-in for Gmail and Calendar (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
+
+## 3. Built, but you haven't okayed it
+
+All in 0.23.8 unless it says otherwise.
+
+**Boards** (T1 to T8 are your 15 Dec review; the black screen stopped you checking them)
+
+- T1: Hold, slide to a tool, let go
+- T2: Side, top and bottom panels fold away
+- T3: Style panel centred on the right edge
+- T4: One finger pans once you've used a pen
+- T5: Zoom glides and stays sharp
+- T6: A new board opens without the stutter
+- T7: Paste here takes a screenshot; the import button sits beside +
+- T8: Right-click or hold a board in a list for its options
+- T9: Controls feel as good as Workings or better
+- T10: Full boards keep up with your hand
+- T11: Drawings are kept when a save fails
+- T12: Workings' tools: symbols, calculator, stencils, dimensions, bending lines, importing its files
+- T13: Agents draw on boards and change what's there
+
+**Speed**
+
+- T14: Faster start
+- T15: Settings, the palette and sidebar search open faster
+
+**Working unattended**
+
+- T16: Goals, for code and for research or planning
+- T17: Automations: files, webhooks, schedules, email, Gmail, calendar, GitHub
+- T18: Approving drafts, comments and labels before they go out
+- T19: Nothing lost or run twice after a crash or restart
+- T20: Background runs take turns on your local model
+
+**Finding and recording**
+
+- T21: Everything: search and ask across all your work, with people and topics
+- T22: Meeting notebook, apart from its panel (R13)
+- T23: Deep Research with a connected search service or your own SearXNG
+
+**Sharing**
+
+- T24: Live shared chats, apart from the guest page (R9 to R11)
+- T25: Live shared boards, and joining one from your own app
+- T26: Public link for friends without Tailscale
+- T27: Packs, and a pack library from your GitHub repo
+- T28: The web app over Tailscale
+
+**Agents and safety**
+
+- T29: Secrets the model never sees
+- T30: You approve each MCP server's command
+- T31: Shell sandbox on the Mac
+- T32: Tools loaded only when needed
+- T33: Help for smaller models that get stuck
+- T34: Agents can't read your saved keys (commands outside the sandbox still can)
+
+**Phone**
+
+- T35: Exports save the whole file, and chats export as PDF
+- T36: Give a hosted MCP server's tools to a zone
+- T37: The phone on its own, synced with your computer
+- T38: Zones scroll, menus fit, the new icon (0.23.6)
+- T39: Keeps working with the screen off; a notice when a run finishes (0.23.6)
+- T40: Sharing to MultiZone, reading answers aloud, the offline card (0.23.7)
+- T41: Keys in the phone's secure store: built, but held back until tried on your phone
+
+**Everyday**
+
+- T42: Queued messages survive a restart
+- T43: A chat always ends with an answer or a reason
+- T44: Agents can ask you a question mid-task (0.23.6)
+- T45: One-screen first run, help inside the app, importing chats from other apps (0.23.6)
+- T46: Several windows, PDF text search and middle-click to close a tab (0.23.3)
+
+**Choices Claude made while you were away.** Say if any is wrong:
+
+- T47: After an upgrade, Everything reads only the last 14 days of chats unless you ask for older ones
+- T48: A friend's shared board stays read-only after they stop sharing, until you make a copy
+- T49: Automations can't start goals, so their spending can't escape the daily limit
+
+## 4. You okayed these
+
+| When | What | Your words |
+|---|---|---|
+| 16 Dec | "Try it" list in What's New. Keep it as it is | "Love this section of the app" |
+| 16 Dec | Smart fetch | "works reliably" |
+| 15 Dec | Web app plan: phase 1, full power on Tailscale only, sign out after 30 days | Your four answers |
+| 12 Dec | Plans for the seven big goals, with your changes | Your ticks (docs/designs/DECISIONS.md). The plans, not what was built from them |
+| 3 and 7 Dec | Everything you ticked on the old review page | Recorded in docs/RELEASE_PLAN.md |
