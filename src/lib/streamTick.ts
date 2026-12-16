@@ -19,8 +19,10 @@ const PER_STREAM_MS = 40;
 /** Coarsest we will ever get, however many zones are answering. */
 const MAX_MS = 200;
 
-/** While the window is behind another: the same text, in fewer and larger steps. Hidden, the browser holds timers back itself. */
+/** While the window is behind another: the same text, in fewer and larger steps. */
 const BEHIND_MS = 99;
+/** With nobody able to see it. WebView2 is not told of a window that others cover, and would go on drawing it. */
+const UNSEEN_MS = 500;
 
 type Tick = () => void;
 
@@ -30,7 +32,7 @@ let timer: number | undefined;
 let currentMs = 0;
 
 function intervalFor(count: number): number {
-  return Math.max(Math.min(BASE_MS + (count - 1) * PER_STREAM_MS, MAX_MS), appActivity().focused ? 0 : BEHIND_MS);
+  return Math.max(Math.min(BASE_MS + (count - 1) * PER_STREAM_MS, MAX_MS), appActivity().hidden ? UNSEEN_MS : appActivity().focused ? 0 : BEHIND_MS);
 }
 
 function reschedule() {

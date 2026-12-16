@@ -39,7 +39,8 @@ const hush = async () => { for (const c of [live, away]) { await api(`/chats/${c
 
 const EFFECTS = ["particles", "orbs", "aurora", "grid", "stars", "shooting", "waves", "fireflies", "boids", "matrix", "topography", "puzzle", "mountains", "fish"];
 const DRIFT = { backdrop: "dusk", backdropMotion: true };
-/** name, how it looks, what to do first, and where the window is: "front", "behind" another, or "hidden". */
+/** name, how it looks, what to do first, and where the window is: "front", "behind" another, "covered" by it
+ *  (as Windows does it: the app is told, and the browser would draw on), or "hidden". */
 const STATES = [
   ["nothing open", {}, null, "front"],
   ["long chat", {}, () => show(`chat:${long.id}`), "front"],
@@ -55,6 +56,8 @@ const STATES = [
   ["behind: streaming elsewhere", {}, async () => { await show(`chat:${long.id}`); talk(away); }, "behind"],
   ["behind: backdrop drift, glass", { ...DRIFT, glassEnabled: true }, () => show(`chat:${long.id}`), "behind"],
   ...["stars", "grid", "boids"].map((e) => [`behind: effect ${e}`, { backgroundEffect: e }, () => show(`chat:${long.id}`), "behind"]),
+  ["covered: streaming in view", {}, async () => { await show(`chat:${live.id}`); talk(live); }, "covered"],
+  ["covered: streaming, stars, drift", { ...DRIFT, backgroundEffect: "stars" }, async () => { await show(`chat:${live.id}`); talk(live); }, "covered"],
   ["hidden: streaming, stars, drift", { ...DRIFT, backgroundEffect: "stars" }, async () => { await show(`chat:${live.id}`); talk(live); }, "hidden"],
 ];
 
@@ -95,6 +98,7 @@ for (const [name, look, setup, where] of STATES) {
   let cover;
   if (where !== "front") await b.cdp("Emulation.setFocusEmulationEnabled", { enabled: false });
   if (where === "hidden") { cover = (await b.root("Target.createTarget", { url: "about:blank" })).targetId; }
+  if (where === "covered") await b.evaluate(`Object.defineProperty(document, "visibilityState", { get: () => "hidden" }); document.dispatchEvent(new Event("visibilitychange"))`);
   await b.evaluate(`window.dispatchEvent(new Event(${JSON.stringify(where === "front" ? "focus" : "blur")}))`); await sleep(1500);
   const seen = await b.evaluate("document.visibilityState + (document.hasFocus() ? ' focused' : '')");
   await b.evaluate("Object.assign(window.__idle, { timers: 0, frames: 0, sites: {} })"); reads = 0; asked = {};
