@@ -843,16 +843,19 @@ async function printSheet(title: string, node: HTMLElement, cols: Cols, framed?:
 }
 
 /** A Markdown sheet's page to print: its title, then its rendered HTML in columns. */
-const sheetPage = (title: string, cols: Cols, styles: string, html: string) => `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${styles}
+const sheetPage = (title: string, cols: Cols, styles: string, html: string) => `<!doctype html><html class="light"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${styles}
 <style>
   @page { margin: 12mm; }
-  html, body { background: #fff !important; color: #111 !important; }
+  /* The app's own page is one screen tall and never scrolls: left so, only the first page printed. */
+  html, body { background: #fff !important; color: #111 !important; height: auto !important; overflow: visible !important; }
+  body::before { display: none; }
   body { font-size: 11px; padding: 0; margin: 0; }
   h1.sheet-title { font-size: 16px; margin: 0 0 8px; }
   .sheet { column-count: ${cols}; column-gap: 18px; }
   .sheet h2, .sheet h3 { break-after: avoid; }
   .sheet li, .sheet table, .sheet .mz-datatable, .sheet pre, .sheet .katex-display { break-inside: avoid; }
   .sheet .markdown { font-size: 11px !important; color: #111 !important; }
+  .sheet button:not(th button) { display: none; }
 </style></head><body><h1 class="sheet-title">${escapeHtml(title)}</h1><div class="sheet">${html}</div></body></html>`;
 
 const escapeHtml = (s: string) =>
