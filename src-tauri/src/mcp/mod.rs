@@ -261,6 +261,9 @@ impl StdioConn {
     }
 }
 
+/// The server no longer knows our session. [`HttpConn::request`] opens another and asks again.
+const SESSION_GONE: &str = "the MCP server ended this session; try again";
+
 struct HttpConn {
     http: reqwest::Client,
     url: String,
@@ -304,7 +307,8 @@ impl HttpConn {
         for (k, v) in &self.headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        let session = self.session.lock().await.clone();
+        // A handshake starts a session, so it never names an old one.
+        let session = self.session.lock().await.clone().filter(|_| body.get("method").and_then(Value::as_str) != Some("initialize"));
         if let Some(s) = &session {
             req = req.header("Mcp-Session-Id", s);
         }
@@ -331,11 +335,8 @@ impl HttpConn {
         if !status.is_success() {
             // The server forgot this session (it restarted, or we were away too long): 404 in the
             // spec, 400 "No valid session ID" from the reference server. `request` opens a new one.
-            if status == 404 || (status == 400 && text.to_lowercase().contains("session")) {
-                let mut now = self.session.lock().await;
-                if session.is_some() && *now == session {
-                    *now = None;
-                }
+            if session.is_some() && (status == 404 || (status == 400 && text.to_lowercase().contains("session"))) {
+                return Err(AppError::NotFound(SESSION_GONE.into()));
             }
             let body: String = text.chars().take(300).collect();
             // 401/403 is the one HTTP failure with a specific fix, and until
@@ -374,9 +375,9 @@ impl HttpConn {
         let before = self.session.lock().await.clone();
         let msg = match self.ask(method, &params).await {
             // The server turned the session away without running anything: open a new one, ask again.
-            Err(_) if method != "initialize" && before.is_some() && *self.session.lock().await != before => {
+            Err(AppError::NotFound(why)) if why == SESSION_GONE => {
                 let reopening = self.reopening.lock().await;
-                if self.session.lock().await.is_none() {
+                if *self.session.lock().await == before {
                     extract_result(self.ask("initialize", &init_params()).await?)?;
                     self.notify("notifications/initialized", json!({})).await?;
                 }
