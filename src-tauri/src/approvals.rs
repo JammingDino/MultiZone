@@ -85,7 +85,8 @@ impl Category {
 /// to do something that runs a command or points the app at a new address is
 /// asked about as shell or web (30 Nov). Adding or connecting an MCP server,
 /// installing a connector, starting or typing into a terminal and setting a
-/// project's lint or test command, or the browser program, run a command; a provider's base URL is
+/// project's lint or test command, or the browser program, run a command; the
+/// SearXNG address, where every search is sent, is held to the same; a provider's base URL is
 /// where conversations are sent, importing connectors fetches a URL and a
 /// research run searches and fetches the web.
 pub fn call_category(tool: &str, arguments: &str) -> Category {
@@ -102,7 +103,10 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
             .any(|k| body.and_then(|b| b.get(k)).is_some());
         // As a PATCH field, or inside a PUT's JSON text: parsed, as a key can be written with escapes.
         let whole = body.and_then(|b| b.get("value")).and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok());
-        let sets_browser = [body, whole.as_ref()].into_iter().flatten().any(|b| b.get("browserPath").is_some());
+        let sets_guarded = [body, whole.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|b| b.get("browserPath").is_some() || b.get("searxngUrl").is_some());
         if method != "GET" && method != "DELETE" {
             match segs.as_slice() {
                 ["api", "mcp", "servers"]
@@ -112,7 +116,7 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
                 ["api", "projects"] | ["api", "projects", _] if sets_command => return Category::Shell,
                 // The router decodes the key, so `app%5Fsettings` is the same row.
-                ["api", "settings", key] if sets_browser && crate::tools::web_util::percent_decode(key) == "app_settings" => {
+                ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
                 }
                 ["api", "providers"] | ["api", "connectors", "import"] | ["api", "chats", _, "research"] => {
@@ -1552,6 +1556,8 @@ mod tests {
         assert_eq!(proj("PUT", "/api/settings/app_settings", json!({ "value": "{\"browserPath\":\"/tmp/x\"}" })), Category::Shell);
         assert_eq!(proj("PUT", "/api/settings/app_settings", json!({ "value": r#"{"browser\u0050ath":"/tmp/x"}"# })), Category::Shell);
         assert_eq!(proj("PATCH", "/api/settings/app%5Fsettings", json!({ "browserPath": "/tmp/x" })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/settings/app_settings", json!({ "searxngUrl": "http://192.168.1.1" })), Category::Shell);
+        assert_eq!(proj("PUT", "/api/settings/app_settings", json!({ "value": r#"{"searxng\u0055rl":"http://x"}"# })), Category::Shell);
         assert_eq!(proj("PATCH", "/api/settings/app_settings", json!({ "fontSize": 16 })), Category::State);
         // A decoy `command` matching the allow list does not auto-approve it.
         let p = policy(&[("state", true), ("shell", false)], &["ls"], &[]);

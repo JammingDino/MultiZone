@@ -460,6 +460,26 @@ export function AgentsTab() {
         />
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Web search</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Search engines often refuse automated searches. If you have a SearXNG server, put its address here and agents
+          search there first; one on your own network or Tailscale works. It needs "json" under search.formats in its
+          settings.yml. One run at home asks the same engines from the same connection, so they can refuse it too.
+          Leave empty to use the built-in engines.
+        </p>
+        <input
+          type="text"
+          inputMode="url"
+          aria-label="SearXNG address"
+          spellCheck={false}
+          autoCapitalize="off"
+          value={appSettings.searxngUrl ?? ""}
+          placeholder="http://192.168.1.9:8080"
+          onChange={(e) => setAppSettings({ searxngUrl: e.target.value })}
+          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs"
+        />
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Agent browser</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Zones with the "Use a browser" tools drive this browser in a throwaway profile with none of your logins,

@@ -1613,6 +1613,11 @@ export interface AppSettings {
    */
   browserPath: string;
   /**
+   * The user's SearXNG server, e.g. `http://192.168.1.9:8080`. `smart_search` asks
+   * it first; empty uses the built-in engines. No password in it: agents can read it.
+   */
+  searxngUrl: string;
+  /**
    * Repair a malformed tool call against its schema before it runs (0.22.0):
    * broken JSON, a double-encoded object, `"5"` for a number, a near-miss tool
    * or argument name. What was fixed shows on the tool result and in Replay.
@@ -2223,6 +2228,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   googleOAuthClient: "",
   googleDrafts: false,
   browserPath: "",
+  searxngUrl: "",
   repairToolCalls: true,
   rescueTextCalls: false,
   autoResumeOnLimit: true,

@@ -778,7 +778,7 @@ async fn dispatch_inner(
         // a hand-written zone prompt, or its own priors — gets the modern tool
         // rather than an "unknown tool" error. Nothing offers these names in a
         // definition any more.
-        "smart_search" | "web_search" => smart_search::run(args).await,
+        "smart_search" | "web_search" => smart_search::run(db, args).await,
         "smart_fetch" | "extract_url" => smart_fetch::run(args).await,
         "smart_crawl" => smart_crawl::run(args).await,
         "execute_code" => code_exec::run(args, zone_config, project_dir).await,

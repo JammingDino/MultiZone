@@ -46,7 +46,7 @@ you, or a model acting on a message you sent, asked for it.
 | **Sending a message to a cloud model** | The conversation, system prompt, attachments and tool results — everything in that turn's context | The provider you configured (OpenAI, Anthropic, …) |
 | **Sending a message to a local model** | The same, over `localhost` | Nowhere — it stays on the machine |
 | **A scheduled run** (0.18) | The same as sending a message — at the time you set, whether or not the window is open | The provider of the run's zone |
-| **Web search** (`smart_search`) | Your search query | DuckDuckGo, Bing, Brave, Yandex, Ecosia and Yahoo, two at a time until one answers, then Wikipedia |
+| **Web search** (`smart_search`) | Your search query | Your SearXNG server if you set one; otherwise, or if it fails, DuckDuckGo, Bing, Brave, Yandex, Ecosia and Yahoo, two at a time until one answers, then Wikipedia |
 | **Page reading** (`smart_fetch`, `smart_crawl`) | An ordinary page request, with a browser-like fingerprint | The site being read |
 | **API calls** (`http_request`) | Whatever the model was asked to send | The host in the request |
 | **Remote MCP servers** | Tool arguments, plus any credential you configured for that server | The MCP server's operator |

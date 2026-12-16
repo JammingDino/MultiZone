@@ -221,6 +221,7 @@
   "tab",
   "click"
  ],
+ "searxngUrl": "string",
  "seededLibrary": "boolean",
  "seededSkills": "boolean",
  "seededSkillsVersion": "number",
