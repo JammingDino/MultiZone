@@ -167,6 +167,8 @@ html.backdrop-motion body::before {
   animation: mz-backdrop-drift 48s steps(45) infinite alternate;
 }
 html.backdrop-motion[data-behind] body::before { animation-timing-function: steps(15); }
+html[data-behind] .animate-spin { animation-timing-function: steps(12); }
+html[data-behind] .animate-pulse { animation-timing-function: steps(2); }
 html[data-unseen] :is(.animate-spin, .animate-pulse), html.backdrop-motion[data-unseen] body::before { animation-play-state: paused; }
 @keyframes mz-backdrop-drift {
   0% { transform: translate(-9.03e-36%, 6.77e-36%) rotate(9.03e-36deg) scale(1); }
@@ -853,7 +855,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
    strikethrough is drawn by the a/del, not the word, and a colour fade would
    leave it fully drawn, so those few words keep opacity, as do emoji, whose
    colour glyphs ignore `color`. */
-[data-reveal="fade"] .mz-tok { animation-name: mz-tok-fade; }
+[data-reveal="fade"] .mz-tok { animation-name: mz-tok-fade; animation-timing-function: var(--mz-tok-ease, ease-out); }
 [data-reveal="fade"] :is(a, del) .mz-tok, [data-reveal="fade"] .mz-emo { animation-name: mz-tok-fade-box; }
 /* `top` rather than a transform: it moves an inline span without making it a
    box, so lines still wrap mid-paragraph exactly as plain text does. */

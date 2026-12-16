@@ -1,5 +1,6 @@
 import type { StreamEnvelope } from "@/lib/types";
 import { appActivity, type AppActivity } from "./appActivity.ts";
+import { onNextTick } from "./streamTick.ts";
 
 /**
  * When streamed events reach the store. They arrive one per token, and a store write per token woke every subscriber per
@@ -13,6 +14,8 @@ const AT_ONCE_MS = 16;
 const ON_SCREEN_MS = 33;
 const BEHIND_MS = 100;
 const UNSEEN_MS = 500;
+/** On screen the text goes with the tick that draws it. This is only for a tick that stops first. */
+const TICK_LOST_MS = 250;
 
 const TEXT = new Set(["token", "thinking_token", "tool_call_args_delta"]);
 type TextEvent = { type: string; delta: string; index?: number };
@@ -53,7 +56,8 @@ export function streamDrain(apply: (batch: StreamEnvelope[]) => void): { push: (
     if (more && t && tail!.chatId === env.chatId && tail!.perspectiveZoneId === env.perspectiveZoneId && t.type === e.type && t.index === e.index)
       queue[queue.length - 1] = { ...tail!, event: { ...t, delta: t.delta + e.delta } as StreamEnvelope["event"] };
     else queue.push(env);
-    const now = performance.now(), at = more ? Math.max(now + AT_ONCE_MS, last + textWait(watched.has(env.chatId), appActivity())) : now + AT_ONCE_MS;
+    const now = performance.now(), wait = textWait(watched.has(env.chatId), appActivity());
+    const at = more ? Math.max(now + AT_ONCE_MS, last + (wait < UNSEEN_MS && onNextTick(drain) ? TICK_LOST_MS : wait)) : now + AT_ONCE_MS;
     if (timer !== undefined && due <= at) return;
     clearTimeout(timer);
     due = at;

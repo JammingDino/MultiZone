@@ -9,8 +9,8 @@
 // user's own): the chats, the board and the theme it needs are put there over the API. The page is shown in Chromium, which is
 // what WebView2 is, at 60 Hz and this Mac's full speed.
 //   --dist       a built page to show instead of the instance's own, so one instance can time two versions of it
-//   --unlimited  a screen with no refresh limit: what still follows the screen draws thousands of frames a second here, and so
-//                costs four times as much at 240 Hz as at 60; what is limited draws the same as at 60
+//   --unlimited  a screen with no refresh limit, and the frames a 240 Hz one would have shown: what follows the screen draws all
+//                240, what is limited draws as many as at 60. The processor numbers mean nothing here: what can, runs flat out
 //   --sites      say which code set the timers
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -104,7 +104,9 @@ for (const [name, look, setup, where] of STATES) {
   const anims = await b.evaluate("document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.animationName || a.transitionProperty)");
   // Frames come from a trace of their own: recording one would be in the processor's numbers.
   const stop = await b.trace(false, ["disabled-by-default-devtools.timeline.frame", "devtools.timeline.frame"]); await sleep(4000);
-  const ev = await stop(), drawn = ev.filter((e) => e.name === "DrawFrame").length / 4;
+  const ev = await stop(), at = ev.filter((e) => e.name === "DrawFrame").map((e) => e.ts);
+  // With no limit, many draws can fall inside one refresh of a real screen: count the refreshes of a 240 Hz one that had something new.
+  const drawn = (UNLIMITED ? new Set(at.map((t) => Math.floor(t / (1e6 / 240)))).size : at.length) / 4;
   const row = { name, seen, page: +(100 * (c1.page - c0.page) / s).toFixed(1), gpu: +(100 * (c1.gpu - c0.gpu) / s).toFixed(1), main: +(100 * (t1 - t0) / s).toFixed(1), fps: +drawn.toFixed(1), timers: Math.round(k.timers * 60 / s), raf: Math.round(k.frames / s), reads: Math.round(n * 60 / s), memory: Math.round(c1.pids.reduce((m, p) => m + footprint(p), 0)), anims: [...new Set(anims)].slice(0, 6) };
   rows.push(row);
   console.log(`${name.padEnd(32)} page ${String(row.page).padStart(5)}%  drawing ${String(row.gpu).padStart(5)}%  frames/s ${String(row.fps).padStart(6)}  timers/min ${String(row.timers).padStart(5)}  reads/min ${String(row.reads).padStart(4)}  ${String(row.memory).padStart(4)} MB  ${seen}${row.anims.length ? "  moving: " + row.anims.join(", ") : ""}`);

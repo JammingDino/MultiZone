@@ -50,3 +50,10 @@ test("who is looking sets the pace", () => {
   assert.deepEqual(waits, [...waits].sort((a, b) => a - b));
   assert.ok(waits[0] <= 33 && waits[2] >= 500);
 });
+
+test("the fade of new text eases out in a few steps, each half a tick long", async () => {
+  const { fadeSteps } = await import("../src/lib/streamReveal.ts");
+  assert.equal(fadeSteps(250, 16.5).split(",").length, 15);
+  assert.match(fadeSteps(99, 49.5), /^linear\(0 0% 50%, 0\.692 50% 100%\)$/);
+  assert.match(fadeSteps(5, 16.5), /^linear\(0 0% 100%\)$/); // shorter than one step: still something CSS takes
+});

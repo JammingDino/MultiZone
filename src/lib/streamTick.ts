@@ -10,7 +10,7 @@
  * slightly coarser repaint rather than a proportional drop in frame rate.
  */
 
-import { appActivity, onAppActivity } from "./appActivity";
+import { appActivity, onAppActivity } from "./appActivity.ts";
 
 /** Repaint interval with a single stream running. */
 let BASE_MS = 60;
@@ -20,11 +20,12 @@ const PER_STREAM_MS = 40;
 const MAX_MS = 200;
 
 /** While the window is behind another: the same text, in fewer and larger steps. Hidden, the browser holds timers back itself. */
-const BEHIND_MS = 100;
+const BEHIND_MS = 99;
 
 type Tick = () => void;
 
 const subscribers = new Set<Tick>();
+const once = new Set<Tick>();
 let timer: number | undefined;
 let currentMs = 0;
 
@@ -42,6 +43,7 @@ function reschedule() {
   currentMs = wanted;
   if (wanted === 0) return;
   timer = window.setInterval(() => {
+    for (const fn of [...once]) { once.delete(fn); fn(); }
     // Copied because a subscriber may unsubscribe from inside its own tick.
     for (const fn of [...subscribers]) fn();
   }, wanted);
@@ -68,4 +70,10 @@ export function subscribeStreamTick(fn: Tick): () => void {
     subscribers.delete(fn);
     reschedule();
   };
+}
+
+/** Run `fn` at the start of the next tick, so what it changes is drawn with the text and not in a frame of its own. False when nothing ticks. */
+export function onNextTick(fn: Tick): boolean {
+  if (timer !== undefined) once.add(fn);
+  return timer !== undefined;
 }
