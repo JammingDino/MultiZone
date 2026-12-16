@@ -209,7 +209,7 @@ Nothing is drawn in another way: `board-fuzz.mjs` compares every pixel with a fr
 
 | Over the goal | Now | What stops it |
 |---|---|---|
-| Resizing or turning everything at once | 1,500 strokes: 13 to 15 ms a frame at full speed (p95 16). 10,000, turning: 0.1 to 0.8 s | Every line gets new points and is painted again at each step. Moving could use the painted picture; turned or resized it would look soft until the drop. |
+| Resizing or turning everything at once | 1,500 strokes: 13 to 15 ms a frame at full speed (p95 16). Slowed 3x, 4K, taken again two rounds each: p95 33 → 32 resizing, 82 → 87 turning; single rounds swing from 58 to 190, so there is no gain or loss to claim. 10,000, turning: 0.1 to 0.8 s | Every line gets new points and is painted again at each step. Moving could use the painted picture; turned or resized it would look soft until the drop. |
 | After an agent changes a board of 10,000 strokes | one stop of about 0.3 s at full speed | The whole board is sent, read and checked again, and everything is painted afresh. Sending what changed, as saves now do, would end it. |
 | A picture of the board, for an agent | 0.2 s (1,500 strokes), 0.9 s (10,000) | Painted in one go on the main thread. |
 | To a chat and back | frames of 20 to 35 ms | The tab flip: see "What stops the rest". |
