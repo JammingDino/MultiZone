@@ -1177,6 +1177,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_address_is_read_from_the_settings() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        assert_eq!(searxng_url(&db).await, None);
+        for (typed, read) in [("", None), ("  ", None), (" http://box:8080 ", Some("http://box:8080"))] {
+            sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)")
+                .bind(json!({ "searxngUrl": typed }).to_string()).execute(&db).await.unwrap();
+            assert_eq!(searxng_url(&db).await.as_deref(), read);
+        }
+    }
+
+    #[tokio::test]
     async fn the_users_searxng_is_asked_first_and_the_engines_when_it_fails() {
         let ok = r#"{"results":[{"title":"Bicycle","url":"https://cycling.org/h","content":"history"},{"title":"odd","url":"javascript:x"}]}"#;
         let (e, seen) = fake(move |_, nth| if nth == 1 { (200, "", ok.into()) } else { (200, "", r#"{"results":[],"unresponsive_engines":[["google","CAPTCHA"]]}"#.into()) }).await;
