@@ -1,3 +1,11 @@
+- [ ] **The guest's chat page, and guests' messages in the app** (review R9, R10, R11; 2026-12-17, w1, branch `work/w1-guest`). **Written; the last checks are left**, because the disk ran low before the final build.
+  - **The page** is drawn by the app's own renderers (`src/guest/chat.tsx`, `guest-chat.html`): the host's theme, followed live, with a light or dark choice; real Markdown, code and maths; steps that open; no empty bubbles after a stopped, failed or tool-only answer; who is speaking by name, icon and colour.
+  - **Name and icon** are remembered in that browser (a blocked store is fine) and can be changed on the page (`PATCH /api/guest/me`).
+  - **In the app** a guest's message sits on the left with their icon, name and colour, in both message styles; your own bubble is plain and solid.
+  - **Safety:** tool names only, and only those the host lets guests use; no arguments, results or thinking. Stricter content policy, no remote pictures. Details in [LIVE_SHARING.md](LIVE_SHARING.md).
+  - **Measured:** the page is about 530 kB of script before compression, plus 296 kB for maths only when there is some.
+  - **Checked** in Chromium through Vite with the mock: the guest page at phone and laptop size, the app at laptop, 4K and narrow, light, dark and a custom glass theme. `tsc` and 697 script tests pass.
+  - **Left:** `cargo test --lib` (the new Rust tests compile but have not run); a fresh build, then the page as the app really serves it, under its content policy; live with a host and two guests (streaming, stopped, failed, rename, return, removed); the guest page at 4K; the board guest page again. Not on a real phone, Safari, Firefox, Windows or a real link.
 - [x] **Boards: four fixes from the user's review of 0.23.8** (2026-12-16, w1, for 0.23.9; branch `work/w1-review16`). Checked in Chromium at laptop size with touch, 4K and phone width, light and dark; **not on a real pen, Windows or a phone.**
   - **Bars line up in tablet mode:** every bar is one height (38 px with a mouse, 50 with a finger), icons on one line, one size (`.mz-board-bar`); the zoom bar and the pages never overlap.
   - **The pen's panel** has Opacity, Pressure, Smoothing, Hold to snap and Scribble to erase, and Opacity for the highlighter. New settings: `boardPressureAmount`, `boardOpacity`, `boardHighlighterOpacity`; today's feel is the default.
