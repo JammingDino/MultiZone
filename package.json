@@ -1,8 +1,8 @@
 {
   "name": "multizone",
   "private": true,
-  "version": "0.23.8",
-  "releaseBuild": true,
+  "version": "0.23.9",
+  "releaseBuild": false,
   "type": "module",
   "scripts": {
     "dev": "vite",
