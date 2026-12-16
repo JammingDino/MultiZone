@@ -82,7 +82,7 @@ function classifyRest(s: string, body: string): Fallback | null {
     return rule("The conversation is too long for this model", "Start a new chat, or switch to a model with a larger context window.", "settings");
 
   // Windows file-system errors, by OS error code.
-  if (/os error (2|3)\)|cannot find the (file|path)|no such file/.test(s))
+  if (/os error (2|3)\)|cannot find the (file|path)|no such file|folder does not exist/.test(s))
     return rule("The file or folder couldn't be found", "It may have been moved, renamed or deleted.");
   if (/os error 5\)|access is denied/.test(s))
     return rule("Windows denied access", "The file may be read-only, open in another program, or in a folder MultiZone can't write to.");
