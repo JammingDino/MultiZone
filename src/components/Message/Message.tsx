@@ -10,6 +10,7 @@ import { StepBlock } from "./StepBlock";
 import { ActivityRail } from "./ActivityRail";
 import { PerspectiveStatusLine, PrimaryStatusLine } from "./StatusLine";
 import { MessageActions } from "./MessageActions";
+import { PersonAvatar, whoStyle } from "./PersonAvatar";
 import { CitationSources } from "./CitationSources";
 import { StackTrace, spawnedSubchatIdsFromBlocks } from "./StackTrace";
 import { TurnChanges } from "./TurnChanges";
@@ -193,6 +194,11 @@ function UserMessageImpl({ message }: { message: Message }) {
   });
   const SenderIcon = subchatZone ? getZoneIcon(subchatZone.icon) : User;
   const senderBg = subchatZone?.accentColor ?? "var(--color-accent)";
+  // A guest's message in a shared chat (docs/LIVE_SHARING.md): theirs on the left in their colour, yours on the right.
+  const guest = message.author;
+  const guestId = message.authorId ?? guest ?? "";
+  const time = new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const guestLook = { id: guestId, icon: message.authorIcon, title: `${guest}, a guest` };
 
   /**
    * What this turn is carrying, in the shape a composer stages files in — the
@@ -296,18 +302,21 @@ function UserMessageImpl({ message }: { message: Message }) {
           and the avatar hangs off to the right of it. */}
       {/* Editorial (0.21.0): no bubble and no avatar. A label row, then the
           prompt as the turn's headline, full width on the reply's left edge. */}
-      <div className={editorial ? "mz-user-editorial" : `mz-user-row flex justify-end gap-3 ${runs.length ? "has-runs" : ""}`}>
+      <div className={editorial ? "mz-user-editorial" : `mz-user-row flex gap-3 ${guest ? "" : "justify-end"} ${runs.length ? "has-runs" : ""}`} data-guest={guest ? "" : undefined} style={guest ? whoStyle(guestId) : undefined}>
         {editorial && (
           <div className="mz-user-rule">
-            <span className="you">{message.author ? `${message.author} (guest)` : subchatZone?.name ?? "You"}</span>
+            {guest && <PersonAvatar {...guestLook} className="h-6 w-6 rounded-md" />}
+            {guest ? <span className="min-w-0 truncate" data-author><span className="mz-who-name normal-case tracking-normal text-[13px]">{guest}</span> guest</span> : <span className="you">{subchatZone?.name ?? "You"}</span>}
             <span className="ln" />
-            <span>{new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+            <span>{time}</span>
           </div>
         )}
-        <div className={`flex flex-col gap-2 ${editorial ? "items-start" : "max-w-[80%] items-end"}`}>
-          {/* A guest's message in a shared chat (docs/LIVE_SHARING.md). */}
-          {message.author && !editorial && (
-            <span className="text-xs text-[var(--color-text-muted)]" data-author>{message.author} (guest)</span>
+        {guest && !editorial && <PersonAvatar {...guestLook} className="mt-0.5 h-7 w-7 rounded" />}
+        <div className={`flex min-w-0 flex-col ${editorial ? "items-start gap-2" : guest ? "max-w-[80%] items-start gap-1" : "max-w-[80%] items-end gap-2"}`}>
+          {guest && !editorial && (
+            <span className="flex max-w-full items-baseline gap-2 text-xs text-[var(--color-text-muted)]" data-author>
+              <span className="mz-who-name truncate text-[0.8125rem]">{guest}</span> guest <span className="tabular-nums">{time}</span>
+            </span>
           )}
           {images.length > 0 && (
             <div className={`flex flex-wrap gap-2 ${editorial ? "" : "justify-end"}`}>
@@ -370,14 +379,14 @@ function UserMessageImpl({ message }: { message: Message }) {
           )}
           {text && editorial && (
             <div className={`mz-user-prose ${text.length > 400 ? "is-long" : ""}`}>
-              <SentPrompt text={text} ran={runs.map((r) => r.name)} editorial />
+              {guest ? text : <SentPrompt text={text} ran={runs.map((r) => r.name)} editorial />}
             </div>
           )}
           {text && !editorial && (
             <div className={`mz-user-stack ${runs.length ? "has-runs" : ""}`}>
-              <div className="mz-user-bubble">
+              <div className={guest ? "mz-guest-bubble" : "mz-user-bubble"}>
                 <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  <SentPrompt text={text} ran={runs.map((r) => r.name)} editorial={false} />
+                  {guest ? text : <SentPrompt text={text} ran={runs.map((r) => r.name)} editorial={false} />}
                 </div>
               </div>
               <SkillRuns runs={runs} editorial={false} />
@@ -385,7 +394,7 @@ function UserMessageImpl({ message }: { message: Message }) {
           )}
           {editorial && <SkillRuns runs={runs} editorial />}
         </div>
-        {!editorial && (
+        {!editorial && !guest && (
           <div
             className="mz-user-avatar mt-1 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded shadow-sm"
             style={subchatZone ? { background: senderBg } : undefined}
@@ -400,6 +409,7 @@ function UserMessageImpl({ message }: { message: Message }) {
           text={text}
           chatId={message.chatId}
           variant="user"
+          start={!!guest}
           onEdit={() => setEditing(true)}
           onResend={() => resend(text.trim(), carried)}
           branchFromMessageId={message.id}

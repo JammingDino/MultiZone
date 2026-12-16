@@ -1,0 +1,4 @@
+/* A shared chat's guest page: the app's own styles, and a reading size that grows with a very large screen. */
+html { font-size: clamp(16px, calc(16px + (100vw - 1920px) * 0.0035), 23px); }
+body { --font-size-message: 0.9375rem; font-size: 0.875rem; }
+#guest-you { inset: auto; top: calc(3.6rem + env(safe-area-inset-top)); right: max(0.75rem, calc(50vw - 24rem)); margin: 0; }

@@ -142,11 +142,11 @@ export const isStale = (e: unknown) => /stale:/.test(e instanceof Error ? e.mess
 /** The joined board's host could not be reached (the backend's words, `remote/joined.rs`). */
 export const isUnreachable = (e: unknown) => /Couldn't reach the host/.test(e instanceof Error ? e.message : String(e));
 
-/** A colour per person, the same on every screen. */
+/** A colour per person, the same on every screen. Never red: it reads as something gone wrong. */
 export function personColour(id: string): string {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return id === "host" ? "#2f6fde" : `hsl(${(h % 12) * 30 + 15}, 75%, 45%)`;
+  return id === "host" ? "#2f6fde" : `hsl(${(h % 10) * 30 + 45}, 75%, 45%)`;
 }
 
 export interface LiveIo {

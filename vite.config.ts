@@ -15,6 +15,12 @@ export default defineConfig(async () => ({
       name: "trellis-patch",
       transform: (code: string, id: string) => (id.split("?")[0].endsWith("/@danfessler/trellis/dist/index.js") ? { code: patchTrellis(code), map: null } : undefined),
     },
+    {
+      // micromark-extension-math imports KaTeX for an HTML output nobody here uses: without this the bare import stays, and
+      // a shared chat's guest page loads all of KaTeX with no maths on it.
+      name: "katex-only-where-used",
+      transform: (code: string, id: string) => (id.split("?")[0].endsWith("/katex/dist/katex.mjs") ? { code, map: null, moduleSideEffects: false } : undefined),
+    },
     react(),
     tailwindcss(),
     viteStaticCopy({
@@ -38,8 +44,8 @@ export default defineConfig(async () => ({
     // so a genuinely new oversized chunk still warns.
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
-      // The app, and a shared board's guest page (docs/LIVE_SHARING.md), which the API serves at /guest/board.
-      input: { main: path.resolve(__dirname, "index.html"), guestBoard: path.resolve(__dirname, "guest-board.html") },
+      // The app, and the guest pages of a shared board and chat (docs/LIVE_SHARING.md), which the API serves at /guest/board and /guest.
+      input: { main: path.resolve(__dirname, "index.html"), guestBoard: path.resolve(__dirname, "guest-board.html"), guestChat: path.resolve(__dirname, "guest-chat.html") },
       output: {
         // Split heavy vendor libraries into their own chunks so the main
         // bundle stays well under the chunk-size warning threshold and these
@@ -48,11 +54,9 @@ export default defineConfig(async () => ({
         // katex is a shared leaf: both the markdown/content ecosystem (via
         // rehype-katex) and mermaid depend on it. Isolating it in its own
         // chunk that everyone imports one-way keeps the dependency graph
-        // acyclic. Crucially it's matched as "/katex/" so the bridge module
-        // rehype-katex (which pulls in the hast/unist web) stays in "content"
-        // instead of dragging that web into the katex chunk and forming a
-        // cycle. markdown + syntax highlighting are coupled enough to share
-        // the "content" chunk.
+        // acyclic: it imports "content" (the hast/unist web rehype-katex
+        // uses), which never imports it back. markdown + syntax highlighting
+        // are coupled enough to share the "content" chunk.
         manualChunks(id: string) {
           // Vite's own loader goes where the first importer is put: in "content", src/boot.ts waited for all of it.
           if (id.includes("vite/preload-helper")) return "load";
@@ -62,7 +66,8 @@ export default defineConfig(async () => ({
           // A manual chunk for either pulled the modules mermaid shares with
           // the app into that chunk, and with them the whole 2.9 MB into the
           // startup preload list.
-          if (id.includes("/katex/")) return "katex";
+          // rehype-katex too: from "content" it would bring KaTeX to a guest's page that has no maths on it.
+          if (id.includes("/katex/") || id.includes("/rehype-katex/")) return "katex";
           // Prism grammars load per language (PrismAsyncLight). Matching them
           // below as "refractor" would fold all ~300 back into the startup chunk.
           if (id.includes("/refractor/lang/") || id.includes("/async-languages/")) return;

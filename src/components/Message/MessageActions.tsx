@@ -21,6 +21,8 @@ interface Props {
   messageId?: string;
   chatId: string;
   variant: "user" | "assistant" | "perspective";
+  /** A guest's message sits on the left, and its actions under it. */
+  start?: boolean;
   /**
    * Regenerate target for assistant/perspective turns: `null` = the primary
    * turn, a zone id = that perspective zone. Only that participant is re-run.
@@ -78,6 +80,7 @@ function ActionBar({
   messageId,
   chatId,
   variant,
+  start,
   regenerateZoneId = null,
   canRegenerate = false,
   onEdit,
@@ -194,7 +197,7 @@ function ActionBar({
       // drops it again on a wide thread, where the avatar hangs outside the
       // column and there is no column to skip past — see styles.css.
       className={`mz-actions-inset mt-1 flex items-center gap-1 text-xs text-[var(--color-text-muted)] ${
-        variant === "user" ? "justify-end pr-10" : variant === "assistant" ? "pl-10" : ""
+        variant === "user" && !start ? "justify-end pr-10" : variant !== "perspective" ? "pl-10" : ""
       }`}
     >
       <ActionButton onClick={onCopy} label={copied ? "Copied" : "Copy"}>

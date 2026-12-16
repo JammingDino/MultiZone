@@ -5,6 +5,7 @@ import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import type { Message } from "@/lib/types";
 import { UserMessage, BotTurnView } from "@/components/Message/Message";
+import { RemotePictures } from "@/components/Renderers/Markdown";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
@@ -387,6 +388,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     c.scrollTo({ top: c.scrollHeight, behavior: streaming ? "auto" : "smooth" });
   }, [streaming]);
 
+  // A guest can steer what the agent writes here (docs/LIVE_SHARING.md), so no picture is fetched for them.
+  const guests = useMemo(() => messages.some((m) => m.author), [messages]);
+
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
       <div
@@ -410,6 +414,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
               </button>
             </div>
           )}
+          <RemotePictures value={!guests}>
           <ActionsReady value={pageMounted}>
             {units.slice(start).map((unit, j) => {
               const i = start + j;
@@ -417,6 +422,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
               return <Row key={key} unit={unit} isLatest={i === lastBotIdx} columnsMode={columnsMode} />;
             })}
           </ActionsReady>
+          </RemotePictures>
           {/* Each participant's live status renders inside its own response
               block (see `Message.tsx`), so in a side-by-side turn the numbers
               sit in the column of the zone they describe. */}
