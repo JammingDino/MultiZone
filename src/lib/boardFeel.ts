@@ -3,6 +3,8 @@
  * (draw-plan-order js/app.js "pen and touch", js/tools.js, js/render.js), so a board feels the same in the hand.
  * All in screen px or ms. See docs/designs/workings-feel-gaps.md.
  */
+import { PRESSURE_AMOUNT } from "./board.ts";
+
 type Kind = "mouse" | "pen" | "touch";
 const per = (t: Record<Kind, number>) => (kind: string) => t[kind as Kind] ?? t.mouse;
 
@@ -53,6 +55,11 @@ export function inkPressure(kind: string, p: number, curve: (p: number) => numbe
   if (kind === "touch") return p > 0 && p !== 0.5 ? p : FINGER;
   return 0.5;
 }
+
+/** The Pressure setting as one amount (0 is off), and the settings that make it `v`; a board's panel and Settings → Boards share them. */
+export const pressureAmount = (s: { boardPressure?: boolean; boardPressureAmount?: number }) => (s.boardPressure === false ? 0 : s.boardPressureAmount ?? PRESSURE_AMOUNT);
+export const pressurePatch = (v: number) => (v > 0 ? { boardPressure: true, boardPressureAmount: v } : { boardPressure: false });
+export const percentOr = (v: number, none: string) => (v > 0 ? `${Math.round(v * 100)}%` : none);
 
 /** The laser trail's width in board units: 12 px thinning to 2 as it fades (k is 1 fresh, 0 gone), so it scales with the zoom as Workings'. */
 export const laserWidth = (k: number, zoom: number): number => (10 * k + 2) / zoom;

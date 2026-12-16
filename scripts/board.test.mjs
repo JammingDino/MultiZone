@@ -461,7 +461,7 @@ test("fill, line style, opacity and corners go only where they mean something, a
   assert.deepEqual([out[0].f, out[0].dash, out[0].o, out[0].rr], ["#eef1ff", 3, 0.5, 12]);
   assert.equal(out[1].f, undefined, "a line has no fill"); assert.equal(out[1].dash, 3); assert.equal(out[1].rr, undefined);
   assert.equal(out[2].o, 0.5, "a pen stroke takes opacity"); assert.equal(out[2].dash, undefined);
-  assert.equal(out[3].o, undefined, "a highlighter keeps its own see-through");
+  assert.equal(out[3].o, 0.5, "and so does a highlighter"); assert.equal(out[3].f, undefined);
   const off = restyle(out, [0], { f: "", dash: 0, o: 1 });
   assert.deepEqual([off[0].f, off[0].dash, off[0].o], [undefined, undefined, undefined], "none, solid and 1 take them off");
   const pasted = paintLook(items, [1], lookOf(out[0]));

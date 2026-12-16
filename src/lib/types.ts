@@ -1462,8 +1462,13 @@ export interface AppSettings {
   boardColour: string;
   /** The pen width a board opens with: 0 to 4, thinnest to thickest (1 is medium). */
   boardSize: number;
-  /** A pen's pressure sets the line width; off draws one width. */
+  /** A pen's pressure sets the line width, by `boardPressureAmount`; off draws one width. */
   boardPressure: boolean;
+  /** How much of the line's width a light press takes away, 0 (none) to 0.95. */
+  boardPressureAmount: number;
+  /** The opacity a board's pen, and its highlighter, start with: 0.1 to 1. */
+  boardOpacity: number;
+  boardHighlighterOpacity: number;
   /** How much a finished line is steadied, 0 (almost not) to 1 (strongly); corners stay sharp. */
   boardSmoothing: number;
   /** Hold still at the end of a stroke this long (ms) to snap it to a line, arrow or shape; 0 is off. */
@@ -1499,6 +1504,9 @@ export interface AppSettings {
   boardStyleShown: boolean;
   boardTopShown: boolean;
   boardBottomShown: boolean;
+  /** The notebook's panel: out or put away, and the side of the board it is on. */
+  boardNotebookShown: boolean;
+  boardNotebookSide: "left" | "right";
   /** Every panel put away at once (Ctrl+\), whatever each one's own state. */
   boardClear: boolean;
   /** The line under the pen goes straight to the screen, ahead of the page; off if it flickers. */
@@ -2179,6 +2187,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardColour: "ink",
   boardSize: 1,
   boardPressure: true,
+  boardPressureAmount: 0.6, // the original's
+  boardOpacity: 1,
+  boardHighlighterOpacity: 0.4,
   boardSmoothing: 0.5,
   boardHoldMs: 550,
   boardScribbleErase: true,
@@ -2198,6 +2209,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardStyleShown: true,
   boardTopShown: true,
   boardBottomShown: true,
+  boardNotebookShown: false,
+  boardNotebookSide: "right",
   boardClear: false,
   boardFastInk: true,
   boardPens: [],
@@ -3414,7 +3427,7 @@ export interface BoardStroke {
   e?: boolean;
   /** A chisel nib: the line is as wide as the flat of the nib is across its way (45 degrees), thin along it. */
   nib?: "chisel";
-  /** Opacity of a pen stroke, 0.1 to 1 (1 when absent). */
+  /** Opacity, 0.1 to 1 (when absent 1, a highlighter 0.4). */
   o?: number;
 }
 /** A shape snapped from a stroke: a line or arrow from (x1, y1) to (x2, y2), a rectangle or ellipse in that box. */
@@ -3491,7 +3504,7 @@ export interface BoardFrame { t: "frame"; id?: string; /** the sheet's own rulin
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
 export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
 /** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
-export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thinnest to 4 thickest (the first three were thin, medium, thick) */ size: 0 | 1 | 2 | 3 | 4; pressure?: boolean; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
+export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thinnest to 4 thickest (the first three were thin, medium, thick) */ size: 0 | 1 | 2 | 3 | 4; /** An amount, 0 to 0.95; true is 0.6 and false none (pens kept before it was one). */ pressure?: boolean | number; opacity?: number; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */

@@ -54,6 +54,7 @@
  ],
  "boardFastInk": "boolean",
  "boardGuides": "boolean",
+ "boardHighlighterOpacity": "number",
  "boardHoldDelay": "number",
  "boardHoldMenu": "boolean",
  "boardHoldMs": "number",
@@ -62,6 +63,12 @@
   "round",
   "chisel"
  ],
+ "boardNotebookShown": "boolean",
+ "boardNotebookSide": [
+  "left",
+  "right"
+ ],
+ "boardOpacity": "number",
  "boardPaper": [
   "plain",
   "lined",
@@ -71,6 +78,7 @@
  "boardPaperColor": "string",
  "boardPens": "array",
  "boardPressure": "boolean",
+ "boardPressureAmount": "number",
  "boardRightClick": [
   "erase",
   "pan",

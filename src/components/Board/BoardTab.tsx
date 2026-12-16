@@ -10,10 +10,10 @@ import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
-import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
+import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, MARKER_O, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
 import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
@@ -54,7 +54,7 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3 } from "@/lib/graph";
-import { inkPressure, laserWidth, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
+import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -213,7 +213,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const prefs = useRef(useApp.getState().appSettings);
   useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
   const penList = useApp((st) => st.appSettings.boardPens);
-  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize }; }));
+  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser }; }));
+  const holdWas = useRef(HOLD_MS); // how long a hold was, for when snapping is turned on again
+  /** The pressure to keep for a press, by the board's hand (light, firm) and the Pressure setting. */
+  const pressOf = (kind: string, p: number) => withAmount(inkPressure(kind, p, (q) => pressureCurve(q, metaRef.current.pressure)), pressureAmount(prefs.current));
   const setApp = (p: Partial<AppSettings>) => void useApp.getState().setAppSettings(p);
   const [tool, setTool] = useState<Tool>(() => prefs.current.boardTool ?? "pen");
   const [nib, setNib] = useState<"round" | "chisel">(() => prefs.current.boardNib ?? "round");
@@ -276,7 +279,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** The look new shapes, strokes and text get, from the style panel. */
   const [fillIn, setFillIn] = useState("");
   const [dashIn, setDashIn] = useState<0 | 1 | 2 | 3 | 4>(0);
-  const [opacity, setOpacity] = useState(1);
+  const [opacity, setOpacity] = useState(() => prefs.current.boardOpacity ?? 1), [markerO, setMarkerO] = useState(() => prefs.current.boardHighlighterOpacity ?? MARKER_O);
   const [corners, setCorners] = useState(10);
   const [textSize, setTextSize] = useState(20);
   const [textFont, setTextFont] = useState<"hand" | undefined>(undefined), [textAl, setTextAl] = useState<"c" | "r" | undefined>(undefined);
@@ -1303,7 +1306,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       [x, y] = [ed[0] + t * dx, ed[1] + t * dy];
     }
     // A line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters), more the slower the pen goes, as the original does.
-    const r = raw.current, n = r.length, z = view.current.z, pr = !s.e && prefs.current.boardPressure !== false ? inkPressure(kind, e.pressure, (q) => pressureCurve(q, metaRef.current.pressure)) : 0.5 // the original's: a pen without pressure 0.35, a finger 0.6;
+    const r = raw.current, n = r.length, z = view.current.z, pr = s.e ? 0.5 : pressOf(kind, e.pressure) // the original's: a pen without pressure 0.35, a finger 0.6;
     // A sample nearer the last than half a screen pixel, or than the nib can show, only takes the harder press.
     if (n >= 3 && Math.hypot(x - r[n - 3], y - r[n - 2]) < Math.max(0.55 / z, s.w * 0.065)) { r[n - 1] = Math.max(r[n - 1], pr); return; }
     r.push(x, y, pr);
@@ -1717,7 +1720,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A colour picked from the palette, the any-colour well or the recent row: the pen comes back from the eraser or pan, and an any-colour pick is kept in the recent row. */
   /** A stroke with the pen's (or highlighter's) colour, width and look, no points yet. */
-  const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
+  const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true, ...(markerO !== MARKER_O ? { o: markerO } : {}) } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
   /** Rub out from the last place to here (board units), along the way, so a fast rub leaves nothing between samples. */
   const rubTo = (x: number, y: number, r: number) => {
     const last = eraseLast.current, way: [number, number][] = [];
@@ -1747,7 +1750,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     rubAt: (x, y, px) => { eraseBase.current = strokes.current; eraseLast.current = null; rubTo(x, y, ERASER_PX * px); },
     rubTo: (x, y, px) => rubTo(x, y, ERASER_PX * px),
     rubEnd: () => rubEnd(),
-    pressure: (e) => (tool !== "highlighter" && prefs.current.boardPressure !== false ? inkPressure(e.pointerType, e.pressure, (q) => pressureCurve(q, metaRef.current.pressure)) : 0.5),
+    pressure: (e) => (tool === "highlighter" ? 0.5 : pressOf(e.pointerType, e.pressure)),
     add: (s, px) => { s.p = settle(s.p, undefined, relaxPx(prefs.current.boardSmoothing ?? 0.5) * px); commit([...strokes.current, s]); },
     redraw: () => redraw(),
   };
@@ -1833,7 +1836,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setSize(SIZES[pen.size]);
     setNib(pen.nib ?? "round");
     const patch: Partial<AppSettings> = {};
-    if (pen.pressure !== undefined) patch.boardPressure = pen.pressure;
+    if (pen.pressure !== undefined) Object.assign(patch, pressurePatch(Number(pen.pressure === true ? PRESSURE_AMOUNT : pen.pressure)));
+    if (pen.opacity !== undefined) (pen.tool === "highlighter" ? setMarkerO : setOpacity)(pen.opacity);
     if (pen.smoothing !== undefined) patch.boardSmoothing = pen.smoothing;
     if (pen.holdMs !== undefined) patch.boardHoldMs = pen.holdMs;
     if (Object.keys(patch).length) void useApp.getState().setAppSettings(patch);
@@ -1843,7 +1847,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const keepPen = () => {
     const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as BoardPen["size"];
     if (pens.some((q) => isPen(q, t, colour, sz))) { setNote("That pen is kept already."); return; }
-    void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pr.boardPressure, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
+    void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pressureAmount(pr), opacity: t === "highlighter" ? markerO : opacity, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
     setNote(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
   };
 
@@ -3047,7 +3051,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const textCtx = picked.length ? picked.some((i) => i.t === "text") : tool === "text";
   const noteCtx = picked.length ? picked.some((i) => i.t === "note") : tool === "note";
   const firstShape = picked.find((i): i is BoardShape => i.t === "shape");
-  const firstInk = picked.find((i) => i.t === "shape" || (i.t === "stroke" && !i.e)) as (BoardShape | (BoardStroke & { t: "stroke" })) | undefined;
+  const firstInk = picked.find((i): i is BoardShape | (BoardStroke & { t: "stroke" }) => i.t === "shape" || i.t === "stroke");
+  const penCtx = (tool === "pen" || tool === "highlighter") && !picked.length, markerCtx = firstInk ? firstInk.t === "stroke" && !!firstInk.e : tool === "highlighter";
+  const opacityNow = firstInk ? firstInk.o ?? (markerCtx ? MARKER_O : 1) : markerCtx ? markerO : opacity;
   const colourNow = picked.length ? sharedInk(strokes.current, pickedIx) : colour;
   const onColour = (c: string, kept = false) => { if (picked.length) applyAll((all, k) => recolour(all, k, c)); pickColour(c, kept); };
   const onLook = (p: Look) => { if (picked.length) applyAll((all, k) => restyle(all, k, p)); };
@@ -3060,6 +3066,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const fewActions = narrow || (coarse && compact); // the top bar's less used buttons sit behind More
   const fingerWords = !narrow && (compact || !tight || !coarse);
   const head = (t: string) => <h4 className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
+  /** A slider as the original's: its name, its value, the track. One that changes what is chosen (`held`) is a single undo step, taken as it is let go. */
+  const slider = (label: string, shows: string, r: { min: number; max: number; step: number; value: number }, set: (v: number) => void, held = false) => (
+    <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
+      <span className="flex justify-between">{label}<span className="tabular-nums">{shows}</span></span>
+      <input type="range" aria-label={label} aria-valuetext={shows} {...r} onChange={(e) => set(Number(e.target.value))}
+        onPointerDown={() => { if (held && picked.length) eraseBase.current = strokes.current; }}
+        onPointerUp={() => { if (held && picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
+    </label>
+  );
+  const tryLook = (p: Look) => { strokes.current = restyle(strokes.current, pickedIx, p); redraw(); };
+  const check = (label: string, on: boolean, set: (on: boolean) => void) => (
+    <label className="flex cursor-pointer items-center gap-2 py-1 coarse:min-h-9"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{label}</label>
+  );
   /** The original's Calibrate: a length on the board is really … (a number, or with mm, cm, m or in) sets the board's scale. */
   const calibrateForm = (len: number, label: string) => {
     const m = metaRef.current;
@@ -3171,6 +3190,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className="relative flex max-h-full min-h-0">
         <EdgeTab side="right" what="style panel" open onToggle={() => foldPanel(false)} className="right-full top-1/2 -mt-6" />
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
+          onClick={(e) => { if (e.detail && (e.target as HTMLElement).matches('input[type="range"], input[type="checkbox"]')) wrapRef.current?.focus({ preventScroll: true }); }} // set by hand: the board's own keys go on working
           className="pointer-events-auto flex max-h-full w-56 flex-col overflow-y-auto coarse:w-64 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-xs shadow-md">
           {inkCtx && (<>
             {head(picked.length ? "Colour" : tool === "highlighter" ? "Highlighter" : shapeCtx ? "Shape" : tool === "text" ? "Text" : "Pen")}
@@ -3199,15 +3219,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
-          {(sizeCtx && tool !== "highlighter") && (
-            <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
-              <span className="flex justify-between">Opacity<span className="tabular-nums">{Math.round((picked.length ? firstInk?.o ?? 1 : opacity) * 100)}%</span></span>
-              <input type="range" aria-label="Opacity" min={10} max={100} step={5} value={Math.round((picked.length ? firstInk?.o ?? 1 : opacity) * 100)}
-                onChange={(e) => { const v = Number(e.target.value) / 100; setOpacity(v); if (picked.length) { strokes.current = restyle(strokes.current, pickedIx, { o: v }); redraw(); } }}
-                onPointerDown={() => { if (picked.length) eraseBase.current = strokes.current; }}
-                onPointerUp={() => { if (picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
-            </label>
-          )}
+          {sizeCtx && slider("Opacity", `${Math.round(opacityNow * 100)}%`, { min: 0.1, max: 1, step: 0.05, value: opacityNow }, (v) => { (markerCtx ? setMarkerO : setOpacity)(v); if (picked.length) tryLook({ o: v }); }, true)}
+          {penCtx && (<>
+            {tool === "pen" && slider("Pressure", percentOr(shown.pressure, "Off"), { min: 0, max: 0.95, step: 0.05, value: shown.pressure }, (v) => setApp(pressurePatch(v)))}
+            {slider("Smoothing", percentOr(shown.smooth, "Off"), { min: 0, max: 1, step: 0.05, value: shown.smooth }, (boardSmoothing) => setApp({ boardSmoothing }))}
+          </>)}
+          {penCtx && tool === "pen" && (<>
+            {head("Behaviour")}
+            {check("Hold to snap shapes", shown.hold > 0, (on) => { if (!on) holdWas.current = shown.hold; setApp({ boardHoldMs: on ? holdWas.current : 0 }); })}
+            {check("Scribble to erase", shown.scribble, (boardScribbleErase) => setApp({ boardScribbleErase }))}
+            {check("Chisel nib", nib === "chisel", (on) => setNib(on ? "chisel" : "round"))}
+          </>)}
           {shapeCtx && (<>
             {head("Line")}
             <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
@@ -3241,15 +3263,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <button type="button" className="mt-3 w-full rounded-lg bg-[var(--color-bg)] px-2 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               onClick={() => applyAll((all, ix) => all.map((it, i) => (ix.includes(i) && it.t === "shape" && it.cv ? { ...it, cv: undefined } : it)))}>Straighten</button>
           )}
-          {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (
-            <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
-              <span className="flex justify-between">Corners<span className="tabular-nums">{picked.length ? firstShape?.rr ?? 0 : corners}</span></span>
-              <input type="range" aria-label="Corners" min={0} max={40} step={1} value={picked.length ? firstShape?.rr ?? 0 : corners}
-                onChange={(e) => { const v = Number(e.target.value); setCorners(v); if (picked.length) { strokes.current = restyle(strokes.current, pickedIx, { rr: v }); redraw(); } }}
-                onPointerDown={() => { if (picked.length) eraseBase.current = strokes.current; }}
-                onPointerUp={() => { if (picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
-            </label>
-          )}
+          {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (() => { const v = picked.length ? firstShape?.rr ?? 0 : corners; return slider("Corners", `${v}`, { min: 0, max: 40, step: 1, value: v }, (rr) => { setCorners(rr); if (picked.length) tryLook({ rr }); }, true); })()}
           {textCtx && (<>
             {head("Text size")}
             <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
@@ -3312,7 +3326,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </>);
           })()}
-          {(tool === "pen" || tool === "highlighter") && !picked.length && (<>
+          {penCtx && (<>
             {head("Pen setups")}
             <div className="flex flex-col gap-0.5">
               {pens.map((q, n) => (
@@ -3323,14 +3337,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
                 </button>
               ))}
               <button type="button" aria-label="Keep this pen" onClick={keepPen} className="flex items-center gap-2 rounded px-1.5 py-1 text-left coarse:min-h-10 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><BookmarkPlus size={14} />Keep this pen</button>
-              {tool === "pen" && <button type="button" aria-pressed={nib === "chisel"} onClick={() => setNib(nib === "chisel" ? "round" : "chisel")} className="flex items-center gap-2 rounded px-1.5 py-1 text-left coarse:min-h-10 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]"><Pencil size={14} />Chisel nib{nib === "chisel" ? " (on)" : ""}</button>}
             </div>
           </>)}
           {tool === "eraser" && !picked.length && (<>
             {head("Eraser")}
             <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
               {([["object", "Whole strokes"], ["partial", "Part of a stroke"]] as const).map(([v, l]) => (
-                <button key={v} type="button" aria-pressed={(prefs.current.boardEraser ?? "object") === v} onClick={() => void useApp.getState().setAppSettings({ boardEraser: v })} className={segCls((prefs.current.boardEraser ?? "object") === v)}>{l}</button>
+                <button key={v} type="button" aria-pressed={(shown.eraser ?? "object") === v} onClick={() => void useApp.getState().setAppSettings({ boardEraser: v })} className={segCls((shown.eraser ?? "object") === v)}>{l}</button>
               ))}
             </div>
           </>)}
