@@ -432,7 +432,7 @@ export const inLasso = (items: BoardItem[], poly: [number, number][]) => {
   if (poly.length < 3) return [];
   const [x0, y0, x1, y1] = poly.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
   const near = (b: Box) => b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0;
-  return items.filter((it) => near(bounds(it)) && (it.t === "frame" ? samples(it).slice(0, 4).every(([x, y]) => inPolygon(poly, x, y)) : samples(it).some(([x, y]) => inPolygon(poly, x, y))));
+  return items.filter((it) => (it.t !== "stroke" || near(strokeBox(it))) && (it.t === "frame" ? samples(it).slice(0, 4).every(([x, y]) => inPolygon(poly, x, y)) : samples(it).some(([x, y]) => inPolygon(poly, x, y))));
 };
 
 /** The items a rectangle touches. */

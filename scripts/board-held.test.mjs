@@ -70,6 +70,8 @@ test("a lasso takes a line by any of its points inside", () => {
   const poly = [[9, 4], [12, 4], [12, 6], [9, 6]];
   assert.deepEqual(inLasso(many, poly), [many[1]]);
   assert.deepEqual(inLasso(many, [[700, 0], [800, 0], [800, 50]]), []);
+  const back = { t: "note", x: 100, y: 100, w: -80, h: -40, s: "", bg: "#fff" }; // an agent may give a size the wrong way round
+  assert.deepEqual(inLasso([back], [[10, 50], [30, 50], [30, 70], [10, 70]]), [back]);
 });
 
 test("many dragged together are where the hand is for whoever asks", () => {
