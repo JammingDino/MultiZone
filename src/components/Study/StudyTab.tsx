@@ -22,6 +22,8 @@ import { useApp } from "@/store/app";
 import { studyOf } from "@/lib/tabLayout";
 import { usePersistentChoice } from "@/lib/uiState";
 import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
+import { inlineHtml, inlineStyles } from "@/lib/printPage";
+import { reportError } from "@/lib/reportError";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import {
   Flashcard,
@@ -738,7 +740,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
             <ToolButton onClick={copy} title="Copy the sheet as Markdown">
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </ToolButton>
-            <ToolButton onClick={() => sheetRef.current && printSheet(set.title, sheetRef.current, cols, sheetFrame(body)?.source)} title="Print the sheet on its own">
+            <ToolButton onClick={() => sheetRef.current && printSheet(set.title, sheetRef.current, cols, sheetFrame(body)?.source).catch(reportError("Couldn't print the sheet"))} title="Print the sheet on its own">
               <Printer size={12} />
             </ToolButton>
             <ToolButton
@@ -800,10 +802,11 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
  * An HTML or SVG sheet (`framed`, the model's own markup) is printed as its
  * own frame document, light and with its colours kept, in a frame that runs
  * no scripts (2 Dec): copying the on-screen frame printed the theme's light
- * text on white paper, cut to the pane's height. The Mac's window ignores a
- * page's print(), so there it opens in a print window of its own.
+ * text on white paper, cut to the pane's height. The Mac's window and the
+ * phone app ignore a page's print(), so there either kind opens in a print
+ * window of its own, carrying its styles, fonts and pictures with it.
  */
-function printSheet(title: string, node: HTMLElement, cols: Cols, framed?: string) {
+async function printSheet(title: string, node: HTMLElement, cols: Cols, framed?: string) {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
   if (framed !== undefined) {
@@ -812,10 +815,7 @@ function printSheet(title: string, node: HTMLElement, cols: Cols, framed?: strin
       "</head>",
       `<title>${escapeHtml(title)}</title><style>@page { margin: 12mm; } html { print-color-adjust: exact; -webkit-print-color-adjust: exact; }</style></head>`,
     );
-    if (!api.pagePrintWorks()) {
-      void api.printHtml(html, title).catch((e) => console.error("print failed", e));
-      return;
-    }
+    if (!api.pagePrintWorks()) return api.printHtml(html, title);
     frame.setAttribute("sandbox", "allow-same-origin allow-modals");
     frame.srcdoc = html;
     frame.onload = () => {
@@ -826,22 +826,12 @@ function printSheet(title: string, node: HTMLElement, cols: Cols, framed?: strin
     document.body.appendChild(frame);
     return;
   }
+  if (!api.pagePrintWorks()) return api.printHtml(sheetPage(title, cols, await inlineStyles(), await inlineHtml(node)), title);
   document.body.appendChild(frame);
   const doc = frame.contentDocument;
-  if (!doc) return frame.remove();
-  const styles = [...document.querySelectorAll('style, link[rel="stylesheet"]')].map((n) => n.outerHTML).join("\n");
+  if (!doc) { frame.remove(); throw new Error("the page to print would not load"); }
   doc.open();
-  doc.write(`<!doctype html><html data-theme="light"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${styles}
-<style>
-  @page { margin: 12mm; }
-  html, body { background: #fff !important; color: #111 !important; }
-  body { font-size: 11px; padding: 0; margin: 0; }
-  h1.sheet-title { font-size: 16px; margin: 0 0 8px; }
-  .sheet { column-count: ${cols}; column-gap: 18px; }
-  .sheet h2, .sheet h3 { break-after: avoid; }
-  .sheet li, .sheet table, .sheet .mz-datatable, .sheet pre, .sheet .katex-display { break-inside: avoid; }
-  .sheet .markdown { font-size: 11px !important; color: #111 !important; }
-</style></head><body><h1 class="sheet-title">${escapeHtml(title)}</h1><div class="sheet">${node.innerHTML}</div></body></html>`);
+  doc.write(sheetPage(title, cols, [...document.querySelectorAll('style, link[rel="stylesheet"]')].map((n) => n.outerHTML).join("\n"), node.innerHTML));
   doc.close();
   const go = () => {
     frame.contentWindow?.focus();
@@ -851,6 +841,19 @@ function printSheet(title: string, node: HTMLElement, cols: Cols, framed?: strin
   // Stylesheet links need a moment to load in the new document.
   window.setTimeout(go, 300);
 }
+
+/** A Markdown sheet's page to print: its title, then its rendered HTML in columns. */
+const sheetPage = (title: string, cols: Cols, styles: string, html: string) => `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${styles}
+<style>
+  @page { margin: 12mm; }
+  html, body { background: #fff !important; color: #111 !important; }
+  body { font-size: 11px; padding: 0; margin: 0; }
+  h1.sheet-title { font-size: 16px; margin: 0 0 8px; }
+  .sheet { column-count: ${cols}; column-gap: 18px; }
+  .sheet h2, .sheet h3 { break-after: avoid; }
+  .sheet li, .sheet table, .sheet .mz-datatable, .sheet pre, .sheet .katex-display { break-inside: avoid; }
+  .sheet .markdown { font-size: 11px !important; color: #111 !important; }
+</style></head><body><h1 class="sheet-title">${escapeHtml(title)}</h1><div class="sheet">${html}</div></body></html>`;
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);

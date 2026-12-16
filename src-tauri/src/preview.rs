@@ -199,6 +199,42 @@ pub fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::
     Ok(())
 }
 
+/// The phone's printing (`PrintPlugin.kt`), registered in mobile.rs.
+#[cfg(mobile)]
+static PRINTER: std::sync::OnceLock<tauri::plugin::PluginHandle<tauri::Wry>> = std::sync::OnceLock::new();
+
+#[cfg(mobile)]
+pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("print")
+        .setup(|_app, _api| {
+            #[cfg(target_os = "android")]
+            {
+                let _ = PRINTER.set(_api.register_android_plugin("com.multizone.desktop", "PrintPlugin")?);
+            }
+            Ok(())
+        })
+        .build()
+}
+
+/// As on the desktop, but the window is a WebView of Android's that is never shown, and the sheet is the phone's print
+/// screen, where "Save as PDF" is. The page goes by way of a file, which the plugin deletes as it opens it.
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::error::AppResult<()> {
+    use crate::error::AppError;
+    use tauri::Manager;
+    let printer = PRINTER.get().cloned().ok_or_else(|| AppError::Other("this phone cannot print".into()))?;
+    let dir = app.path().app_cache_dir().map_err(|e| AppError::Other(e.to_string()))?.join("print");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(format!("{}.html", uuid::Uuid::new_v4()));
+    std::fs::write(&file, html)?;
+    let args = serde_json::json!({ "path": file, "title": title });
+    let asked = tauri::async_runtime::spawn_blocking(move || printer.run_mobile_plugin::<serde_json::Value>("print", args)).await;
+    let _ = std::fs::remove_file(&file); // still there only if it was never opened
+    asked.map_err(|e| AppError::Other(e.to_string()))?.map_err(|e| AppError::Other(e.to_string()))?;
+    Ok(())
+}
+
 /// Whether a request carrying `referer` may have `path`: a file the window
 /// opened, or, for a served page, its own folder tree without dot-folders.
 fn allowed(referer: &str, path: &Path) -> bool {
