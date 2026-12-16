@@ -10,8 +10,9 @@
 //! that cannot build here (the tray, the quick window, BoringSSL, the
 //! microphone capture) are `#[cfg(desktop)]` in lib.rs and Cargo.toml, and the
 //! tools that need a computer are kept off at run time by
-//! [`crate::tools::needs_computer`]. MCP servers, schedules, the knowledge
-//! watcher and folder mirroring are simply never started below.
+//! [`crate::tools::needs_computer`]. Schedules, the knowledge watcher and folder
+//! mirroring are simply never started below. A hosted MCP server connects when
+//! something uses it; one that starts a program is refused (`mcp::trust`).
 //!
 //! [`discover_desktops`] (0.17.4) stays: it is how the remote mode finds the
 //! computer on the phone's network.

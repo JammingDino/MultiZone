@@ -18,6 +18,23 @@ fn profile_name(name: String) -> Option<String> {
     ok.then_some(name)
 }
 
+/// The app on a phone by itself, where nothing can start a program
+/// (docs/PHONE_STANDALONE.md). A debug build also takes `MULTIZONE_PHONE=1`, to
+/// drive the phone's rules on a computer; it only ever takes abilities away.
+pub fn on_phone() -> bool {
+    #[cfg(test)]
+    if TEST_PHONE.get() {
+        return true;
+    }
+    cfg!(mobile) || (cfg!(debug_assertions) && std::env::var_os("MULTIZONE_PHONE").is_some())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own phone: `#[tokio::test]` stays on one thread, so others never see it.
+    pub static TEST_PHONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The app's data folder: the platform's, or `profiles/<name>` inside it.
 pub fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, tauri::Error> {
     use tauri::Manager;

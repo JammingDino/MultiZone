@@ -485,13 +485,11 @@ pub fn safe_tool_ids() -> Vec<&'static str> {
 }
 
 /// Tool functions that need a computer (docs/PHONE_STANDALONE.md): files, the
-/// shell and terminals, the app driving itself, schedules, compete and MCP. A
-/// phone offers the rest: chat, the web, memory, knowledge, plans and research.
+/// shell and terminals, the app driving itself, schedules and compete. A phone
+/// offers the rest: chat, the web, memory, knowledge, plans, research and hosted
+/// MCP servers (`mcp` itself leaves out and refuses one that starts a program).
 pub fn needs_computer(name: &str) -> bool {
-    crate::mcp::is_mcp_tool(name)
-        || name.starts_with("browser_")
-        // It only finds and loads MCP tools.
-        || name == tool_search::NAME
+    name.starts_with("browser_")
         || matches!(
             canonical_name(name),
             "execute_code" | "bash" | "wsl_exec" | "read" | "write" | "edit" | "glob" | "grep"
@@ -650,7 +648,7 @@ pub async fn dispatch(
     sink: &StreamSink,
     caller_zone_id: Option<&str>,
 ) -> AppResult<String> {
-    if cfg!(mobile) && needs_computer(name) {
+    if crate::util::on_phone() && needs_computer(name) {
         return Ok(serde_json::json!({ "error": format!("`{name}` needs a computer; this is the phone app on its own.") }).to_string());
     }
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
@@ -948,8 +946,7 @@ mod tests {
                 assert!(needs_computer(&def.function.name), "{} reaches a phone", def.function.name);
             }
         }
-        assert!(needs_computer(tool_search::NAME), "MCP tools stay callable through it");
-        for name in ["smart_search", "smart_fetch", "save_memory", "search_local_files", "update_plan", "research_note"] {
+        for name in [tool_search::NAME, "mcp__0a1b2c3d__echo", "smart_search", "smart_fetch", "save_memory", "search_local_files", "update_plan", "research_note"] {
             assert!(!needs_computer(name), "{name} should work on a phone");
         }
         // Nothing offers the retired names in a definition any more.

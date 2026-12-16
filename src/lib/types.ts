@@ -898,7 +898,8 @@ export interface McpServerView extends McpServer {
 }
 
 export interface McpServerTrust {
-  state: "trusted" | "pending" | "notNeeded";
+  /** "needsComputer": it starts a program and this app is a phone on its own. */
+  state: "trusted" | "pending" | "notNeeded" | "needsComputer";
   fingerprint: string | null;
   program: string | null;
   args: string[];

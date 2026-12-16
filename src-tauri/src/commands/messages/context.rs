@@ -785,7 +785,7 @@ pub(super) async fn turn_toolset(
     // `enter_plan_mode` by the executor, so it is not offered it either.
     let no_entry = is_perspective || crate::tools::presets::is_read_only(&zone.tool_config);
     let planning = apply_plan_mode(db, chat_id, &mut tools, no_entry, zone.approvals.as_deref()).await;
-    if cfg!(mobile) {
+    if crate::util::on_phone() {
         tools.retain(|t| !crate::tools::needs_computer(&t.function.name));
     }
     // A shared board's room chat can always draw on its board, whatever the zone's tool set (docs/LIVE_SHARING.md).

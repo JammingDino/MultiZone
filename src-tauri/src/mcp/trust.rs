@@ -16,7 +16,7 @@ use sqlx::SqlitePool;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Trust {
-    /// "trusted" | "pending" | "notNeeded" (a hosted server)
+    /// "trusted" | "pending" | "notNeeded" (a hosted server) | "needsComputer" (a phone can't start it)
     pub state: &'static str,
     pub fingerprint: Option<String>,
     pub program: Option<String>,
@@ -44,6 +44,15 @@ pub fn fingerprint(s: &McpServer) -> Option<String> {
     Some(format!("{:x}", h.finalize()))
 }
 
+/// Whether this server can only run on a computer: it starts a program, and this is a phone.
+pub fn needs_computer(s: &McpServer) -> bool {
+    s.transport == "stdio" && crate::util::on_phone()
+}
+
+pub fn needs_computer_text(s: &McpServer) -> String {
+    format!("\"{}\" needs a computer: it starts a program, which a phone can't do.", s.name)
+}
+
 async fn stored(db: &SqlitePool, id: &str) -> Option<String> {
     sqlx::query_scalar::<_, Option<String>>("SELECT trusted_fp FROM mcp_servers WHERE id = ?1")
         .bind(id)
@@ -69,6 +78,9 @@ pub async fn is_trusted(db: &SqlitePool, s: &McpServer) -> bool {
 
 /// Pin approval to this server's current command.
 pub async fn approve(db: &SqlitePool, s: &McpServer) -> AppResult<()> {
+    if needs_computer(s) {
+        return Err(AppError::Other(needs_computer_text(s)));
+    }
     let fp = fingerprint(s).ok_or_else(|| AppError::Invalid("a hosted server starts nothing here, so there is nothing to approve".into()))?;
     sqlx::query("UPDATE mcp_servers SET trusted_fp = ?2 WHERE id = ?1").bind(&s.id).bind(fp).execute(db).await?;
     Ok(())
@@ -96,7 +108,13 @@ pub async fn describe(db: &SqlitePool, s: &McpServer) -> Trust {
     let program = (!parts.is_empty()).then(|| parts.remove(0));
     let mut env_keys: Vec<String> = super::json_string_map(s.env.as_deref()).into_iter().map(|(k, _)| k).collect();
     env_keys.sort();
-    let state = if is_trusted(db, s).await { "trusted" } else { "pending" };
+    let state = if needs_computer(s) {
+        "needsComputer"
+    } else if is_trusted(db, s).await {
+        "trusted"
+    } else {
+        "pending"
+    };
     Trust { state, fingerprint: Some(fingerprint), program, args: parts, env_keys }
 }
 
@@ -109,6 +127,9 @@ pub async fn waiting_refusal(db: &SqlitePool, tool: &str) -> Option<String> {
         .await
         .ok()?;
     let s = rows.into_iter().find(|s| super::short_id(&s.id) == short)?;
+    if needs_computer(&s) {
+        return Some(format!("`{tool}` was not run. {} Carry on without it.", needs_computer_text(&s)));
+    }
     (!is_trusted(db, &s).await).then(|| {
         format!(
             "`{tool}` belongs to the MCP server \"{}\", which is waiting for the user to approve its command, so it was not run. Tell the user to approve it in Settings \u{2192} MCP, then try again; carry on without it meanwhile.",

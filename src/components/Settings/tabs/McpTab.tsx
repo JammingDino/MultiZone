@@ -11,7 +11,11 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
 import { SettingSelect } from "../controls";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
+
+/** A phone on its own: it runs hosted servers only, and connects one when something uses it. */
+const ALONE = phoneStandalone();
 
 const DANGER_META: Record<number, { label: string; cls: string }> = {
   0: { label: "Safe",      cls: "border-green-600/40  bg-green-600/10  text-green-500" },
@@ -23,7 +27,7 @@ function StatusPill({ status }: { status: McpServerView["status"] }) {
   const meta = {
     connected:   { icon: <Wifi size={11} />,    cls: "border-green-600/40 bg-green-600/10 text-green-500", label: "Connected" },
     error:       { icon: <WifiOff size={11} />,  cls: "border-red-600/40   bg-red-600/10   text-red-500",   label: "Error" },
-    disconnected:{ icon: <WifiOff size={11} />,  cls: "border-[var(--color-border)] text-[var(--color-text-muted)]", label: "Disconnected" },
+    disconnected:{ icon: <WifiOff size={11} />,  cls: "border-[var(--color-border)] text-[var(--color-text-muted)]", label: ALONE ? "Connects when used" : "Disconnected" },
     connecting:  { icon: <Loader2 size={11} className="animate-spin" />, cls: "border-[var(--color-border)] text-[var(--color-text-muted)]", label: "Connecting…" },
   }[status.state];
   return (
@@ -141,7 +145,11 @@ export function McpTab() {
       {askDialog}
       <section>
         <h3 className="mb-1 text-sm font-medium">MCP servers</h3>
-        <p className="text-xs text-[var(--color-text-muted)]">Local commands or remote endpoints. Enable their tools per zone.</p>
+        <p className="text-xs text-[var(--color-text-muted)]">
+          {ALONE
+            ? "Hosted servers (a web address) run on this phone, and connect only when used. One that starts a program needs a computer. Tick their tools in a zone."
+            : "Local commands or remote endpoints. Enable their tools per zone."}
+        </p>
       </section>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -157,12 +165,12 @@ export function McpTab() {
         >
           <Plus size={12} /> Add manually
         </button>
-        <button
+        {!ALONE && <button
           onClick={() => setImporting(true)}
           className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Download size={12} /> From Claude Code
-        </button>
+        </button>}
       </div>
 
       {mcpServers.length === 0 ? (
@@ -185,7 +193,9 @@ export function McpTab() {
                     <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--color-text-muted)]">
                       {s.transport}
                     </span>
-                    <StatusPill status={s.status} />
+                    {s.trust.state === "needsComputer"
+                      ? <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">Needs a computer</span>
+                      : <StatusPill status={s.status} />}
                     {!s.enabled && (
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">disabled</span>
                     )}
@@ -199,6 +209,7 @@ export function McpTab() {
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1 narrow:flex-wrap">
+                  {s.trust.state !== "needsComputer" && <>
                   <button
                     onClick={() => connect(s)}
                     disabled={busyId === s.id}
@@ -218,12 +229,19 @@ export function McpTab() {
                   {s.status.state === "connected" && (
                     <button onClick={() => disconnect(s)} className="rounded px-2 py-1 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
                   )}
-                  <button onClick={() => setEditing(s)} className="rounded px-2 py-1 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
-                  <button onClick={() => remove(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
+                  <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-10 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
+                  </>}
+                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:p-3 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
                     <Trash2 size={12} />
                   </button>
                 </div>
               </div>
+
+              {s.trust.state === "needsComputer" && (
+                <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+                  It starts a program, which a phone can't do, so it never runs here and no zone is offered its tools. Use it from your computer.
+                </div>
+              )}
 
               {s.trust.state === "pending" && (
                 <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
@@ -401,7 +419,12 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
     try {
       const added = await api.importConnectors({ url: importUrl.trim() });
       setImportUrl("");
-      setNote(`Imported ${added.length} ${added.length === 1 ? "entry" : "entries"}: ${added.map((e) => e.name).join(", ")}`);
+      const here = added.filter((e) => !(ALONE && e.transport === "stdio"));
+      const left = added.length - here.length;
+      setNote([
+        here.length > 0 && `Imported ${here.length} ${here.length === 1 ? "entry" : "entries"}: ${here.map((e) => e.name).join(", ")}.`,
+        left > 0 && `${left} ${left === 1 ? "needs" : "need"} a computer, so ${left === 1 ? "it isn't" : "they aren't"} listed here.`,
+      ].filter(Boolean).join(" "));
       await load();
     } catch (e) {
       setError(String(e));
@@ -695,6 +718,32 @@ function prettyJson(raw: string): string {
   }
 }
 
+/** The headers JSON as an object, or null while it isn't one. */
+function headerMap(headers: string): Record<string, unknown> | null {
+  try {
+    const o = JSON.parse(headers.trim() || "{}");
+    return o && typeof o === "object" && !Array.isArray(o) ? o : null;
+  } catch {
+    return null;
+  }
+}
+const authKey = (o: Record<string, unknown>) => Object.keys(o).find((k) => k.toLowerCase() === "authorization") ?? "Authorization";
+
+function bearerOf(headers: string): string {
+  const o = headerMap(headers);
+  return /^Bearer (.*)$/i.exec(String(o?.[authKey(o)] ?? ""))?.[1] ?? "";
+}
+
+/** The headers with this token in `Authorization`, the others kept; unreadable JSON is left for the user to fix. */
+function withBearer(headers: string, token: string): string {
+  const o = headerMap(headers);
+  if (!o) return headers;
+  const key = authKey(o);
+  const t = token.trim().replace(/^Bearer\s+/i, "");
+  if (t) o[key] = `Bearer ${t}`; else delete o[key];
+  return Object.keys(o).length ? JSON.stringify(o) : "";
+}
+
 function McpServerEditor({
   server,
   onDone,
@@ -705,7 +754,7 @@ function McpServerEditor({
   onCancel: () => void;
 }) {
   const [name, setName] = useState(server?.name ?? "");
-  const [transport, setTransport] = useState<"stdio" | "sse">(server?.transport ?? "stdio");
+  const [transport, setTransport] = useState<"stdio" | "sse">(server ? (server.transport === "stdio" ? "stdio" : "sse") : ALONE ? "sse" : "stdio");
   const [command, setCommand] = useState(server?.command ?? "");
   const [url, setUrl] = useState(server?.url ?? "");
   const [env, setEnv] = useState(server?.env ?? "");
@@ -771,6 +820,18 @@ function McpServerEditor({
     } finally { setSaving(false); }
   } : null, [name, transport, command, url, env, headers, enabled]);
 
+  const headersField = (
+    <label className="block">
+      <div className="mb-1 text-xs text-[var(--color-text-muted)]">Headers <span className="opacity-60">(optional JSON)</span></div>
+      <textarea value={headers} onChange={(e) => setHeaders(e.target.value)} rows={3} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder={'{ "Authorization": "Bearer \u2026" }'} />
+      <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+        Sent with every request. Almost every hosted MCP server wants an
+        <span className="font-mono"> Authorization </span> header here; without one it will
+        answer 401 and nothing else will work.
+      </div>
+    </label>
+  );
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
@@ -783,13 +844,13 @@ function McpServerEditor({
         <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. Filesystem" />
       </label>
 
-      <label className="block">
+      {!ALONE && <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Transport</div>
         <SettingSelect value={transport} onChange={(v) => setTransport(v as "stdio" | "sse")}>
           <option value="stdio">stdio (local command)</option>
           <option value="sse">SSE / HTTP (remote URL)</option>
         </SettingSelect>
-      </label>
+      </label>}
 
       {transport === "stdio" ? (
         <>
@@ -806,17 +867,19 @@ function McpServerEditor({
         <>
           <label className="block">
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">URL</div>
-            <input value={url} onChange={(e) => setUrl(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="https://example.com/mcp" />
+            <input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="https://example.com/mcp" />
           </label>
-          <label className="block">
-            <div className="mb-1 text-xs text-[var(--color-text-muted)]">Headers <span className="opacity-60">(optional JSON)</span></div>
-            <textarea value={headers} onChange={(e) => setHeaders(e.target.value)} rows={3} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder={'{ "Authorization": "Bearer \u2026" }'} />
-            <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-              Sent with every request. Almost every hosted MCP server wants an
-              <span className="font-mono"> Authorization </span> header here; without one it will
-              answer 401 and nothing else will work.
-            </div>
-          </label>
+          {ALONE && (
+            <label className="block">
+              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Access token <span className="opacity-60">(if the server needs one)</span></div>
+              <input type="password" autoComplete="off" value={bearerOf(headers)} onChange={(e) => setHeaders(withBearer(headers, e.target.value))} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="Paste the token, without the word Bearer" />
+              <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                Signing in through a browser isn't supported. Get a token from the service's website and paste it here. It is kept in the app's own storage on this phone, as your provider keys are.
+              </div>
+            </label>
+          )}
+          {/* The JSON shows the token in clear, so on a phone it is folded under the token's own field. */}
+          {ALONE ? <details className="text-xs"><summary className="cursor-pointer py-1 text-[var(--color-text-muted)]">Other headers</summary>{headersField}</details> : headersField}
         </>
       )}
 
