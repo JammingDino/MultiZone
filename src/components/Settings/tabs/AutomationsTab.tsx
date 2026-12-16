@@ -8,6 +8,7 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { Field, SettingSelect, radioKeys } from "../controls";
+import { usePoll } from "@/lib/usePoll";
 import { rovingTab } from "@/lib/keyboard";
 import { curatedEntries } from "@/lib/zoneLibrary";
 import { REPLY_PROMPT, REPLY_ZONE, curatedId } from "@/lib/defaultZones";
@@ -570,13 +571,10 @@ function GoogleSection() {
   const [text, setText] = useState(client);
   useEffect(() => setText(client), [client]);
 
-  useEffect(() => {
-    const load = () => api.googleStatus().then(setStatus).catch(() => {});
-    load();
-    // A sign-in finishes in the browser; look again until it does.
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
-  }, []);
+  const load = () => api.googleStatus().then(setStatus).catch(() => {});
+  useEffect(() => void load(), []);
+  // A sign-in finishes in the browser; look again until it does.
+  usePoll(load, 3000, !status?.connected || status.signingIn || !!status.needsReconnect);
 
   return (
     <section>

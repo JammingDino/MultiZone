@@ -6,7 +6,8 @@ import rehypeKatex from "rehype-katex";
 // Registers `\ce{…}` and `\pu{…}` on the KaTeX instance rehype-katex uses —
 // chemistry is half of what a study project is about for some people.
 import "katex/contrib/mhchem";
-import { rehypeReveal, type RevealUnit } from "@/lib/streamReveal";
+import { appActivity } from "@/lib/appActivity";
+import { fadeSteps, rehypeReveal, type RevealUnit } from "@/lib/streamReveal";
 import type { Components } from "react-markdown";
 import { CodeBlock } from "./CodeBlock";
 import { MarkdownTable } from "./DataTable";
@@ -238,7 +239,7 @@ export function Markdown({
       className={`${part ? `markdown markdown-part${part === true ? "" : ` markdown-${part}`}` : "markdown"}${className ? ` ${className}` : ""}`}
       style={{
         fontSize: fontSize ?? "var(--font-size-message, 14px)",
-        ...(reveal ? { ["--mz-tok-ms" as string]: `${reveal.ms}ms` } : {}),
+        ...(reveal ? { ["--mz-tok-ms" as string]: `${reveal.ms}ms`, ["--mz-tok-ease" as string]: fadeSteps(reveal.ms, appActivity().focused ? 16.5 : 49.5) } : {}),
       }}
       data-reveal={reveal?.animation}
       onClick={onClick}

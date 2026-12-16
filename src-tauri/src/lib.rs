@@ -883,6 +883,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         pdf_bridge::resolve_pdf_read,
         board_snapshot::resolve_board_snapshot,
         speed::speed_launch,
+        speed::app_usage,
         speed::speed_report,
         speed::resolve_speed_report,
         #[cfg(desktop)]

@@ -21,7 +21,7 @@ async function load(entry, { ua, shell = true, paired = false, refuse }) {
   Object.defineProperty(globalThis, "navigator", { value: { userAgent: ua, platform: "", language: "en" }, configurable: true });
   globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: listen, removeItem: listen };
   globalThis.location = { hash: "", search: "", protocol: "http:", port: "", origin: "http://tauri.localhost", pathname: "/" };
-  globalThis.document = { compatMode: "CSS1Compat", addEventListener: listen, visibilityState: "visible", documentElement: { classList: { contains: () => false }, style: {} } };
+  globalThis.document = { compatMode: "CSS1Compat", addEventListener: listen, visibilityState: "visible", hasFocus: () => true, documentElement: { classList: { contains: () => false }, style: {}, toggleAttribute: listen } };
   globalThis.window = globalThis;
   globalThis.addEventListener = listen;
   globalThis.matchMedia = () => ({ matches: false, addEventListener: listen });

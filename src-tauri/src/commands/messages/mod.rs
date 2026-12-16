@@ -19,6 +19,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{mpsc, oneshot, RwLock};
 
+mod hold;
 pub(crate) mod context;
 pub mod resume;
 pub use context::*;
@@ -512,7 +513,15 @@ impl StreamSink {
         if let Some(tx) = &self.tx {
             let _ = tx.send(env.to_string());
         }
-        let _ = self.app.emit("stream", env);
+        static HOLD: std::sync::LazyLock<hold::Hold> = std::sync::LazyLock::new(Default::default);
+        let send = |env: Value| drop(self.app.emit("stream", env));
+        if let Some(key) = HOLD.send(env, send) {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(hold::EVERY).await;
+                HOLD.flush(&key, |env| drop(app.emit("stream", env)));
+            });
+        }
     }
 
     pub(crate) fn emit(&self, chat_id: &str, mut payload: StreamPayload) {

@@ -10,6 +10,8 @@
  * slightly coarser repaint rather than a proportional drop in frame rate.
  */
 
+import { appActivity, onAppActivity } from "./appActivity.ts";
+
 /** Repaint interval with a single stream running. */
 let BASE_MS = 60;
 /** Added per additional concurrent stream. */
@@ -17,14 +19,20 @@ const PER_STREAM_MS = 40;
 /** Coarsest we will ever get, however many zones are answering. */
 const MAX_MS = 200;
 
+/** While the window is behind another: the same text, in fewer and larger steps. */
+const BEHIND_MS = 99;
+/** With nobody able to see it. WebView2 is not told of a window that others cover, and would go on drawing it. */
+const UNSEEN_MS = 500;
+
 type Tick = () => void;
 
 const subscribers = new Set<Tick>();
+const once = new Set<Tick>();
 let timer: number | undefined;
 let currentMs = 0;
 
 function intervalFor(count: number): number {
-  return Math.min(BASE_MS + (count - 1) * PER_STREAM_MS, MAX_MS);
+  return Math.max(Math.min(BASE_MS + (count - 1) * PER_STREAM_MS, MAX_MS), appActivity().hidden ? UNSEEN_MS : appActivity().focused ? 0 : BEHIND_MS);
 }
 
 function reschedule() {
@@ -37,10 +45,13 @@ function reschedule() {
   currentMs = wanted;
   if (wanted === 0) return;
   timer = window.setInterval(() => {
+    for (const fn of [...once]) { once.delete(fn); fn(); }
     // Copied because a subscriber may unsubscribe from inside its own tick.
     for (const fn of [...subscribers]) fn();
   }, wanted);
 }
+
+onAppActivity(reschedule);
 
 /**
  * Set the single-stream interval. Paced text (streamReveal) wants ~30fps to
@@ -61,4 +72,10 @@ export function subscribeStreamTick(fn: Tick): () => void {
     subscribers.delete(fn);
     reschedule();
   };
+}
+
+/** Run `fn` at the start of the next tick, so what it changes is drawn with the text and not in a frame of its own. False when nothing ticks. */
+export function onNextTick(fn: Tick): boolean {
+  if (timer !== undefined) once.add(fn);
+  return timer !== undefined;
 }

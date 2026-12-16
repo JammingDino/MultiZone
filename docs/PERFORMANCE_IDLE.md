@@ -40,7 +40,7 @@ At idle, 34 MB footprint is about 16 MB of live heap, 1 MB of thread stacks and 
 
 ## Background wakeups while idle
 
-Rust: one task each for schedules, triggers, goals, limit resume and reminders (every 15 to 20 s, one indexed query each), the second brain (30 s, reads the change log), a browser reaper and speech-model reaper (60 s), the funnel check (20 s, only while a link is on) and the share presence tick (5 s, only while sharing). About 0.3 wakeups a second in all. Frontend: every poll already runs only while it has something to watch (a turn live, a panel open, an approval queued); the only always-on timer is the chat-lock idle check (15 s, one `Date.now()`). A hidden window is told it is invisible (`background.rs`). None of this shows in CPU time, so none was changed.
+Rust: one task each for schedules, triggers, goals, limit resume and reminders (every 15 to 20 s, one indexed query each), the second brain (30 s, reads the change log), a browser reaper and speech-model reaper (60 s), the funnel check (20 s, only while a link is on) and the share presence tick (5 s, only while sharing). About 0.3 wakeups a second in all. Frontend: every poll already runs only while it has something to watch (a turn live, a panel open, an approval queued); [a closer look two days later found otherwise: see [While it is open](#while-it-is-open-state-by-state)]; the only always-on timer is the chat-lock idle check (15 s, one `Date.now()`). A hidden window is told it is invisible (`background.rs`). None of this shows in CPU time, so none was changed.
 
 ## Fixed
 
@@ -54,3 +54,54 @@ Rust: one task each for schedules, triggers, goals, limit resume and reminders (
 - **Rust at 31 MB**: the 8-connection SQLite pool (3.6 MB), a 14-thread tokio runtime on a 14-core machine (28 threads in all, about 1 MB), and library data. A smaller pool or runtime would trade away speed under load for 1 to 3 MB.
 - Consolidating the six 15 to 30 s loops into one tick would save a few wakeups a minute, not measurable here.
 - Not measured: Windows (Task Manager, WebView2), Android, a window hidden to the tray for a long time, after a long chat session (a 60-minute streaming run measured earlier on this machine ended at 626 MB total, mostly WebContent; see `instances/perf/mem.jsonl` in the harness).
+
+# While it is open, state by state
+
+Asked for after Task Manager on a Windows laptop showed WebView2 at 11.8% of the processor with another window in front. Measured 2026-12-17.
+
+## How
+
+`node scripts/perf/idle.mjs <env.json>` (options in its header) shows the page in Chromium, the engine WebView2 is, against a test instance on the mock provider, and prints for each state: processor time of the page and of the process that draws (% of one core), frames really drawn, timers, reads of the app's API, memory. **It fails when a state goes over its budget** (`BUDGET` in the script): frames, timers and reads sit just above what was measured, since they come out the same each time; the processor's share has twice the room. `scripts/idle-use.test.mjs`, in `npm test`, refuses an endless animation that follows the screen and a panel that re-reads the app on a timer of its own.
+
+- **Measured on this Mac** (M4 Pro, 1600x1067 at 1.5x, 60 Hz, 15 s a state), both sides within an hour. The Mac was also indexing its photos, so take a percent or two as noise. Percentages of one of its cores: a laptop's are larger, and Task Manager divides by all threads.
+- **Reasoned, not measured:** anything about Windows itself. "Covered" is the app being told that other windows lie over it, as it is on Windows, while the browser would draw on.
+
+## Before and after
+
+Page + drawing in % of one core; frames a second; timers and reads a minute.
+
+| State | Processor before | after | Frames before | after | Timers before | after | Reads before | after |
+|---|---|---|---|---|---|---|---|---|
+| Nothing open, long chat, full board | 2.1 to 4.0 | 2.6 to 3.8 | 0 to 2 | 0 to 2 | 4 | 4 | 0 | 0 |
+| Answer streaming in view | 29.1 + 11.7 | 27.9 + 9.5 | 60 | 59 | 3,470 | 2,087 | 60 | 20 |
+| Answer streaming in another chat | 7.5 + 0.1 | 4.4 + 0.1 | 0 | 0 | 624 (1,159 with the old app) | 128 | 28 | 4 |
+| Backdrop drift | 8.2 + 7.4 | 2.1 + 3.8 | 60 | 15 | 8 | 8 | 0 | 0 |
+| Effects that flow (11 of the 14) | 29 to 42, middle 35 | 19 to 27, middle 22 | 60 | 28 to 32 | 8 | 1,650 | 0 | 0 |
+| Shooting stars, boids, fish | 31 to 36 | 32 to 35 | 60 | 52 to 60 | 8 | 8 to 592 | 0 | 0 |
+| Behind a window: streaming in view | 27.6 + 10.1 | 21.8 + 8.4 | 60 | 45 | 3,479 | 871 | 60 | 20 |
+| Behind a window: drift under glass | 3.7 + 6.4 | 1.5 + 2.8 | 60 | 5 | 8 | 8 | 0 | 0 |
+| Behind a window: grid effect | 11.7 + 23.2 | 5.2 + 7.7 | 60 | 12 | 8 | 552 | 0 | 0 |
+| Behind a window: stars, boids | 14.9, 17.3 | 12.0, 12.1 | 20 | 5, 9 | 8 | 540 | 0 | 0 |
+| **Covered: streaming in view** | 24.3 + 9.7 | **5.4 + 1.5** | 60 | **2** | 3,479 | 128 | 60 | 0 |
+| Covered: streaming, stars and drift | 24.9 + 11.7 | 9.4 + 2.4 | 60 | 2 | 3,475 | 128 | 60 | 0 |
+| Hidden: streaming, stars and drift | 23.3 + 0.1 | 4.2 + 0.1 | 0 | 0 | 3,467 | 128 | 60 | 0 |
+
+Memory was not worked on: 320 to 690 MB for both processes, depending on the state, much as before.
+
+**On a 240 Hz screen** what follows the screen is drawn 240 times a second. With the refresh limit off (`--unlimited`), frames a 240 Hz screen would show, before → after: streaming in view 240 → about 140, behind a window 240 → 48, covered 240 → 2; drift 240 → 15, behind a window 5.
+
+## What it was, and what was done
+
+- **The drift, spinners, pulsing dots and the grid followed the screen.** They now move in steps: drift 15 a second, 5 behind another window; spinners 60 and 12; dots 30 and 12. Same speed and easing.
+- **Effects** are drawn 30 times a second, 60 while the pointer moves over them or something quick is alive (a meteor, boids, fish), 10 behind another window, at the speeds they had. Between frames they sleep.
+- **Text was sent, stored and drawn as three clocks.** The app sent an event a token; now more of the same text goes out at most 30 times a second (`messages/hold.rs`). The page stores it on the tick that draws it (`streamDrain.ts`, `streamTick.ts`). The fade of new text takes 15 steps, not one a refresh. Behind another window it is drawn 10 times a second, and twice a second when nobody can see it; a chat nobody has open is stored twice a second. The first token, a tool call, a question or the end never waits.
+- **Nobody told the page it was covered.** macOS does; WebView2 doesn't. On Windows, while the window is not the one in use, the app looks once a second whether other windows cover all of it (`background.rs`), and the page then stops as if it were hidden.
+- **Panels asked the app again and again**: terminals, questions, approvals, the review queue, checkpoints, the browser, devices. They ask when something changed or is under way, 10 to 30 s apart otherwise, and never while the window is hidden (`usePoll.ts`).
+
+**On your own computer:** Settings > Data > Speed report has "While open, by state": how long MultiZone was in front, behind, covered or hidden, answering or not, what moved and what was asked of the app; on Windows also processor share and memory of the app, the page and the process that draws.
+
+## What is left
+
+- **An answer in view still costs about the same at 60 Hz.** A colour fade runs on the page's main thread at every refresh, step or not. With the fade, the spinner and the dots all switched off the page drew 40 frames and used about a sixth less.
+- Windows: the numbers, the covered check and the processor lines of the report were never run there, only compiled. Windows that were moved out of the main one aren't checked for cover, and the check looks at 64 points, so it can miss a strip that still shows until the window is used again.
+- The app's own macOS window (WebKit) was not measured for this.

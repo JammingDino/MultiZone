@@ -3,6 +3,7 @@ import { ArrowLeft, Hand, Undo2, X } from "lucide-react";
 import { browserClose, browserInput, browserTakeOver, browserView, onBrowserChanged, type BrowserInput, type BrowserView } from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
+import { usePoll } from "@/lib/usePoll";
 import { useInFront } from "@/lib/paneChat";
 
 /** The page is 1280 px wide (browser.rs WIDTH); a click on the picture is scaled to it. */
@@ -20,7 +21,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   const busy = useRef(false);
 
   async function refresh() {
-    if (busy.current || document.hidden) return;
+    if (busy.current) return;
     busy.current = true;
     try {
       setView(await browserView(chatId));
@@ -37,14 +38,12 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   useEffect(() => {
     if (!inFront) return;
     void refresh();
-    const t = window.setInterval(() => void refresh(), 1000);
     const un = onBrowserChanged((id) => id === chatId && void refresh());
-    return () => {
-      window.clearInterval(t);
-      void un.then((f) => f());
-    };
+    return () => void un.then((f) => f());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, inFront]);
+  // The page itself moves without saying so; with no browser open, the event above says when there is one.
+  usePoll(refresh, view ? 1000 : 10_000, inFront);
 
   const send = (input: BrowserInput) => browserInput(chatId, input).then(refresh).catch(reportError);
   const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError);

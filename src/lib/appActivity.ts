@@ -18,9 +18,12 @@ type Listener = (a: AppActivity) => void;
 
 const listeners = new Set<Listener>();
 
+/** Other windows lie over all of this one (Windows, `background.rs`; macOS makes the page hidden itself). */
+let covered = false;
+
 function read(): AppActivity {
   return {
-    hidden: document.visibilityState === "hidden",
+    hidden: document.visibilityState === "hidden" || (covered && !document.hasFocus()),
     // hasFocus rather than the blur event alone: a click into an embedded
     // iframe (an HTML report) blurs the window but keeps the document focused.
     focused: document.hasFocus(),
@@ -29,16 +32,29 @@ function read(): AppActivity {
 
 let current: AppActivity = read();
 
+/** For styles.css: what moves on its own slows down behind another window, and stops when nothing of this one shows. */
+const mark = () => {
+  document.documentElement.toggleAttribute("data-behind", !current.focused);
+  document.documentElement.toggleAttribute("data-unseen", current.hidden);
+};
+mark();
+
 function update() {
   const next = read();
   if (next.hidden === current.hidden && next.focused === current.focused) return;
   current = next;
+  mark();
   for (const fn of [...listeners]) fn(current);
 }
 
 document.addEventListener("visibilitychange", update);
 window.addEventListener("focus", update);
 window.addEventListener("blur", update);
+
+export function setCovered(on: boolean) {
+  covered = on;
+  update();
+}
 
 export function appActivity(): AppActivity {
   return current;

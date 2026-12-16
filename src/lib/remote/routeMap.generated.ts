@@ -414,6 +414,7 @@ export const GUI_ONLY: Record<string, string> = {
   add_project_sources: "Takes paths on the desktop, chosen in its file dialog; a remote has no way to name one",
   allow_preview: "lets the window's own viewer load a file it opened; a remote client gets the file's text instead",
   api_bind_state: "the Settings panel's read of the same row `/api/health` reports; a caller asks the API itself",
+  app_usage: "the desktop window adding up what it uses while open; read it with GET /api/speed-report",
   apply_api_settings: "rebinds the server the request arrived on — a caller could lock itself out of the app with no way back in",
   browser_login_url: "mints a sign-in link for a browser tab on this machine; a caller that could ask for one could sign itself in as the user",
   cancel_dictation: "ends a capture that only the window could have started",
