@@ -409,7 +409,13 @@ pub async fn before_tool(turn_id: &str) {
     if guard.is_some() {
         return;
     }
-    let dirs = t.dirs.clone();
+    // A folder macOS is still asking about is left out: reading it would hold the tool until the prompt is answered.
+    let mut dirs = Vec::new();
+    for d in &t.dirs {
+        if crate::util::folder_read::probe(Path::new(d)).await {
+            dirs.push(d.clone());
+        }
+    }
     let scanned = tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         let roots: Vec<Root> = usable_roots(dirs).iter().map(|d| root_for(d)).collect();
@@ -1051,6 +1057,22 @@ mod tests {
 
     /// A command that turns a file back into bytes another chat wrote before
     /// the turn began made this turn's change: it stays listed.
+    /// A folder macOS is asking about (simulated by the probe seam) is not read before a tool: that read would hold the tool until the prompt is answered.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_folder_that_does_not_answer_is_left_out() {
+        let (guarded, open) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        crate::util::folder_read::seam::block(guarded.path());
+        begin("t-guarded", vec![guarded.path().to_string_lossy().into(), open.path().to_string_lossy().into()]);
+        let t = Instant::now();
+        before_tool("t-guarded").await;
+        assert!(t.elapsed() < Duration::from_secs(4), "took {:?}", t.elapsed());
+        let turn = turn("t-guarded").unwrap();
+        let roots: Vec<PathBuf> = turn.tracker.lock().await.as_ref().unwrap().roots.iter().map(|r| r.dir.clone()).collect();
+        assert_eq!(roots, [open.path()]);
+        crate::util::folder_read::seam::release(guarded.path());
+        TURNS.lock().unwrap().remove("t-guarded");
+    }
+
     #[tokio::test]
     async fn a_command_restoring_another_chats_earlier_bytes_stays_listed() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
