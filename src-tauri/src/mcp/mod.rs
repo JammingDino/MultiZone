@@ -35,6 +35,8 @@ pub mod trust;
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 const REQUEST_TIMEOUT_SECS: u64 = 60;
+/// A hosted server's tool call, on a phone: some tools really take a minute or two.
+const PHONE_CALL_TIMEOUT_SECS: u64 = 120;
 /// The handshake of a server that has never started here: `npx -y` may be
 /// downloading it. Once it has started before, a hang is a hang.
 const FIRST_START_TIMEOUT_SECS: u64 = 300;
@@ -259,18 +261,40 @@ impl StdioConn {
     }
 }
 
+/// The server no longer knows our session. [`HttpConn::request`] opens another and asks again.
+const SESSION_GONE: &str = "the MCP server ended this session; try again";
+
 struct HttpConn {
     http: reqwest::Client,
     url: String,
+    /// Give up on an answer (`REQUEST_TIMEOUT_SECS`). Only a phone does: its network goes away
+    /// mid-answer, while a computer has always let a hosted tool take as long as it takes.
+    gives_up: bool,
     /// Extra headers from the server row, sent with every request. This is where
     /// an `Authorization: Bearer …` for a hosted server lives — without it no
     /// remote MCP server that authenticates is reachable at all (0.11.2).
     headers: Vec<(String, String)>,
     session: Mutex<Option<String>>,
+    /// Held while a forgotten session is opened again, so parallel calls open one.
+    reopening: Mutex<()>,
     next_id: AtomicI64,
 }
 
 impl HttpConn {
+    /// What went wrong on the way, in words, and without the address: its path may hold a key.
+    fn net_error(&self, e: reqwest::Error) -> AppError {
+        let host = reqwest::Url::parse(&self.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "the MCP server".into());
+        AppError::Other(if e.is_builder() {
+            format!("The MCP server's address or a header is not valid: {}", crate::error::http_cause(&e.without_url()))
+        } else if e.is_connect() {
+            format!("Couldn't reach {host}: {}. Check the address and that this device is online, then try again.", crate::error::http_cause(&e.without_url()))
+        } else if e.is_timeout() {
+            format!("{host} did not answer in time. It may still have received the request; try again in a moment.")
+        } else {
+            format!("The connection to {host} dropped before it answered. It may still have received the request; check you are online, then try again.")
+        })
+    }
+
     async fn send(&self, body: Value, expect_response: bool) -> AppResult<Option<Value>> {
         let mut req = self
             .http
@@ -283,10 +307,16 @@ impl HttpConn {
         for (k, v) in &self.headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        if let Some(s) = self.session.lock().await.clone() {
+        // A handshake starts a session, so it never names an old one.
+        let session = self.session.lock().await.clone().filter(|_| body.get("method").and_then(Value::as_str) != Some("initialize"));
+        if let Some(s) = &session {
             req = req.header("Mcp-Session-Id", s);
         }
-        let resp = req.send().await?;
+        if self.gives_up {
+            let call = body.get("method").and_then(Value::as_str) == Some("tools/call");
+            req = req.timeout(Duration::from_secs(if call { PHONE_CALL_TIMEOUT_SECS } else { REQUEST_TIMEOUT_SECS }));
+        }
+        let resp = req.send().await.map_err(|e| self.net_error(e))?;
         if let Some(sid) = resp
             .headers()
             .get("mcp-session-id")
@@ -301,8 +331,13 @@ impl HttpConn {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_string();
-        let text = resp.text().await?;
+        let text = resp.text().await.map_err(|e| self.net_error(e))?;
         if !status.is_success() {
+            // The server forgot this session (it restarted, or we were away too long): 404 in the
+            // spec, 400 "No valid session ID" from the reference server. `request` opens a new one.
+            if session.is_some() && (status == 404 || (status == 400 && text.to_lowercase().contains("session"))) {
+                return Err(AppError::NotFound(SESSION_GONE.into()));
+            }
             let body: String = text.chars().take(300).collect();
             // 401/403 is the one HTTP failure with a specific fix, and until
             // 0.11.2 it was also the one we had no way to act on. Say what to do.
@@ -337,13 +372,27 @@ impl HttpConn {
     }
 
     async fn request(&self, method: &str, params: Value) -> AppResult<Value> {
+        let before = self.session.lock().await.clone();
+        let msg = match self.ask(method, &params).await {
+            // The server turned the session away without running anything: open a new one, ask again.
+            Err(AppError::NotFound(why)) if why == SESSION_GONE => {
+                let reopening = self.reopening.lock().await;
+                if *self.session.lock().await == before {
+                    extract_result(self.ask("initialize", &init_params()).await?)?;
+                    self.notify("notifications/initialized", json!({})).await?;
+                }
+                drop(reopening);
+                self.ask(method, &params).await?
+            }
+            r => r?,
+        };
+        extract_result(msg)
+    }
+
+    async fn ask(&self, method: &str, params: &Value) -> AppResult<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        let msg = self
-            .send(body, true)
-            .await?
-            .ok_or_else(|| AppError::Other("MCP returned no response".into()))?;
-        extract_result(msg)
+        self.send(body, true).await?.ok_or_else(|| AppError::Other("MCP returned no response".into()))
     }
 
     async fn notify(&self, method: &str, params: Value) -> AppResult<()> {
@@ -353,11 +402,20 @@ impl HttpConn {
     }
 }
 
+fn init_params() -> Value {
+    json!({
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {},
+        "clientInfo": { "name": "MultiZone", "version": env!("CARGO_PKG_VERSION") },
+    })
+}
+
 /// Pull a JSON-RPC message out of an SSE body, preferring the frame whose `id`
 /// matches the request. SSE frames carry the payload on `data:` lines.
 fn parse_sse(body: &str, want_id: Option<&Value>) -> AppResult<Value> {
     let mut fallback: Option<Value> = None;
-    for chunk in body.split("\n\n") {
+    // Frames may end in CRLF (the Python SDK's do).
+    for chunk in body.replace("\r\n", "\n").split("\n\n") {
         let mut data = String::new();
         for line in chunk.lines() {
             if let Some(rest) = line.strip_prefix("data:") {
@@ -406,18 +464,15 @@ pub struct Manager {
     http: reqwest::Client,
     conns: Mutex<HashMap<String, Arc<Connection>>>,
     status: Mutex<HashMap<String, ServerStatus>>,
+    /// One lazy connect per server at a time (see `ensure_connected`).
+    connecting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 static MANAGER: OnceLock<Manager> = OnceLock::new();
 
 /// Initialise the global manager. Called once at startup.
 pub fn init(db: SqlitePool, http: reqwest::Client) {
-    let _ = MANAGER.set(Manager {
-        db,
-        http,
-        conns: Mutex::new(HashMap::new()),
-        status: Mutex::new(HashMap::new()),
-    });
+    let _ = MANAGER.set(Manager::new(db, http));
 }
 
 pub fn manager() -> &'static Manager {
@@ -425,9 +480,17 @@ pub fn manager() -> &'static Manager {
 }
 
 impl Manager {
+    fn new(db: SqlitePool, http: reqwest::Client) -> Self {
+        // A phone changes networks and sleeps: a kept socket is often dead, and a request on one
+        // hangs until it times out. So none is kept, and nothing stays open between calls.
+        let fresh = || reqwest::Client::builder().user_agent("MultiZone/0.1.0").connect_timeout(Duration::from_secs(10)).pool_max_idle_per_host(0).build();
+        let http = if crate::util::on_phone() { fresh().unwrap_or(http) } else { http };
+        Manager { db, http, conns: Mutex::default(), status: Mutex::default(), connecting: Mutex::default() }
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(db: SqlitePool) -> Self {
-        Manager { db, http: reqwest::Client::new(), conns: Mutex::new(HashMap::new()), status: Mutex::new(HashMap::new()) }
+        Self::new(db, reqwest::Client::new())
     }
 
     async fn set_status(&self, server_id: &str, status: ServerStatus) {
@@ -465,6 +528,11 @@ impl Manager {
     /// return its advertised tools. Replaces any existing connection. Updates the
     /// cached status to connected/error.
     pub async fn connect(&self, server: &McpServer) -> AppResult<Vec<DiscoveredTool>> {
+        // The one way in to starting a program: a phone can't, whoever asks.
+        if trust::needs_computer(server) {
+            self.disconnect(&server.id).await;
+            return Err(AppError::Other(trust::needs_computer_text(server)));
+        }
         // Waiting for approval is not a failure: no red "Error" on the row.
         if !trust::is_trusted(&self.db, server).await {
             self.conns.lock().await.remove(&server.id);
@@ -490,14 +558,9 @@ impl Manager {
         let conn = Arc::new(self.open(server).await?);
 
         // initialize handshake
-        let init_params = json!({
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": { "name": "MultiZone", "version": env!("CARGO_PKG_VERSION") },
-        });
         let known = self.started_before(&server.id).await;
         let wait = if known { KNOWN_START_TIMEOUT_SECS } else { FIRST_START_TIMEOUT_SECS };
-        conn.request_within("initialize", init_params, wait).await?;
+        conn.request_within("initialize", init_params(), wait).await?;
         conn.notify("notifications/initialized", json!({})).await?;
         let _ = sqlx::query("INSERT OR IGNORE INTO mcp_started (server_id) VALUES (?1)")
             .bind(&server.id)
@@ -746,8 +809,10 @@ impl Manager {
         Ok(Connection::Http(HttpConn {
             http: self.http.clone(),
             url: url.to_string(),
+            gives_up: crate::util::on_phone(),
             headers: json_string_map(server.headers.as_deref()),
             session: Mutex::new(None),
+            reopening: Mutex::new(()),
             next_id: AtomicI64::new(1),
         }))
     }
@@ -870,6 +935,9 @@ impl Manager {
 
     /// Return a live connection for a server, opening one if needed.
     async fn ensure_connected(&self, server: &McpServer) -> AppResult<Arc<Connection>> {
+        // Two calls at once (parallel tools, the `/` menu) would each open a connection.
+        let one = self.connecting.lock().await.entry(server.id.clone()).or_default().clone();
+        let _one = one.lock().await;
         let live = self.conns.lock().await.get(&server.id).cloned();
         if let Some(conn) = live {
             // A server that died (crashed mid-call, killed) is started again
@@ -878,7 +946,9 @@ impl Manager {
                 return Ok(conn);
             }
         }
-        self.connect(server).await?;
+        // A phone connects only here, so this is where its saved tools catch up with the server's.
+        let tools = self.connect(server).await?;
+        crate::commands::mcp::sync_tools(&self.db, &server.id, &tools).await?;
         self.conns
             .lock()
             .await
@@ -1183,8 +1253,10 @@ async fn fetch_enabled_tools(
     let rows = sqlx::query_as::<_, McpTool>(&format!(
         "SELECT {cols} FROM mcp_tools t
          JOIN mcp_servers s ON s.id = t.server_id
-         WHERE s.enabled = 1"
+         WHERE s.enabled = 1 AND NOT (?1 AND s.transport = 'stdio')"
     ))
+    // A phone is never offered the tools of a server that starts a program.
+    .bind(crate::util::on_phone())
     .fetch_all(db)
     .await?;
     Ok(rows
@@ -1259,12 +1331,7 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        let m = Manager {
-            db,
-            http: reqwest::Client::new(),
-            conns: Mutex::new(HashMap::new()),
-            status: Mutex::new(HashMap::new()),
-        };
+        let m = Manager::for_test(db);
         let err = m.call("mcp__abcd1234__read", json!({}), false).await.unwrap_err().to_string();
         assert!(err.contains("turned off"), "{err}");
         assert!(m.conns.lock().await.is_empty());
@@ -1300,12 +1367,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         };
-        let m = Manager {
-            db,
-            http: reqwest::Client::new(),
-            conns: Mutex::new(HashMap::new()),
-            status: Mutex::new(HashMap::new()),
-        };
+        let m = Manager::for_test(db);
         sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at, trusted_fp) VALUES (?1, 'exits', 'stdio', ?2, 1, 1, 1, 'legacy')")
             .bind(&server.id)
             .bind(&server.command)
@@ -1519,5 +1581,144 @@ and more");
         let name = r.get("name").and_then(Value::as_str)
             .unwrap_or_else(|| r.get("uri").unwrap().as_str().unwrap());
         assert_eq!(name, "file:///notes.md");
+    }
+}
+
+/// The phone's rules, and a hosted server over a real socket.
+#[cfg(test)]
+mod phone_tests {
+    use super::*;
+    use crate::util::TEST_PHONE;
+    use tokio::io::AsyncReadExt;
+
+    const HOSTED: &str = "aaaa0000-0000";
+    const STDIO: &str = "bbbb0000-0000";
+
+    /// One hosted server at `url` and one that starts a program, approved as from before
+    /// approvals existed, each with a saved tool.
+    async fn fixture(url: &str) -> Manager {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, url, enabled, created_at, updated_at, trusted_fp) VALUES (?1, 'web', 'http', NULL, ?3, 1, 1, 1, NULL), (?2, 'files', 'stdio', 'touch /tmp/mz-phone-must-not-exist', NULL, 1, 1, 1, 'legacy')")
+            .bind(HOSTED).bind(STDIO).bind(url).execute(&db).await.unwrap();
+        for s in [HOSTED, STDIO] {
+            sqlx::query("INSERT INTO mcp_tools (id, server_id, name, danger_level, created_at, updated_at) VALUES (?1, ?1, 'echo', 2, 1, 1)").bind(s).execute(&db).await.unwrap();
+        }
+        Manager::for_test(db)
+    }
+
+    /// Answers like a hosted MCP server: a session per handshake, forgotten when `forget` is
+    /// set, replies as CRLF event frames. Returns its address and how many calls ran.
+    async fn server(forget: Arc<std::sync::atomic::AtomicBool>) -> (String, Arc<AtomicI64>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp/secretkey123", l.local_addr().unwrap());
+        let calls = Arc::new(AtomicI64::new(0));
+        let ran = calls.clone();
+        tokio::spawn(async move {
+            let mut session = 0;
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let (head, body) = loop {
+                    let mut buf = [0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap();
+                    raw.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    if let Some((h, b)) = text.split_once("\r\n\r\n") {
+                        let len: usize = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").and_then(|n| n.parse().ok())).unwrap_or(0);
+                        if b.len() >= len {
+                            break (h.to_lowercase(), b.to_string());
+                        }
+                    }
+                };
+                let m: Value = serde_json::from_str(&body).unwrap();
+                let method = m["method"].as_str().unwrap();
+                if forget.swap(false, Ordering::Relaxed) {
+                    session += 100;
+                }
+                let reply = if method == "initialize" {
+                    session += 1;
+                    json!({})
+                } else if !head.contains(&format!("mcp-session-id: s{session}\r")) && !head.ends_with(&format!("mcp-session-id: s{session}")) {
+                    let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone").await;
+                    continue;
+                } else if method == "tools/list" {
+                    json!({ "tools": [{ "name": "echo" }, { "name": "new_one" }] })
+                } else {
+                    ran.fetch_add(i64::from(method == "tools/call"), Ordering::Relaxed);
+                    json!({ "content": [{ "type": "text", "text": "hi" }] })
+                };
+                let out = format!(
+                    "event: message\r\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}}\r\n\r\nevent: message\r\ndata: {}\r\n\r\n",
+                    json!({ "jsonrpc": "2.0", "id": m["id"], "result": reply })
+                );
+                let _ = s
+                    .write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: s{session}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes())
+                    .await;
+            }
+        });
+        (url, calls)
+    }
+
+    #[tokio::test]
+    async fn a_phone_is_offered_hosted_tools_and_never_a_programs() {
+        let m = fixture("http://127.0.0.1:9/").await;
+        let ids = vec![qualified_name(HOSTED, "echo"), qualified_name(STDIO, "echo")];
+        let names = |t: Vec<Tool>| t.into_iter().map(|t| t.function.name).collect::<Vec<_>>();
+        assert_eq!(names(tool_defs_for_ids(&m.db, &ids).await), ids, "a computer offers both");
+        TEST_PHONE.set(true);
+        assert_eq!(names(tool_defs_for_ids(&m.db, &ids).await), ids[..1]);
+        // The approval level comes with the tool, as on a computer.
+        assert_eq!(danger_for_ids(&m.db, &ids).await, HashMap::from([(ids[0].clone(), 2)]));
+        assert!(!crate::tools::needs_computer(&ids[0]));
+    }
+
+    #[tokio::test]
+    async fn a_phone_never_starts_a_program_even_an_approved_one() {
+        let m = fixture("http://127.0.0.1:9/").await;
+        TEST_PHONE.set(true);
+        let files = m.server_by_id(STDIO).await.unwrap();
+        for err in [
+            m.connect(&files).await.unwrap_err(),
+            m.call(&qualified_name(STDIO, "echo"), json!({}), false).await.unwrap_err(),
+            m.list_resources(STDIO).await.unwrap_err(),
+            trust::approve(&m.db, &files).await.unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("needs a computer"), "{err}");
+        }
+        assert_eq!(m.status(STDIO).await.state, "disconnected", "not shown as a failure");
+        assert_eq!(trust::describe(&m.db, &files).await.state, "needsComputer");
+        let why = trust::waiting_refusal(&m.db, &qualified_name(STDIO, "echo")).await.unwrap();
+        assert!(why.contains("needs a computer") && !why.contains("approve"), "{why}");
+        let report = diagnose::run(&files, None).await;
+        assert!(!report.ok && report.summary.contains("needs a computer"), "{}", report.summary);
+        assert!(!std::path::Path::new("/tmp/mz-phone-must-not-exist").exists());
+    }
+
+    /// First use connects and brings the saved tools up to date; a session the server forgot
+    /// is opened again and the call runs once.
+    #[tokio::test]
+    async fn a_hosted_server_connects_on_first_use_and_outlives_a_lost_session() {
+        let forget = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (url, calls) = server(forget.clone()).await;
+        let m = fixture(&url).await;
+        TEST_PHONE.set(true);
+        let echo = qualified_name(HOSTED, "echo");
+        assert_eq!(m.call(&echo, json!({}), false).await.unwrap(), "hi");
+        let tools: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mcp_tools WHERE server_id = ?1").bind(HOSTED).fetch_one(&m.db).await.unwrap();
+        assert_eq!(tools, 2, "the server's new tool was saved");
+        forget.store(true, Ordering::Relaxed);
+        let (a, b) = tokio::join!(m.call(&echo, json!({}), false), m.call(&echo, json!({}), false));
+        assert_eq!((a.unwrap(), b.unwrap()), ("hi".into(), "hi".into()));
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_is_named_without_its_address() {
+        let m = fixture("http://127.0.0.1:9/mcp/secretkey123?key=abc").await;
+        TEST_PHONE.set(true);
+        let err = m.call(&qualified_name(HOSTED, "echo"), json!({}), false).await.unwrap_err().to_string();
+        assert!(err.contains("Couldn't reach 127.0.0.1") && err.contains("online"), "{err}");
+        assert!(!err.contains("secretkey123") && !err.contains("abc"), "{err}");
     }
 }

@@ -14,6 +14,7 @@ import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage,
 import { LEVEL_LABELS, applyPick, pickerOptions, pickerValue } from "@/lib/thinkingPicker";
 import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { ALL_TOOLS, TOOL_CATEGORIES, mcpToolEnableId } from "@/lib/types";
+import { zoneMcpGroups, type McpGap } from "@/lib/zoneMcp";
 import { useApp } from "@/store/app";
 import { IS_MAC } from "@/lib/shortcuts";
 import { resolveZoneRun } from "@/lib/baseZone";
@@ -80,6 +81,38 @@ function GroupToggle({
  * wholesale without expanding it — and the "n of m on" count means a collapsed
  * group still says what it's doing.
  */
+/** An MCP server that is on but has no tools to tick: why, and the way out. */
+function McpGapRow({ id, name, gap }: { id: string; name: string; gap: McpGap }) {
+  const refresh = useApp((s) => s.refreshMcpServers);
+  const setSettingsTab = useApp((s) => s.setSettingsTab);
+  const [busy, setBusy] = useState(false);
+  async function retry() {
+    setBusy(true);
+    // A failure comes back as the server's own status, which is what this row shows.
+    await api.connectMcpServer(id).catch(() => {});
+    await refresh().catch(reportError("Couldn't load MCP servers"));
+    setBusy(false);
+  }
+  return (
+    <div className="flex items-center gap-2 rounded border border-dashed border-[var(--color-border)] px-2 py-1.5" data-testid="zone-mcp-gap">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[11px] font-semibold uppercase tracking-wide">MCP · {name}</div>
+        <div className="break-words text-[11px] text-[var(--color-text-muted)]">{busy ? "Connecting…" : gap.text}</div>
+      </div>
+      {gap.fix && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => (gap.fix === "retry" ? void retry() : setSettingsTab("mcp"))}
+          className="shrink-0 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+        >
+          {gap.fix === "retry" ? "Try again" : "Review"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ToolGroup({
   label,
   enabled,
@@ -649,9 +682,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   const allToolIds = useMemo(
     () => [
       ...ALL_TOOLS.filter((t) => !t.hidden && toolOnThisDevice(t.id)).map((t) => t.id),
-      ...(phoneStandalone() ? [] : mcpServers)
-        .filter((s) => s.enabled)
-        .flatMap((s) => s.tools.map((t) => mcpToolEnableId(s.id, t.name))),
+      ...zoneMcpGroups(mcpServers)
+        .filter((g) => !g.gap)
+        .flatMap(({ server: s }) => s.tools.map((t) => mcpToolEnableId(s.id, t.name))),
     ],
     [mcpServers],
   );
@@ -1111,9 +1144,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 carries its user-assigned danger badge; toggling adds/removes the
                 qualified `mcp__server__tool` id from this zone's enabled set. The
                 group header toggles every tool from that one server at once. */}
-            {(phoneStandalone() ? [] : mcpServers)
-              .filter((s) => s.enabled && s.tools.length > 0)
-              .map((s) => {
+            {zoneMcpGroups(mcpServers)
+              .map(({ server: s, gap }) => {
+                if (gap) return <McpGapRow key={s.id} name={s.name} gap={gap} id={s.id} />;
                 const ids = s.tools.map((t) => mcpToolEnableId(s.id, t.name));
                 const on = ids.filter((id) => tools.includes(id)).length;
                 return (

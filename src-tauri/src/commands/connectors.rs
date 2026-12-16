@@ -35,7 +35,9 @@ pub struct CatalogView {
 
 #[tauri::command]
 pub async fn list_connectors(state: State<'_, AppState>) -> AppResult<CatalogView> {
-    let entries = catalog::load(&state.app_data_dir);
+    let mut entries = catalog::load(&state.app_data_dir);
+    // A phone lists only what it can run.
+    entries.retain(|e| !(crate::util::on_phone() && e.transport == "stdio"));
     let rows = sqlx::query_as::<_, (String, String)>(
         "SELECT catalog_id, id FROM mcp_servers WHERE catalog_id IS NOT NULL",
     )
@@ -77,6 +79,9 @@ pub async fn install_connector(
 ) -> AppResult<McpServer> {
     let entry = catalog::find(&state.app_data_dir, &input.entry_id)
         .ok_or_else(|| AppError::NotFound(format!("connector '{}'", input.entry_id)))?;
+    if crate::util::on_phone() && entry.transport == "stdio" {
+        return Err(AppError::Invalid(format!("{} needs a computer: it starts a program, which a phone can't do", entry.name)));
+    }
 
     let missing: Vec<&str> = entry
         .fields()

@@ -114,7 +114,7 @@ pub async fn upsert_mcp_server(
     .await?;
     // An enabled server connects again with the new settings, as it would at
     // launch, rather than sitting at "Disconnected" until something uses it.
-    if row.enabled {
+    if row.enabled && !mcp::trust::needs_computer(&row) {
         mcp::manager().mark_connecting(&id).await;
         connect_in_background(app, state.db.clone(), row.clone());
     }
@@ -304,7 +304,13 @@ const MCP_STATUS_EVENT: &str = "mcp-status-changed";
 /// npx one, and none of it may sit in front of the first window paint. Failures
 /// are logged and left as the server's error status — a server that cannot start
 /// is a thing to see in Settings, not a dialog on launch.
+///
+/// Never on a phone: there a server connects when something uses it, so nothing
+/// is opened, or held open, for a server nobody asked.
 pub async fn start_enabled(app: &AppHandle) {
+    if crate::util::on_phone() {
+        return;
+    }
     let (db, servers) = {
         let state = app.state::<AppState>();
         let db = state.db.clone();
