@@ -3724,18 +3724,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
   );
 }
 
+let foldKeys: { id: string; board: HTMLElement | null } | null = null; // pressed from the keyboard: the tab that comes in its place takes it on (the setting is saved first, so it comes a moment later)
 /** The handle on a panel's inner edge: folds it away, and stays at the board's edge to bring it back. */
 function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode }) {
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
   const shape = { left: "rounded-r-lg border-l-0", right: "rounded-l-lg border-r-0", top: "rounded-b-lg border-t-0", bottom: "rounded-t-lg border-b-0" }[side];
+  const me = useRef<HTMLButtonElement>(null), boardOfMe = () => me.current?.closest<HTMLElement>("[data-board-tab]") ?? null;
+  useEffect(() => { if (foldKeys && foldKeys.id === id && foldKeys.board === boardOfMe()) { foldKeys = null; me.current?.focus({ preventScroll: true }); } }, [id]);
   const toggle = (e: React.MouseEvent) => { // the folded tab is another button in another place: the keyboard goes on from it, and after a click the board's own keys still work
-    const board = e.currentTarget.closest<HTMLElement>("[data-board-tab]"), byKey = !e.detail;
+    const board = boardOfMe();
+    if (e.detail) board?.focus({ preventScroll: true }); else foldKeys = { id, board };
     onToggle();
-    requestAnimationFrame(() => (byKey ? board?.querySelector<HTMLElement>(`[data-edge-tab="${id}"]`) : board)?.focus({ preventScroll: true }));
   };
   return (
-    <button type="button" data-edge-tab={id} style={style} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
+    <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
       className={`pointer-events-auto absolute z-10 grid place-items-center border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm after:absolute after:-inset-1.5 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : `h-12 ${!open && icon ? "w-6" : "w-4"}`} ${shape} ${className}`}>{!open && icon ? icon : <Icon size={13} />}</button>
   );
 }
