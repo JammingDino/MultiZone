@@ -54,8 +54,7 @@ Nothing here changes until you say.
 | Q11 | Put live chats on boards as cards: ones you place by hand, and frames that fill themselves, with The Grid ready-made? (Pictures at the end of the web page) | Yes, by hand first, after a speed trial |
 | Q12 | An arrow into a chat hands that thing over with your next message, and never starts anything or spends money by itself? | Yes |
 | Q13 | Fold chats started on a board under the board's name in the sidebar? | Yes |
-| Q14 | On your 4K screen at 100%, everything in MultiZone looks small. Make it larger by default on big screens (you could still change it in Appearance)? | Yes, a little larger above about 2500 px wide, only until you set a size yourself |
-| Q15 | Speed: rewrite the interface in a native Rust toolkit? We tried ten (see docs/designs/native-renderer-trials.md). All are fast enough; none keeps everything (pen pressure, Android, the agent's browser) | No rewrite now. First, show only what's on screen in long lists (2 to 4 weeks), then read your laptop's Speed report. A board-only graphics-card surface could follow |
+| Q15 | Speed, in plain words: today a long chat keeps every message on the page, about 30,000 pieces where 370 are visible, and that is what makes it slow. Fix that first (only build what's on screen, 2 to 4 weeks), rather than rewriting the whole interface in another toolkit (6 to 9 months, and the Windows pen would lose its pressure). OK to start the first, and leave the rewrite unless your laptop still shows it slow afterwards? | Yes |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
@@ -159,6 +158,8 @@ All in 0.23.8 unless it says otherwise.
 
 | When | What | Your words |
 |---|---|---|
+| 17 Dec | Q14: keep MultiZone's size on big screens as it is | "Q14: no" |
+| 17 Dec | Polish rounds 1 and 2; more rounds wanted | "The polish rounds look good, but we will need more of them" |
 | 16 Dec | "Try it" list in What's New. Keep it as it is | "Love this section of the app" |
 | 16 Dec | Smart fetch | "works reliably" |
 | 15 Dec | Web app plan: phase 1, full power on Tailscale only, sign out after 30 days | Your four answers |
