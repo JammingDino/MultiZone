@@ -68,6 +68,7 @@ function scopeOf(file) {
 }
 
 const tagName = (el) => (ts.isJsxElement(el) ? el.openingElement.tagName : el.tagName).getText();
+const attrs = (el) => (ts.isJsxElement(el) ? el.openingElement : el).attributes.properties;
 const isJsx = (n) => ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n);
 
 /** JSX's own whitespace rule: lines are trimmed and joined with one space. */
@@ -193,6 +194,8 @@ function visit(file, fnName, tab, advanced, seen, out) {
   const fn = fns.get(fnName);
   if (!fn) return;
   const walk = (n) => {
+    // data-search="-": a step you only reach by a button, indexed (if at all) under its own tab.
+    if (isJsx(n) && attrs(n).some((a) => ts.isJsxAttribute(a) && a.name.getText() === "data-search" && a.initializer?.text === "-")) return;
     if (isJsx(n)) {
       const name = tagName(n);
       if (name === "h3" && !insideArrow(n, fn)) {

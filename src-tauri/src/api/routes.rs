@@ -127,6 +127,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
+    r("POST", "/api/connections/find", "Model servers and SearXNG already running on this computer's usual ports (127.0.0.1 only)"),
+    r("POST", "/api/connections/check", "Try a connection without saving it ({kind: search, url} | {kind: mail, config, password} | {kind: github, repo, token})"),
     r("GET", "/api/secrets", "Saved secrets for tool runs (docs/designs/secrets.md): their names, never values → [\"GITHUB_TOKEN\", …]. A zone may use those named in its toolConfig `secrets` array (none by default); the model writes `<secret:NAME>` in bash (command or env), execute_code, http_request, terminal_start/terminal_write and MCP tool arguments, the value is filled in when the call runs, and every value (and its base64, URL- and JSON-escaped forms) is shown as `<secret:NAME>` in results. A guest's turn never gets values"),
     r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 8 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table). Not for app_control: secrets are the user's, in Settings > Secrets"),
     r("PATCH", "/api/secrets/:name", "Rename and/or replace a secret: {rename?, value? (at least 8 characters)} → the names. A rename follows into every zone's `secrets` list. Not for app_control"),
@@ -622,6 +624,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
+    ("connections::find_local_services", Route("POST /api/connections/find")),
+    ("connections::check_connection", Route("POST /api/connections/check")),
     ("secrets::list_secrets", Route("GET /api/secrets")),
     ("secrets::add_secret", Route("POST /api/secrets")),
     ("secrets::update_secret", Route("PATCH /api/secrets/:name")),
@@ -5304,6 +5308,16 @@ pub async fn google_connect(State(st): State<ApiState>, Json(body): Json<Value>)
 pub async fn google_disconnect(State(st): State<ApiState>) -> ApiResult<StatusCode> {
     commands::triggers::google_disconnect(app_state(&st)).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn find_local_services() -> ApiResult<Response> {
+    Ok(Json(commands::connections::find_local_services().await?).into_response())
+}
+
+pub async fn check_connection(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    // The body holds a password or a token: the parse error names no values.
+    let check = serde_json::from_value(body.get("check").cloned().unwrap_or(body)).map_err(|_| invalid("a check is {kind: search, url}, {kind: mail, config, password} or {kind: github, repo, token}".into()))?;
+    Ok(Json(commands::connections::check_connection(app_state(&st), check).await?).into_response())
 }
 
 pub async fn list_secrets(State(st): State<ApiState>) -> ApiResult<Response> {

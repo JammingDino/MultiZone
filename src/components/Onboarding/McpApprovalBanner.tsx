@@ -1,3 +1,4 @@
+import { openConnections } from "@/lib/connections";
 import { useEffect } from "react";
 import { ShieldAlert } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -25,7 +26,7 @@ export function McpApprovalBanner() {
         {waiting.length === 1 ? `MCP server "${waiting[0].name}"` : `${waiting.length} MCP servers`} will not start until you approve the command.
       </div>
       <button
-        onClick={() => { setSettingsTab("mcp"); openSettings(); }}
+        onClick={() => openConnections(waiting.length === 1 ? `server:${waiting[0].id}` : null)}
         className="rounded border border-amber-500/60 px-2 py-1 hover:bg-amber-500/20"
       >
         Review

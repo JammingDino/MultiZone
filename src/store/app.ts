@@ -671,6 +671,8 @@ interface AppStore {
    * moving between the two changed the whole left side of the window.
    */
   settingsTab: string;
+  /** The step Settings → Connections opens on (`openConnections`); it clears it. */
+  connectTarget: string | null;
   /** Bumped by every request to open the Zones page, so it mounts fresh. */
   zoneLibraryNonce: number;
   /**
@@ -1476,6 +1478,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   zonesPanelOpen: false,
   zoneLibraryInitialEdit: null,
   settingsTab: "providers",
+  connectTarget: null,
   zoneLibraryNonce: 0,
   replayChatId: null,
   shareChatId: null,

@@ -25,6 +25,7 @@ import {
   Library,
   Package,
   Users,
+  Cable,
 } from "lucide-react";
 import { openGoals } from "@/components/Goals/openGoals";
 import { openPacks } from "@/lib/packs";
@@ -45,6 +46,7 @@ import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
 import { boardOf, focusedGroup } from "@/lib/tabLayout";
+import { openConnections } from "@/lib/connections";
 import { JOIN } from "@/components/Chat/ShareChat";
 
 const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research", review: "Review" };
@@ -170,6 +172,7 @@ function Palette() {
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },
+      { id: "act:connections", label: "Connections", detail: "Connect models, tools, Gmail, GitHub, search, voice or a phone", group: "Actions", icon: <Cable size={14} />, run: go(() => openConnections()) },
       ...(phoneNow() ? [] : [{ id: "act:settings-tab", label: "Show Settings as a tab", detail: "Dock it beside a chat", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.showSettingsTab) }]),
       { id: "act:import-chats", label: "Import chats…", detail: "From ChatGPT, Claude.ai, Claude Code or Codex", group: "Actions", icon: <Download size={14} />,
         run: go(() => { useApp.setState({ settingsTab: "data" }); s.openSettings(); setTimeout(() => document.getElementById("import-chats")?.scrollIntoView(), 300); }) },

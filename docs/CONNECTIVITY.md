@@ -160,6 +160,20 @@ The desktop half is worth building first and stands on its own — a LAN bind, p
 
 ---
 
+## Part 4 — Settings → Connections (17 Dec 2026)
+
+One page for everything MultiZone hooks up to. The forms are the old ones (`ProviderForm`, `McpServerEditor`, `ConnectorCatalogPanel`, `GoogleSection`, the automation form), opened in place; the old tabs still work and link back.
+
+- **Code**: `src/components/Settings/tabs/ConnectionsTab.tsx` (the list and each step), `connections/ZonePick.tsx` ("Which zones can use this?"), `src/lib/connect.ts` (what a paste is, errors in plain words, what a failed tool was missing), `src/lib/connections.ts` (`openConnections(target)`), `src-tauri/src/commands/connections.rs`.
+- **Ways in**: first item in Settings, the command palette, the pane menu, the zone editor ("Connect more tools", and a line when Gmail is ticked but not signed in), the MCP approval bar, the no-model bar, a failed turn, and a line under a chat's steps when a tool failed because its connection is missing.
+- **Paste**: only reads the text. A key whose shape several services share is never guessed onto one; the user says whose it is. A command becomes a filled-in MCP form and still waits for the approval of that exact command.
+- **Find**: `POST /api/connections/find` asks `127.0.0.1` on the usual ports (11434, 1234, 8080, 8000, 1337, 5001, 4891, 5000, 8888) for `/v1/models`, then `/config` (SearXNG). It runs when the page opens and on Look again; never the network, never a redirect. `MULTIZONE_FIND_PORTS=18901,18904` replaces the list for tests; empty looks nowhere.
+- **Try**: `POST /api/connections/check` tries a SearXNG, a mailbox or a GitHub token without saving it.
+- **Agents**: `app_control` is refused both routes. Adding a provider, server or connector over the API asks as before, and approving a command or signing in to Google stays the user's.
+- **Keys**: environment variables and headers of an MCP server are now name and hidden-value rows, not JSON in clear.
+
+---
+
 ## Sources
 
 - [api/mod.rs](../src-tauri/src/api/mod.rs) — the router, as of 0.10.1

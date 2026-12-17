@@ -6,6 +6,9 @@ import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { PRIMARY_ACTION } from "@/lib/chrome";
+import { rawError } from "@/lib/errors";
+import { ProblemNote } from "../ProblemNote";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { Field, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
@@ -72,10 +75,37 @@ function hookUrl(t: Trigger, s: { apiPort?: number; apiLan?: boolean; apiBindAdd
  * webhook, a clock, new mail or a calendar event, with approval steps and a
  * run history. Google's connection lives here too.
  */
+let startWith: TriggerKind | null = null;
+/** Open Automations on a new one of this kind (Settings → Connections: mail, GitHub). */
+export function newAutomation(kind: TriggerKind) {
+  startWith = kind;
+  useApp.getState().setSettingsTab("automations");
+}
+
+/** Sign in for real before saving, and say what happened. */
+function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[0] | null }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok?: string; bad?: string } | null>(null);
+  const key = JSON.stringify(check);
+  useEffect(() => setResult(null), [key]);
+  return (
+    <div className="mb-2">
+      <button type="button" className={BTN} disabled={!check || busy} onClick={async () => {
+        setBusy(true);
+        setResult(await api.checkConnection(check!).then((ok) => ({ ok }), (e) => ({ bad: rawError(e) })));
+        setBusy(false);
+      }}>{busy ? "Checking…" : "Check sign-in"}</button>
+      {result?.ok && <p role="status" className="mt-1.5 text-xs text-green-500">{result.ok}</p>}
+      {result?.bad && <ProblemNote raw={result.bad} />}
+    </div>
+  );
+}
+
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
-  const [draft, setDraft] = useState<TriggerInput | null>(null);
+  const [draft, setDraft] = useState<TriggerInput | null>(() => (startWith ? blank(startWith) : null));
+  useEffect(() => { startWith = null; }, []);
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);
   const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
   const zones = useApp((s) => s.zones);
@@ -288,6 +318,7 @@ export function AutomationsTab() {
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
               </Field>
               <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
+              <CheckSignIn check={draft.config.host && draft.config.username && draft.password ? { kind: "mail", config: draft.config, password: draft.password } : null} />
               <Field label="Folder">
                 <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
               </Field>
@@ -313,6 +344,7 @@ export function AutomationsTab() {
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="A personal access token that can read issues" />
               </Field>
               <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
+              <CheckSignIn check={draft.config.repo && draft.password ? { kind: "github", repo: draft.config.repo, token: draft.password } : null} />
               <Field label="Fire on">
                 <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>
                   <option value="issue">A new issue</option>
@@ -563,13 +595,19 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
   );
 }
 
+function Out({ href, children }: { href: string; children: React.ReactNode }) {
+  return <a href={href} target="_blank" rel="noreferrer" className="text-[var(--color-accent)] hover:underline">{children}</a>;
+}
+
 /** Gmail and Calendar: your own OAuth client, then one Connect (docs/GOOGLE.md). */
-function GoogleSection() {
+export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: string; onConnected?: (on: boolean) => void; /** In Connections, which has its own heading. */ embedded?: boolean } = {}) {
   const client = useApp((s) => s.appSettings.googleOAuthClient ?? "");
   const drafts = useApp((s) => s.appSettings.googleDrafts ?? false);
   const [status, setStatus] = useState<GoogleStatus | null>(null);
-  const [text, setText] = useState(client);
-  useEffect(() => setText(client), [client]);
+  const [text, setText] = useState(pasted ?? client);
+  useEffect(() => { if (!pasted) setText(client); }, [client, pasted]);
+  const on = !!status?.connected;
+  useEffect(() => onConnected?.(on), [on]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = () => api.googleStatus().then(setStatus).catch(() => {});
   useEffect(() => void load(), []);
@@ -578,24 +616,31 @@ function GoogleSection() {
 
   return (
     <section data-search="oauth|compose|send|draft|read-only">
-      <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>
+      {!embedded && <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>}
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
         Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent, even with drafts on below.
       </p>
-      <Field label="Google OAuth client (JSON or client ID)">
-        <textarea className={`${INPUT} min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
-          onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
-      </Field>
-      <details className="mb-2 text-xs text-[var(--color-text-muted)]">
-        <summary className="cursor-pointer">How to get one (5 minutes)</summary>
-        <ol className="ml-4 mt-1 list-decimal space-y-1">
-          <li>Open console.cloud.google.com and create a project (any name).</li>
-          <li>APIs &amp; Services → Library: enable <b>Gmail API</b> and <b>Google Calendar API</b>.</li>
-          <li>APIs &amp; Services → OAuth consent screen (Google Auth Platform): User type <b>External</b>, fill in the app name and your email. Under Audience, add your own Gmail address as a test user, or press <b>Publish app</b> so the sign-in doesn't expire after 7 days.</li>
-          <li>Clients (Credentials) → Create OAuth client ID → Application type <b>Desktop app</b> → Create → <b>Download JSON</b>.</li>
-          <li>Open the file and paste all of it above, then press Connect. Google will warn that the app isn't verified: it is your own, so choose Advanced → Go to (your app).</li>
+      {!status?.connected && <>
+      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={embedded && !!status && !status.configured && !pasted}>
+        <summary className="cursor-pointer coarse:py-2">First, make a Google client (5 minutes, once)</summary>
+        <ol className="ml-4 mt-2 list-decimal space-y-1.5 text-[var(--color-text-muted)]">
+          <li><Out href="https://console.cloud.google.com/projectcreate">Create a Google project</Out>, with any name.</li>
+          <li>Turn on the <Out href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</Out> and the <Out href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Calendar API</Out>.</li>
+          <li><Out href="https://console.cloud.google.com/auth/overview">Set up the sign-in page</Out>: choose <b>External</b>, give it a name and your email, then <b>Publish app</b> under Audience. Without that, Google signs you out after 7 days.</li>
+          <li><Out href="https://console.cloud.google.com/auth/clients">Create a client</Out> of type <b>Desktop app</b>, and <b>Download JSON</b>.</li>
+          <li>Choose that file below and press Connect. Google warns that the app isn't verified: it is your own, so pick Advanced, then Go to (your app).</li>
         </ol>
       </details>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="text-xs text-[var(--color-text-muted)]">Your Google client (the JSON file, or its client ID)</span>
+        <label className="cursor-pointer rounded text-xs text-[var(--color-accent)] hover:underline focus-within:underline coarse:py-2.5">
+          Choose file
+          <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} />
+        </label>
+      </div>
+      <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
+        onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
+      </>}
       <label className="mb-2 flex items-start gap-2 text-xs">
         <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
         <span>
@@ -610,7 +655,7 @@ function GoogleSection() {
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button className={BTN} disabled={!status?.configured && !text.trim()}
+          <button className={`rounded px-3 py-1.5 coarse:min-h-10 text-sm ${PRIMARY_ACTION}`} disabled={!status?.configured && !text.trim()}
             onClick={async () => {
               if (text !== client) await useApp.getState().setAppSettings({ googleOAuthClient: text.trim() });
               await api.googleConnect().catch(reportError("Couldn't start the Google sign-in"));

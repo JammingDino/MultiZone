@@ -7,6 +7,7 @@
 
 | Feature | Path (visible UI) | Clicks 1280 / 390 | Before | After | Fix |
 |---|---|---|---|---|---|
+| Connections (17 Dec) | Settings > **Connections** (first item); pane menu; palette; zone editor > **Connect more tools** | 2 / 3 | | obvious | New: lists what is connected and what can be. |
 | Goals | sidebar footer **Goals** | 1 / 2 | obvious | obvious | |
 | New goal | home chip **New goal** | 1 / 1 | obvious | obvious | |
 | Automations | sidebar footer **Automations** | 1 / 2 | obvious | obvious | |

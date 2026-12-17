@@ -11,7 +11,9 @@ import { MediaInputs } from "@/components/common/VisionOverrideSelect";
 import { resolveBaseProvider } from "@/lib/baseZone";
 import { PROVIDER_PRESETS, presetForBaseUrl, type ProviderPreset } from "@/lib/providerPresets";
 import type { Provider } from "@/lib/types";
-import { errorText } from "@/lib/errors";
+import { errorText, rawError } from "@/lib/errors";
+import { ProblemNote } from "../ProblemNote";
+import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { Field } from "../controls";
 
@@ -187,7 +189,13 @@ export function ProvidersTab() {
  * be a provider, so as soon as both are filled the row is written and the form
  * carries on editing it. There is no save button in either direction.
  */
-function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>; onClose: () => void; onDeleted: () => void }) {
+export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
+  value: Partial<Provider>;
+  onClose: () => void;
+  onDeleted: () => void;
+  /** Settings → Connections adds one this way: nothing is saved or sent until Connect, which tests it. */
+  onConnected?: (id: string, models: string[]) => void;
+}) {
   const refreshProviders = useApp((s) => s.refreshProviders);
   const [id, setId] = useState<string | null>(value.id ?? null);
   const [name, setName] = useState(value.name ?? "");
@@ -250,7 +258,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
   const latestSave = useRef(save);
   latestSave.current = save;
   useEffect(() => {
-    if (!name.trim() || !baseUrl.trim()) return;
+    if (onConnected || !name.trim() || !baseUrl.trim()) return;
     timer.current = setTimeout(() => { timer.current = undefined; void save(); }, 500);
     return () => clearTimeout(timer.current);
   }, [name, baseUrl, apiKey, defaultModel, maxParallel]);
@@ -284,6 +292,20 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
     } finally { setTesting(false); }
   }
 
+  /** Connect: save it, ask it for its models, and hand over once it answers. Cancel leaves nothing behind. */
+  async function onConnect() {
+    setTesting(true);
+    setTestResult(null);
+    const id = await save();
+    if (!id) return setTesting(false);
+    try {
+      onConnected!(id, await api.fetchModels(id));
+    } catch (e) {
+      setTestResult(rawError(e));
+      setTesting(false);
+    }
+  }
+
   /** Fill the form from a known service, leaving anything the user typed. */
   function applyPreset(p: ProviderPreset) {
     setPresetId(p.id);
@@ -295,8 +317,8 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
   const preset = PROVIDER_PRESETS.find((p) => p.id === presetId) ?? presetForBaseUrl(baseUrl);
 
   return (
-    <div className={value.id ? "" : "mb-4 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3"}>
-      {!value.id && (
+    <div className={value.id || onConnected ? "" : "mb-4 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3"}>
+      {!value.id && !(onConnected && value.baseUrl) && (
         <div className="mb-3">
           <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
             Start from a known service or fill in the fields.{" "}
@@ -346,7 +368,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
       )}
       {preset?.keyUrl && (
         <p className="-mt-1 mb-2 text-[11px] text-[var(--color-text-muted)]">
-          Get a {preset.name} key at{" "}
+          Get a key at{" "}
           <a
             href={preset.keyUrl}
             target="_blank"
@@ -358,6 +380,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
           {preset.freeTier && ` — ${preset.freeTier}.`}
         </p>
       )}
+      {!onConnected && <>
       <Field label="Default model">
         <ModelCombobox
           value={defaultModel}
@@ -378,11 +401,21 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
           <MediaInputs model={defaultModel} />
         </div>
       )}
-      {testResult && (
+      </>}
+      {testResult && onConnected && <ProblemNote raw={testResult} />}
+      {testResult && !onConnected && (
         <div className="my-2 rounded bg-[var(--color-panel)] p-2 text-xs text-[var(--color-text-muted)]">{testResult}</div>
       )}
       <ErrorNote error={saveError} context="Not saved" className="my-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />
-      <div className="mt-3 flex justify-end gap-2">
+      {onConnected && (
+        <div className="mt-3 flex justify-end gap-2">
+          <button onClick={() => void onDelete()} className="rounded px-3 py-1.5 coarse:min-h-10 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+          <button onClick={() => void onConnect()} disabled={testing || !name.trim() || !baseUrl.trim()} className={`flex items-center gap-1.5 rounded px-3 py-1.5 coarse:min-h-10 text-xs ${PRIMARY_ACTION}`}>
+            {testing && <RefreshCw size={12} className="animate-spin" />} {testing ? "Connecting…" : "Connect"}
+          </button>
+        </div>
+      )}
+      {!onConnected && <div className="mt-3 flex justify-end gap-2">
         {askDelete && (
           <ConfirmDelete name={name.trim() || "this provider"} detail="Zones that use it are left with no provider." onConfirm={() => { setAskDelete(false); void onDelete(); }} onCancel={() => setAskDelete(false)} />
         )}
@@ -396,7 +429,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
         <button onClick={onClose} className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
           Done
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

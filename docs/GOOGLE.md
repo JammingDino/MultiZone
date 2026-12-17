@@ -2,7 +2,7 @@
 
 ## Built (12 Dec 2026, w2), and the one thing you have to do
 
-**Your one step:** make a Google OAuth client of type "Desktop app" and paste its downloaded JSON into **Settings → Automations → Google**, then press **Connect Google**. About five minutes, once. The steps, also in the app under "How to get one":
+**Your one step:** make a Google OAuth client of type "Desktop app" and paste its downloaded JSON into **Settings → Connections → Gmail & Calendar** (the same form is in Settings → Automations), then press **Connect Google**. About five minutes, once. The steps, also in the app under "How to get one":
 
 1. console.cloud.google.com → create a project (any name).
 2. APIs & Services → Library → enable **Gmail API** and **Google Calendar API**.

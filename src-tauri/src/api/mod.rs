@@ -444,6 +444,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/google", get(h::google_status))
         .route("/api/google/connect", post(h::google_connect))
         .route("/api/google/disconnect", post(h::google_disconnect))
+        .route("/api/connections/find", post(h::find_local_services))
+        .route("/api/connections/check", post(h::check_connection))
         .route("/api/secrets", get(h::list_secrets).post(h::add_secret))
         .route("/api/secrets/:name", axum::routing::patch(h::update_secret).delete(h::delete_secret))
         // Live sharing (docs/LIVE_SHARING.md): the host's side; guests have `/api/guest/…`.

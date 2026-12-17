@@ -1,3 +1,4 @@
+import { parseTools } from "@/lib/zoneTools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   X, Download, Check, AlertTriangle, Loader2, Sparkles, Bookmark, Package, ChevronLeft, ChevronRight,
@@ -33,15 +34,6 @@ type View = "library" | "detail" | "editor" | "claude";
 function toolLabel(id: string): string {
   return ALL_TOOLS.find((t) => t.id === id)?.label ?? id;
 }
-function parseTools(json: string): string[] {
-  try {
-    const a = JSON.parse(json);
-    return Array.isArray(a) ? a : [];
-  } catch {
-    return [];
-  }
-}
-
 /**
  * True when an installed zone no longer matches the library preset it came from
  * — which, for a curated entry, usually means the shipped prompt or toolset has

@@ -292,7 +292,7 @@ async fn access_token(db: &SqlitePool, http: &reqwest::Client, force: bool) -> A
             }
         }
     }
-    let refresh = crate::secret_store::get(db, REFRESH_KEY).await?.ok_or_else(|| AppError::Invalid("Google isn't connected: connect it in Settings → Automations.".into()))?;
+    let refresh = crate::secret_store::get(db, REFRESH_KEY).await?.ok_or_else(|| AppError::Invalid("Google isn't connected. The user can connect it in Settings → Connections.".into()))?;
     let (id, secret) = client(db).await?;
     let mut form = vec![("grant_type", "refresh_token".to_string()), ("refresh_token", refresh), ("client_id", id)];
     if let Some(s) = secret {

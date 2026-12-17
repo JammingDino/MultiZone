@@ -1,8 +1,35 @@
 import { useMemo, useState } from "react";
 import { Activity, AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import type { Step } from "@/lib/grouping";
-import { stepLabel, pastTense, summarizeRun, redoneKeys } from "@/lib/stepSummary";
+import { analyzeToolStep, stepLabel, pastTense, summarizeRun, redoneKeys } from "@/lib/stepSummary";
 import { StepBlock, ToolStepVisual } from "./StepBlock";
+import { useApp } from "@/store/app";
+import { missingConnection } from "@/lib/connect";
+import { openConnections } from "@/lib/connections";
+
+/** "Gmail isn't connected. Connect": under a run whose tool failed for want of a connection, folded or not. */
+function ConnectNotice({ steps }: { steps: Step[] }) {
+  const servers = useApp((s) => s.mcpServers);
+  const missing = useMemo(() => {
+    const now = servers.map((s) => ({ id: s.id, name: s.name, state: s.status.state, pending: s.trust?.state === "pending" }));
+    for (const step of steps) {
+      if (step.kind !== "tool") continue;
+      const { name, parsed } = analyzeToolStep(step);
+      const m = missingConnection(name, parsed, now);
+      if (m) return m;
+    }
+    return null;
+  }, [steps, servers]);
+  if (!missing) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs" data-connect-notice>
+      <span className="min-w-0 flex-1">{missing.text}</span>
+      <button type="button" onClick={() => openConnections(missing.target)} className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-1 coarse:min-h-10 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+        {missing.button}
+      </button>
+    </div>
+  );
+}
 
 /**
  * One run of consecutive thinking/tool steps, collapsed into a single
@@ -119,6 +146,7 @@ export function ActivityRail({
         </div>
       )}
 
+      <ConnectNotice steps={steps} />
       {visualSteps.map((step) => (
         <ToolStepVisual key={`visual-${step.key}`} step={step} chatId={chatId} />
       ))}

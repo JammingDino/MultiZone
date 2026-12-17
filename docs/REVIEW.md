@@ -17,7 +17,7 @@ From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has start
 | R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | Built, for the next release (0.23.10): **Open window** in the Browser pane, or the agent opens it, and you use the same page with mouse, keyboard, pen or touch. Not yet tried on Windows: the list is in BROWSER.md |
 | R6 | An agent must be able to set up all of automations, and of goals | Built, for the next release (0.23.10): an agent can find and set up every part of both. You still approve each one |
 | R7 | Labels and descriptions are too wordy | Built, for the next release (0.23.10): about 3,000 words cut, a quarter of the text in Settings. The home screen waits for Q8 |
-| R8 | Connecting things should be easier and more obvious | To do |
+| R8 | Connecting things should be easier and more obvious | Built, for the next release (0.23.10). Yours to judge once you have it. Settings → Connections lists everything, takes a pasted key, link, command or config, and ends by asking which zones get it |
 | R9 | The guest's chat page works, but needs better styling, your themes and steps that open | Built, for the next release (0.23.10): your theme, proper formatting, steps that open |
 | R10 | A guest's name and icon should be remembered in their browser | Built, for the next release (0.23.10) |
 | R11 | Guest and user messages should look better | Built, for the next release (0.23.10): name, icon and colour on guests' messages |
