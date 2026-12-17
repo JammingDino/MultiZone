@@ -29,13 +29,15 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
   const [sub, setSub] = useState<string | null>(null);
   const [at, setAt] = useState({ left: x, top: y });
   const ring = !!model.ring && !sub, R = big ? RING_BIG : RING;
-  // The ring's middle opens More…; it wakes only once the press that opened the ring has let go, so a hand held still never lands on it.
+  // The ring's middle opens More…; it wakes a moment after the press that opened the ring lets go, so neither a hand held still nor
+  // the click that letting go in place sends lands on it.
   const [armed, setArmed] = useState(!held);
   useEffect(() => {
     if (armed) return;
-    const on = () => setArmed(true);
+    let t = 0;
+    const on = () => { t = window.setTimeout(() => setArmed(true), 400); };
     window.addEventListener("pointerup", on, { once: true }); window.addEventListener("pointercancel", on, { once: true });
-    return () => { window.removeEventListener("pointerup", on); window.removeEventListener("pointercancel", on); };
+    return () => { window.clearTimeout(t); window.removeEventListener("pointerup", on); window.removeEventListener("pointercancel", on); };
   }, [armed]);
   // Keyboard: the menu takes focus when it opens (so Escape and the arrows work) and gives it back to the board when it closes.
   useEffect(() => {
