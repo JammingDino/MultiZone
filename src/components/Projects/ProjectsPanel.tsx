@@ -155,8 +155,11 @@ function ProjectsTab({
   const initNew = initId === "__new__";
   const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? null);
   const [isNew, setIsNew] = useState(initNew);
-  const selected = projects.find((p) => p.id === selectedId) ?? null;
-  const showForm = isNew || selectedId !== null;
+  const narrow = useIsNarrow();
+  // A wide pane opens on the first project rather than an empty "pick one"; the phone keeps the list first.
+  const shownId = selectedId ?? (narrow || isNew ? null : projects[0]?.id ?? null);
+  const selected = projects.find((p) => p.id === shownId) ?? null;
+  const showForm = isNew || shownId !== null;
 
   async function onSaveProject(_saved: Project) {
     await onSaved();
@@ -192,7 +195,7 @@ function ProjectsTab({
               as Tab stops, fifty projects stood between the list and the one opened. */}
           <div className="flex-1 overflow-y-auto py-1" onKeyDown={(e) => rovingKeyDown(e, "[data-project-row]", { orientation: "vertical", select: true })}>
             {projects.map((p, i) => {
-              const isSelected = p.id === selectedId && !isNew;
+              const isSelected = p.id === shownId && !isNew;
               const Icon = getZoneIcon(p.icon);
               const color = p.accentColor ?? "var(--color-accent)";
               return (
@@ -202,7 +205,7 @@ function ProjectsTab({
                   onClick={() => { setSelectedId(p.id); setIsNew(false); }}
                   aria-current={isSelected || undefined}
                   data-project-row
-                  tabIndex={rovingTab(isSelected, i, projects.some((q) => q.id === selectedId) && !isNew)}
+                  tabIndex={rovingTab(isSelected, i, projects.some((q) => q.id === shownId) && !isNew)}
                   className={`flex w-full cursor-pointer items-center gap-2 px-2 py-2 text-left transition coarse:py-3 ${
                     isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"
                   }`}
@@ -228,9 +231,9 @@ function ProjectsTab({
             onDeleted={onDeleteProject}
           />
         ) : (
-          <EmptyState icon={<FolderOpen size={16} />} title={projects.length ? "Pick a project" : "No projects yet"} className="flex-1"
-            action={projects.length ? undefined : <button onClick={() => { setSelectedId(null); setIsNew(true); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}><Plus size={12} /> New project</button>}>
-            {projects.length ? "Choose one on the left to edit it." : "A project keeps a folder, its chats, notes and rules together."}
+          <EmptyState icon={<FolderOpen size={16} />} title="No projects yet" className="flex-1"
+            action={<button onClick={() => { setSelectedId(null); setIsNew(true); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}><Plus size={12} /> New project</button>}>
+            A project keeps a folder, its chats, notes and rules together.
           </EmptyState>
         )
       }

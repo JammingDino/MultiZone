@@ -3191,7 +3191,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {toolsOn && (
         <div style={{ top: narrow ? EDGE : over + 6, bottom: under + 6 }} className={`absolute left-2 z-10 flex ${narrow ? "items-start" : "items-center"}`}>
         <div className="relative flex max-h-full min-h-0">
-        <EdgeTab side="left" what="tools" open onToggle={() => setApp({ boardToolsShown: false })} className="left-full top-1/2 -mt-6" />
+        <EdgeTab side="left" what="tools" open onToggle={() => setApp({ boardToolsShown: false })} className={`left-full ${narrow ? "bottom-3" : "top-1/2 -mt-6"}`} /* on a phone, mid-rail is where Paper and pen opens */ />
         <div ref={railRef} role="toolbar" aria-label="Board tools" aria-orientation="vertical"
           className="pointer-events-auto flex max-h-full flex-col items-center gap-0.5 overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-md [scrollbar-width:none]">
           {railGroup("select", "Select")}
