@@ -534,6 +534,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   contain-intrinsic-size: auto 320px;
   overflow-clip-margin: 3rem;
 }
+/* Around a search hit while the view moves to it (MessageThread): real heights, so it lands in one go. */
+.mz-thread [data-msg][data-near] > * {
+  content-visibility: visible;
+}
 :where(.mz-thread[data-wide]) .mz-turn-row {
   margin-left: -2.5rem;
 }

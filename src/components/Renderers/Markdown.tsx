@@ -11,6 +11,9 @@ import type { Citation } from "@/lib/citations";
 import { citationPlugin } from "@/lib/remarkCitations";
 import { ownMacros, rehypeKatexLenient } from "@/lib/markdownMath";
 import { normalizeMath } from "@/lib/normalizeMath";
+import { splitMarkdownBlocks } from "@/lib/markdownBlocks";
+import { textOf } from "@/lib/grouping";
+import type { Message } from "@/lib/types";
 import { openPath, revealPath } from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 
@@ -121,6 +124,23 @@ function parseOnce(text: string, plainTables: boolean): ReactElement {
     parsedChars -= old.length;
   }
   return el;
+}
+
+/**
+ * Parses a chat's latest answers ahead of drawing them, one per task so a click is never kept waiting behind it: the
+ * sidebar starts this while the mouse button is going down, and the click then draws from the cache. Same split and
+ * same text as `StreamingMarkdown` (answers with citations take another path and are not parsed here).
+ */
+export function warmMarkdown(messages: Message[], latest = 16): void {
+  const texts = messages.filter((m) => m.role === "assistant").slice(-latest).reverse().map(textOf).filter((t) => t.trim());
+  const next = () => {
+    const text = texts.shift();
+    if (text === undefined) return;
+    const { settled, tail } = splitMarkdownBlocks(text);
+    for (const g of [...settled, tail]) parseOnce(normalizeMath(ownMacros(g)), false);
+    setTimeout(next);
+  };
+  setTimeout(next);
 }
 
 /** react-markdown as the plain function it is (no hooks), so its answer can be kept. */

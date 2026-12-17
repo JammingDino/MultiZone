@@ -11,6 +11,7 @@ import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
 import { groupThread, type RenderUnit } from "@/lib/grouping";
 import { useInFront } from "@/lib/paneChat";
+import { afterPaint } from "@/lib/afterPaint";
 import { watchChat } from "@/lib/streamDrain";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
@@ -79,8 +80,23 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // What is on screen first, the page above it after: parsing 40 answers before drawing any was most of a chat switch.
   // A transition, so a key or a click goes ahead of it.
   const [pageMounted, setPageMounted] = useState(false);
-  useEffect(() => { if (messagesLoaded) startTransition(() => setPageMounted(true)); }, [messagesLoaded]);
-  const start = mountStart(units.length, frozenStart, pageMounted ? THREAD_PAGE : firstTurns(window.innerHeight));
+  // After the first frame is out: a transition started from a click's effects was drawn before that frame, all 40 turns of it.
+  useEffect(() => (messagesLoaded ? afterPaint(() => startTransition(() => setPageMounted(true))) : undefined), [messagesLoaded]);
+  // Only as many as fill the window: each turn drawn in the first frame was most of what opening a new chat cost.
+  const [firstCount, setFirstCount] = useState<number | null>(null);
+  const guessed = useMemo(() => {
+    if (pageMounted) return THREAD_PAGE;
+    const chars = new Map(messages.map((m) => [m.id, m.content.length]));
+    const fromEnd = units.slice(-THREAD_PAGE).reverse().map((u) => (u.type === "user" ? u.message.content.length : u.messageIds.reduce((n, id) => n + (chars.get(id) ?? 0), 0)));
+    return firstTurns(window.innerHeight, fromEnd);
+  }, [pageMounted, messages, units]);
+  const start = mountStart(units.length, frozenStart, pageMounted ? THREAD_PAGE : Math.max(guessed, firstCount ?? 0));
+  // A guess that left the top of the window empty takes more before the frame is shown.
+  useLayoutEffect(() => {
+    const c = containerRef.current;
+    if (pageMounted || !messagesLoaded || start === 0 || !c || c.clientHeight === 0 || c.scrollHeight > c.clientHeight) return;
+    setFirstCount(Math.min(THREAD_PAGE, 2 * (units.length - start)));
+  }, [pageMounted, messagesLoaded, start, units.length]);
   useEffect(() => {
     if (messagesLoaded && pageMounted && frozenStart === null) setFrozenStart(start);
   }, [messagesLoaded, pageMounted, frozenStart, start]);
@@ -345,8 +361,10 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // otherwise look for the message, miss it, and clear the jump first.
   const pendingJumpMessageId = useApp((s) => (s.pendingJump?.chatId === chatId ? s.pendingJump.messageId : null));
   const clearPendingJump = useApp((s) => s.clearPendingJump);
-  useEffect(() => {
-    if (!pendingJumpMessageId || !messagesLoaded) return;
+  // Before the frame, and only once this tab is in front: a thread behind another has no size to scroll in.
+  useLayoutEffect(() => {
+    const c = containerRef.current;
+    if (!pendingJumpMessageId || !messagesLoaded || !inFront || !c || c.clientHeight === 0) return;
     // A hit older than the mounted window: open the window down to it first;
     // this effect runs again once it is mounted.
     const idx = units.findIndex((u) =>
@@ -356,28 +374,33 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       setFrozenStart(startToReach(start, idx));
       return;
     }
-    const id = window.requestAnimationFrame(() => {
-      const el = innerRef.current?.querySelector(`[data-msg~="${CSS.escape(pendingJumpMessageId)}"]`);
-      // The unit wrapper is `display: contents` outside columns mode, which has
-      // no box to scroll to — its first child is the real one.
-      const target = (el?.firstElementChild ?? el) as HTMLElement | null;
-      if (target) {
-        // Reading the hit is the point: stop following, or the next token
-        // would carry the reader straight back down.
-        pinnedRef.current = false;
-        // Instant, then once more a frame later: turns off screen are laid out
-        // at a placeholder height (`content-visibility`, styles.css), and the
-        // real heights around the hit only exist once it is in view — a smooth
-        // scroll aimed at the estimate stopped a screen or more away from it.
-        target.scrollIntoView({ block: "center" });
-        window.requestAnimationFrame(() => target.scrollIntoView({ block: "center" }));
-        target.classList.add("mz-jump-flash");
-        window.setTimeout(() => target.classList.remove("mz-jump-flash"), 1600);
+    const el = innerRef.current?.querySelector<HTMLElement>(`[data-msg~="${CSS.escape(pendingJumpMessageId)}"]`);
+    // The unit wrapper is `display: contents` outside columns mode, which has
+    // no box to scroll to — its first child is the real one.
+    const target = (el?.firstElementChild ?? el) as HTMLElement | null;
+    if (el && target) {
+      // Reading the hit is the point: stop following, or the next token
+      // would carry the reader straight back down.
+      pinnedRef.current = false;
+      // Turns off screen are laid out at a placeholder height (`content-visibility`, styles.css). The hit and the turns
+      // that will share the screen with it are laid out for real first, so one scroll lands and nothing moves after it.
+      const near: HTMLElement[] = [el];
+      el.setAttribute("data-near", "");
+      for (const step of ["previousElementSibling", "nextElementSibling"] as const) {
+        for (let s = el[step] as HTMLElement | null, px = 0; s?.hasAttribute("data-msg") && px < c.clientHeight; s = s[step] as HTMLElement | null) {
+          near.push(s);
+          s.setAttribute("data-near", "");
+          px += (s.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0;
+        }
       }
-      clearPendingJump();
-    });
-    return () => window.cancelAnimationFrame(id);
-  }, [pendingJumpMessageId, messagesLoaded, clearPendingJump, units, start]);
+      target.scrollIntoView({ block: "center" });
+      // Once drawn, `contain-intrinsic-size: auto` keeps their real heights.
+      afterPaint(() => near.forEach((n) => n.removeAttribute("data-near")));
+      target.classList.add("mz-jump-flash");
+      window.setTimeout(() => target.classList.remove("mz-jump-flash"), 1600);
+    }
+    clearPendingJump();
+  }, [pendingJumpMessageId, messagesLoaded, clearPendingJump, units, start, inFront]);
 
   const scrollToBottom = useCallback(() => {
     const c = containerRef.current;

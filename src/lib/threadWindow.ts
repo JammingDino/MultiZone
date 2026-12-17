@@ -5,8 +5,18 @@
 /** Turns mounted when a thread opens, and how many more each time the reader nears the top. */
 export const THREAD_PAGE = 40;
 
-/** Turns drawn in a thread's first frame, enough to fill a window this tall (a question and a short answer are about 300 px); the rest of the page follows behind them. */
-export const firstTurns = (windowHeight: number) => Math.min(THREAD_PAGE, Math.max(6, Math.ceil(windowHeight / 150)));
+/** Roughly how tall a turn of this many characters draws in the message column (about 100 characters a 24 px line, plus its chrome). */
+export const turnHeight = (chars: number) => 60 + chars / 4;
+
+/**
+ * Turns drawn in a thread's first frame: from the latest back, until their guessed heights fill a window this tall,
+ * plus one. The rest of the page follows behind them; a guess that fell short is topped up before the frame is shown.
+ */
+export function firstTurns(windowHeight: number, charsFromEnd: number[]): number {
+  let n = 0;
+  for (let px = 0; n < charsFromEnd.length && n < THREAD_PAGE && px < windowHeight; n++) px += turnHeight(charsFromEnd[n]);
+  return Math.max(2, Math.min(THREAD_PAGE, n + 1, charsFromEnd.length));
+}
 
 /**
  * Index of the first mounted unit. `first` is where the window was frozen (null

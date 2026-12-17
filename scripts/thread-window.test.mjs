@@ -38,8 +38,10 @@ test("a window opened down to an old message stays open until a turn arrives", (
 });
 
 test("the first frame fills the window it opens in, and never more than a page", () => {
-  assert.equal(firstTurns(2160), 15);
-  assert.equal(firstTurns(1067), 8);
-  assert.equal(firstTurns(300), 6);
-  assert.equal(firstTurns(20000), THREAD_PAGE);
+  const long = Array(100).fill(2000); // 560 px each
+  assert.equal(firstTurns(2160, long), 5);
+  assert.equal(firstTurns(1067, long), 3);
+  assert.equal(firstTurns(300, [40, 40]), 2); // all there is
+  assert.equal(firstTurns(2160, Array(100).fill(0)), 37); // 60 px each
+  assert.equal(firstTurns(40000, long), THREAD_PAGE);
 });

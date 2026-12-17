@@ -172,6 +172,8 @@
     for (const [i, c] of (cfg.small ?? []).entries()) { await openStep(i ? "open small chat" : "open small chat (first)", c.title, () => a.msg(c.last)); await sleep(350); }
     for (let r = 0; r < rep; r++) for (const c of (cfg.small ?? []).slice(0, 2)) { await openStep("back to small chat", c.title, () => a.msg(c.last)); await sleep(250); }
     if (cfg.small?.[1]) await flips("ten quick switches, small chats", cfg.small[0], cfg.small[1]);
+    // Chats this page has not drawn yet (none of their messages anywhere, in any tab), so each one is truly new.
+    for (const c of (cfg.fresh ?? []).filter((c) => a.row(c.title) && !$(`[data-msg~="${c.last}"]`)).slice(0, cfg.freshEach ?? 8)) { await openStep("open new chat", c.title, () => a.msg(c.last)); await sleep(350); }
     if (cfg.large) {
       await openStep("open large chat (first)", cfg.large.title, () => a.msg(cfg.large.last)); await sleep(1500);
       for (let r = 0; r < rep; r++) {
@@ -179,12 +181,14 @@
         await openStep("back to large chat", cfg.large.title, () => a.msg(cfg.large.last)); await sleep(700);
       }
       await flips("ten quick switches, large and small", cfg.small[0], cfg.large);
+      if (cfg.steps === "switch") return void send({ k: "heap", used: performance.memory?.usedJSHeapSize ?? null, nodes: $$("*").length });
       await typing("keys, large chat open", 60); clear();
       const t = a.thread(); t.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
       await scroll("scroll large chat up", t, -80, 600);
       await scroll("scroll large chat down", a.thread(), 80, 500);
       await sleep(500); await resize("resize pane, large chat");
     }
+    if (cfg.steps === "switch") return void send({ k: "heap", used: performance.memory?.usedJSHeapSize ?? null, nodes: $$("*").length });
     for (let r = 0; r <= (a.settings === null ? -1 : rep); r++) {
       await step(r ? "open Settings" : "open Settings (first)", () => a.button("Settings").click(), () => a.dialog()?.querySelector("button, input")); await sleep(500);
       await step("close Settings", () => a.dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), () => !a.dialog()); await sleep(250);
