@@ -54,7 +54,6 @@ Nothing here changes until you say.
 | Q11 | Put live chats on boards as cards: ones you place by hand, and frames that fill themselves, with The Grid ready-made? (Pictures at the end of the web page) | Yes, by hand first, after a speed trial |
 | Q12 | An arrow into a chat hands that thing over with your next message, and never starts anything or spends money by itself? | Yes |
 | Q13 | Fold chats started on a board under the board's name in the sidebar? | Yes |
-| Q15 | Speed, in plain words, with Claude's own time: today a long chat keeps every message on the page, about 30,000 pieces where 370 are visible. A: build only what's on screen, about 4 to 8 hours of one worker (5 to 10% of a week's usage), every platform. B: rewrite the desktop interface natively (GPUI), about 2 to 4 weeks of 3 or 4 workers, most of each week's usage, other work paused, and the Windows pen loses pressure unless GPUI is patched. C: a graphics-card surface for boards only, about 1 to 2 days of one worker | A |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
@@ -158,6 +157,7 @@ All in 0.23.8 unless it says otherwise.
 
 | When | What | Your words |
 |---|---|---|
+| 17 Dec | Q15: build only what's on screen in long lists now (about 4 to 8 hours of one worker); a native rewrite only if your laptop still feels slow afterwards | "A now, B later if needed" |
 | 17 Dec | Q14: keep MultiZone's size on big screens as it is | "Q14: no" |
 | 17 Dec | Polish rounds 1 and 2; more rounds wanted | "The polish rounds look good, but we will need more of them" |
 | 16 Dec | "Try it" list in What's New. Keep it as it is | "Love this section of the app" |
