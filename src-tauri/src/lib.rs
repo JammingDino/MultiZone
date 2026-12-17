@@ -515,6 +515,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         #[cfg(mobile)]
         mobile::discover_desktops,
+        #[cfg(desktop)]
         updater_access::updater_retry_authorization,
         sync::sync_now,
         wake::wake_computer,
