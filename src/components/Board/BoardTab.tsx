@@ -39,7 +39,7 @@ import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
 import { deltaOf, joinPages, newPageId, normPages, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
-import { Held, carries } from "@/lib/boardHeld";
+import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
 import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
@@ -57,7 +57,7 @@ import { VIEW3 } from "@/lib/graph";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
-import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
+import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
 
@@ -181,13 +181,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
   const mathEls = useRef(new Map<string, HTMLElement>());
-  const mathWas = useRef<{ items: BoardItem[] | null; ink: string; edit: number; dpr: number }>({ items: null, ink: "", edit: -1, dpr: 0 });
+  const mathWas = useRef<{ items: BoardItem[] | null; ink: string; edit: number; dpr: number; held?: boolean }>({ items: null, ink: "", edit: -1, dpr: 0 });
   const [calc, setCalc] = useState<string | null>(null);
   const toggleCalc = () => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null));
   const [symbol, setSymbol] = useState("resistor");
   const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
-  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 | 3; carry?: Set<number>; /** many, and moving only moves them: they are carried as one picture (lib/boardHeld.ts) */ rigid?: Set<number> | null; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
+  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 | 3; carry?: Set<number>; /** many, and moving only moves them: they are carried as one picture (lib/boardHeld.ts) */ rigid?: Set<number> | null; /** what goes along, when so much of it is ink that it goes as a picture */ many?: Set<number> | null; /** the names of what goes along */ ids?: Set<string>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean; keep?: number[] } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
@@ -353,7 +353,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const k = ui.current, w = el.offsetWidth * k, h = el.offsetHeight * k, W = cv.clientWidth, H = cv.clientHeight;
     const cx = (sb[0] + sb[2]) / 2 * v.z + v.x, top = sb[1] * v.z + v.y, bottom = sb[3] * v.z + v.y;
     if (bottom < 0 || top > H || sb[2] * v.z + v.x < 0 || sb[0] * v.z + v.x > W) { el.style.visibility = "hidden"; return; }
-    let y = top - h - 14;
+    let y = top - h - 8 - (coarseNow() ? 53 : 40) * k; // clear of the turn handle, which stands on the selection
     if (y < 56) y = bottom + 14; // under the toolbar, so below the selection
     if (y + h > H - 8) y = Math.min(H - h - 8, Math.max(56, top + 8));
     const x = Math.max(8, Math.min(W - w - 8, cx - w / 2));
@@ -404,7 +404,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
     paintGrid(ctx, m.paper, v, dpr, cv.width, cv.height, ink);
-    (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, carry, landed: strokes.landed, drag: g === "move" || g === "resize" || g === "crop", paper: paperFill.c, smooth: oldInk.smooth,
+    (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, carry, landed: strokes.landed, sel: g ? undefined : sel.current, drag: g === "move" || g === "resize" || g === "crop", paper: paperFill.c, smooth: oldInk.smooth,
       key: `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${dpr}|${cur.current}` }, v, dpr, cv.width, cv.height, view.end);
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
@@ -420,11 +420,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (host) { const [x0, y0, x1, y1] = bounds(host), m = 3 / v.z; ctx.lineWidth = 2 / v.z; ctx.setLineDash([]); ctx.strokeRect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m); }
     ctx.lineWidth = 1.5 / v.z;
     ctx.setLineDash([5 / v.z, 4 / v.z]);
-    for (const it of lockedOf(shown)) { // a small padlock at the top right of what is locked
+    const where = (it: BoardItem) => (carry?.ids.has(shown.indexOf(it)) ? toOf(carry)(it) : it); // in the hand: where it is by now
+    for (const it of lockedOf(shown).map(where)) { // a small padlock at the top right of what is locked
       const b = itemBox(it), s = 9 / v.z, x = b[2] - s * 0.6, y = b[1] - s * 0.4;
       ctx.setLineDash([]); ctx.lineWidth = 1.4 / v.z; ctx.fillRect(x, y + s * 0.45, s, s * 0.7); ctx.beginPath(); ctx.arc(x + s / 2, y + s * 0.45, s * 0.3, Math.PI, 0); ctx.stroke();
     }
-    for (const it of linkedOf(shown)) { // the original's chain badge at the top right of what links somewhere; a tap on it follows the link
+    for (const it of linkedOf(shown).map(where)) { // the original's chain badge at the top right of what links somewhere; a tap on it follows the link
       const p = badgeAt(it, v);
       if (!p) continue;
       ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.setLineDash([]);
@@ -434,9 +435,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.restore();
     }
     ctx.setLineDash([5 / v.z, 4 / v.z]);
-    const held = selBox.current, at0 = carry?.from ?? strokes.current;
-    if (held.items !== at0 || held.sel !== sel.current) selBox.current = { items: at0, sel: sel.current, box: boxOf(sel.current.map((i) => at0[i]).filter(Boolean)) };
-    const b0 = selBox.current.box, sb: Box | null = b0 && carry ? [b0[0] + carry.dx, b0[1] + carry.dy, b0[2] + carry.dx, b0[3] + carry.dy] : b0;
+    const held = selBox.current, at0 = carry?.from ?? strokes.current, inHand = sel.current.length ? scene.current.heldBox() : null;
+    if (!inHand && (held.items !== at0 || held.sel !== sel.current)) selBox.current = { items: at0, sel: sel.current, box: boxOf(sel.current.map((i) => at0[i]).filter(Boolean)) };
+    const b0 = selBox.current.box, sb: Box | null = inHand ?? (b0 && carry ? [b0[0] + carry.dx, b0[1] + carry.dy, b0[2] + carry.dx, b0[3] + carry.dy] : b0);
     placeBar(sb, v, cv);
     const fh = findRef.current; // words found inside a PDF page: every one on this page in yellow, the current one stronger
     if (fh?.hits.length) {
@@ -515,8 +516,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       paintStencil(ctx, stencil.current, v, isLight(ink) === true, (m.scale ?? 1) / v.z, m.unit && m.unit !== "px" ? m.unit : "", stencilRead.current ?? undefined);
     }
-    if (cursors.current.size) paintCursors(ctx, dpr, v, cursors.current.values(), shown, cur.current ? pagesRef.current[cur.current]?.id ?? null : null);
-    syncMath(ink, shown, v);
+    if (cursors.current.size) paintCursors(ctx, dpr, v, cursors.current.values(), shown, cur.current ? pagesRef.current[cur.current]?.id ?? null : null, where);
+    syncMath(ink, shown, v, carry);
     const w = window as unknown as { __boardDrawMs?: number[] };
     (w as { __boardView?: View }).__boardView = v; // read by the test scripts
     (w.__boardDrawMs ??= []).push(performance.now() - now);
@@ -605,36 +606,44 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return true;
   }
   /** Typeset maths sits in a layer over the canvas, moved and scaled with the view; its measured size feeds the item's box. */
-  function syncMath(ink: string, items: BoardItem[], v: View) {
+  function syncMath(ink: string, items: BoardItem[], v: View, carry: Carry | null = null) {
     const layer = mathLayer.current;
     if (!layer) return;
     layer.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.z})`;
-    const was = mathWas.current, dpr = window.devicePixelRatio;
-    if (was.items === items && was.ink === ink && was.edit === editIdx.current && was.dpr === dpr) return;
+    const was = mathWas.current, dpr = window.devicePixelRatio, held = carry?.by ? carry : null;
+    if (!held && !was.held && was.items === items && was.ink === ink && was.edit === editIdx.current && was.dpr === dpr) return;
     if (was.dpr !== dpr) { for (const el of mathEls.current.values()) el.remove(); mathEls.current.clear(); } // on another screen: set afresh, as sharp as that one is, and measured there
-    mathWas.current = { items, ink, edit: editIdx.current, dpr };
-    const seen = new Map<string, number>(), keep = new Set<string>();
+    mathWas.current = { items, ink, edit: editIdx.current, dpr, held: !!held };
+    const seen = new Map<string, number>(), all: (readonly [number, BoardMath, string])[] = mathsIn(items).filter(([i]) => i !== editIdx.current).map(([i, it]) => { const k = mathKey(it), nth = seen.get(k) ?? 0; seen.set(k, nth + 1); return [i, it, `${nth}|${k}`] as const; }); // the same formula twice: one element each
+    const keep = new Set<string>(all.map(([, , key]) => key)), left = [...mathEls.current.keys()].filter((k) => !keep.has(k));
     let measured = false;
-    for (const [i, it] of mathsIn(items)) {
-      if (i === editIdx.current) continue;
-      const k0 = mathKey(it), nth = seen.get(k0) ?? 0, key = `${nth}|${k0}`; // the same formula twice: one element each
-      seen.set(k0, nth + 1);
-      keep.add(key);
+    for (const [i, it, key] of all) {
       let el = mathEls.current.get(key);
       if (!el) {
-        el = document.createElement("div");
-        el.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 0;white-space:nowrap;line-height:1.25;font-size:${it.size}px`;
-        el.innerHTML = katex.renderToString(it.s, { throwOnError: false });
-        layer.appendChild(el);
+        const had = left.findIndex((k) => k.slice(k.indexOf("\n") + 1) === it.s); // only its size has changed: the same one, larger
+        if (had >= 0) { const k = left.splice(had, 1)[0]!; el = mathEls.current.get(k)!; mathEls.current.delete(k); el.style.fontSize = `${it.size}px`; }
+        else {
+          el = document.createElement("div");
+          el.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 0;white-space:nowrap;line-height:1.25;font-size:${it.size}px`;
+          el.innerHTML = katex.renderToString(it.s, { throwOnError: false });
+          layer.appendChild(el);
+        }
         mathEls.current.set(key, el);
         measured = sizeMath(key, el) || measured;
       }
       el.style.color = it.c === "ink" ? ink : it.c;
-      el.style.transform = `translate(${it.x}px, ${it.y}px)`;
+      const to = held?.ids.has(i) ? toOf(held)(items[i]!) : null, now = to && (to.t === "math" ? to : inlineTex(to)); // in the hand it is stretched; set afresh at its new size when put down
+      el.style.transform = now ? `translate(${now.x}px, ${now.y}px) scale(${now.size / it.size})` : `translate(${it.x}px, ${it.y}px)`;
     }
     for (const [k, el] of mathEls.current) if (!keep.has(k)) { el.remove(); mathEls.current.delete(k); }
     if (measured) window.setTimeout(() => { if (idle()) strokes.current = relink(strokes.current); redraw(); }, 0); // what is tied to it meets its real edge
   }
+  /** The items as the hand leaves them. Maths at a new size is measured first: what is tied to it meets its real edge. */
+  const inHand = () => {
+    const c = strokes.carry;
+    if (c?.by && mathsIn(c.from).length) syncMath((theme.current ??= readTheme(canvasRef.current!, metaRef.current.paperColor)).ink, restOf(c), view.current);
+    return strokes.current;
+  };
   const redraw = useCallback(() => {
     if (!frame.current) frame.current = requestAnimationFrame(() => { frame.current = 0; draw(); });
   }, [draw]);
@@ -985,7 +994,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Tell the guests where the host is pointing and what is selected (at most ~12 times a second). */
   const cursorOut = useMemo(() => throttleLast((p: Pt) => {
     const [x, y] = toBoard(view.current, p.x, p.y);
-    const sel1 = sel.current.map((i) => strokes.current[i]?.u).filter((u): u is string => !!u);
+    const sel1 = sel.current.map((i) => (strokes.carry?.from ?? strokes.current)[i]?.u).filter((u): u is string => !!u);
     void api.boardShareCursor(boardId, x, y, cur.current ? pagesRef.current[cur.current]?.id : undefined, sel1).catch(() => {});
   }), [boardId]);
   const sendCursor = (p: Pt) => { if (live.current) cursorOut(p); };
@@ -2251,7 +2260,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const s = shapeDraft.current, [x0, y0, x1, y1] = bounds(s);
       if (Math.hypot(x1 - x0, y1 - y0) * view.current.z > 8) commit(s.t === "frame" ? [s, ...strokes.current] : [...strokes.current, s]);
     }
-    else if ((g === "move" || g === "resize" || g === "crop") && drag.current) { const after = strokes.current, keep = sel.current; strokes.current = drag.current.dupBase ?? eraseBase.current; if (drag.current.moved || g === "crop") { commit(after); sel.current = keep; setSelN(keep.length); } }
+    else if ((g === "move" || g === "resize" || g === "crop") && drag.current) { const after = inHand(), keep = sel.current; strokes.current = drag.current.dupBase ?? eraseBase.current; if (drag.current.moved || g === "crop") { commit(after); sel.current = keep; setSelN(keep.length); } }
     draft.current = snap.current = null;
     if (!anglePend.current && !arcPend.current && !polyPend.current) shapeDraft.current = null;
     marquee.current = null;
@@ -2622,9 +2631,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
         redraw();
       }
     } else if (gesture.current === "move" || gesture.current === "resize") {
-      const [x, y] = board(p), d = drag.current, chosenSet = d.rigid ?? new Set(sel.current);
-      if (gesture.current === "move" && d.carry && !d.rigid) for (const i of d.carry) chosenSet.add(i);
+      const [x, y] = board(p), d = drag.current, chosenSet = d.rigid ?? d.many ?? new Set(sel.current);
+      if (gesture.current === "move" && d.carry && !d.rigid && !d.many) for (const i of d.carry) chosenSet.add(i);
       if (d.rigid === undefined) d.rigid = gesture.current === "move" && !d.end && carries(eraseBase.current, chosenSet) ? chosenSet : null;
+      if (d.many === undefined) d.many = !d.rigid && !d.end && muchInk(eraseBase.current, chosenSet) ? chosenSet : null;
       if (!d.moved && downAt.current && Math.hypot(p.x - downAt.current.x, p.y - downAt.current.y) < MOVE_SLOP) return; // a click does not nudge it (or, on a handle, size it)
       d.moved = true;
       let mv: [number, number] = [x - d.from[0], y - d.from[1]];
@@ -2643,7 +2653,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         }
       }
       if (d.rigid) { strokes.move(eraseBase.current, d.rigid, mv[0], mv[1]); redraw(); return; }
-      const ids = new Set(chosenSet.size ? [...chosenSet].flatMap((i) => { const it = eraseBase.current[i] as { id?: string } | undefined; return it?.id ? [it.id] : []; }) : []);
+      const ids = (d.ids ??= new Set([...chosenSet].flatMap((i) => { const it = eraseBase.current[i] as { id?: string } | undefined; return it?.id ? [it.id] : []; })));
+      let m: Mat = [1, 0, 0, 1, mv[0], mv[1]];
       const f = gesture.current === "move" && d.end
         ? (it: BoardItem) => {
             if (it.t !== "shape") return it;
@@ -2667,9 +2678,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
             const [cx, cy] = [(d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2];
             let a = Math.atan2(y - cy, x - cx) - Math.atan2(d.from[1] - cy, d.from[0] - cx);
             a = settleTurn(a, e.shiftKey); // settles near 15 degree steps, always with Shift, as the original
+            const [c, s] = [Math.cos(a), Math.sin(a)];
+            m = [c, s, -s, c, cx - cx * c + cy * s, cy - cx * s - cy * c];
             return (it: BoardItem) => rotateAbout(it, cx, cy, a);
           })()
-        : (() => { const r = resizeBy(d.box, d.corner, x, y); return (it: BoardItem) => scaleItem(it, r.sx, r.sy, r.ox, r.oy); })();
+        : (() => { const r = resizeBy(d.box, d.corner, x, y); m = [r.sx, 0, 0, r.sy, r.ox - r.ox * r.sx, r.oy - r.oy * r.sy]; return (it: BoardItem) => scaleItem(it, r.sx, r.sy, r.ox, r.oy); })();
+      if (d.many) { strokes.turn(eraseBase.current, d.many, { to: f, m }); redraw(); return; }
       strokes.current = relink(eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it)));
       redraw();
     } else if (gesture.current === "shape" && shapeDraft.current) {
@@ -2770,7 +2784,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (e.type !== "pointercancel") commit(after);
       sel.current = keep; setSelN(keep.length); redraw();
     } else if (g === "move" || g === "resize") {
-      const after = strokes.current, keep = sel.current, dup = drag.current.dupBase;
+      const after = inHand(), keep = sel.current, dup = drag.current.dupBase;
       strokes.current = dup ?? eraseBase.current;
       guides.current = []; gaps.current = [];
       if (e.type === "pointercancel" || !drag.current.moved) { if (dup) { sel.current = []; setSelN(0); } redraw(); return; }
@@ -2924,6 +2938,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
       e.preventDefault();
       const cv = canvasRef.current, sb = unionBox(chosen()), z = view.current.z;
       if (cv) openMenu(sb ? { x: ((sb[0] + sb[2]) / 2) * z + view.current.x, y: ((sb[1] + sb[3]) / 2) * z + view.current.y } : { x: cv.clientWidth / 2, y: cv.clientHeight / 2 });
+      return;
+    }
+    if (e.key === "Escape" && (gesture.current === "move" || gesture.current === "resize") && drag.current.moved) { // what is in the hand goes back where it was, still chosen
+      e.preventDefault();
+      const dup = drag.current.dupBase;
+      strokes.current = dup ?? eraseBase.current;
+      if (dup) { sel.current = []; setSelN(0); }
+      gesture.current = null;
+      setGrabbing(false);
+      guides.current = []; gaps.current = [];
+      redraw();
       return;
     }
     if (e.key === "Escape" && ctx) { setCtx(null); return; }
@@ -3352,12 +3377,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
             </div>
           </>)}
           {picked.length > 0 && (() => { // the original's W, H, X, Y: type a size or a place for the selection
-            const b = unionBox(picked)!, cur = { W: b[2] - b[0], H: b[3] - b[1], X: b[0], Y: b[1] };
+            const put = strokes.landed?.made === strokes.current ? scene.current?.heldBox(strokes.landed) : null, b = put ?? unionBox(picked)!, cur = { W: b[2] - b[0], H: b[3] - b[1], X: b[0], Y: b[1] };
             const set = (k: keyof typeof cur, v: number) => {
+              const b = unionBox(picked)!;
               if (!Number.isFinite(v) || Math.round(v) === Math.round(cur[k]) || ((k === "W" || k === "H") && v < 1)) return;
               applyAll((all, ix) => all.map((it, n) => !ix.includes(n) ? it
                 : k === "X" ? moveItem(it, v - b[0], 0) : k === "Y" ? moveItem(it, 0, v - b[1])
-                : scaleItem(it, k === "W" ? v / cur.W : 1, k === "H" ? v / cur.H : 1, b[0], b[1])));
+                : scaleItem(it, k === "W" ? v / (b[2] - b[0]) : 1, k === "H" ? v / (b[3] - b[1]) : 1, b[0], b[1])));
             };
             return (<>
               {head("Size and place")}

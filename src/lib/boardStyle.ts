@@ -1,4 +1,4 @@
-import { bounds, isBoxShape, moveItem, scaleItem, strokeTo, unionBox, withPts, type Box } from "./board.ts";
+import { lineBy, bounds, isBoxShape, moveItem, scaleItem, strokeTo, unionBox, withPts, type Box } from "./board.ts";
 import type { BoardItem } from "./types.ts";
 
 // What the right-click menu does to a selection (the original's press menu, plus colour and size): pure functions over the item list.
@@ -147,7 +147,7 @@ export function turnItems(items: BoardItem[], ix: number[]): BoardItem[] {
   const [cx, cy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], X = (x: number, y: number) => cx - (y - cy), Y = (x: number) => cy + (x - cx);
   return some(items, ix, (it) => {
     switch (it.t) {
-      case "stroke": return { ...it, p: strokeTo(it.p, X, Y) };
+      case "stroke": return lineBy(it, it.w, (p) => strokeTo(p, X, Y));
       case "shape": case "dim": case "ruler": return withPts({ ...it, x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) }, (x, y) => [X(x, y), Y(x)]);
       case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x), x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
       case "symbol": return rotateAbout(it, cx, cy, Math.PI / 2); // a part stands on end, as the original's
@@ -186,7 +186,7 @@ export function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): B
     return Math.abs(rot) < 1e-9 ? n : { ...n, rot };
   }
   switch (it.t) {
-    case "stroke": return { ...it, p: strokeTo(it.p, X, Y) };
+    case "stroke": return lineBy(it, it.w, (p) => strokeTo(p, X, Y));
     case "shape": case "dim": case "ruler": return withPts({ ...it, x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) }, (x, y) => [X(x, y), Y(x, y)]);
     case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x, it.y), x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
     default: { const [x0, y0, x1, y1] = bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]; return moveItem(it, X(mx, my) - mx, Y(mx, my) - my); }

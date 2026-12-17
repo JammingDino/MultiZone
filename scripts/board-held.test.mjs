@@ -112,3 +112,72 @@ test("what was put down is remembered, also when letting go puts the old list ba
   h.current = to; // put back, never asked for
   assert.equal(h.landed.made, to, "not a landing");
 });
+
+// Much turned or resized at once (lift.ts): the list worked out late is the list worked out at once, and the pictures' maths fits it.
+{
+  const { Held: H, after, undoing, boxBy, alongWith, bandsOf, rimOf, rimBox, muchInk, restOf } = await import("../src/lib/boardHeld.ts");
+  const { scaleItem, strokeTo, relink, unionBox } = await import("../src/lib/board.ts");
+  const { rotateAbout, turnItems } = await import("../src/lib/boardStyle.ts");
+  const mixed = [
+    ...Array.from({ length: 50 }, (_, k) => line(k, k % 7 ? {} : { e: true, w: 14 })),
+    { t: "shape", id: "a", k: "rect", c: "ink", w: 3, x1: 0, y1: 40, x2: 80, y2: 90, s: "Start" },
+    { t: "shape", id: "b", k: "ellipse", c: "ink", w: 2, x1: 200, y1: 40, x2: 280, y2: 90, rot: 0.3 },
+    { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 1, y2: 1, a: "a", b: "b" },
+    { t: "note", id: "n", x: 100, y: 0, w: 120, h: 80, s: "a note", bg: "#ffe58a" }, line(0, { c: "#e5484d", p: [120, 30, 0.5, 160, 40, 0.5] }),
+    { t: "text", x: 10, y: 120, size: 20, c: "ink", s: "so $x^2$" }, { t: "math", id: "m", c: "ink", x: 300, y: 10, size: 24, s: "\\frac{a}{b}" },
+    { t: "symbol", id: "r", kind: "resistor", c: "ink", x: 320, y: 80, w: 80, h: 30 }, { t: "dim", c: "ink", w: 2, x1: 0, y1: 40, x2: 80, y2: 40, off: -10, ar: ["a", 0, 0], br: ["a", 1, 0] },
+  ];
+  const eager = (it, sx, sy, ox, oy) => it.t === "stroke" ? { ...it, w: it.w * (Math.abs(sx) + Math.abs(sy)) / 2, p: strokeTo(it.p, (x) => ox + (x - ox) * sx, (_, y) => oy + (y - oy) * sy) } : scaleItem(it, sx, sy, ox, oy);
+  const turned = (it, ox, oy, a) => { const c = Math.cos(a), s = Math.sin(a); return it.t === "stroke" ? { ...it, p: strokeTo(it.p, (x, y) => ox + (x - ox) * c - (y - oy) * s, (x, y) => oy + (x - ox) * s + (y - oy) * c) } : rotateAbout(it, ox, oy, a); };
+  const plain = (l) => JSON.parse(JSON.stringify(l));
+  const ways = { resize: [(it) => scaleItem(it, 0.6, 0.45, 10, 5), (it) => eager(it, 0.6, 0.45, 10, 5)], mirror: [(it) => scaleItem(it, -1.3, 1, 140, 0), (it) => eager(it, -1.3, 1, 140, 0)], turn: [(it) => rotateAbout(it, 150, 60, 0.7), (it) => turned(it, 150, 60, 0.7)] };
+
+  test("a turn or a resize held and let go saves exactly what doing it at once did", () => {
+    for (const [name, [late, now]] of Object.entries(ways)) for (const ids of [new Set(mixed.keys()), new Set([0, 1, 2, 3, 50, 52, 53, 55])]) {
+      const h = new H(); h.current = mixed; h.turn(mixed, ids, { to: late, m: [1, 0, 0, 1, 0, 0] });
+      const want = relink(mixed.map((it, i) => (ids.has(i) ? now(it) : it)));
+      assert.deepEqual(plain(h.current), plain(want), name);
+      assert.deepEqual(plain(restOf(h.carry)), plain(want.filter((it) => it.t !== "stroke" || "id" in it)), `${name}: what a frame draws but the ink`);
+    }
+  });
+
+  test("a line whose points come late gives them once, and the same as worked out at once", () => {
+    const s = line(3), a = scaleItem(s, 2, 3, 1, 1), b = turnItems([s], [0])[0];
+    assert.deepEqual(Object.keys(a).sort(), Object.keys(s).sort());
+    assert.equal(a.p, a.p); // the same array each time it is asked
+    assert.deepEqual(a.p, strokeTo(s.p, (x) => 1 + (x - 1) * 2, (_, y) => 1 + (y - 1) * 3));
+    assert.deepEqual({ ...b }, JSON.parse(JSON.stringify(b)));
+    assert.deepEqual(s.p, line(3).p, "the line it came from is as it was");
+  });
+
+  test("the pictures' sums: a box goes where its corners go, and undoing undoes", () => {
+    const m = [0.8, 0.6, -0.6, 0.8, 30, -12], b = [10, 20, 110, 70], pts = [[10, 20], [110, 20], [10, 70], [110, 70]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+    const near = (p, q) => p.every((v, i) => Math.abs(v - q[i]) < 1e-9);
+    assert.ok(near(boxBy(m, b), [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))]));
+    assert.ok(near(after(m, undoing(m)), [1, 0, 0, 1, 0, 0]));
+    assert.ok(near(after([2, 0, 0, 2, 0, 0], [1, 0, 0, 1, 5, 7]), [2, 0, 0, 2, 10, 14]), "the right one first");
+  });
+
+  test("the box round turned ink, from its rim alone, is the box round the ink", () => {
+    const ink = Array.from({ length: 300 }, (_, k) => line(k % 30, { p: [k % 30 * 10, Math.floor(k / 30) * 12, 0.5, k % 30 * 10 + 6, Math.floor(k / 30) * 12 + 5, 0.9] })), ids = [...ink.keys()];
+    const rim = rimOf(ink, ids);
+    assert.ok(rim.length < 80, `a few points stand for 300 lines (${rim.length})`);
+    for (const a of [0, 0.4, 1.9]) {
+      const c = Math.cos(a), s = Math.sin(a), m = [c, s, -s, c, 40, 9];
+      const real = unionBox(ink.map((it) => rotateAbout(it, 0, 0, a)).map((it) => ({ ...it, p: it.p.map((v, i) => (i % 3 === 0 ? v + 40 : i % 3 === 1 ? v + 9 : v)) })));
+      const got = rimBox(rim, m);
+      assert.ok(got.every((v, i) => Math.abs(v - real[i]) < 0.6), `at ${a}: ${got} against ${real}`);
+    }
+  });
+
+  test("what covers what stays so in the pictures, and nothing is left out or drawn twice", () => {
+    const ids = [...mixed.keys()], box = (it) => (it.t === "stroke" ? strokeBox(it) : bounds(it)), bands = bandsOf(mixed, ids, box);
+    const all = bands.flatMap((b) => [...b.rest, ...b.ink]);
+    assert.deepEqual([...all].sort((a, b) => a - b), ids);
+    const at = (i) => bands.findIndex((b) => b.rest.includes(i) || b.ink.includes(i));
+    const note = mixed.findIndex((it) => it.t === "note"), onIt = mixed.findIndex((it) => it.c === "#e5484d");
+    assert.ok(at(onIt) > at(note) || (at(onIt) === at(note) && bands[at(note)].ink.includes(onIt)), "ink written on the note is over it");
+    assert.ok(muchInk(mixed, ids) && !muchInk(mixed, ids.slice(0, 40)));
+    assert.deepEqual([...alongWith(mixed, new Set([mixed.findIndex((it) => it.id === "a")]))].map((i) => mixed[i].t).sort(), ["dim", "shape", "shape"], "the arrow and the measure tied to a box go with it");
+  });
+}

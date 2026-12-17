@@ -9,8 +9,8 @@ export const CURSOR_IDLE_MS = 30_000;
 
 export type SeenCursor = BoardCursor & { at: number };
 
-/** Paint `cursors` that are on `pageId` (null for the first page) over the canvas. */
-export function paintCursors(ctx: CanvasRenderingContext2D, dpr: number, v: View, cursors: Iterable<SeenCursor>, items: BoardItem[], pageId: string | null) {
+/** Paint `cursors` that are on `pageId` (null for the first page) over the canvas. `at`: an item where it is now, when it is in the hand. */
+export function paintCursors(ctx: CanvasRenderingContext2D, dpr: number, v: View, cursors: Iterable<SeenCursor>, items: BoardItem[], pageId: string | null, at = (it: BoardItem) => it) {
   const now = Date.now();
   for (const c of cursors) {
     if (now - c.at > CURSOR_IDLE_MS || (c.pg ?? null) !== pageId) continue;
@@ -22,7 +22,7 @@ export function paintCursors(ctx: CanvasRenderingContext2D, dpr: number, v: View
     for (const u of c.sel) {
       const it = items.find((i) => i.u === u);
       if (!it) continue;
-      const b = bounds(it), pad = 4 / v.z;
+      const b = bounds(at(it)), pad = 4 / v.z;
       ctx.strokeRect(b[0] - pad, b[1] - pad, b[2] - b[0] + pad * 2, b[3] - b[1] + pad * 2);
     }
     ctx.setLineDash([]);

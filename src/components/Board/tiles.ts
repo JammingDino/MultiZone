@@ -38,7 +38,7 @@ let flush: CanvasRenderingContext2D | null = null;
 const spare: Tile[] = []; // shared by every open board
 let open = 0;
 /** A tile's strokes are turned into pixels only when it is first laid down: have that done now, so it counts in the time taken. */
-function settle(t: Tile) {
+export function settle(t: { c: HTMLCanvasElement }) {
   flush ??= document.createElement("canvas").getContext("2d")!;
   flush.drawImage(t.c, 0, 0, 1, 1, 0, 0, 1, 1);
   flush.canvas.width = 1; // let go of the tile again
@@ -80,6 +80,8 @@ export class BoardTiles {
 
   /** Forget every tile: the next frame paints them from nothing. */
   clear() { window.clearTimeout(this.idle); give(this.show); give(this.next); give(this.wide); this.show = this.next = this.wide = null; this.drop(); }
+  /** Put by for a while: nothing is painted until it is drawn again. */
+  rests() { window.clearTimeout(this.idle); }
   /** The board has closed. */
   free() { this.clear(); lost.delete(this.ask); if (!--open) { for (const t of spare) t.c.width = t.c.height = 0; spare.length = 0; } }
 
