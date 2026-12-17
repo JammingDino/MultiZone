@@ -243,10 +243,10 @@ if (BOARD.length) {
       writeFileSync(join(OUT, `${NAME}-${name}.png`), await b.shot());
       await b.close(); await a.stop();
     }
-    console.log(`\n${LABEL}, board "${name}", ${SCREEN}, CPU slowed ${CPU}x, pixels by ${raw.gpu}, load ${loadavg()[0].toFixed(1)}\n${"ms".padEnd(36)} ${["frames", "median", "p95", "worst", ">4.17", ">8.33", "ink med", "ink p95", "first"].map((h) => h.padStart(8)).join("")}`);
+    console.log(`\n${LABEL}, board "${name}", ${SCREEN}, CPU slowed ${CPU}x, pixels by ${raw.gpu}, load ${loadavg()[0].toFixed(1)}\n${"ms".padEnd(36)} ${["frames", "median", "p95", "worst", ">4.17", ">8.33", "ink med", "ink p95", "first", "grab", "drop", "sharp"].map((h) => h.padStart(8)).join("")}`);
     raw.board[name] = [...new Set(rounds.filter((r) => r.k === "board").map((r) => r.name))].map((n) => {
       const s = rounds.filter((r) => r.name === n), f = s.flatMap((r) => r.frames), ink = s.flatMap((r) => r.ink), first = s.map((r) => r.first).filter((x) => x), over = (ms) => Math.round((1000 * f.filter((x) => x > ms).length) / (f.length || 1)) / 10;
-      const r = { name: n, frames: f.length, median: pct(f, 50), p95: pct(f, 95), worst: f.length ? Math.max(...f) : NaN, over4: over(1000 / 240), over8: over(1000 / 120), ink: pct(ink, 50), ink95: pct(ink, 95), first: pct(first, 50) };
+      const r = { name: n, frames: f.length, median: pct(f, 50), p95: pct(f, 95), worst: f.length ? Math.max(...f) : NaN, over4: over(1000 / 240), over8: over(1000 / 120), ink: pct(ink, 50), ink95: pct(ink, 95), first: pct(first, 50), ...Object.fromEntries(["grab", "drop", "sharp"].map((k) => [k, Math.max(...s.map((r) => r[k] ?? NaN))])) };
       console.log(n.padEnd(36) + " " + Object.values(r).slice(1).map((v, k) => (Number.isNaN(v) ? "-" : k === 4 || k === 5 ? v + "%" : k ? v.toFixed(1) : String(v)).padStart(8)).join(""));
       return r;
     });

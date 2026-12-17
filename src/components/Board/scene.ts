@@ -2,7 +2,8 @@ import { bounds, inlineTex, shiftOf, strokeBox, widthAt, type Box, type Units, t
 import { isLight } from "@/lib/ink";
 import type { BoardItem, BoardMath, BoardStroke } from "@/lib/types";
 import { THIN_PX, detail, dotColour, dotsFor, inkBox, oldInk, outline, paintItem, paintJunctions, paperFill, startLabels, thinLine } from "./paint";
-import type { Carry } from "@/lib/boardHeld";
+import { alongWith, matOf, muchInk, othersIn, restOf, toOf, STAY, type Carry } from "@/lib/boardHeld";
+import { Lift, type Stand } from "./lift";
 import { BoardTiles, type Change, type Source } from "./tiles";
 
 const boxes = new WeakMap<BoardItem, Box>();
@@ -41,7 +42,7 @@ export const mathsIn = (items: BoardItem[]) => {
   return l;
 };
 
-export interface Look { items: BoardItem[]; ink: string; units: Units; /** the sheet's colour, for a shape filled with "paper", and the Smoothing setting, for ink from before it: tiles are painted between frames too, when another board may have set its own */ paper: string; smooth: number; /** anything else the whole picture hangs on */ key: string; /** counts sharper pages drawn since */ img: number; /** the item being typed into, drawn by its text box instead */ edit: number; /** a drag is under way: what it changes is lifted out of the tiles and drawn over them */ drag: boolean; /** many items on their way by the same amount: `items` is the list they set out from */ carry?: Carry | null; /** the last such, put down */ landed?: Carry | null }
+export interface Look { items: BoardItem[]; ink: string; units: Units; /** the sheet's colour, for a shape filled with "paper", and the Smoothing setting, for ink from before it: tiles are painted between frames too, when another board may have set its own */ paper: string; smooth: number; /** anything else the whole picture hangs on */ key: string; /** counts sharper pages drawn since */ img: number; /** the item being typed into, drawn by its text box instead */ edit: number; /** a drag is under way: what it changes is lifted out of the tiles and drawn over them */ drag: boolean; /** many items on their way by the same amount: `items` is the list they set out from */ carry?: Carry | null; /** the last such, put down */ landed?: Carry | null; /** what is chosen, while no hand is on the board: much of it is got ready to be turned or resized */ sel?: number[] }
 
 /** A board's settled items on tiles: works out what changed since the last frame, so only that is painted again. */
 export class Scene implements Source {
@@ -59,12 +60,18 @@ export class Scene implements Source {
   private landing: Carry | null = null; // what was carried is put down: still shown as it was carried until `land` is ready to take over
   private land: BoardTiles | null = null; // the whole board as it is now, being painted a little a frame
   private whole = false; // painting for `land`: nothing is lifted there
+  // Turned, resized, or moved with things tied to it: the ink goes as pictures, the rest is drawn over them afresh each frame.
+  private lift: Lift | null = null; // made ready while the items are only chosen
+  private held = false; // and now in the hand, or put down and not yet landed
+  private kept: BoardTiles | null = null; // the board as it was, for when the hand lets go of it where it was
+  private early = 0;
 
   constructor(private again: () => void) { this.tiles = new BoardTiles(this, again); }
   free() { this.tiles.free(); this.down(); this.was = null; this.lifted.clear(); }
   /** Another page: nothing of the last one may show while it is painted. */
   clear() { this.tiles.clear(); this.down(); this.was = null; this.lifted.clear(); }
-  private down() { this.over?.free(); this.land?.free(); this.over = this.land = this.landing = null; this.up = []; }
+  private down() { this.over?.free(); this.land?.free(); this.kept?.free(); this.over = this.land = this.landing = this.kept = null; this.up = []; this.held = false; this.unready(); }
+  private unready() { window.clearTimeout(this.early); this.lift?.free(); this.lift = null; }
 
   /** A picture has loaded; whether it is on this board. */
   loaded(src: string) { const on = !!this.was?.items.some((it) => it.t === "image" && it.src === src); if (on) this.came.add(src); return on; }
@@ -85,12 +92,12 @@ export class Scene implements Source {
     return under.concat(seen);
   }
   /** Paint `l` from its `k`th to its `end`th. Lines in a row too thin to show their width, of one pen, are one path: far out, that is nearly all of a page of writing. */
-  private items(g: CanvasRenderingContext2D, l: number[], k: number, end: number, scale: number) {
-    const { items, ink } = this.now;
+  private items(g: CanvasRenderingContext2D, l: number[], k: number, end: number, scale: number, items = this.now.items) {
+    const { ink } = this.now;
     const thin = (it: BoardItem | undefined) => (it?.t === "stroke" && !it.e && (it.o ?? 1) >= 1 && it.w * scale < THIN_PX ? it : null);
     while (k < end) {
       const s = thin(items[l[k]]), c = s && (s.c === "ink" ? ink : s.c);
-      if (!s || isLight(c!) === null) { this.item(g, l[k++]); continue; } // see-through ink darkens where two lines cross
+      if (!s || isLight(c!) === null) { paintItem(g, items[l[k++]], ink, this.now.units); continue; } // see-through ink darkens where two lines cross
       g.beginPath();
       for (let n = s; k < end; k++, n = thin(items[l[k]])!) { if (!n || n.c !== s.c || n.w !== s.w) break; thinLine(g, n, scale); }
       g.strokeStyle = c!;
@@ -98,13 +105,14 @@ export class Scene implements Source {
       g.stroke();
     }
   }
+  private dots(g: CanvasRenderingContext2D) { if (!this.held || this.whole) paintJunctions(g, this.now.items, this.now.ink); } // in the hand they go with the wires
   paint(g: CanvasRenderingContext2D, at: Box, scale: number, quick = false) {
-    const { items, ink } = this.now, l = this.list(at, scale);
+    const { items } = this.now, l = this.list(at, scale);
     this.begin(scale);
     detail.quick = quick && items.length > 300; // fewer have their outlines made in a few ms
     startLabels(true);
     this.items(g, l, 0, l.length, scale);
-    paintJunctions(g, items, ink);
+    this.dots(g);
     startLabels(false);
     detail.scale = Infinity;
     detail.quick = false;
@@ -121,7 +129,7 @@ export class Scene implements Source {
       startLabels(true);
       this.items(g, l, k, end, scale);
       k = end;
-      if (dots && k === l.length) paintJunctions(g, this.now.items, this.now.ink);
+      if (dots && k === l.length) this.dots(g);
       startLabels(false);
       detail.scale = Infinity;
       return k === l.length;
@@ -172,6 +180,25 @@ export class Scene implements Source {
     if (!w) return null;
     const dirty: Box[] = [], added: Box[] = [], a = w.items, b = n.items;
     const same = w.img === n.img && !this.came.size && a[w.edit] === b[n.edit];
+    if (n.carry && (n.carry.by || this.held)) { this.hold(n.carry, same && a === b); this.came.clear(); return same ? null : { all: true, dirty: [], added: [] }; }
+    if (this.held && !this.landing) {
+      const put = w.carry && n.landed?.ids === w.carry.ids && n.landed.made!.length === b.length && b.every((it, i) => it === n.landed!.made![i]);
+      if (!same || !(put || this.kept || a === b)) { this.down(); this.lifted.clear(); dirty.push([-1e7, -1e7, 1e7, 1e7]); }
+      else if (put || !this.kept) { // let go: it stays a picture until the whole board is painted with it there
+        this.landing = put ? n.landed! : { from: a, ids: this.lift!.chosen, dx: 0, dy: 0 };
+        this.land = new BoardTiles(this, this.again);
+        this.kept?.free();
+        this.kept = null;
+        return null;
+      } else { // taken back
+        this.tiles.free();
+        this.tiles = this.kept!;
+        this.kept = null;
+        this.held = false;
+        this.lifted.clear();
+        this.epoch++;
+      }
+    }
     if (this.landing) {
       if (same && a === b && !n.carry) return null;
       this.down(); // something else happened before it was ready: all of it now, as it would have been
@@ -180,6 +207,11 @@ export class Scene implements Source {
     }
     if (this.over && w.carry && !n.carry && same && n.landed?.ids === w.carry.ids && n.landed.made!.length === b.length && b.every((it, i) => it === n.landed!.made![i])) {
       this.landing = n.landed!;
+      this.land = new BoardTiles(this, this.again);
+      return null;
+    }
+    if (this.over && w.carry && !n.carry && same && a === b) { // let go of where it was taken from
+      this.landing = { from: a, ids: w.carry.ids, dx: 0, dy: 0 };
       this.land = new BoardTiles(this, this.again);
       return null;
     }
@@ -230,6 +262,75 @@ export class Scene implements Source {
     return dirty.length || added.length ? { dirty, added } : null;
   }
 
+  /** Take hold of `c`. `same`: nothing else has changed since the last frame. */
+  private hold(c: Carry, same: boolean) {
+    if (this.held && this.landing && same && this.lift!.holds(this.lift!.from, c.ids)) { // taken again before it had landed: the pictures there are will do
+      this.lift!.settled(matOf(this.landing), c.from);
+      this.land?.free();
+      this.land = this.landing = null;
+    }
+    if (this.held && (this.landing || this.lift!.from !== c.from)) { this.down(); this.lifted.clear(); }
+    if (!same) { this.kept?.free(); this.kept = null; } // what it shows is not how the board would be
+    if (this.held) return;
+    if (this.landing || this.over || !this.lift?.holds(c.from, c.ids)) { this.down(); this.make(c.from, c.ids); }
+    window.clearTimeout(this.early);
+    this.held = true;
+    if (same && !this.lifted.size) { this.kept = this.tiles; this.kept.rests(); } else this.tiles.free();
+    this.lifted = new Set(this.lift!.ids);
+    this.tiles = new BoardTiles(this, this.again);
+    this.epoch++;
+  }
+  private make(from: BoardItem[], chosen: Set<number>) {
+    const paint = (g: CanvasRenderingContext2D, items: BoardItem[], scale: number, quick: boolean) => {
+      this.begin(scale);
+      detail.quick = quick;
+      this.items(g, items.map((_, i) => i), 0, items.length, scale, items);
+      detail.scale = Infinity;
+      detail.quick = false;
+    };
+    this.lift = new Lift(from, chosen, alongWith(from, chosen), paint, reach, this.again);
+  }
+  private stand(v: View, dpr: number, W: number, H: number, c?: Carry): Stand { const r = v.z * dpr; return { view: [r, 0, 0, r, Math.round(v.x * dpr), Math.round(v.y * dpr)], scale: r, W, H, m: c ? matOf(c) : STAY, to: c ? toOf(c) : null }; }
+  /** Much ink is chosen and no hand is on it: what taking hold of it will want is painted in the quiet after a frame. */
+  private ahead(sel: number[], v: View, dpr: number, W: number, H: number) {
+    window.clearTimeout(this.early);
+    const { items } = this.now;
+    if (this.lift && (this.lift.from !== items || this.lift.chosen.size !== sel.length || !sel.every((i) => this.lift!.chosen.has(i)))) this.unready();
+    if (!this.lift && !muchInk(items, sel)) return;
+    const st = this.stand(v, dpr, W, H), go = () => {
+      if (!this.lift) this.make(items, new Set(sel));
+      else if (this.lift.work(st, 3)) return void this.lift.inkBox(STAY);
+      this.early = window.setTimeout(go, 12);
+    };
+    this.early = window.setTimeout(go, 90);
+  }
+  /** The box round what is chosen, as it is in the hand now. */
+  heldBox(c: Carry): Box | null {
+    const rest = restOf(c), l = othersIn(c.from).flatMap((i, k) => (c.ids.has(i) && c.from[i].t !== "stroke" ? [rest[k]] : [])), b = boxOf(l), k = this.lift?.inkBox(matOf(c));
+    return b && k ? [Math.min(b[0], k[0]), Math.min(b[1], k[1]), Math.max(b[2], k[2]), Math.max(b[3], k[3])] : b ?? k ?? null;
+  }
+  private lay(ctx: CanvasRenderingContext2D, c: Carry, st: Stand) {
+    const lift = this.lift!, rest = restOf(c), at = new Map(othersIn(c.from).map((i, k) => [i, rest[k]])), r = st.scale, [, , , , X, Y] = st.view, pad = 400;
+    const x0 = -X / r - pad, y0 = -Y / r - pad, x1 = (st.W - X) / r + pad, y1 = (st.H - Y) / r + pad; // words run past an item's box: not by this much
+    startLabels(true);
+    lift.bands.forEach((b, n) => {
+      ctx.setTransform(r, 0, 0, r, X, Y);
+      ctx.lineCap = ctx.lineJoin = "round";
+      this.begin(r);
+      for (const i of b.rest) {
+        if (i === this.now.edit || this.hidden.has(i)) continue;
+        const it = at.get(i)!, q = itemBox(it);
+        if (q[0] <= x1 && q[2] >= x0 && q[1] <= y1 && q[3] >= y0) paintItem(ctx, it, this.now.ink, this.now.units);
+      }
+      lift.lay(ctx, n, st);
+    });
+    ctx.setTransform(r, 0, 0, r, X, Y);
+    paintJunctions(ctx, rest, this.now.ink);
+    startLabels(false);
+    detail.scale = Infinity;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
   /** One frame of the settled items, `W` by `H` device px; the context is left at the identity. */
   draw(ctx: CanvasRenderingContext2D, look: Look, v: View, dpr: number, W: number, H: number, end?: View) {
     this.now = look;
@@ -248,10 +349,13 @@ export class Scene implements Source {
       this.hidden = new Set(mathsIn(l).filter(([i]) => l[i].t !== "note").map(([i]) => i));
     }
     if (this.was && (this.was.ink !== look.ink || this.was.key !== look.key)) this.clear();
+    if (!this.was && look.carry) this.was = { ...look, carry: null, drag: false }; // the theme changed under the hand: what it holds is still in it
     const ch = this.change();
     if (ch || this.was?.items !== look.items) this.epoch++;
     this.was = look;
+    if (this.held) return this.drawHeld(ctx, look, v, dpr, W, H, ch, end);
     this.tiles.draw(ctx, v, dpr, W, H, ch, end);
+    if (look.sel && !this.over) this.ahead(look.sel, v, dpr, W, H); else window.clearTimeout(this.early);
     const put = look.carry ?? this.landing;
     if (this.over && put) {
       const { dx, dy } = put, to = (w: View): View => ({ x: w.x + dx * w.z, y: w.y + dy * w.z, z: w.z }); this.over.draw(ctx, to(v), dpr, W, H, null, end && to(end));
@@ -271,5 +375,26 @@ export class Scene implements Source {
     for (const i of [...this.lifted].sort((x, y) => x - y)) if (i !== look.edit && !this.hidden.has(i) && this.sees(i, box)) this.item(ctx, i);
     detail.scale = Infinity;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  private drawHeld(ctx: CanvasRenderingContext2D, look: Look, v: View, dpr: number, W: number, H: number, ch: Change | null, end?: View) {
+    const c = look.carry ?? this.landing!, st = this.stand(v, dpr, W, H, c), lift = this.lift!;
+    if (this.lifted.size < look.items.length) this.tiles.draw(ctx, v, dpr, W, H, ch, end); // what stays
+    else ctx.setTransform(1, 0, 0, 1, 0, 0);
+    while (!lift.ready) lift.work({ ...st, m: STAY, to: null }, 0, true); // taken hold of before it was ready
+    this.lay(ctx, c, st);
+    if (look.carry) { if (!lift.work(st, 2)) this.again(); return; }
+    this.whole = true;
+    const done = this.land!.prepare(v, dpr, W, H, 2);
+    this.whole = false;
+    if (done) { // the same on the board: from here it is tiles again, and the pictures wait for the next time
+      this.tiles.free();
+      this.tiles = this.land!;
+      lift.settled(matOf(c), look.items);
+      this.land = this.landing = null;
+      this.held = false;
+      this.lifted.clear();
+    }
+    this.again();
   }
 }
