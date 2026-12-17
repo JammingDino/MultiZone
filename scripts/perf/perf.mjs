@@ -237,7 +237,11 @@ const raw = { label: LABEL, seed: SEED, load: loadavg(), builders: builders(), a
 /** Much ink changed at once (lift.ts), p95 of a frame and the longest stop on letting go, in ms: about twice what was measured after
  *  (docs/PERFORMANCE.md, Boards), and well under what it was before. Full speed is held to the 4K screen, slowed to the Surface's. */
 const BOARD_BUDGET = { fast: { "resize everything": [10, 50], "turn everything": [8, 45], "move everything in view": [6, 35] }, slow: { "resize everything": [20, 100], "turn everything": [18, 80], "move everything in view": [18, 80] } };
+/** An agent's change and a picture for one, on a full board: the longest frame while an agent adds things as you draw, and how long
+ *  a picture takes to come back, in ms. Measured after: 280 and 400 at 4K full speed, 29 and 380 on the Surface slowed 3x (docs/PERFORMANCE.md, Boards); before, 730 to 1,020 and 690 to 880. */
+const BOARD_MOST = { fast: { "an agent adds things while you draw": ["worst", 400], "a picture of it": ["first", 550] }, slow: { "an agent adds things while you draw": ["worst", 400], "a picture of it": ["first", 700] } };
 const budgetOf = (board, step) => (argv.includes("--no-budget") || !/^(full|huge|busy|crowded)$/.test(board) ? null : BOARD_BUDGET[CPU > 1 ? "slow" : "fast"][step]);
+const mostOf = (board, step) => (argv.includes("--no-budget") || !/^(huge|crowded)$/.test(board) ? null : BOARD_MOST[CPU > 1 ? "slow" : "fast"][step]);
 if (BOARD.length) {
   sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");
   sql(seedBoards(BOARD, USE, "data:image/png;base64," + readFileSync(join(HERE, "../../src-tauri/icons/128x128@2x.png")).toString("base64")));
@@ -259,6 +263,7 @@ if (BOARD.length) {
       console.log(n.padEnd(36) + " " + Object.values(r).slice(1).map((v, k) => (Number.isNaN(v) ? "-" : k === 4 || k === 5 ? v + "%" : k ? v.toFixed(1) : String(v)).padStart(8)).join(""));
       return r;
     });
+    for (const r of raw.board[name]) { const m = mostOf(name, r.name); if (m && r[m[0]] > m[1]) { console.log(`OVER BUDGET  ${name}, ${r.name}: ${m[0]} ${r[m[0]].toFixed(1)} ms, at most ${m[1]}`); process.exitCode = 1; } }
     for (const r of raw.board[name]) { const most = budgetOf(name, r.name); if (most) for (const [what, n, limit] of [["p95", r.p95, most[0]], ["drop", r.drop, most[1]]]) if (n > limit) { console.log(`OVER BUDGET  ${name}, ${r.name}: ${what} ${n.toFixed(1)} ms, at most ${limit}`); process.exitCode = 1; } }
     for (const m of rounds.filter((r) => r.k === "memory")) console.log(`memory ${m.name}: ${Math.round(m.heap)} MB of the page's own, ${Math.round(m.canvas)} MB of pictures`);
     raw.use.push(rounds);

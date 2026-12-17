@@ -2,7 +2,7 @@
 // directly; they are now the transport, which is those two functions on the
 // desktop and HTTP + SSE when this window is a remote for one. Every binding
 // below is unchanged — that was the point of there being a single seam.
-import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
+import { invoke, invokeJson, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
@@ -435,11 +435,15 @@ export function onGoalsChanged(handler: (e: { id: string; notify?: { title: stri
 
 // Boards (Workings phase 1): drawing canvases that open as `board:<id>` tabs.
 export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards", { projectId });
-export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
+/** `since`: the list this caller holds, as it was at that revision; the answer may then carry only what changed (`itemsSince`). */
+export const getBoard = (boardId: string, since?: { rev: number; of: number }) => invoke<Board>("get_board", { boardId, ...(since && { since: since.rev, of: since.of }) });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
 export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; /** instead of `items`, with `baseRev`: what changed (lib/boardPages.ts deltaOf); the answer then has no items */ itemsDelta?: ([number, number] | BoardItem | string)[]; /** how many items it counts from: refused when the app has another number */ itemsOf?: number; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[]; /** the updatedAt this was made from: refused as "stale:" if the board changed since */ baseRev?: number }, source?: string) =>
   invoke<Board>("update_board", { boardId, ...patch, source });
+/** The same save with its `itemsDelta` written out already, as JSON text (lib/boardPages.ts packBlob): many changed items, sent without being written out again. */
+export const updateBoardWritten = (boardId: string, itemsDelta: Blob, rest: { itemsOf: number; pages: { id: string; name: string }[]; baseRev: number }, source?: string) =>
+  invokeJson<Board>("update_board", "update_board_json", { boardId }, new Blob([`{"boardId":${JSON.stringify(boardId)},"source":${JSON.stringify(source ?? null)},"itemsDelta":`, itemsDelta, `,${JSON.stringify(rest).slice(1)}`]));
 export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
 export const layoutTree = (boardId: string, root: string) => invoke<{ board: Board; moved: number }>("layout_board_tree", { boardId, root });
 export const addFlowchart = (boardId: string, mermaid: string, page?: number) => invoke<{ board: Board; added: number; notCarriedOver: string[] }>("add_flowchart", { boardId, mermaid, page });

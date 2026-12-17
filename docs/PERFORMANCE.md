@@ -304,18 +304,40 @@ Frames over 8.33 ms (a 120 Hz screen's frame), Surface slowed 3x: resizing *busy
 | **Nothing is worked out until it is asked for** | The new points of 10,000 lines are worked out when the save or the next tool asks for them (`lineBy`), and boxes and tiles after the drop in 2 ms parts, with the pictures shown until it is done. |
 | **The box from a few points** | The box round turned ink comes from the outermost points (a few dozen for 10,000 lines), not from every point at every step. |
 
+### An agent's change, a picture, saves and letting go (17 December, evening)
+
+Measured 17 December 2026 (w3), branch `work/w3-boardagent` against the commit it started from (`2826f717`): a release build of each, each with its own page, on *huge* (10,000 strokes) and *crowded*, through the lock. The Mac was shared with other work: load 3.4 to 8.4. 4K at full speed two rounds a side, the Surface slowed 3x one.
+
+| ms, before → after | 4K, full speed | Surface, slowed 3x |
+|---|---|---|
+| An agent adds things while you draw: the longest stop | 732 → **17 to 282** (three runs) | 1,023 → **29 to 545** (two runs) |
+| A picture for an agent: until it is back | 689 → **400** | 750 to 882 → **380** |
+| A picture: the longest stop of the page meanwhile | 510 → **141** | 786 → **220** |
+| A save while drawing: the worst frame | 41 → **11** | 18 → **18** |
+| Letting go of everything dragged (*huge*) | 46 → **17** | 29 → **21** |
+| Letting go of a resize, a turn, a move (*crowded*, one round) | 41, 24, 16 → **28, 19, 18** | |
+
+**After a kill of the app** while writing on the 10,000-stroke board (`pw/board-kill-big.mjs`, `kill -9` after 2 to 6.5 s of writing, eight rounds a side): before, the last **0 to 2.4 s** of writing was lost (median 1.3 s); after, **0.06 to 0.93 s** (median 0.6 s).
+
+| Change | What it did |
+|---|---|
+| **An agent's change comes as what changed** | The app keeps what each recent write changed (`steps` in `commands/boards.rs`; an agent's whole list is matched item by item, whatever order its fields are in). A tab asks `GET /api/boards/:id?since=<its revision>&of=<its count>` and gets `itemsSince`, applies it to the list it has, and merges by identity (`mergeKnown`, the same result as before): nothing that stayed is read, compared or painted again. Anything that does not add up (another count, a revision not kept, a list written another way) is read whole, as before. A write without `baseRev` that meets another is worked out again on top of it, so each step is exact. |
+| **A picture starts from what is open** | From the open tab's list (or the one drawn last), and only what changed since; only what is near the part asked for is painted, and ink thinner than a pixel there is a plain line, many of one pen as one path, as the board paints it that far out. |
+| **Saves are bounded** | A save waits 20 times the median of the last five saves, and at most 0.5 s, also while the pen is down (was the last one's, at most 2 s). |
+| **A big save is written out as it goes** | 100 or more changed items are written as JSON text a little at a time and sent as it is (`update_board_json`, or the PATCH route's body), not written out again in one go. |
+
+The same lists are saved: the board checks below pass, and `scripts/board-held.test.mjs` and `board-live.test.mjs` check the steps and the merge (2,000 random rounds against the merge by contents).
+
 ### What is left
 
 | Over the goal | Now | What stops it |
 |---|---|---|
-| Moving all of 10,000 strokes of ink only | letting go 17 ms at full speed, was 11; p95 1.2 to 1.6, was 0.5 to 1.1 | The pictures kept ready for a turn are in graphics memory while the board is painted again; freeing them costs the next turn's first frame. |
-| Letting go of 10,000 strokes | one frame of 17 to 36 ms at 4K and full speed, 29 to 43 on the Surface slowed 3x | Partly the save that follows: one request with the whole changed board (about 10 MB), as before. |
-| After an agent changes a board of 10,000 strokes | one stop of about 0.3 s at full speed | The whole board is sent, read and checked again, and everything is painted afresh. Sending what changed, as saves now do, would end it. |
-| A picture of the board, for an agent | 0.2 s (1,500 strokes), 0.9 s (10,000) | Painted in one go on the main thread. |
+| Moving all of 10,000 strokes of ink only | letting go 17 ms at full speed; p95 1.2 to 1.6 | The pictures kept ready for a turn are in graphics memory while the board is painted again. |
+| After an agent changes a board of 10,000 strokes | most runs 17 to 77 ms, one 4K run 282 and one Surface run 545 | Not found: the merge and the read are a few ms now. Perhaps a full read when the steps are not all kept (after a save of more than 2 MB), or a garbage collection. |
+| A picture of the board, for an agent | 0.4 s for all of 10,000 strokes | Painted in one go on the main thread, and the PNG made from it (0.1 s). |
+| What a kill takes on a board of 10,000 strokes | up to 0.9 s of writing | The app still writes the whole list (10 MB) to the database at each save; a kill takes that write and the 0.5 s wait before it. |
 | To a chat and back | frames of 20 to 35 ms | The tab flip: see "What stops the rest". |
 | A single frame of about 17 ms now and then | in most steps | Chromium's own drop to 60 frames a second for a moment; it is in both columns. |
-
-**After a kill of the app** (`kill -9`), what was lifted within the last 40 ms can be missing, or longer when the last save was slow: a save waits 20 times as long as the one before it took, as it did before.
 
 
 ## Would another framework be faster?
