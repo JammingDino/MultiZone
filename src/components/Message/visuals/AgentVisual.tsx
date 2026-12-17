@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKept } from "@/lib/kept";
 import { Bot, ChevronRight, ChevronDown, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 import { SubchatTranscript } from "../StackTrace";
 import { Shaped } from "./Shaped";
@@ -124,7 +125,7 @@ function AgentCard({
   status: string;
   facts: (string | null)[];
 }) {
-  const [openTranscript, setOpenTranscript] = useState(false);
+  const [openTranscript, setOpenTranscript] = useKept(`transcript:${subchatId}`, false);
   // The sub-chat's title, as the sidebar shows it, tells two agents on one zone apart.
   const title = useApp((s) => byId(s.chats, subchatId)?.title)?.replace(/^↳ /, "");
   const shown = facts.filter(Boolean) as string[];

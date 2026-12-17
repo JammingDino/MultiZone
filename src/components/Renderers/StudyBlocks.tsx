@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useKept } from "@/lib/kept";
 import {
   Check,
   ChevronLeft,
@@ -755,7 +756,7 @@ export function CheatsheetBlock({
   revised,
   label = "Cheat sheet",
 }: SheetData & { label?: string }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useKept(`sheet:${setId}`, false);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">

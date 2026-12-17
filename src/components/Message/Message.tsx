@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { KeptScope, useKept } from "@/lib/kept";
 import { BoardCard, BoardPreviewBody } from "@/components/Chat/BoardCard";
 import { createPortal } from "react-dom";
 import type { ContentPart, Message, InputPart } from "@/lib/types";
@@ -969,7 +970,9 @@ function ParticipantCard({
     () => withCitedCarried(turnCitations, citations),
     [turnCitations, citations],
   );
-  const [collapsed, setCollapsed] = useState(false);
+  // Names this answer inside the turn for what the reader opens in it (lib/kept.tsx).
+  const cardId = `${zoneId ?? fallbackName}:${askedBy ?? ""}`;
+  const [collapsed, setCollapsed] = useKept(`collapsed:${cardId}`, false);
   const [editing, setEditing] = useState(false);
   const editMessage = useApp((s) => s.editMessage);
   const edited = useApp((s) =>
@@ -985,6 +988,7 @@ function ParticipantCard({
   const showCollapsed = collapsed && !isStreaming;
 
   return (
+    <KeptScope id={cardId}>
     <div className={`msg-row ${layout === "columns" ? "min-w-[280px] max-w-3xl flex-1" : ""}`}>
       {/* Stacked cards sit in the ordinary message column and hang their avatar
           in its margin like any other turn. Side-by-side columns have no margin
@@ -1103,5 +1107,6 @@ function ParticipantCard({
         </div>
       </div>
     </div>
+    </KeptScope>
   );
 }

@@ -1,4 +1,5 @@
 import { Children, cloneElement, isValidElement, useMemo, useState } from "react";
+import { contentKey, useKept } from "@/lib/kept";
 import type { ReactElement, ReactNode } from "react";
 import { ArrowDown, ArrowUp, BarChart3, Check, Copy, Quote, Search, X } from "lucide-react";
 import { ChartBlock } from "./ChartBlock";
@@ -200,9 +201,10 @@ const FILTER_THRESHOLD = 8;
 
 export function MarkdownTable({ node, children, ...rest }: any) {
   const matrix = useMemo(() => matrixFromHast(node), [node]);
-  const [sort, setSort] = useState<{ col: number; dir: SortDir } | null>(null);
-  const [filter, setFilter] = useState("");
-  const [chartType, setChartType] = useState<ChartType | null>(null);
+  const table = useMemo(() => contentKey(JSON.stringify(matrix)), [matrix]);
+  const [sort, setSort] = useKept<{ col: number; dir: SortDir } | null>(`sort:${table}`, null);
+  const [filter, setFilter] = useKept(`filter:${table}`, "");
+  const [chartType, setChartType] = useKept<ChartType | null>(`chart:${table}`, null);
   const [copied, setCopied] = useState(false);
   const setComposerDraft = useApp((s) => s.setComposerDraft);
 

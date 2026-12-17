@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useKept } from "@/lib/kept";
 import { Activity, AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import type { Step } from "@/lib/grouping";
 import { analyzeToolStep, stepLabel, pastTense, summarizeRun, redoneKeys } from "@/lib/stepSummary";
@@ -53,7 +54,7 @@ export function ActivityRail({
   startIndex: number;
   chatId: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`rail${startIndex}`, false);
   const { current, errors, warnings, stopped, unanswered, toolCount, active, visualSteps } = useMemo(
     () => summarizeRun(steps),
     [steps],

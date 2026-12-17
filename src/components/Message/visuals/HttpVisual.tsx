@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKept } from "@/lib/kept";
 import { ArrowLeftRight } from "lucide-react";
 import { Shaped } from "./Shaped";
 
@@ -82,7 +83,7 @@ function StatusPill({ status, text }: { status: number; text: string }) {
 }
 
 function Fold({ label, value }: { label: string; value: unknown }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`fold:${label}`, false);
   return (
     <div className="border-b border-[var(--color-border)]">
       <button

@@ -1,4 +1,5 @@
 import { openEverything } from "@/lib/everything";
+import { openFind } from "@/lib/chatFind";
 import { HELP_TOPICS } from "@/lib/help";
 import { phoneNow } from "@/lib/mobileLayout";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -185,6 +186,7 @@ function Palette() {
         const b = boardOf(focusedGroup(s.tabLayout).active);
         return b ? [{ id: "act:share-board", label: "Share this board…", detail: "Draw on it live with someone on your network or Tailscale, with everyone's cursors", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(`board:${b}`)) }] : [];
       })(),
+      ...(s.activeChatId ? [{ id: "act:find", label: "Find in this chat", detail: "Every turn, also ones scrolled out of view (Ctrl+F)", group: "Actions" as const, icon: <Search size={14} />, run: go(() => openFind(s.activeChatId!)) }] : []),
       ...(s.activeChatId ? [{ id: "act:share", label: "Share this chat…", detail: "Invite someone on your network or Tailscale; they see it live and can ask the agent", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(s.activeChatId)) }] : []),
       { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },

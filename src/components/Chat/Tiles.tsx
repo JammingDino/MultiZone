@@ -1,4 +1,5 @@
 import { openConnections } from "@/lib/connections";
+import { openFind } from "@/lib/chatFind";
 import "@danfessler/trellis/style.css";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
@@ -361,6 +362,7 @@ function chatMenu(view: { id: string }): MenuEntry[] {
   return [
     ...boardEntries(),
     { label: "Rename…", run: () => renameChat(id) },
+    { label: "Find in chat", shortcut: "Ctrl+F", run: () => openFind(id) },
     { label: "Share…", run: () => s.openShare(id) },
     { label: "Include in Everything", checked: !optedOut.chats.has(id), run: () => void setOptout("chat", id, !optedOut.chats.has(id)).catch(reportError("Couldn't change it")) },
     { label: "View replay session", run: () => s.openReplay(id) },

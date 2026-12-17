@@ -59,9 +59,10 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
                     search, ask and decisions across chats, boards, memories and files, GET /api/brain), \
                     `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study|research|review>` \
                     (a workspace section), `study:set:<set id>`, \
-                    `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), `board:<board id>` (a drawing board, GET /api/boards), or a file's absolute path. Three ids are overlays, \
+                    `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), `board:<board id>` (a drawing board, GET /api/boards), or a file's absolute path. Four ids are overlays, \
                     not tabs, opened by any `show` but close: `@replay:<chat id>` (a chat's \
-                    session replay), `@projects` or `@projects:<project id>` (the projects \
+                    session replay), `@find:<chat id>` or `@find:<chat id>:<words>` (find in a chat: the bar \
+                    over that chat, on those words, the first match drawn and centred), `@projects` or `@projects:<project id>` (the projects \
                     panel), and `@settings:<page>` (Settings on providers, zones, appearance, \
                     chat, notifications, agents, approvals, schedules, savedRuns, voice, speech, \
                     skills, mcp, secrets, knowledge, memory, remote, api or data). `root` is a tree of \
@@ -176,7 +177,7 @@ fn is_tab_id(tab: &str) -> bool {
 /// `@replay:<chat id>`, `@projects[:<id>]`, `@settings:<page>`: opened by `show`, never laid out.
 fn is_overlay(tab: &str) -> bool {
     let t = tab.trim();
-    t.starts_with("@replay") || t.starts_with("@projects") || t.starts_with("@settings:")
+    t.starts_with("@replay") || t.starts_with("@find") || t.starts_with("@projects") || t.starts_with("@settings:")
 }
 
 /// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
@@ -192,6 +193,7 @@ fn overlay_problem(tab: &str) -> Option<String> {
     let (kind, arg) = t.split_once(':').map_or((t, None), |(k, a)| (k, Some(a.trim())));
     match (kind, arg) {
         ("@replay", None | Some("")) => Some("`@replay` needs the chat: `@replay:<chat id>`".into()),
+        ("@find", None | Some("")) => Some("`@find` needs the chat: `@find:<chat id>` or `@find:<chat id>:<words>`".into()),
         ("@settings", Some(page)) if !SETTINGS_PAGES.contains(&page) => Some(format!(
             "`{page}` is not a Settings page: `@settings:<page>` takes one of {}, or `@settings` alone for the Settings tab",
             SETTINGS_PAGES.join(", ")
@@ -420,7 +422,7 @@ mod tests {
         for bad in ["", "6be3e7ff-1984", "chat:", "notes.md", "@replay:abc", "@settings:colours", "@projects", "@ws:nope", "@x"] {
             assert!(!super::is_tab_id(bad), "{bad}");
         }
-        for overlay in ["@replay:abc", "@projects", "@projects:p1", "@settings:zones"] {
+        for overlay in ["@replay:abc", "@find:abc", "@find:abc:some words", "@projects", "@projects:p1", "@settings:zones"] {
             assert!(super::is_overlay(overlay), "{overlay}");
         }
     }
@@ -433,6 +435,8 @@ mod tests {
         }
         assert!(p("@replay").unwrap().contains("@replay:<chat id>"));
         assert!(p("@replay:").is_some());
+        assert!(p("@find:abc:words").is_none());
+        assert!(p("@find").unwrap().contains("@find:<chat id>"));
         let bad = p("@settings:colours").unwrap();
         assert!(bad.contains("`colours` is not a Settings page") && bad.contains("appearance"), "{bad}");
         assert!(p("@settings:").is_some());
