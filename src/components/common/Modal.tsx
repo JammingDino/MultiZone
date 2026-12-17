@@ -11,8 +11,10 @@ import { CHROME_QUIET } from "@/lib/chrome";
  * Projects/tags, Replay — is this size, so moving between them doesn't shift
  * the window's centre of gravity. It's the largest of the sizes they used to
  * be written at individually, so nothing reflows into less room than it had.
+ * It grows with the window (polish round 1): a fixed 980×700 cut Settings' rail
+ * on a laptop and was a postage stamp on a 4K screen at 100%.
  */
-const WORKSPACE_SIZE = "h-[700px] w-[980px] short:h-full short:max-h-full short:rounded-none short:border-y-0";
+const WORKSPACE_SIZE = "h-[clamp(700px,86vh,1100px)] w-[clamp(980px,72vw,1440px)] short:h-full short:max-h-full short:rounded-none short:border-y-0";
 
 /**
  * On a phone the workspace size is not a size, it is the screen (0.17.3).
