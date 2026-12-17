@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 24;
+pub const ROUTE_SET_VERSION: u32 = 25;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -284,6 +284,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/paths", "Take a granted path back (`path`)"),
     r("GET", "/api/fs/stat", "Whether `path` exists and is a folder, and its canonical form"),
     r("GET", "/api/fs/context", "Which project `path` belongs to, or whether it looks like one"),
+    r("GET", "/api/home/chats", "The home screen's latest chats with words in them, newest first, sub-agents left out: {id, line, at}; `line` (the opening line of the newest message) is null for locked chats, chats kept out of Everything, and with `homeLastLines` off (`limit`?, default 12)"),
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
@@ -591,6 +592,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("projects::delete_tag", Route("DELETE /api/tags/:id")),
 
     ("chats::list_chats", Route("GET /api/chats")),
+    ("chats::home_chats", Route("GET /api/home/chats")),
     ("search::search_messages", Route("GET /api/search")),
     ("brain::brain_status", Route("GET /api/brain")),
     ("brain::brain_search", Route("GET /api/brain/search")),
@@ -2437,6 +2439,14 @@ pub async fn list_dir(
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
     Ok(Json(commands::workspace::list_dir(path).await?).into_response())
+}
+
+pub async fn home_chats(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let limit = q.get("limit").and_then(|l| l.parse().ok());
+    Ok(Json(commands::chats::home_chats(app_state(&st), limit).await?).into_response())
 }
 
 pub async fn recent_folders(
