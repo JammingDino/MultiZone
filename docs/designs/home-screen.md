@@ -78,7 +78,7 @@ It fixes the actual complaint (too much that is not yours) and is the only one w
 
 ## Risks
 
-- **Harness scripts press today's links by name.** Likely to need changes: `wf-main`, `w5-homechip`, `w5-homeresearch`, `w2-recentdirs`, `phone-popups`, `w3-zones2`, `wf-7`, `ww2-sweep`, `ww2-sweep-full`, `sweep53-pages`, `sweep54-pages`, `s58-join2`, `s58-nb2`, `s58-nbui`, `s56-open`, `ww3-goalsui` and the `ww1-s-goal` set. 28 scripts find the box by "Send a message", so those words stay. No repo test covers the home screen; step 1's choosing and ordering gets one.
+- **Harness scripts press today's links by name.** Need changes: `wf-main`, `w5-homechip`, `w2-recentdirs`, `phone-popups`, `s58-join2`, `w1-homeskill`. Check: `w5-homeresearch`, `ww2-sweep`, `ww2-sweep-full`, `s58-nbui`. 28 scripts find the box by "Send a message", so those words stay. No repo test covers the home screen; step 1's choosing and ordering gets one.
 - **Features lost again.** Re-run the FINDABILITY audit after step 4; nothing may drop below "obvious" that is obvious now.
 - **Privacy.** Locked chats show a name at most. Chats kept out of Everything keep their last line off home too.
 - **Speed.** Home is the first screen at launch. The list must not delay the box: draw the box at once and fit the list in after, at a size known beforehand so nothing jumps. Test with 10,000 chats.
