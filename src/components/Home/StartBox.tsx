@@ -57,7 +57,8 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
             className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[13px] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-2 ${
               on ? "font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             }`}>
-            <t.Icon size={14} className={on ? "text-[var(--color-accent)]" : ""} />
+            {/* On a phone the five fit one row by their words alone. */}
+            <t.Icon size={14} className={`narrow:hidden ${on ? "text-[var(--color-accent)]" : ""}`} />
             {t.label}
             <span aria-hidden className={`absolute inset-x-2 -bottom-px h-0.5 rounded-full transition-opacity ${on ? "bg-[var(--color-accent)] opacity-100" : "opacity-0"}`} />
           </button>

@@ -144,10 +144,10 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
     else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); onLeave(e.key); }
   };
 
-  const own = rows.length > 0 || noModel;
+  const own = rows.length > 0;
   return (
     <div className="mz-fade-in mt-7 @[87rem]:mt-9" onKeyDown={onKey}>
-      <ul ref={listRef} data-home-list="" aria-label={own ? "Carry on" : "Try one of these"} className="flex flex-col">
+      <ul ref={listRef} data-home-list="" aria-label={own ? "Carry on" : noModel ? "Connect a model" : "Try one of these"} className="flex flex-col">
         {own && <Header label="Carry on" />}
         {noModel && (
           <li className="group/row">
@@ -292,9 +292,10 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
     });
     return () => { live = false; };
   }, [goals, now]);
-  const rows = useMemo(() => [...all.needs, ...all.rest], [all]);
+  // A goal's cards say more than its "2 cards to look at" row.
+  const rows = useMemo(() => [...all.needs, ...all.rest].filter((r) => !(r.kind === "goal" && cards.some((c) => c.goalId === r.id))), [all, cards]);
   const groups = useMemo(() => dayLog(rows, cards, now), [rows, cards, now]);
-  const waiting = all.needs.length + cards.filter((c) => c.open && !all.needs.some((n) => n.id === c.goalId)).length;
+  const waiting = all.needs.filter((n) => !(n.kind === "goal" && cards.some((c) => c.goalId === n.id))).length + cards.filter((c) => c.open).length;
   const working = goals.filter((g) => g.status === "running" || g.status === "planning").length;
   const summary = [
     waiting ? `${waiting} ${waiting === 1 ? "thing needs" : "things need"} you` : "Nothing needs you",
@@ -320,6 +321,8 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
   );
 }
 
+const short = (t: string) => (t.length > 48 ? `${t.slice(0, 46).trimEnd()}…` : t);
+
 function DayItem({ e, now }: { e: DayEvent; now: number }) {
   const time = new Date(e.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   const needs = !!e.row?.need || !!e.card?.open;
@@ -328,7 +331,7 @@ function DayItem({ e, now }: { e: DayEvent; now: number }) {
   let body: React.ReactNode;
   let action: string | null = null;
   if (e.card) {
-    const c = e.card;
+    const c = { ...e.card, goalTitle: short(e.card.goalTitle) };
     body = c.kind === "question" ? <><b className="font-medium">{c.goalTitle}</b> asks: {c.question ?? c.title}</>
       : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title}</>
       : <><b className="font-medium">{c.goalTitle}</b> checked in: {c.title}</>;

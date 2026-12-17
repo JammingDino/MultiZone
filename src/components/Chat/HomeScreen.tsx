@@ -338,7 +338,8 @@ export function HomeScreen() {
   useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setPaneHeight(e.contentRect.height));
+    // The pane's whole height (padding in): what the list may fill under the box.
+    const ro = new ResizeObserver(() => setPaneHeight(el.clientHeight));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -751,7 +752,7 @@ export function HomeScreen() {
        the window: 768 px, 980 px with larger text in a big pane (4K). */
     <div
       ref={rootRef}
-      className="@container relative flex flex-1 flex-col items-center overflow-y-auto px-4 pb-10 pt-[max(2rem,11vh)] short:pt-6"
+      className="@container relative flex flex-1 flex-col items-center overflow-y-auto px-4 pb-10 pt-[max(2rem,11vh)] short:pt-6 narrow:pt-8"
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
