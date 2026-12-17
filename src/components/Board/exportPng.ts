@@ -1,6 +1,7 @@
 import { PX, inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
-import { inkBox, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels } from "./paint";
+import { THIN_PX, detail, inkBox, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels, thinLine } from "./paint";
+import { isLight } from "@/lib/ink";
 import { itemBox } from "./scene";
 import { mathImage } from "./mathImage";
 
@@ -49,11 +50,23 @@ function render(items: BoardItem[], b: [number, number, number, number], paper: 
   ctx.setTransform(z, 0, 0, z, -x0 * z, -y0 * z);
   ctx.lineCap = ctx.lineJoin = "round";
   paintPaper(ctx, paper, { x: -x0 * z, y: -y0 * z, z }, cv.width, cv.height, ink);
+  detail.scale = z; // ink thinner than a pixel here is painted as the board paints it this far out: a plain line, many of one pen as one path
   startLabels(true);
   for (const s of items) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, units); // highlighter under the ink
-  for (const s of items) if (!(s.t === "stroke" && s.e) && (s.t === "note" || !maths.has(s))) paintItem(ctx, s, ink, units); // a note's paper still, its maths over it
+  const rest = items.filter((s) => !(s.t === "stroke" && s.e) && (s.t === "note" || !maths.has(s))); // a note's paper still, its maths over it
+  const thin = (it: BoardItem | undefined) => (it?.t === "stroke" && !it.e && (it.o ?? 1) >= 1 && it.w * z < THIN_PX ? it : null);
+  for (let k = 0; k < rest.length; ) {
+    const s = thin(rest[k]), c = s && (s.c === "ink" ? ink : s.c);
+    if (!s || isLight(c!) === null) { paintItem(ctx, rest[k++], ink, units); continue; } // see-through ink darkens where two lines cross
+    ctx.beginPath();
+    for (let n = s; k < rest.length; k++, n = thin(rest[k])!) { if (!n || n.c !== s.c || n.w !== s.w) break; thinLine(ctx, n, z); }
+    ctx.strokeStyle = c!;
+    ctx.lineWidth = Math.max(s.w, 0.9 / z);
+    ctx.stroke();
+  }
   paintJunctions(ctx, items, ink);
   startLabels(false);
+  detail.scale = Infinity;
   for (const [it, m] of maths) { const t = it.t === "math" ? it : inlineTex(it); if (t) ctx.drawImage(m.img, t.x, t.y, m.w, m.h); }
   return new Promise((res, rej) => { try { cv.toBlob(res, "image/png"); } catch (e) { rej(e); } });
 }
