@@ -2214,7 +2214,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardControlSize: 0,
   boardToolsShown: true,
   boardStyleShown: true,
-  boardStyleMore: false,
+  boardStyleMore: true,
   boardTopShown: true,
   boardBottomShown: true,
   boardNotebookShown: false,

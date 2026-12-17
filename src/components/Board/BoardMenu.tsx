@@ -10,11 +10,11 @@ export type MenuSection =
   | { k: "title"; text: string }
   | { k: "swatches"; label: string; colours: string[]; value?: string; pick: (c: string) => void }
   | { k: "sizes"; label: string; value?: number; pick: (i: number) => void; /** how many to choose from, when not three */ of?: number; thinner?: () => void; thicker?: () => void };
-export interface MenuModel { title: string; main: MenuSection[]; subs?: Record<string, MenuSection[]>; /** held open: laid out as a ring round the pointer (tiles round it, colours above, sizes below, a row's sub-menu in the middle) */ ring?: boolean }
+export interface MenuModel { title: string; main: MenuSection[]; subs?: Record<string, MenuSection[]>; /** held open: laid out as a ring round the pointer (up to nine tiles round it, colours above, sizes below, a row's sub-menu in the middle) */ ring?: boolean }
 
 const itemCls = "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40";
 /** The ring's sizes: all of it, the tools' circle, the line round them, the colours' and sizes' circle, the middle. */
-const RING = { d: 312, tools: 86, line: 116, dots: 137, hub: 26 }, RING_BIG = { d: 348, tools: 96, line: 128, dots: 153, hub: 30 };
+const RING = { d: 320, tools: 92, line: 122, dots: 141, hub: 26 }, RING_BIG = { d: 356, tools: 102, line: 134, dots: 157, hub: 30 };
 /** Where a ring item goes: `deg` clockwise from straight up, `r` out from the middle. */
 const onRing = (d: number, deg: number, r: number): React.CSSProperties => ({ left: d / 2 + r * Math.sin((deg * Math.PI) / 180), top: d / 2 - r * Math.cos((deg * Math.PI) / 180) });
 
@@ -63,7 +63,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
   const go = (it: MenuItem) => { if (it.sub) setSub(it.sub); else if (it.run) { onClose(); it.run(); } };
   const keys = (e: React.KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); if (sub) setSub(null); else onClose(); } else arrow(e); };
   if (ring) {
-    const tiles = sections.flatMap((s) => (s.k === "tiles" ? s.items : [])).slice(0, 8), hub = sections.flatMap((s) => (s.k === "rows" ? s.items : [])).find((it) => it.sub);
+    const tiles = sections.flatMap((s) => (s.k === "tiles" ? s.items : [])).slice(0, 9), hub = sections.flatMap((s) => (s.k === "rows" ? s.items : [])).find((it) => it.sub);
     const dots = (s: Extract<MenuSection, { k: "swatches" }>) => s.colours.map((c, i) => (
       <button key={c} type="button" aria-label={`${s.label} ${c === "ink" ? "ink" : c}`} aria-pressed={s.value === c} onClick={() => { onClose(); s.pick(c); }}
         style={onRing(R.d, (i - (s.colours.length - 1) / 2) * 14.5, R.dots)} className="absolute -ml-4 -mt-4 grid h-8 w-8 place-items-center rounded-full">
@@ -83,7 +83,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
         <span aria-hidden className="pointer-events-none absolute rounded-full shadow-[0_0_0_1px_var(--color-border)]" style={{ inset: R.d / 2 - R.line }} />
         <span aria-hidden className="pointer-events-none absolute rounded-full bg-[color-mix(in_srgb,var(--color-text)_5%,transparent)]" style={{ inset: R.d / 2 - R.hub - 4 }} />
         {tiles.map((it, i) => (
-          <button key={it.label} type="button" role="menuitem" disabled={it.off} title={it.hint} onClick={() => go(it)} style={onRing(R.d, i * 45, R.tools)}
+          <button key={it.label} type="button" role="menuitem" disabled={it.off} title={it.hint} onClick={() => go(it)} style={onRing(R.d, (i * 360) / tiles.length, R.tools)}
             className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-0.5 rounded-full disabled:opacity-40 ${big ? "h-14 w-16" : "h-[3.25rem] w-[3.75rem]"} ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-text)_9%,transparent)] font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}>
             {it.Icon && <it.Icon size={19} strokeWidth={1.75} />}<span className="text-2xs leading-tight">{it.label}</span>
           </button>
@@ -91,7 +91,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
         {sections.map((s, n) => s.k === "swatches" ? <div key={n} role="group" data-mg aria-label={s.label} className="contents">{dots(s)}</div>
           : s.k === "sizes" ? <div key={n} role="group" data-mg aria-label={s.label} className="contents">{sizes(s)}</div> : null)}
         {hub && (
-          <button type="button" role="menuitem" aria-haspopup="menu" aria-label={hub.label} title="More: paste here, pen setups, and the rest" onClick={() => go(hub)} style={{ ...onRing(R.d, 0, 0), width: R.hub * 2, height: R.hub * 2, pointerEvents: armed ? undefined : "none" }}
+          <button type="button" role="menuitem" aria-haspopup="menu" aria-label={hub.label} title="More: pen setups, select all, fit, and the rest" onClick={() => go(hub)} style={{ ...onRing(R.d, 0, 0), width: R.hub * 2, height: R.hub * 2, pointerEvents: armed ? undefined : "none" }}
             className="absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><Ellipsis size={18} /></button>
         )}
       </div>

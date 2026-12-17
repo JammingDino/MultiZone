@@ -214,7 +214,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const prefs = useRef(useApp.getState().appSettings);
   useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
   const penList = useApp((st) => st.appSettings.boardPens);
-  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, more: !!a.boardStyleMore, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser, notebook: a.boardNotebookShown, notebookSide: a.boardNotebookSide }; }));
+  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, more: a.boardStyleMore !== false, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser, notebook: a.boardNotebookShown, notebookSide: a.boardNotebookSide }; }));
   const holdWas = useRef(HOLD_MS); // how long a hold was, for when snapping is turned on again
   /** The pressure to keep for a press, by the board's hand (light, firm) and the Pressure setting. */
   const pressOf = (kind: string, p: number) => withAmount(inkPressure(kind, p, (q) => pressureCurve(q, metaRef.current.pressure)), pressureAmount(prefs.current));
@@ -2115,9 +2115,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) go(fitView([f], cv.clientWidth, cv.clientHeight, 24, 4)); };
     if (c.held) { // one movement: what a hand reaches for while drawing, and the rest a step further
       const full = buildMenu({ ...c, held: false });
-      // A ring round the pointer: the eight tools a short slide away, colours over them, sizes under, and the rest (paste here, pen setups, …) in its middle.
+      // A ring round the pointer: the eight tools and Paste here a short slide away, colours over them, sizes under, and the rest (pen setups, …) in its middle.
       return { title: "Board", ring: true, subs: { ...full.subs, more: [full.main[0]!, ...full.main.filter((s) => s.k !== "tiles" && !(s.k === "title" && s.text === "Tool"))] }, main: [
         ...full.main.slice(2, 4),
+        { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by]))] }, // praised where it was: kept a slide away
         { k: "swatches", label: "Colour", colours: darkUi ? COLOURS_DARK : COLOURS, value: colour, pick: (v) => { pickColour(v); if (tool !== "pen" && tool !== "highlighter") setTool("pen"); } },
         { k: "sizes", label: "Size", of: SIZES.length, value: sz, pick: (i) => { setSize(SIZES[i]); if (tool !== "pen" && tool !== "highlighter") setTool("pen"); } },
         { k: "rows", items: [{ label: "More…", Icon: Ellipsis, sub: "more" }] },
