@@ -108,3 +108,4 @@ What we know: on this Mac a board of 10,000 strokes pans at 0.4 ms a frame at 4K
 - **Words from outside.** An arrow can carry a web page's or a guest's words into a chat with tools. They go in marked as material, not instructions, and approvals stay on.
 - **Ink on near cards** needs a layer above them, as they lie over the canvas. Typeset maths has this problem today.
 - **Older apps.** A phone on an older version must keep a card it doesn't know when it saves the board. Check before step 2 ships.
+- **Phone corner.** In the phone picture the "need you" corner covers undo and redo. It needs its own row or a smaller form.

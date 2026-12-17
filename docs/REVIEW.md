@@ -16,14 +16,14 @@ From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has start
 | R4 | The main page is overloaded and needs a redesign | Three designs ready, with pictures: see Q8. Nothing is built until you say yes |
 | R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | To do |
 | R6 | An agent must be able to set up all of automations, and of goals | Built, for the next release (0.23.10): an agent can find and set up every part of both. You still approve each one |
-| R7 | Labels and descriptions are too wordy | To do |
+| R7 | Labels and descriptions are too wordy | Built, for the next release (0.23.10): about 3,000 words cut, a quarter of the text in Settings. The home screen waits for Q8 |
 | R8 | Connecting things should be easier and more obvious | To do |
 | R9 | The guest's chat page works, but needs better styling, your themes and steps that open | Built, for the next release (0.23.10): your theme, proper formatting, steps that open |
 | R10 | A guest's name and icon should be remembered in their browser | Built, for the next release (0.23.10) |
 | R11 | Guest and user messages should look better | Built, for the next release (0.23.10): name, icon and colour on guests' messages |
 | R12 | Nowhere to set token cost for zones | Built, for the next release (0.23.10): a Cost section in the zone editor, under the model |
 | R13 | The notebook panel on a board can't be hidden or selected: "no good" | Built, for the next release (0.23.10). Yours to judge once you have it. It hides completely, moves to either side, and Stop stays in reach. |
-| R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | To do: read it, then a design for your yes |
+| R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | Read, and a design is ready with pictures: see Q11. Nothing is built until you say yes |
 | R15 | Board export lacks Workings' settings | Built, for the next release (0.23.10). Yours to judge once you have it. There is a live preview of every page. |
 
 Said earlier, still open:
@@ -51,6 +51,9 @@ Nothing here changes until you say.
 | Q8 | Which home screen: A your own work under a calmer box, B one box with five starts, or C a log of your day? (Pictures at the end of the web page) | A |
 | Q9 | Move attach and folder behind a + button, in every chat too? One more click; drop and paste stay instant | Yes |
 | Q10 | Show the last line of each chat on the home screen? Others could read it over your shoulder; locked chats never show it | Yes, with a switch to show names only |
+| Q11 | Put live chats on boards as cards: ones you place by hand, and frames that fill themselves, with The Grid ready-made? (Pictures at the end of the web page) | Yes, by hand first, after a speed trial |
+| Q12 | An arrow into a chat hands that thing over with your next message, and never starts anything or spends money by itself? | Yes |
+| Q13 | Fold chats started on a board under the board's name in the sidebar? | Yes |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
