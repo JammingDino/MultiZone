@@ -11,7 +11,7 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | # | What you said | Where it is |
 |---|---|---|
 | R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | Built, for the next release (0.23.10). Yours to judge once you have it. Opacity is there too. |
-| R4 | The main page is overloaded and needs a redesign | You chose a mix of A and B, without the + button (Q8). To be built |
+| R4 | The main page is overloaded and needs a redesign | Built, for the next release (0.23.10): your mix of A and B (Q8), no + button. Yours to judge once you have it |
 | R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | Built, for the next release (0.23.10): **Open window** in the Browser pane, or the agent opens it, and you use the same page with mouse, keyboard, pen or touch. Not yet tried on Windows: the list is in BROWSER.md |
 | R6 | An agent must be able to set up all of automations, and of goals | Built, for the next release (0.23.10): an agent can find and set up every part of both. You still approve each one |
 | R7 | Labels and descriptions are too wordy | Built, for the next release (0.23.10): about 3,000 words cut, a quarter of the text in Settings. The home screen waits for Q8 |
@@ -114,6 +114,8 @@ All in 0.23.8 unless it says otherwise.
 - T64: Polish, round 2: no text under 11 px, Knowledge in cards with readable paths, shorter Skills and help text, and on a phone the board's notebook no longer covers the tools (0.23.10)
 - T65: On a huge board, an agent's change no longer stops the page for most of a second, its pictures for an agent come twice as fast, and if the app is killed you lose at most about a second of drawing (0.23.10)
 - T66: Polish, round 3: the Settings list fits a laptop, whole page names on the phone board, a goal's kind as one clear choice, a shorter Gmail drafts line, the empty browser centred, and Everything lists each chat once (0.23.10)
+- T67: Boards in the Ink look you picked (Q1): tools along the bottom, a ring when you hold the pen (Paste here on it), light bars on the paper, all pen settings beside a slim colour column, rounded frames and handles, "Draw anywhere" on an empty page (0.23.10)
+- T68: The new home screen (Q8): one box with five starts, what needs you and your latest work under it with each chat's last line, the day so far after picking Goal, a start for someone new; Everything in the open sidebar (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
