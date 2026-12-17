@@ -709,7 +709,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
             <button
               type="button"
               onClick={() => setShown(null)}
-              className="self-end rounded bg-[var(--color-accent)] px-3 py-1 text-xs font-medium text-white"
+              className="self-end rounded bg-[var(--color-accent-fill)] px-3 py-1 text-xs font-medium text-[var(--color-on-accent)]"
             >
               {probe.done ? "See my curriculum" : "Next question"}
             </button>
@@ -729,7 +729,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
                   ? "A spaced review: a short recap from the sources and a fresh check question"
                   : "Teach this topic from the sources, ending with a check question"
               }
-              className="self-start rounded bg-[var(--color-accent)] px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+              className="self-start rounded bg-[var(--color-accent-fill)] px-3 py-1 text-xs font-medium text-[var(--color-on-accent)] disabled:opacity-40"
             >
               {probe.teach.review ? "Review" : "Teach next"}: {probe.teach.topic}
             </button>

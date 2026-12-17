@@ -66,7 +66,7 @@ export function MediaInputToggle({ model, kind }: { model: string; kind: keyof t
                 !chosen
                   ? "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
                   : pinned
-                    ? "bg-[var(--color-accent)] font-medium text-white"
+                    ? "bg-[var(--color-accent-fill)] font-medium text-[var(--color-on-accent)]"
                     : "bg-[var(--color-panel-hover)] font-medium"
               }`}
             >

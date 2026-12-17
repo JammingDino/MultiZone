@@ -3229,7 +3229,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
                 <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} onChange={(e) => onColour(e.target.value, true)} className="absolute inset-0 cursor-pointer opacity-0" />
               </label>
               <button type="button" aria-label="Pick a colour from the board" title="Pick a colour from the board" aria-pressed={dropper} onClick={() => setDropper((d) => !d)}
-                className={`grid h-5 w-5 place-items-center rounded-full coarse:h-7 coarse:w-7 ${dropper ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Pipette size={13} /></button>
+                className={`grid h-5 w-5 place-items-center rounded-full coarse:h-7 coarse:w-7 ${dropper ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Pipette size={13} /></button>
             </div>
             {recent.length > 0 && <div className={`mt-1.5 ${FIVE}`} aria-label="Colours picked before">{recent.map((c) => swatch(c, colourNow === c, `Colour ${c}`, () => onColour(c)))}</div>}
           </>)}

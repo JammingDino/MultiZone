@@ -9,6 +9,7 @@ import { useAutosave } from "@/lib/useAutosave";
 import type { ConnectorCatalog, ConnectorEntry, ConnectorField, McpDiagnosis, McpServerView, McpTool } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
+import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
 import { SettingSelect } from "../controls";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -177,9 +178,9 @@ export function McpTab() {
       </div>
 
       {mcpServers.length === 0 ? (
-        <div className="rounded border border-dashed border-[var(--color-border)] p-4 text-xs text-[var(--color-text-muted)]">
-          No MCP servers yet.
-        </div>
+        <EmptyState icon={<Library size={16} />} title="No MCP servers yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
+          Browse the catalog, add one by hand, or bring yours from Claude Code.
+        </EmptyState>
       ) : (
         <div className="flex flex-col gap-3">
           {mcpServers.map((s) => (

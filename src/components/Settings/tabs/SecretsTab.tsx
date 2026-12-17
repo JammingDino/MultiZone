@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { KeyRound, Pencil, Trash2 } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
 
@@ -52,7 +53,7 @@ export function SecretsTab() {
           only tick a secret for zones you trust with it.
         </p>
         <ul className="mb-3 space-y-1">
-          {names.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">No secrets yet.</li>}
+          {names.length === 0 && <li><EmptyState icon={<KeyRound size={16} />} title="No secrets yet" className="rounded-lg border border-dashed border-[var(--color-border)]">Add one below; zones see only the ones you tick.</EmptyState></li>}
           {names.map((n) =>
             editing === n ? (
               <li key={n} className="flex flex-wrap items-center gap-2 text-xs">

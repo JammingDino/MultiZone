@@ -1,6 +1,7 @@
 import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
@@ -191,11 +192,11 @@ export function AutomationsTab() {
                 <div className="mt-2 flex flex-wrap gap-2">
                   {cutOff(r) ? (
                     <>
-                      <button className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't carry on"))}><Play size={14} /> {cutOff(r)!.canRepeat ? "Carry on without repeating it" : "Carry on"}</button>
+                      <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't carry on"))}><Play size={14} /> {cutOff(r)!.canRepeat ? "Carry on without repeating it" : "Carry on"}</button>
                       {cutOff(r)!.canRepeat && <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, true, undefined, true).catch(reportError("Couldn't run it again"))}><RotateCcw size={14} /> Run it again</button>}
                     </>
                   ) : (
-                    <button className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
+                    <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
                   )}
                   <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, false).catch(reportError("Couldn't stop the run"))}><X size={14} /> Stop here</button>
                   {r.chatId && <button className={BTN} onClick={() => openChat(cutOff(r)?.chatId ?? r.chatId)}><ExternalLink size={14} /> Open the chat</button>}
@@ -446,12 +447,17 @@ export function AutomationsTab() {
           )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
           <div className="mt-3 flex gap-2">
-            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white disabled:opacity-50">Save</button>
+            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">Save</button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
           </div>
         </section>
       )}
 
+      {triggers.length === 0 && !draft && (
+        <EmptyState icon={<Zap size={16} />} title="No automations yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
+          Start one with New automation, or let a zone set it up: you approve it first.
+        </EmptyState>
+      )}
       {triggers.length > 0 && (
         <section>
           <ul className="flex flex-col gap-2">

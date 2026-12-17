@@ -379,7 +379,7 @@ function Palette() {
             <button type="button" onClick={() => setForm(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
               Back
             </button>
-            <button type="submit" disabled={blank.length > 0} className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white disabled:opacity-50">
+            <button type="submit" disabled={blank.length > 0} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">
               Run
             </button>
           </div>

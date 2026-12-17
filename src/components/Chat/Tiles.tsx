@@ -27,6 +27,7 @@ function ReviewBadge({ chatId }: { chatId: string }) {
 import { part } from "@/lib/part";
 import { paneTokens } from "@/lib/themes";
 import { Popover } from "@/components/common/Popover";
+import { EmptyState } from "@/components/common/EmptyState";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
@@ -679,9 +680,9 @@ function SectionView({ section }: { section: Section }) {
   if (!visible && section === "context") return null;
   if (!chatId) {
     return (
-      <p className="p-3 text-[11px] text-[var(--color-text-muted)]">
+      <EmptyState icon={SECTIONS.find((t) => t.id === section)?.icon} title={SECTION_NAMES[section]} className="flex-1">
         Open a chat to see its {SECTION_NAMES[section].toLowerCase()}.
-      </p>
+      </EmptyState>
     );
   }
   return (

@@ -443,7 +443,7 @@ function StepRail({
           title="Context, assumptions and open questions"
           className={`flex h-5 shrink-0 items-center rounded px-1.5 text-[10px] transition ${
             onContext
-              ? "bg-[var(--color-accent)] text-white"
+              ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"
               : `border border-[var(--color-border)] ${CHROME_QUIET}`
           }`}
         >
@@ -460,7 +460,7 @@ function StepRail({
             title={s.step || "empty step"}
             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] transition ${
               active
-                ? "bg-[var(--color-accent)] font-medium text-white"
+                ? "bg-[var(--color-accent-fill)] font-medium text-[var(--color-on-accent)]"
                 : risky
                   ? `border ${s.risk === "high" ? "border-[var(--color-danger)]/60" : "border-amber-400/60"} ${CHROME_QUIET}`
                   : `border border-[var(--color-border)] ${CHROME_QUIET}`

@@ -307,7 +307,7 @@ function PairBrowser({ baseUrl, onPaired }: { baseUrl: string; onPaired: () => v
           <button
             onClick={() => setAsking(true)}
             disabled={!name.trim()}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-3.5 text-base font-medium text-white disabled:opacity-40"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-accent-fill)] px-4 py-3.5 text-base font-medium text-[var(--color-on-accent)] disabled:opacity-40"
           >
             Request code <ArrowRight size={17} />
           </button>
@@ -532,7 +532,7 @@ function FindComputer({
         <button
           onClick={onNext}
           disabled={!baseUrl}
-          className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-3.5 text-base font-medium text-white disabled:opacity-40"
+          className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent-fill)] px-4 py-3.5 text-base font-medium text-[var(--color-on-accent)] disabled:opacity-40"
         >
           Next <ArrowRight size={17} />
         </button>
@@ -663,7 +663,7 @@ function EnterCode({
           <button
             onClick={() => void submit()}
             disabled={code.length < 6 || busy}
-            className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-3.5 text-base font-medium text-white disabled:opacity-40"
+            className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent-fill)] px-4 py-3.5 text-base font-medium text-[var(--color-on-accent)] disabled:opacity-40"
           >
             {busy ? <Loader2 size={17} className="animate-spin" /> : <ArrowRight size={17} />}
             {busy ? "Connecting…" : "Connect"}
@@ -737,7 +737,7 @@ function NameDevice({
       <button
         onClick={finish}
         disabled={busy}
-        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-3.5 text-base font-medium text-white disabled:opacity-40"
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-accent-fill)] px-4 py-3.5 text-base font-medium text-[var(--color-on-accent)] disabled:opacity-40"
       >
         {busy ? <Loader2 size={17} className="animate-spin" /> : <Check size={17} />} Done
       </button>

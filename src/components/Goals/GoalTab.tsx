@@ -60,7 +60,7 @@ function GoalsHome() {
                     {STATUS_LABEL[g.status]} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
                   </span>
                 </span>
-                {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-xs text-white">{g.openCards} to review</span>}
+                {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent-fill)] px-2 py-0.5 text-xs text-[var(--color-on-accent)]">{g.openCards} to review</span>}
               </button>
             </li>
           ))}
@@ -284,7 +284,7 @@ function GoalView({ id }: { id: string }) {
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 w-5 shrink-0 text-xs text-[var(--color-text-muted)]">{it.position}.</span>
                   <span className="min-w-0 flex-1 text-sm">{it.title}</span>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${it.status === "merged" || it.status === "done" ? "bg-[var(--color-accent)] text-white" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${it.status === "merged" || it.status === "done" ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
                     {ITEM_BADGE[it.status]}
                   </span>
                 </div>
@@ -347,7 +347,7 @@ function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => void }) {
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Rating, 1 to 10">
             {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
               <button key={n} type="button" aria-pressed={card.rating === n} onClick={() => answer({ rating: n })}
-                className={`h-7 w-7 rounded-md border text-xs coarse:h-9 coarse:w-9 ${card.rating === n ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>{n}</button>
+                className={`h-7 w-7 rounded-md border text-xs coarse:h-9 coarse:w-9 ${card.rating === n ? "border-[var(--color-accent)] bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>{n}</button>
             ))}
             <button type="button" aria-pressed={card.ticked} onClick={() => answer({ ticked: !card.ticked })}
               className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>

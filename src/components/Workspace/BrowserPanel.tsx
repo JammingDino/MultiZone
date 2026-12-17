@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { AppWindow, ArrowLeft, EyeOff, Hand, Undo2, X } from "lucide-react";
+import { AppWindow, ArrowLeft, EyeOff, Globe, Hand, Undo2, X } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
 import { browserClose, browserInput, browserTakeOver, browserView, browserWindow, onBrowserChanged, type BrowserInput, type BrowserView } from "@/lib/tauri";
 import { readBrowserState } from "@/lib/browserState";
 import { reportError } from "@/lib/reportError";
@@ -84,9 +85,9 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   if (!view) return <p className="text-[11px] text-[var(--color-text-muted)]">Loading…</p>;
   if (!view.open)
     return (
-      <p className="text-[11px] text-[var(--color-text-muted)]">
-        {closed ?? "No browser is open in this chat. A zone with the “Use a browser” tools opens one in a throwaway profile when it needs it. You can watch it here, take it over, or open it in a window of its own."}
-      </p>
+      <EmptyState icon={<Globe size={16} />} title="No browser open">
+        {closed ?? "A zone with browser tools opens one when it needs it. Watch it here, take over, or open its window."}
+      </EmptyState>
     );
 
   // Yours, and here on the picture (in the window it is used there).

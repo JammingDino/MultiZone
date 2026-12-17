@@ -1684,8 +1684,10 @@ body,
 }
 /* A narrow sections pane (BT 9 suggestion 4): the sections behind the selected
    one show their icon alone, its name on the icon's tooltip, rather than
-   "Thi…" and "Ter…". The name stays in the accessibility tree. */
-@container mz-tabbar (max-width: 360px) {
+   "Thi…" and "Ter…". The name stays in the accessibility tree. 560 px, not
+   360 (polish round 1): the laptop's default sections pane is ~400 px, where
+   five named sections cut to "Thi…", "Ter…" and a "»1" overflow. */
+@container mz-tabbar (max-width: 560px) {
   .trellis [data-trellis-part="tab"][data-type="section"][aria-selected="false"] {
     min-width: 0;
     padding: 0 8px;

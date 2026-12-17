@@ -201,7 +201,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
       >
         <TagIcon size={14} />
         {filtering && (
-          <span className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--color-accent)] px-0.5 text-[9px] text-white">
+          <span className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--color-accent-fill)] px-0.5 text-[9px] text-[var(--color-on-accent)]">
             {tagFilter.size}
           </span>
         )}

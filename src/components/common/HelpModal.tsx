@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Search } from "lucide-react";
+import { ChevronRight, Search } from "lucide-react";
+import { EmptyState } from "./EmptyState";
 import { Modal, ModalTitle } from "./Modal";
 import { HELP_TOPICS, searchHelp } from "@/lib/help";
 
@@ -24,17 +25,18 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
           />
         </label>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {shown.length === 0 && <p className="text-sm text-[var(--color-text-muted)]">Nothing matches "{query}".</p>}
-          <div className="flex flex-col gap-2">
+          {shown.length === 0 && <EmptyState icon={<Search size={16} />} title="Nothing matches">Try another word, or fewer of them.</EmptyState>}
+          {/* One grouped list (polish round 2), not a stack of boxes; the chevron turns as a chat's steps do. */}
+          <div className={`flex flex-col divide-y divide-[var(--color-border)] overflow-hidden rounded-lg border border-[var(--color-border)] ${shown.length ? "" : "hidden"}`}>
             {shown.map((t) => (
-              <section key={t.id} id={`help-${t.id}`} className="rounded-lg border border-[var(--color-border)]">
+              <section key={t.id} id={`help-${t.id}`}>
                 <button
                   onClick={() => setOpen(open === t.id ? null : t.id)}
                   aria-expanded={open === t.id || !!query}
-                  className="mz-tap flex w-full items-center justify-between px-3 py-2 text-left text-sm font-medium"
+                  className="mz-tap flex w-full items-center justify-between px-3 py-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--color-panel-hover)]"
                 >
                   {t.title}
-                  <span className="text-[var(--color-text-muted)]">{open === t.id || query ? "–" : "+"}</span>
+                  <ChevronRight size={14} className={`text-[var(--color-text-muted)] transition-transform duration-150 ${open === t.id || query ? "rotate-90" : ""}`} />
                 </button>
                 {(open === t.id || !!query) && (
                   <div className="whitespace-pre-line px-3 pb-3 text-[13px] leading-relaxed text-[var(--color-text-muted)]">{t.body}</div>
