@@ -1045,7 +1045,7 @@ html.translucent :is([class*=" hover:bg-[var(--color-panel-hover)]"], [class^="h
 /* Dialogs and other floating cards: blurred, so the text they cover does not
    read through — with a floor, so turning the panes' blur off (glassBlur 0)
    does not leave them unreadable. Menus are solid instead (see "Menus"). */
-html.glass :is(.mz-overlay > *, [class*="shadow-lg"], [class*="shadow-xl"], [class*="shadow-2xl"]):is([class*="bg-[var(--color-panel)]"], [class*="bg-[var(--color-bg)]"]):not([data-mz-popover]) {
+html.glass :is(.mz-overlay > *, [class*="shadow-lg"], [class*="shadow-xl"], [class*="shadow-2xl"], .mz-ink):is([class*="bg-[var(--color-panel)]"], [class*="bg-[var(--color-bg)]"]):not([data-mz-popover]) {
   backdrop-filter: blur(max(var(--mz-blur), 12px)) saturate(var(--mz-saturate));
   -webkit-backdrop-filter: blur(max(var(--mz-blur), 12px)) saturate(var(--mz-saturate));
 }
