@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { ChevronDown, ChevronRight, FolderPlus, Pin, PinOff, Trash2 } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, PinOff, Trash2 } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import type { Memory } from "@/lib/types";
@@ -328,9 +329,9 @@ export function MemoryTab() {
           />
         </div>
         {shown.length === 0 ? (
-          <div className="rounded border border-dashed border-[var(--color-border)] p-4 text-xs text-[var(--color-text-muted)]">
-            {found ? "No memory mentions that." : "No memories yet."}
-          </div>
+          <EmptyState icon={<Brain size={16} />} title={found ? "No memory mentions that" : "No memories yet"} className="rounded-lg border border-dashed border-[var(--color-border)]">
+            {found ? "Try another word." : "Zones that remember things save them here, for you to read, pin or delete."}
+          </EmptyState>
         ) : (
           <div className="flex flex-col gap-4">
             {groups.map((g) => {
