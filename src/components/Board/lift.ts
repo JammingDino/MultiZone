@@ -8,7 +8,7 @@ interface Job { band: number; far: boolean; s: Sheet; l: number[]; k: number; vi
 /** How a frame stands: the board to device px, px a unit, the canvas, and how far the items have come. */
 export interface Stand { view: Mat; scale: number; W: number; H: number; m: Mat; to: ((it: BoardItem) => BoardItem) | null }
 
-const CHUNK = 48; // lines between two looks at the clock
+const CHUNK = 8; // lines between two looks at the clock
 const FAR = 2048; // px: the picture of all of it, for what a turn or a smaller size brings into view
 const straight = (m: Mat) => Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[3] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6;
 
@@ -98,6 +98,11 @@ export class Lift {
       }
       if (performance.now() - t0 > ms) return false;
     }
+  }
+  /** Whether the pictures still pass for what they show: within a tenth of their size, and stretched one way no more than 3%. */
+  close(st: Stand): boolean {
+    const t = after(st.view, st.m);
+    return this.near.every((s) => { if (!s) return true; const r = after(t, undoing(s.t)), x = Math.hypot(r[0], r[1]), y = Math.hypot(r[2], r[3]); return Math.abs(x / y - 1) < 0.03 && Math.abs(x * y - 1) < 0.2; });
   }
   /** Whether there is something to show for every band. */
   get ready() { return this.bands.every((b, i) => !b.ink.length || this.near[i]); }

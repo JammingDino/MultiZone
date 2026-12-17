@@ -158,7 +158,9 @@ export async function playBoard(b, { id, api, screen, prof, only, soak }) {
   // Everything chosen, on the whole board in view: where its handles are on screen.
   const all = async () => {
     await b.evaluate(`document.querySelector('${tab}').focus()`); await key("Escape"); await key("Escape"); await key("!", "Digit1", SHIFT); await sleep(900); await key("a", "KeyA", CTRL); await sleep(400);
-    const { items } = await api(`/boards/${id}`), v = await b.evaluate("({ ...window.__boardView })"), x = [], y = [];
+    let { items, updatedAt } = await api(`/boards/${id}`);
+    for (let was = -1; was !== updatedAt; ) { was = updatedAt; await sleep(1500); ({ items, updatedAt } = await api(`/boards/${id}`)); } // the last save of a full board comes late
+    const v = await b.evaluate("({ ...window.__boardView })"), x = [], y = [];
     for (const it of items) if (!it.pg) { if (it.p) for (let i = 0; i < it.p.length; i += 3) { x.push(it.p[i]); y.push(it.p[i + 1]); } else if (it.x1 !== undefined) { x.push(it.x1, it.x2); y.push(it.y1, it.y2); } else { x.push(it.x, it.x + (it.w ?? 0)); y.push(it.y, it.y + (it.h ?? 0)); } }
     const lo = (l) => l.reduce((m, n) => Math.min(m, n), Infinity), hi = (l) => l.reduce((m, n) => Math.max(m, n), -Infinity), at = (X, Y) => [bx[0] + v.x + X * v.z, bx[1] + v.y + Y * v.z];
     return { corner: at(hi(x), hi(y)), turn: at((lo(x) + hi(x)) / 2, lo(y) - 30 / v.z), mid: at((lo(x) + hi(x)) / 2, (lo(y) + hi(y)) / 2) };
@@ -191,7 +193,16 @@ export async function playBoard(b, { id, api, screen, prof, only, soak }) {
 
   for (const [name, s] of steps) if (!only || only.split(";").includes(name)) { await s.ready?.(); await rec(name, s.run); }
   const memory = async (when) => { await cdp("HeapProfiler.collectGarbage"); await sleep(300); out.push({ k: "memory", name: when, heap: (await cdp("Runtime.getHeapUsage")).usedSize / 1048576, canvas: await b.evaluate("window.__canvasMB?.() ?? 0") }); };
-  if (!only || only.includes("20 drags")) await memory("after the steps");
+  if (!only) await memory("after the steps");
+  // Everything turned and resized 20 times: once taken back each time, once all kept (which is what undo holds).
+  if (!only || only.split(";").includes("20 drags")) {
+    box = await all(); await memory("before 20 drags");
+    const drag = async (i) => { const [x, y] = i % 2 ? box.corner : box.turn, d = i % 4 < 2 ? 1 : -1; await stroke(250, (t) => [x - d * t * 60, y - t * 30]); await sleep(900); };
+    for (let i = 0; i < 20; i++) { await drag(i); await key("z", "KeyZ", CTRL); await sleep(700); }
+    await sleep(2500); await memory("after 20 drags, each taken back");
+    for (let i = 0; i < 20; i++) await drag(i * 2); // turns, whose handle stays about where it was
+    await sleep(2500); await memory("after 20 more, kept");
+  }
   if (soak) {
     const until = Date.now() + soak * 60000;
     while (Date.now() < until) for (const [, s] of steps) { if (Date.now() > until) break; await s.ready?.(); await s.run(); await settle(); }

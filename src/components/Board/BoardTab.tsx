@@ -353,7 +353,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const k = ui.current, w = el.offsetWidth * k, h = el.offsetHeight * k, W = cv.clientWidth, H = cv.clientHeight;
     const cx = (sb[0] + sb[2]) / 2 * v.z + v.x, top = sb[1] * v.z + v.y, bottom = sb[3] * v.z + v.y;
     if (bottom < 0 || top > H || sb[2] * v.z + v.x < 0 || sb[0] * v.z + v.x > W) { el.style.visibility = "hidden"; return; }
-    let y = top - h - 14;
+    let y = top - h - 8 - (coarseNow() ? 53 : 40) * k; // clear of the turn handle, which stands on the selection
     if (y < 56) y = bottom + 14; // under the toolbar, so below the selection
     if (y + h > H - 8) y = Math.min(H - h - 8, Math.max(56, top + 8));
     const x = Math.max(8, Math.min(W - w - 8, cx - w / 2));
@@ -435,9 +435,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.restore();
     }
     ctx.setLineDash([5 / v.z, 4 / v.z]);
-    const held = selBox.current, at0 = carry?.from ?? strokes.current;
-    if (held.items !== at0 || held.sel !== sel.current) selBox.current = { items: at0, sel: sel.current, box: boxOf(sel.current.map((i) => at0[i]).filter(Boolean)) };
-    const b0 = selBox.current.box, sb: Box | null = carry?.by ? scene.current.heldBox(carry) : b0 && carry ? [b0[0] + carry.dx, b0[1] + carry.dy, b0[2] + carry.dx, b0[3] + carry.dy] : b0;
+    const held = selBox.current, at0 = carry?.from ?? strokes.current, inHand = sel.current.length ? scene.current.heldBox() : null;
+    if (!inHand && (held.items !== at0 || held.sel !== sel.current)) selBox.current = { items: at0, sel: sel.current, box: boxOf(sel.current.map((i) => at0[i]).filter(Boolean)) };
+    const b0 = selBox.current.box, sb: Box | null = inHand ?? (b0 && carry ? [b0[0] + carry.dx, b0[1] + carry.dy, b0[2] + carry.dx, b0[3] + carry.dy] : b0);
     placeBar(sb, v, cv);
     const fh = findRef.current; // words found inside a PDF page: every one on this page in yellow, the current one stronger
     if (fh?.hits.length) {
@@ -3377,12 +3377,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
             </div>
           </>)}
           {picked.length > 0 && (() => { // the original's W, H, X, Y: type a size or a place for the selection
-            const b = unionBox(picked)!, cur = { W: b[2] - b[0], H: b[3] - b[1], X: b[0], Y: b[1] };
+            const put = strokes.landed?.made === strokes.current ? scene.current?.heldBox(strokes.landed) : null, b = put ?? unionBox(picked)!, cur = { W: b[2] - b[0], H: b[3] - b[1], X: b[0], Y: b[1] };
             const set = (k: keyof typeof cur, v: number) => {
+              const b = unionBox(picked)!;
               if (!Number.isFinite(v) || Math.round(v) === Math.round(cur[k]) || ((k === "W" || k === "H") && v < 1)) return;
               applyAll((all, ix) => all.map((it, n) => !ix.includes(n) ? it
                 : k === "X" ? moveItem(it, v - b[0], 0) : k === "Y" ? moveItem(it, 0, v - b[1])
-                : scaleItem(it, k === "W" ? v / cur.W : 1, k === "H" ? v / cur.H : 1, b[0], b[1])));
+                : scaleItem(it, k === "W" ? v / (b[2] - b[0]) : 1, k === "H" ? v / (b[3] - b[1]) : 1, b[0], b[1])));
             };
             return (<>
               {head("Size and place")}

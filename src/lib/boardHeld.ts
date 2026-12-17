@@ -8,8 +8,8 @@ export const STAY: Mat = [1, 0, 0, 1, 0, 0];
 export const after = (m: Mat, n: Mat): Mat => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
 export const undoing = (m: Mat): Mat => { const k = m[0] * m[3] - m[1] * m[2]; return [m[3] / k, -m[1] / k, -m[2] / k, m[0] / k, (m[2] * m[5] - m[3] * m[4]) / k, (m[1] * m[4] - m[0] * m[5]) / k]; };
 export const boxBy = (m: Mat, b: Box): Box => {
-  const x = [b[0], b[2]].flatMap((X) => [b[1], b[3]].map((Y) => m[0] * X + m[2] * Y + m[4])), y = [b[0], b[2]].flatMap((X) => [b[1], b[3]].map((Y) => m[1] * X + m[3] * Y + m[5]));
-  return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
+  const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, w = (b[2] - b[0]) / 2, h = (b[3] - b[1]) / 2, X = m[0] * x + m[2] * y + m[4], Y = m[1] * x + m[3] * y + m[5], W = Math.abs(m[0]) * w + Math.abs(m[2]) * h, H = Math.abs(m[1]) * w + Math.abs(m[3]) * h;
+  return [X - W, Y - H, X + W, Y + H];
 };
 
 /** Items on their way somewhere, all by the same amount. */

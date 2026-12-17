@@ -369,6 +369,12 @@ export function rubAlong(items: BoardItem[], way: [number, number][], r: number,
 /** Strokes that are another one moved, and how far: what was worked out for the first (its outline) still fits. */
 const shifts = new WeakMap<BoardItem, { of: BoardItem; dx: number; dy: number }>();
 export const shiftOf = (it: BoardItem | BoardStroke) => shifts.get(it as BoardItem);
+/** A line of `w` with the points `to` makes of its own, worked out when first asked for (a save, the rubber, its box): thousands let go of at once would hold a frame up. */
+export function lineBy(it: Extract<BoardItem, { t: "stroke" }>, w: number, to: (p: number[]) => number[]): BoardItem {
+  const { p: from, ...rest } = it;
+  let p: number[] | undefined, had: number[] | null = from;
+  return { ...rest, w, get p() { if (!p) { p = to(had!); had = null; } return p; } };
+}
 /** The item moved by (dx, dy). */
 export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {
@@ -393,7 +399,7 @@ export const withPts = <T extends BoardItem>(it: T, f: (x: number, y: number) =>
 export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy: number): BoardItem {
   const X = (x: number) => ox + (x - ox) * sx, Y = (y: number) => oy + (y - oy) * sy, m = (Math.abs(sx) + Math.abs(sy)) / 2;
   switch (it.t) {
-    case "stroke": return { ...it, w: it.w * m, p: strokeTo(it.p, X, (_, y) => Y(y)) };
+    case "stroke": return lineBy(it, it.w * m, (p) => strokeTo(p, X, (_, y) => Y(y)));
     case "shape": {
       // a shape keeps its line weight, as the original's (only ink, drawn by hand, grows thicker with it)
       if (!it.rot) return withPts({ ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way

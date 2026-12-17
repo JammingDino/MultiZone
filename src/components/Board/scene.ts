@@ -2,7 +2,7 @@ import { bounds, inlineTex, shiftOf, strokeBox, widthAt, type Box, type Units, t
 import { isLight } from "@/lib/ink";
 import type { BoardItem, BoardMath, BoardStroke } from "@/lib/types";
 import { THIN_PX, detail, dotColour, dotsFor, inkBox, oldInk, outline, paintItem, paintJunctions, paperFill, startLabels, thinLine } from "./paint";
-import { alongWith, matOf, muchInk, othersIn, restOf, toOf, STAY, type Carry } from "@/lib/boardHeld";
+import { alongWith, matOf, muchInk, othersIn, restOf, toOf, STAY, type Carry, type Mat } from "@/lib/boardHeld";
 import { Lift, type Stand } from "./lift";
 import { BoardTiles, type Change, type Source } from "./tiles";
 
@@ -65,6 +65,8 @@ export class Scene implements Source {
   private held = false; // and now in the hand, or put down and not yet landed
   private kept: BoardTiles | null = null; // the board as it was, for when the hand lets go of it where it was
   private early = 0;
+  private lastM: Mat | null = null; // where it was last frame, and the view
+  private lastV: Mat | null = null;
 
   constructor(private again: () => void) { this.tiles = new BoardTiles(this, again); }
   free() { this.tiles.free(); this.down(); this.was = null; this.lifted.clear(); }
@@ -175,6 +177,28 @@ export class Scene implements Source {
     detail.scale = Infinity;
   }
 
+  private placed = 0; // how many of the items have their box in `at`
+  private same = 0; // the next of the last list's that may be the same one
+  private had: BoardItem[] = []; // that list, its boxes in `at` until the new ones are all in `spare`
+  /** Work the items' boxes out, for up to `ms`; true when all are. */
+  private place(ms: number): boolean {
+    const l = this.now.items, { at: was, spare: at, had } = this, t0 = performance.now();
+    for (let i = this.placed, j = this.same; i < l.length; i++) {
+      if (i % 32 === 31 && ms < 1e3 && performance.now() - t0 > ms) { this.placed = i; this.same = j; return false; }
+      const it = l[i], k = i * 4;
+      // The same line as before, a few places on when some before it were rubbed out: the box it had.
+      for (let n = j; n < j + 64 && n < had.length; n++) if (had[n] === it) { j = n; break; }
+      if (it.t === "stroke" && !shiftOf(it) && (it === had[j] || ms > 1e3)) { if (it === had[j]) { const o = j * 4; at[k] = was[o]; at[k + 1] = was[o + 1]; at[k + 2] = was[o + 2]; at[k + 3] = was[o + 3]; j++; } else strokeReach(it, at, k); }
+      else if (it.t === "dim" || it.t === "ruler") { at[k] = at[k + 1] = -Infinity; at[k + 2] = at[k + 3] = Infinity; } // their labels nudge each other, so all are painted everywhere
+      else { const b = reach(it); at[k] = b[0]; at[k + 1] = b[1]; at[k + 2] = b[2]; at[k + 3] = b[3]; }
+    }
+    if (this.placed < l.length || this.had.length) { this.at = at; this.spare = was; }
+    this.placed = l.length;
+    this.had = [];
+    return true;
+  }
+  /** Whether `n` is `w` with what was in the hand put down, and nothing else. */
+  private puts(w: Look, n: Look) { const m = !n.carry && w.carry && n.landed?.ids === w.carry.ids ? n.landed.made! : null; return !!m && m.length === n.items.length && n.items.every((it, i) => it === m[i]); }
   private change(): Change | null {
     const w = this.was, n = this.now;
     if (!w) return null;
@@ -182,7 +206,7 @@ export class Scene implements Source {
     const same = w.img === n.img && !this.came.size && a[w.edit] === b[n.edit];
     if (n.carry && (n.carry.by || this.held)) { this.hold(n.carry, same && a === b); this.came.clear(); return same ? null : { all: true, dirty: [], added: [] }; }
     if (this.held && !this.landing) {
-      const put = w.carry && n.landed?.ids === w.carry.ids && n.landed.made!.length === b.length && b.every((it, i) => it === n.landed!.made![i]);
+      const put = this.puts(w, n);
       if (!same || !(put || this.kept || a === b)) { this.down(); this.lifted.clear(); dirty.push([-1e7, -1e7, 1e7, 1e7]); }
       else if (put || !this.kept) { // let go: it stays a picture until the whole board is painted with it there
         this.landing = put ? n.landed! : { from: a, ids: this.lift!.chosen, dx: 0, dy: 0 };
@@ -205,7 +229,7 @@ export class Scene implements Source {
       this.lifted.clear();
       dirty.push([-1e7, -1e7, 1e7, 1e7]);
     }
-    if (this.over && w.carry && !n.carry && same && n.landed?.ids === w.carry.ids && n.landed.made!.length === b.length && b.every((it, i) => it === n.landed!.made![i])) {
+    if (this.over && same && this.puts(w, n)) {
       this.landing = n.landed!;
       this.land = new BoardTiles(this, this.again);
       return null;
@@ -304,9 +328,10 @@ export class Scene implements Source {
     };
     this.early = window.setTimeout(go, 90);
   }
-  /** The box round what is chosen, as it is in the hand now. */
-  heldBox(c: Carry): Box | null {
-    const rest = restOf(c), l = othersIn(c.from).flatMap((i, k) => (c.ids.has(i) && c.from[i].t !== "stroke" ? [rest[k]] : [])), b = boxOf(l), k = this.lift?.inkBox(matOf(c));
+  /** The box round what is in the hand, or just put down, without going through its every point; null for nothing. */
+  heldBox(c = this.was?.carry ?? this.landing): Box | null {
+    if (!this.held || !c || this.lift!.from !== c.from) return null;
+    const rest = restOf(c), l = othersIn(c.from).flatMap((i, k) => (c.ids.has(i) && c.from[i].t !== "stroke" ? [rest[k]] : [])), b = boxOf(l), k = this.lift!.inkBox(matOf(c));
     return b && k ? [Math.min(b[0], k[0]), Math.min(b[1], k[1]), Math.max(b[2], k[2]), Math.max(b[3], k[3])] : b ?? k ?? null;
   }
   private lay(ctx: CanvasRenderingContext2D, c: Carry, st: Stand) {
@@ -334,20 +359,15 @@ export class Scene implements Source {
   /** One frame of the settled items, `W` by `H` device px; the context is left at the identity. */
   draw(ctx: CanvasRenderingContext2D, look: Look, v: View, dpr: number, W: number, H: number, end?: View) {
     this.now = look;
+    const puts = !!this.was && this.held && this.puts(this.was, look);
     if (!this.was || this.was.items !== look.items) {
-      const l = look.items, was0 = this.at, at = this.spare.length >= l.length * 4 ? this.spare : new Float64Array(l.length * 6), had = this.was?.items ?? [];
-      this.spare = was0;
-      this.at = at;
-      for (let i = 0, j = 0; i < l.length; i++) {
-        const it = l[i], k = i * 4;
-        // The same line as before, a few places on when some before it were rubbed out: the box it had.
-        for (let n = j; n < j + 64 && n < had.length; n++) if (had[n] === it) { j = n; break; }
-        if (it.t === "stroke" && !shiftOf(it)) { if (it === had[j]) { const o = j * 4; at[k] = was0[o]; at[k + 1] = was0[o + 1]; at[k + 2] = was0[o + 2]; at[k + 3] = was0[o + 3]; j++; } else strokeReach(it, at, k); }
-        else if (it.t === "dim" || it.t === "ruler") { at[k] = at[k + 1] = -Infinity; at[k + 2] = at[k + 3] = Infinity; } // their labels nudge each other, so all are painted everywhere
-        else { const b = reach(it); at[k] = b[0]; at[k + 1] = b[1]; at[k + 2] = b[2]; at[k + 3] = b[3]; }
-      }
+      const l = look.items;
+      this.had = this.was && this.placed >= this.was.items.length ? this.was.items : [];
+      if (this.spare.length < l.length * 4) this.spare = new Float64Array(l.length * 6);
+      this.placed = this.same = 0;
       this.hidden = new Set(mathsIn(l).filter(([i]) => l[i].t !== "note").map(([i]) => i));
     }
+    if (!puts && !(this.held && this.landing && !look.carry)) this.place(Infinity); // put down, a lot of it: a little a frame, before the board is painted with it there
     if (this.was && (this.was.ink !== look.ink || this.was.key !== look.key)) this.clear();
     if (!this.was && look.carry) this.was = { ...look, carry: null, drag: false }; // the theme changed under the hand: what it holds is still in it
     const ch = this.change();
@@ -378,14 +398,19 @@ export class Scene implements Source {
   }
 
   private drawHeld(ctx: CanvasRenderingContext2D, look: Look, v: View, dpr: number, W: number, H: number, ch: Change | null, end?: View) {
-    const c = look.carry ?? this.landing!, st = this.stand(v, dpr, W, H, c), lift = this.lift!;
+    const t0 = performance.now(), c = look.carry ?? this.landing!, st = this.stand(v, dpr, W, H, c), lift = this.lift!;
     if (this.lifted.size < look.items.length) this.tiles.draw(ctx, v, dpr, W, H, ch, end); // what stays
     else ctx.setTransform(1, 0, 0, 1, 0, 0);
     while (!lift.ready) lift.work({ ...st, m: STAY, to: null }, 0, true); // taken hold of before it was ready
     this.lay(ctx, c, st);
-    if (look.carry) { if (!lift.work(st, 2)) this.again(); return; }
+    if (look.carry) { // a frame has 4 ms on a fast screen: the pictures get what the rest has left. A slow machine paints them when they are off by enough to see, or the hand rests
+      const spent = performance.now() - t0, still = !!this.lastM && this.lastM.every((n, i) => n === st.m[i]) && this.lastV!.every((n, i) => n === st.view[i]);
+      this.lastM = st.m; this.lastV = st.view;
+      if ((!still && lift.close(st)) || !lift.work(st, Math.max(0.5, 1.5 - spent))) this.again();
+      return;
+    }
     this.whole = true;
-    const done = this.land!.prepare(v, dpr, W, H, 2);
+    const done = this.place(2) && this.land!.prepare(v, dpr, W, H, 2);
     this.whole = false;
     if (done) { // the same on the board: from here it is tiles again, and the pictures wait for the next time
       this.tiles.free();
