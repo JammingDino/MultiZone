@@ -381,6 +381,9 @@ export function AutomationsTab() {
               <input type="number" min={1} className={INPUT} value={draft.config.pollMinutes ?? 5} onChange={(e) => setConfig({ pollMinutes: Number(e.target.value) })} />
             </Field>
           )}
+          {triggers.find((t) => t.id === draft.id)?.configWarnings?.map((w) => (
+            <p key={w} role="alert" className="text-xs text-amber-600 dark:text-amber-400">{w}. It is ignored; saving keeps it.</p>
+          ))}
 
           <Field label="Name">
             <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="File new scans" />

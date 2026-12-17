@@ -86,6 +86,8 @@ pub struct Trigger {
     pub project_id: Option<String>,
     pub prompt: String,
     pub config: Value,
+    /// Keys in `config` that this kind does not use, each with the closest one it does; empty when all are known.
+    pub config_warnings: Vec<String>,
     pub steps: Vec<Value>,
     pub enabled: bool,
     pub max_per_hour: i64,
@@ -121,6 +123,7 @@ async fn present(db: &SqlitePool, r: Row) -> Trigger {
         hook_path: (r.kind == "webhook").then(|| format!("/api/hooks/{}?token={}", r.id, r.secret.clone().unwrap_or_default())),
         has_password,
         next_run_at: if r.enabled { r.state()["nextRunAt"].as_i64() } else { None },
+        config_warnings: config_problems(&r.kind, &r.config()),
         config: r.config(),
         steps: r.steps(),
         retries: r.retries,
@@ -189,6 +192,43 @@ fn token() -> String {
     use rand::Rng;
     let bytes: [u8; 24] = rand::rng().random();
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The `config` keys each kind reads (what the editor writes, plus `pollMinutes` for the pollers).
+fn config_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "folder" => &["path", "globs", "events", "debounceMs", "recursive"],
+        "webhook" => &["public"],
+        "schedule" => &["repeat", "intervalMinutes", "timeOfDay", "weekdays"],
+        "imap" => &["host", "port", "tls", "username", "folder", "from", "subject", "pollMinutes"],
+        "gmail" => &["query", "pollMinutes"],
+        "github" => &["repo", "event", "label", "word", "pollMinutes"],
+        "calendar" => &["mode", "minutesBefore", "calendarId", "pollMinutes"],
+        _ => &[],
+    }
+}
+
+/// Keys of `config` that `kind` does not read: a typo (`intervalMinute`) is otherwise dropped without a word.
+fn unknown_config_keys(kind: &str, config: &Value) -> Vec<String> {
+    let known = config_keys(kind);
+    if known.is_empty() { return vec![] }
+    config.as_object().map(|o| o.keys().filter(|k| !known.contains(&k.as_str())).cloned().collect()).unwrap_or_default()
+}
+
+fn describe_unknown(kind: &str, keys: &[String]) -> Vec<String> {
+    let known = config_keys(kind);
+    keys.iter().map(|k| {
+        let near = known.iter().map(|n| (crate::llm::repair::levenshtein(&k.to_lowercase(), &n.to_lowercase()), *n)).min().filter(|(d, _)| *d <= (k.len() / 3).max(2));
+        match near {
+            Some((_, n)) => format!("config.{k} is not a setting of a {kind} automation; did you mean {n}?"),
+            None => format!("config.{k} is not a setting of a {kind} automation (its settings: {})", known.join(", ")),
+        }
+    }).collect()
+}
+
+/// What to tell about a stored automation's config: each unknown key, with the closest valid one.
+pub fn config_problems(kind: &str, config: &Value) -> Vec<String> {
+    describe_unknown(kind, &unknown_config_keys(kind, config))
 }
 
 /// Check a kind's settings, filling defaults. Pure, so the tests can reach it.
@@ -268,6 +308,16 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     };
     let steps = input.steps.clone().unwrap_or_default();
     check_steps(&steps)?;
+    // An unknown key is refused when it is new; one an automation already stores is only warned about (config_warnings),
+    // so saving the rest of an old automation still works.
+    let stored = match &input.id {
+        Some(id) => get_row(db, id).await?.map(|o| unknown_config_keys(&o.kind, &o.config())).unwrap_or_default(),
+        None => vec![],
+    };
+    let fresh: Vec<String> = unknown_config_keys(&kind, &config).into_iter().filter(|k| !stored.contains(k)).collect();
+    if !fresh.is_empty() {
+        return Err(bad(format!("nothing was saved: {}", describe_unknown(&kind, &fresh).join(" "))));
+    }
     let prompt = input.prompt.trim().to_string();
     if prompt.is_empty() {
         return Err(bad("A trigger needs a prompt: what the zone should do when it fires."));
@@ -1647,6 +1697,27 @@ mod tests {
         assert!(check_config("teleport", &json!({})).is_err());
         assert!(check_steps(&[json!({ "type": "approval" }), json!({ "type": "run", "prompt": "p" })]).is_ok());
         assert!(check_steps(&[json!({ "type": "run" })]).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unknown_config_key_is_named_when_saved_and_only_warned_when_already_stored() {
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let sched = |id: Option<String>, cfg: Value| TriggerInput { id, kind: "schedule".into(), prompt: "p".into(), config: Some(cfg), ..Default::default() };
+        let typo = json!({ "repeat": "interval", "intervalMinute": 5, "intervalMinutes": 5 });
+        let e = upsert(&db, sched(None, typo.clone())).await.unwrap_err().to_string();
+        assert!(e.contains("config.intervalMinute ") && e.contains("did you mean intervalMinutes"), "{e}");
+        let ok = upsert(&db, sched(None, json!({ "repeat": "interval", "intervalMinutes": 5 }))).await.unwrap();
+        assert!(ok.config_warnings.is_empty());
+        // A row stored before the check, with the typo already in it, still saves and still warns.
+        sqlx::query("UPDATE triggers SET config = ?1 WHERE id = ?2").bind(typo.to_string()).bind(&ok.id).execute(&db).await.unwrap();
+        let again = upsert(&db, sched(Some(ok.id.clone()), typo.clone())).await.unwrap();
+        assert_eq!(again.config_warnings.len(), 1);
+        // ...but a second, new typo is refused.
+        let mut worse = typo.clone();
+        worse["timeOfDya"] = json!("09:00");
+        assert!(upsert(&db, sched(Some(ok.id), worse)).await.unwrap_err().to_string().contains("timeOfDay"));
     }
 
     #[test]
