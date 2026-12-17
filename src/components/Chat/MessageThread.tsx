@@ -121,7 +121,22 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const layoutPass = useCallback((from: "commit" | "scroll" | "resize") => {
     const c = containerRef.current, rows = rowsRef.current;
     if (!c || !rows || c.clientHeight === 0 || jumpingRef.current) return;
-    for (const el of rowEls()) if (el.dataset.key) heightsRef.current.set(el.dataset.key, el.getBoundingClientRect().height);
+    // Reaching the bottom follows again before the turns drawn there change its height (the listener below says the same).
+    if (from === "scroll") pinnedRef.current = afterScroll(pinnedRef.current, lastGeomRef.current, geomOf(c));
+    // A turn drawn in full (not yet measured) or in view is measured. Once measured it skips layout and paint while out of
+    // view (`data-seen`, styles.css), standing in at that height, so the turns kept around the view cost little.
+    const box = c.getBoundingClientRect();
+    for (const el of rowEls()) {
+      const key = el.dataset.key, seen = el.hasAttribute("data-seen");
+      if (!key) continue;
+      const r = el.getBoundingClientRect();
+      if (seen && !(r.bottom > box.top && r.top < box.bottom)) continue;
+      if (heightsRef.current.get(key) !== r.height || !seen) {
+        heightsRef.current.set(key, r.height);
+        el.style.containIntrinsicSize = `auto ${r.height}px`;
+        el.setAttribute("data-seen", "");
+      }
+    }
     const a = anchorRef.current;
     // A scroll is the reader's (or focus moving up a turn while following, left where it went, as before).
     if (from !== "scroll" && pinnedRef.current) c.scrollTop = c.scrollHeight;
@@ -539,10 +554,13 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
                   const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
                   // Anchor for cross-chat search (0.15.0). A bot turn lists every assistant message it merged, so a hit
                   // on any of them finds the turn that rendered it.
+                  const h = heightsRef.current.get(keys[i]);
                   return (
                     <div
                       key={keys[i]}
                       data-key={keys[i]}
+                      data-seen={h === undefined ? undefined : ""}
+                      style={h === undefined ? undefined : { containIntrinsicSize: `auto ${h}px` }}
                       data-i={i}
                       data-msg={unit.type === "user" ? unit.message.id : unit.messageIds.join(" ")}
                       role="article"

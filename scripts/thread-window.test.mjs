@@ -1,7 +1,7 @@
 // A long thread draws only the turns on screen and a margin around them; the rest is padding of their height.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE } from "../src/lib/threadWindow.ts";
+import { firstTurns, KEEP_DRAWN, nextRange, rangeIn, spacers, THREAD_PAGE } from "../src/lib/threadWindow.ts";
 
 test("the first frame fills the window it opens in, and never more than a page", () => {
   const long = Array(100).fill(2000); // 560 px each
@@ -22,15 +22,24 @@ test("only the turns in view and the margin are drawn", () => {
   assert.deepEqual(rangeIn([5000], 0, 1000, 0), { start: 0, end: 1 }); // one turn taller than the view
 });
 
-test("a small scroll keeps the drawn turns; a long one, a long stream or a jump replaces them", () => {
+test("a small scroll keeps the drawn turns; a longer one keeps those just passed, up to KEEP_DRAWN", () => {
   const sizes = Array(2000).fill(100);
   const cur = nextRange(null, sizes, 50_000, 1000, 1000);
   assert.deepEqual(cur, { start: 490, end: 520 });
   assert.equal(nextRange(cur, sizes, 50_200, 1000, 1000), cur, "within a quarter of the margin: the same object, no render");
-  assert.deepEqual(nextRange(cur, sizes, 50_300, 1000, 1000), { start: 493, end: 523 });
-  assert.deepEqual(nextRange(cur, sizes, 51_000, 1000, 1000), { start: 500, end: 530 });
+  assert.deepEqual(nextRange(cur, sizes, 51_000, 1000, 1000), { start: 490, end: 530 }, "on down: the turns above stay");
+  assert.deepEqual(nextRange({ start: 490, end: 530 }, sizes, 52_000, 1000, 1000), { start: 500, end: 540 }, "past 40: the top goes");
+  assert.deepEqual(nextRange({ start: 490, end: 530 }, sizes, 48_000, 1000, 1000), { start: 470, end: 510 }, "back up: the bottom goes");
+  assert.deepEqual(nextRange(cur, sizes, 150_000, 1000, 1000), { start: 1490, end: 1520 }, "a jump starts afresh");
   const grown = { start: 100, end: 2000 }; // followed a stream for hours
-  assert.deepEqual(nextRange(grown, sizes, 199_000, 1000, 1000), { start: 1980, end: 2000 });
+  assert.deepEqual(nextRange(grown, sizes, 199_000, 1000, 1000), { start: 1960, end: 2000 });
+});
+
+test("never more than KEEP_DRAWN, unless the view itself needs more", () => {
+  const tiny = Array(2000).fill(10); // 100 in a 1,000 px view
+  const r = nextRange({ start: 0, end: 300 }, tiny, 10_000, 1000, 1000);
+  assert.ok(r.end - r.start >= 300 && r.end - r.start <= 330, JSON.stringify(r));
+  assert.equal(KEEP_DRAWN, 40);
 });
 
 test("a focused turn near the view stays drawn; one far away is let go", () => {

@@ -532,6 +532,14 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   contain: layout;
   overflow-anchor: none;
 }
+/* A turn already measured skips layout and paint while out of view, standing in at its measured height (set with it,
+   MessageThread): the turns kept drawn around the view, and the screen of margin, then cost little when a tab is shown
+   or a pane resized. Never on a turn not yet measured: its stand-in height would be a guess, and the view would jump
+   when it came in. Paint containment clips, so the clip margin leaves room for the hanging avatar and the glow. */
+.mz-thread [data-seen] {
+  content-visibility: auto;
+  overflow-clip-margin: 3rem;
+}
 :where(.mz-thread[data-wide]) .mz-turn-row {
   margin-left: -2.5rem;
 }

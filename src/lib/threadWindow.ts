@@ -31,21 +31,36 @@ export function rangeIn(sizes: number[], top: number, height: number, over: numb
   return { start, end: Math.max(i, Math.min(start + 1, sizes.length)) };
 }
 
+/** Turns kept drawn behind a reader who scrolled on: coming back over them is then only style and layout (they skip
+ * both while out of view, `content-visibility`), not drawing them again. About what the thread mounted before 0.23.10. */
+export const KEEP_DRAWN = 40;
+
 /**
  * The turns to draw next. The drawn range stays while it still holds the view with three quarters of the margin to
- * spare, so a scroll draws a turn or two at a time (a frame each), not a half screen at once nor every frame; it is replaced when it falls short or has grown to more than
- * twice what is wanted (a reader following a long stream, or back from a jump). `keep` (a focused turn) stays drawn
- * when it is near, so keyboard focus is not dropped by a scroll.
+ * spare, so a scroll draws a turn or two at a time (a frame each), not a half screen at once nor every frame. When it
+ * falls short it grows toward the view and lets go of the turns farthest behind once it holds more than `KEEP_DRAWN`;
+ * a jump elsewhere starts afresh. `keep` (a focused turn) stays drawn when it is near, so keyboard focus is not dropped.
  */
 export function nextRange(cur: Range | null, sizes: number[], top: number, height: number, over: number, keep = -1): Range {
   const need = rangeIn(sizes, top, height, (over * 3) / 4);
-  let want = cur && cur.start <= need.start && cur.end >= need.end && cur.end - cur.start <= 2 * (need.end - need.start) + 8
-    ? cur
-    : rangeIn(sizes, top, height, over);
-  if (keep >= 0 && keep < sizes.length && (keep < want.start || keep >= want.end) && Math.abs(keep - need.start) <= 60) {
-    want = { start: Math.min(want.start, keep), end: Math.max(want.end, keep + 1) };
+  const want = rangeIn(sizes, top, height, over);
+  const most = Math.max(KEEP_DRAWN, 2 * (need.end - need.start) + 8);
+  let next: Range;
+  if (cur && cur.start <= need.start && cur.end >= need.end && cur.end - cur.start <= most) next = cur;
+  else if (cur && cur.start <= want.end && want.start <= cur.end) {
+    let start = Math.min(cur.start, want.start), end = Math.max(cur.end, want.end);
+    const limit = Math.max(KEEP_DRAWN, want.end - want.start);
+    // The farther side goes first: behind a reader scrolling up, the turns below; scrolling down, those above.
+    for (let cut = end - start - limit; cut > 0; cut--) {
+      if (want.start - start >= end - want.end) start++;
+      else end--;
+    }
+    next = { start, end };
+  } else next = want;
+  if (keep >= 0 && keep < sizes.length && (keep < next.start || keep >= next.end) && Math.abs(keep - need.start) <= 60) {
+    next = { start: Math.min(next.start, keep), end: Math.max(next.end, keep + 1) };
   }
-  return cur && cur.start === want.start && cur.end === want.end ? cur : want;
+  return cur && cur.start === next.start && cur.end === next.end ? cur : next;
 }
 
 /** Padding standing in for the turns not drawn: above `start` and from `end` on. */
