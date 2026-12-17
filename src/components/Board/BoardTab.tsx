@@ -3462,7 +3462,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {notebookId && (
         <NotebookPanel notebookId={notebookId} boardId={boardId} out={notebookOut} side={shown.notebookSide === "left" ? "left" : "right"} full={compact} chrome={up} say={setNote}
           onOut={(boardNotebookShown) => setApp({ boardNotebookShown })} onSide={(boardNotebookSide) => setApp({ boardNotebookSide })}
-          top={topOn ? over + (compact && moreOpen ? 2 * (cell + 2) : 0) + (shown.notebookSide === "left" || compact ? 22 : 6) : EDGE + 14 /* past the top bar's handle */} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={shown.notebookSide === "left" && toolsOn && !compact ? 80 : EDGE}
+          top={topOn ? over + (compact && moreOpen ? 2 * (cell + 2) : 0) + (shown.notebookSide === "left" || compact ? 22 : 6) : EDGE + 14 /* past the top bar's handle */} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={toolsOn && (compact || shown.notebookSide === "left") ? (compact ? 64 : 80) : EDGE /* a phone's full-width notebook stops short of the tool rail */}
           handle={(open, onToggle, className) => <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />} />
       )}
       {up && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
@@ -3492,6 +3492,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className={`rounded ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow /></button>
         <button type="button" aria-label="Export" title="Export: PDF, PNG or SVG, with a look first" onClick={() => setExportOn(true)}
           className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown /></button>
+        {narrow && ( // the zoom bar has no room for it on a phone
+          <button type="button" aria-label="Paper and pen" title="Paper, units, one finger, pressure" aria-pressed={paperMenu} onClick={() => { if (!paperMenu && notebookOut) setApp({ boardNotebookShown: false }); setPaperMenu((m) => !m); }}
+            className={`rounded ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 /></button>
+        )}
         {divider}
         <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={toggleCalc}
           className={`rounded ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator /></button>
@@ -3648,21 +3652,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div role="group" aria-label="Paper and pen"
           className="pointer-events-auto flex w-max max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
           <div className="flex items-center gap-1">
-            <span className="w-14 text-[var(--color-text-muted)]">Paper</span>
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Paper</span>
             {PAPERS.map((p) => (
               <button key={p} type="button" aria-pressed={meta.paper === p} onClick={() => setBoard({ paper: p })}
                 className={`rounded px-2 py-0.5 capitalize ${meta.paper === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-14 text-[var(--color-text-muted)]">Colour</span>
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Colour</span>
             {PAPER_COLOURS.map((c) => (
               <button key={c || "theme"} type="button" aria-label={c ? `Paper colour ${c}` : "Theme paper colour"} aria-pressed={meta.paperColor === c} onClick={() => setBoard({ paperColor: c })}
                 className={`h-5 w-5 rounded-full border-2 ${meta.paperColor === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c || "var(--color-bg)" }} />
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-14 text-[var(--color-text-muted)]">Units</span>
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Units</span>
             {(["px", "mm", "cm", "in"] as const).map((u) => (
               <button key={u} type="button" aria-pressed={meta.unit === u} onClick={() => setBoard({ unit: u, scale: +UNIT_PER_PX[u].toPrecision(6) })}
                 className={`rounded px-2 py-0.5 ${meta.unit === u ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{u}</button>
@@ -3677,14 +3681,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
             )}
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-14 text-[var(--color-text-muted)]">One finger</span>
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">One finger</span>
             {(["auto", "draw", "pan"] as const).map((t) => (
               <button key={t} type="button" aria-pressed={shown.touch === t} onClick={() => setApp({ boardTouch: t })} title={t === "auto" ? "Draws until you use a pen here, then pans" : undefined}
                 className={`rounded px-2 py-0.5 ${shown.touch === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{t === "draw" ? "Draws" : t === "pan" ? "Pans" : "Automatic"}</button>
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-14 text-[var(--color-text-muted)]">Pressure</span>
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Pressure</span>
             {PRESSURES.map((p) => (
               <button key={p} type="button" aria-pressed={meta.pressure === p} onClick={() => setBoard({ pressure: p })}
                 className={`rounded px-2 py-0.5 capitalize ${meta.pressure === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
