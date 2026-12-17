@@ -125,17 +125,20 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     if (from === "scroll") pinnedRef.current = afterScroll(pinnedRef.current, lastGeomRef.current, geomOf(c));
     // A turn drawn in full (not yet measured) or in view is measured. Once measured it skips layout and paint while out of
     // view (`data-seen`, styles.css), standing in at that height, so the turns kept around the view cost little.
+    // All reads before any write: a write between two reads lays the page out again for each turn.
     const box = c.getBoundingClientRect();
+    const changed: [HTMLElement, string, number][] = [];
     for (const el of rowEls()) {
       const key = el.dataset.key, seen = el.hasAttribute("data-seen");
       if (!key) continue;
       const r = el.getBoundingClientRect();
       if (seen && !(r.bottom > box.top && r.top < box.bottom)) continue;
-      if (heightsRef.current.get(key) !== r.height || !seen) {
-        heightsRef.current.set(key, r.height);
-        el.style.containIntrinsicSize = `auto ${r.height}px`;
-        el.setAttribute("data-seen", "");
-      }
+      if (heightsRef.current.get(key) !== r.height || !seen) changed.push([el, key, r.height]);
+    }
+    for (const [el, key, h] of changed) {
+      heightsRef.current.set(key, h);
+      el.style.containIntrinsicSize = `auto ${h}px`;
+      el.setAttribute("data-seen", "");
     }
     const a = anchorRef.current;
     // A scroll is the reader's (or focus moving up a turn while following, left where it went, as before).
