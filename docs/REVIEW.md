@@ -55,6 +55,7 @@ Nothing here changes until you say.
 | Q12 | An arrow into a chat hands that thing over with your next message, and never starts anything or spends money by itself? | Yes |
 | Q13 | Fold chats started on a board under the board's name in the sidebar? | Yes |
 | Q14 | On your 4K screen at 100%, everything in MultiZone looks small. Make it larger by default on big screens (you could still change it in Appearance)? | Yes, a little larger above about 2500 px wide, only until you set a size yourself |
+| Q15 | Speed: rewrite the interface in a native Rust toolkit? We tried ten (see docs/designs/native-renderer-trials.md). All are fast enough; none keeps everything (pen pressure, Android, the agent's browser) | No rewrite now. First, show only what's on screen in long lists (2 to 4 weeks), then read your laptop's Speed report. A board-only graphics-card surface could follow |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
