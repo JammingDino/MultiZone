@@ -141,3 +141,7 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - **4K at 100%**: everything is small, not only the panels. A larger default scale on big screens is a behaviour
   change, left for a decision.
 - **Motion** was marked from code and stills only (Chromium at 60 Hz); not measured at 120 or 240 Hz here.
+
+## Marked blind
+
+Round 0 against round 2, by an agent that didn't make the changes and wasn't told which side was which: 56 pairs (every laptop dark view, ten phone views), on the six criteria a still picture shows. **Mean 6.18 → 6.92.** The new side was better in 48 pairs, the old in 1, and 7 looked the same. Still weak on either side: the Knowledge tab (a long path runs over, many switches without grouping), Skills (long descriptions), walls of help text in Secrets and Phone & remote, and label type about 8 to 9 px at laptop scale.
