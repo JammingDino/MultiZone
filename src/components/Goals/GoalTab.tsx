@@ -131,7 +131,7 @@ function NewGoal() {
           placeholder={code ? "Get the phone app to parity with the desktop's settings screens" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
       {!code && (
-        <label className="block text-xs text-[var(--color-text-muted)]">Finish line: how the lead judges it done (empty = the goal above)
+        <label className="block text-xs text-[var(--color-text-muted)]">Finish line (empty: the goal above)
           <input className={`${INPUT} mt-1`} value={finishLine} onChange={(e) => setFinishLine(e.target.value)}
             placeholder="A shortlist of 3 with prices, weight and one pick, each with sources" />
         </label>

@@ -148,7 +148,7 @@ export function McpTab() {
         <p className="text-xs text-[var(--color-text-muted)]">
           {ALONE
             ? "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer."
-            : "Local commands or remote endpoints. Enable their tools per zone."}
+            : "Local commands or remote endpoints. Enable tools per zone."}
         </p>
       </section>
 
@@ -245,12 +245,12 @@ export function McpTab() {
 
               {s.trust.state === "pending" && (
                 <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
-                  <div className="font-medium">Waiting for your approval. This will not run until you approve it.</div>
+                  <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
                   <div className="mt-1 text-[var(--color-text-muted)]">
                     Runs: <span className="font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
                     {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
                   </div>
-                  <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
+                  <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command asks again.</div>
                   <button onClick={() => approve(s)} className="mt-1.5 rounded border border-amber-500/60 px-2 py-1 coarse:min-h-10 hover:bg-amber-500/20">Approve this command</button>
                 </div>
               )}
@@ -690,7 +690,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
           value={tool.dangerLevel}
           onChange={(e) => onSetDanger(Number(e.target.value))}
           className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
-          title="Danger level — drives the approval prompt"
+          title="Danger level (sets approval)"
         >
           <option value={0}>Safe</option>
           <option value={1}>Moderate</option>
@@ -910,7 +910,7 @@ function McpServerEditor({
         )}
       </div>
       <p className="text-[11px] text-[var(--color-text-muted)]">
-        An enabled server connects when it is saved, which fetches its tools.
+        A saved, enabled server connects and fetches its tools.
       </p>
     </div>
   );

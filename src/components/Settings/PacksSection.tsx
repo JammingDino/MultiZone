@@ -111,7 +111,7 @@ export function PacksSection() {
   }
 
   return (
-    <section id="packs">
+    <section id="packs" data-search="friend|install|updates|github">
       <h3 className="mb-1 flex items-center gap-1.5 text-sm font-medium"><Package size={14} /> Packs</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
         Share zones, skills, MCP servers, saved runs, automations and boards as one file. API keys, tokens, passwords and folder paths are never included.

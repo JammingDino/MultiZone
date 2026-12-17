@@ -94,7 +94,7 @@ export function SettingsModal() {
             showSettingsTab();
           }}
           aria-label="Open as tab"
-          title="Open as tab — dock it beside a chat, split it or float it"
+          title="Open as a tab"
           className={`rounded-md p-1.5 ${CHROME_QUIET}`}
         >
           <SquareArrowOutUpRight size={15} />

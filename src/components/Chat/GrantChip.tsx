@@ -69,7 +69,7 @@ export function GrantedStrip({ chatId, notice, onDismissNotice }: {
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5">
       {paths.length > 0 && (
-        <span className="text-[11px] text-[var(--color-text-muted)]" title="The agents in this chat can read and edit these, from your next message.">
+        <span className="text-[11px] text-[var(--color-text-muted)]" title="Agents in this chat can read and edit these.">
           Access:
         </span>
       )}
@@ -290,7 +290,7 @@ export function AddFolderButton({ onPick, className = "rounded p-1.5", size = 16
     <button
       onClick={() => { pickFolders().then((p) => { if (p.length) onPick(p); }).catch(reportError("Couldn't open the folder picker")); }}
       className={`${className} ${CHROME_QUIET}`}
-      title="Give this chat a folder — its agents can read and edit it"
+      title="Give this chat a folder its agents can read and edit"
     >
       <FolderPlus size={size} />
     </button>

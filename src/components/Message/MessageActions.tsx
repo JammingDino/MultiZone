@@ -506,7 +506,7 @@ function TurnHistory({
       {forwardConflicts > 0 && canForward && !busy && (
         <button
           onClick={() => void forward(true)}
-          title="Put back the assistant's version, discarding the edits made since"
+          title="Restore the assistant's version, discarding later edits"
           className={`rounded px-1.5 py-0.5 text-[11px] ${CHROME_OUTLINED}`}
         >
           Overwrite anyway

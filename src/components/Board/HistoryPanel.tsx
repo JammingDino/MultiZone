@@ -31,7 +31,7 @@ export function HistoryPanel({ boardId, onBefore, onRestored, onCopied }: { boar
               <span className="block text-[var(--color-text-muted)]">{v.label ? `${new Date(v.createdAt).toLocaleString()}, ` : ""}{v.items} item{v.items === 1 ? "" : "s"}</span>
             </span>
             <button type="button" onClick={() => void restore(v.id)} className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">Restore</button>
-            <button type="button" title="Open as a new board, beside this one" aria-label={`Open ${v.label || "this version"} as a new board`} onClick={() => void copy(v.id)} className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">As new</button>
+            <button type="button" title="Open as a new board" aria-label={`Open ${v.label || "this version"} as a new board`} onClick={() => void copy(v.id)} className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">As new</button>
           </li>
         ))}
       </ol>

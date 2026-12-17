@@ -154,7 +154,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
   return (
     <>
       {readOnly && !isLocalBrowser() && <ThisConnection />}
-      <section>
+      <section data-search="drive|another device">
         <h3 className="mb-1 text-sm font-medium">Remote access</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Use this app from another device. Everything still runs here.</p>
 
@@ -163,7 +163,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
         )}
 
         <ToggleRow
-          label="Reachable from this network"
+          label="Reachable on this network"
           description={
             !canGoLan
               ? "No network address right now, so nothing can reach it."
@@ -341,7 +341,7 @@ function TailnetWeb({
   }
 
   return (
-    <section>
+    <section data-search="microphone|copy buttons|install as an app|https">
       <h3 className="mb-1 text-sm font-medium">
         Web app over Tailscale <HelpLink topic="web-app" openHelp={(t) => useApp.getState().openHelp(t)} />
       </h3>
@@ -349,7 +349,7 @@ function TailnetWeb({
         Open MultiZone on any Tailscale device at a secure https address (microphone and install work).
       </p>
       <ToggleRow
-        label="Serve the web app over Tailscale HTTPS"
+        label="Tailscale HTTPS"
         description={
           readOnly
             ? "Change this on the computer itself."
@@ -457,7 +457,7 @@ function PairingSection({
   }
 
   return (
-    <section>
+    <section data-search="one-time code|phone">
       <h3 className="mb-1 text-sm font-medium">Pair a device</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">Tap below, then pick this computer on the device.</p>
 

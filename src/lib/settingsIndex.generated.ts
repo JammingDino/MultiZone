@@ -183,8 +183,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Light",
       "Dark",
       "For one page: Margins “None”, Background graphics on.",
-      "Include sub-agent conversations",
-      "Nested under the turns that spawned them.",
+      "Include sub-agents",
+      "Nested under their turns.",
       "Append the session log",
       "Every turn and tool, timed. PDF only."
     ],
@@ -204,7 +204,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Quick assistant",
-    "description": "A shortcut that works in any app, even with MultiZone in the tray, opens a small window on the base zone. Each one is saved as a chat tagged Quick.",
+    "description": "A shortcut that works in any app opens a small window on the base zone. Each is saved as a chat tagged Quick.",
     "keywords": [
       "Open it with a shortcut",
       "Off frees the shortcut for other apps.",
@@ -272,6 +272,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Messages",
     "description": "",
     "keywords": [
+      "activity rail",
+      "thinking",
+      "tool steps",
       "Auto-generate chat titles",
       "Names a chat from its first response.",
       "Compact steps",
@@ -286,6 +289,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Zone edits and old chats",
     "description": "The zone's prompt, tools and approvals stay fixed. Its model still follows the chat.",
     "keywords": [
+      "sampling",
+      "memories",
+      "skills",
       "Freeze each chat's zone",
       "Zone edits apply to new chats; old chats offer a button to update."
     ]
@@ -296,6 +302,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Usage limits",
     "description": "Shows your plan's 5-hour and weekly use beside the zone picker.",
     "keywords": [
+      "resets",
+      "continue",
       "Continue after reset",
       "A stopped turn resumes at the reset, up to three tries.",
       "Hold runs near the limit",
@@ -359,6 +367,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "One finger",
     "description": "Applies to every board. Two fingers always pan and zoom; a pen always draws.",
     "keywords": [
+      "palm",
+      "touch screen",
+      "zoom bar",
       "Draws, then pans after a pen",
       "A finger draws until a pen is used here.",
       "A pen still draws."
@@ -370,6 +381,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Panels",
     "description": "Each folds from its edge. Ctrl+\\ (Cmd+\\ on a Mac) hides or shows all.",
     "keywords": [
+      "handle",
+      "small button",
+      "notebook",
+      "phone",
       "Clear the board",
       "Only the board, plus one button to bring panels back.",
       "Tools",
@@ -394,6 +409,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Right click",
     "description": "The right mouse button and the pen's barrel button.",
     "keywords": [
+      "long press",
+      "eraser",
+      "hold",
       "Open a menu",
       "Click for a menu; drag to select.",
       "Erase",
@@ -418,6 +436,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Pen setups",
     "description": "Up to eight saved pens. Save from a board's right-click menu; switch with Alt+1 to Alt+8.",
     "keywords": [
+      "alt+1",
+      "steadied",
+      "tool colour width",
       "None yet."
     ]
   },
@@ -467,6 +488,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Selection",
     "description": "",
     "keywords": [
+      "snap",
+      "guides",
+      "grid",
+      "dots",
+      "undo",
+      "ruler",
+      "protractor",
       "Smart guides",
       "Lines up with nearby edges and middles.",
       "Action bar on touch",
@@ -542,7 +570,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "notifications",
     "tabLabel": "Notifications",
     "heading": "Notify me when",
-    "description": "Only while the window is in the background. On a phone: while the app is out of sight but still running — Android may close it, and then nothing can be sent.",
+    "description": "Only while the window is in the background. On a phone, Android may close the app, and then nothing is sent.",
     "keywords": [
       "A run needs my input",
       "Approvals, questions, plans and a compete run ready to pick.",
@@ -567,6 +595,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Max task length",
     "description": "The most tool steps one response may take.",
     "keywords": [
+      "loop",
+      "backstop",
       "steps per response (4–1000)"
     ]
   },
@@ -585,6 +615,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Shell sandbox",
     "description": "",
     "keywords": [
+      "write folders",
+      "network",
+      "read files",
       "Commands write only in the project, added folders and temp. They can still read files and use the network.",
       "Not on this OS yet: commands run with your normal rights.",
       "Unattended runs",
@@ -600,7 +633,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tabLabel": "Runs",
     "heading": "Web search",
     "description": "Your own SearXNG server, tried first (needs “json” in search.formats). Empty: built-in engines.",
-    "keywords": []
+    "keywords": [
+      "searxng",
+      "search engines"
+    ]
   },
   {
     "tab": "agents",
@@ -608,6 +644,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Agent browser",
     "description": "Used by zones with browser tools, in a throwaway profile with none of your logins. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.",
     "keywords": [
+      "chrome",
+      "brave",
+      "edge",
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       "Found automatically"
     ]
@@ -644,6 +683,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "When a step goes wrong",
     "description": "",
     "keywords": [
+      "json",
+      "misspelled",
+      "quoted",
+      "replay",
       "Repair tool calls",
       "Fixes broken JSON, misspelled tool names and numbers sent as text.",
       "Run text tool calls",
@@ -709,6 +752,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Plan mode",
     "description": "Whether the model may start plan mode itself. You can always use /plan.",
     "keywords": [
+      "approve",
+      "looks good",
+      "go ahead",
       "Automatic",
       "The model switches to plan mode whenever it thinks the work needs a plan.",
       "Ask first",
@@ -764,6 +810,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Sub-agents",
     "description": "For zones that don't choose. On a smaller plan, pick Only when I ask.",
     "keywords": [
+      "compete",
+      "winner",
+      "restore",
+      "never edit",
       "Automatic",
       "Zones start sub-agents and ask other zones when they judge it useful.",
       "Only when a message asks (/agents or “use sub-agents”).",
@@ -777,6 +827,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Reviewer",
     "description": "A read-only agent checks file changes and flags problems. Fix puts its prompt in the composer.",
     "keywords": [
+      "background",
       "Review file changes",
       "Off by default. Each review is a paid model call on the provider below."
     ]
@@ -877,7 +928,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "— the default —",
       "Project",
       "— none —",
-      "Report on a chat (optional)",
+      "Report to a chat (optional)",
       "Each run sees that chat's latest messages.",
       "Enabled",
       "Save",
@@ -897,8 +948,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Automations",
     "description": "Runs that start themselves: on a file, webhook, schedule, email, calendar event or GitHub issue. They use the zone's normal tools and approvals, with the shell sandbox on, and only while MultiZone is running.",
     "keywords": [
+      "folder",
+      "pull request",
+      "catch up",
+      "carry on",
       "New automation",
-      "A new Gmail message gets a draft reply for you to approve",
+      "New Gmail gets a draft reply for you to approve",
       "Reply to emails"
     ]
   },
@@ -908,6 +963,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Google (Gmail and Calendar)",
     "description": "Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent unless you turn on drafts below.",
     "keywords": [
+      "oauth",
+      "compose",
+      "send",
       "Google OAuth client (JSON or client ID)",
       "{\"installed\":{\"client_id\":\"…apps.googleusercontent.com\",\"client_secret\":\"…\"}}",
       "How to get one (5 minutes)",
@@ -1005,9 +1063,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Notebook transcription",
     "description": "What notebooks transcribe with. Local keeps audio here; a provider receives the audio.",
     "keywords": [
+      "whisper",
+      "speaker",
+      "diarization",
       "This computer (whisper)",
       "Model, e.g. whisper-1",
-      "Use the provider's speaker labels",
+      "Use provider speaker labels",
       "Uses the provider's speaker labels. Otherwise voices are told apart here."
     ]
   },
@@ -1037,7 +1098,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "The transcript becomes the text you send",
       "As an attachment",
       "Model reads it as context; the message box stays yours",
-      "Include timestamps and language",
+      "Timestamps and language",
       "Timings and detected language, where supported.",
       "Maximum file size",
       "Maximum duration",
@@ -1093,6 +1154,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Live transcription",
     "description": "Re-transcribes on an interval. Each pass is a full request: free locally, billed per call when hosted.",
     "keywords": [
+      "re-upload",
       "Not on this device: it would re-upload the whole recording each pass.",
       "Show words while speaking",
       "Refresh interval"
@@ -1140,7 +1202,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Summarize long responses",
     "description": "Speak a short summary of long answers.",
     "keywords": [
-      "Auto-summarize before speaking",
+      "Summarize before speaking",
       "Summarize above"
     ]
   },
@@ -1150,7 +1212,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Auto-speak",
     "description": "Reads answers aloud as they arrive. No provider: your device's voice reads finished answers.",
     "keywords": [
-      "Speak responses automatically"
+      "Speak answers automatically"
     ]
   },
   {
@@ -1169,7 +1231,6 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Voice cloning",
     "description": "For local models that clone a voice from a sample, like F5-TTS.",
     "keywords": [
-      "My speech model supports voice cloning",
       "Choose a speech provider and model above first.",
       "Voice name",
       "e.g. my-voice",
@@ -1177,7 +1238,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Choose audio…",
       "3–10 seconds of clean, single-speaker speech works best.",
       "Sample transcript (optional; filled in from the clip if empty)",
-      "Transcribe the sample using your dictation provider",
+      "Transcribe with your dictation provider",
       "Auto-transcribe",
       "Words spoken in the sample. Empty: the server transcribes.",
       "Create voice",
@@ -1210,7 +1271,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "skills",
     "tabLabel": "Skills",
     "heading": "Installed skill folders",
-    "description": "Installed by their own CLI; edit them where they were installed.",
+    "description": "Installed by their own CLI. Edit them there.",
     "keywords": [
       "Rescan the folders below",
       "Rescan",
@@ -1242,7 +1303,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Back",
       "Looking…",
-      "Nothing to bring over: no sub-agents or MCP servers were found.",
+      "Nothing to bring over.",
       "Agents → zones",
       "Cancel",
       "Import"
@@ -1270,7 +1331,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer.",
-      "Local commands or remote endpoints. Enable their tools per zone.",
+      "Local commands or remote endpoints. Enable tools per zone.",
       "Browse catalog",
       "Add manually",
       "From Claude Code",
@@ -1337,7 +1398,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Everything",
     "description": "One search over chats, boards, memories, files, decisions, people and the mailboxes you tick below. Locked chats are never included.",
     "keywords": [
-      "Index chats, boards and memories",
+      "ollama",
+      "lm studio",
+      "embedding",
+      "topics",
+      "Index chats and boards",
       "Off stops indexing; what is indexed stays searchable.",
       "Local embedding provider",
       "None: search by words",
@@ -1367,9 +1432,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Memory",
     "description": "Facts zones with the Memory tool save. Pinned ones go with every message; the rest only when a message is about them. Each lives in one place: the app (every chat), a project (its chats) or a chat (only that conversation). The model picks; move one to change who sees it. Facts can sit under topics, which the model files them into. What a locked chat remembered stays hidden until the chat is opened.",
     "keywords": [
-      "Let the model save memories",
+      "topic cap",
+      "entry cap",
+      "pinned",
+      "Model can save memories",
       "Off, it can still read and forget them, and only you add new ones.",
-      "Topic map in the system prompt",
+      "Topic map in prompt",
       "Lists top-level topics so the model can open one and file facts under it.",
       "Token budget per message",
       "Max entries per scope",
@@ -1394,6 +1462,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Connect to my computer",
     "description": "",
     "keywords": [
+      "api-key",
+      "cli providers",
+      "local mcp",
       "On: use your computer from this phone",
       "Off: this phone works on its own",
       "Chats, files and tools come from the computer. Off: the phone works alone.",
@@ -1441,8 +1512,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Remote access",
     "description": "Use this app from another device. Everything still runs here.",
     "keywords": [
+      "drive",
       "Change this on the computer itself.",
-      "Reachable from this network",
+      "Reachable on this network",
       "No network address right now, so nothing can reach it.",
       "The app listens on a network address instead of only this machine.",
       "MultiZone is on your network. Anything that can reach",
@@ -1466,7 +1538,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Web app over Tailscale",
     "description": "Open MultiZone on any Tailscale device at a secure https address (microphone and install work).",
     "keywords": [
-      "Serve the web app over Tailscale HTTPS",
+      "copy buttons",
+      "install as an app",
+      "Tailscale HTTPS",
       "Change this on the computer itself.",
       "Only your Tailscale devices can reach it, never the public internet. Each browser must pair; unused for 30 days, it signs out.",
       "Asking Tailscale…",
@@ -1479,6 +1553,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Pair a device",
     "description": "Tap below, then pick this computer on the device.",
     "keywords": [
+      "one-time code",
+      "phone",
       "Turn on remote access first.",
       "Waiting for a device…",
       "On your phone, choose this computer. A code appears here.",
@@ -1514,6 +1590,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Live sharing",
     "description": "Share a chat from its header: guests on your network or Tailscale join live from a link. You pay for their messages, up to a daily limit each. A public link is off by default.",
     "keywords": [
+      "funnel",
+      "spending cap",
+      "guest tools",
       "Daily limit per guest, $",
       "Tools for guests",
       "While shared, the agent gets only the tools ticked here, never files, commands, the browser, MCP servers, memories or settings."
@@ -1537,6 +1616,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Network access",
     "description": "Open MultiZone in a browser on another machine and pair it like a phone.",
     "keywords": [
+      "address",
       "Serve the app to browsers",
       "Browsers can open",
       ". Each one still has to be paired before it sees anything.",
@@ -1585,6 +1665,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Tokens by day",
     "description": "The last 30 days by provider, zone and model. Cost is the provider's figure, else your price.",
     "keywords": [
+      "openrouter",
+      "price list",
       "Nothing recorded yet.",
       "By zone",
       "By model"
@@ -1597,9 +1679,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Kept on this computer only.",
     "keywords": [
       "Keep usage history",
-      "Plan use over time and tokens per day, for this page and the API.",
+      "Plan use and tokens per day, for this page and the API.",
       "days kept",
-      "Say when the plan is going unused",
+      "Warn when plan goes unused",
       "Shown here and on Schedules only. Never a notification.",
       "% of the weekly plan projected unused before it says so"
     ]
@@ -1610,6 +1692,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Privacy",
     "description": "Everything stays on this machine: no account, telemetry or cloud sync. Data leaves only when you message a cloud model, search the web or connect a service; the statement lists each.",
     "keywords": [
+      "analytics",
+      "keychain",
+      "encrypted",
+      "plain text",
       "Provider API keys are stored in plain text",
       "in the database below, not encrypted or in your OS keychain. Anyone who can read your user profile can read them. Moving them to the keychain is planned."
     ]
@@ -1620,6 +1706,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Chat locks",
     "description": "Lock a chat from its right-click menu. The app password opens every locked chat, including ones with their own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.",
     "keywords": [
+      "idle",
+      "tray",
       "Lock again after",
       "Idle means no input on that screen, or the window is in the tray.",
       "minutes",
@@ -1653,6 +1741,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Database",
     "description": "Gives deleted chats' space back to the disk. Runs only while no chat is working.",
     "keywords": [
+      "vacuum",
+      "sqlite",
+      "compact",
       "Loading…",
       "Chats",
       "Messages",
@@ -1677,7 +1768,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "chat",
       ", including deleted chats",
       "of input served from cache",
-      "Counted for chats since 0.23.2; earlier chats' writes weren't kept",
+      "Counted since 0.23.2",
       "written to cache"
     ]
   },
@@ -1687,11 +1778,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Plaintext markdown storage",
     "description": "Every chat as an editable.md file, synced both ways.",
     "keywords": [
-      "Store chats as markdown files",
+      "Store chats as markdown",
       "Files sync two-way with the database.",
       "Choose an output folder below to start.",
       "Choose folder…",
-      "Stop mirroring to that folder",
+      "Stop mirroring",
       "No output folder set",
       "The old folder",
       "still has",
@@ -1723,7 +1814,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Settings backup & transfer",
     "description": "Providers, zones, skills, MCP servers, memories and preferences in one file. No chats.",
     "keywords": [
-      "Include API keys and tokens",
+      "Include keys and tokens",
       "The file holds your keys and MCP tokens in plain text. Keep it safe.",
       "Provider keys and MCP values are left out.",
       "Choose what to include",
@@ -1747,6 +1838,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Packs",
     "description": "Share zones, skills, MCP servers, saved runs, automations and boards as one file. API keys, tokens, passwords and folder paths are never included.",
     "keywords": [
+      "friend",
+      "install",
+      "updates",
+      "github",
       "Library",
       "A GitHub repo of packs. They appear in the zone library.",
       "Choose what to share",
@@ -1795,6 +1890,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Reset",
     "description": "Deletes everything. The app exits and starts fresh.",
     "keywords": [
+      "attached files",
       "This cannot be undone.",
       "Permanently deletes all chats, zones, projects, tags, providers and files, then exits.",
       "Cancel",

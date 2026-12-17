@@ -51,7 +51,7 @@ export function unreachableText(u: Unreachable): { headline: string; hint: strin
   if (u.kind === "computer") {
     return {
       headline: "Can't reach your computer",
-      hint: "It may be asleep, or Tailscale or Wi-Fi may be off. Your message is kept and sends when it's back.",
+      hint: "It may be asleep, or Tailscale or Wi-Fi may be off. Your message sends when it's back.",
     };
   }
   if (u.cutOff) {

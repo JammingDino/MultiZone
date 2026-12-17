@@ -299,7 +299,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
       {!value.id && (
         <div className="mb-3">
           <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
-            Start from a known service, or fill the fields in yourself.{" "}
+            Start from a known service or fill in the fields.{" "}
             <span className="text-[var(--color-accent)]">Free</span> marks the ones with a standing
             free tier and no card.
           </div>
@@ -336,7 +336,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
           placeholder="http://localhost:11434/v1"
         />
       </Field>
-      <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed — the CLI uses its own sign-in)" : "API key (not needed for a local server)") : "API key (optional)"}>
+      <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed; the CLI signs in itself)" : "API key (not needed for a local server)") : "API key (optional)"}>
         <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="input" placeholder="sk-..." />
       </Field>
       {/* Said where the key is typed rather than only in the privacy statement,

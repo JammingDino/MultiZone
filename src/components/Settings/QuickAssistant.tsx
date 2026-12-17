@@ -22,8 +22,7 @@ export function QuickAssistantSection() {
     <section>
       <h3 className="mb-1 text-sm font-medium">Quick assistant</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        A shortcut that works in any app, even with MultiZone in the tray, opens a small window on the base zone. Each one is
-        saved as a chat tagged Quick.
+        A shortcut that works in any app opens a small window on the base zone. Each is saved as a chat tagged Quick.
       </p>
       <div className="flex flex-col gap-2">
         <ToggleRow

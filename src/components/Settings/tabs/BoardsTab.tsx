@@ -14,7 +14,7 @@ export function BoardsTab() {
   const set = useApp((x) => x.setAppSettings);
   return (
     <div className="flex flex-col gap-6">
-      <section>
+      <section data-search="palm|touch screen|zoom bar">
         <h3 className="mb-1 text-sm font-medium">One finger</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Applies to every board. Two fingers always pan and zoom; a pen always draws.</p>
         <OptionCards
@@ -23,7 +23,7 @@ export function BoardsTab() {
           options={[["auto", "Draws, then pans after a pen", "A finger draws until a pen is used here."], ["pan", "One finger pans", "A pen still draws."], ["draw", "One finger draws"]]}
         />
       </section>
-      <section>
+      <section data-search="handle|small button|notebook|phone">
         <h3 className="mb-1 text-sm font-medium">Panels</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Each folds from its edge. Ctrl+\ (Cmd+\ on a Mac) hides or shows all.</p>
         <ToggleRow label="Clear the board" description="Only the board, plus one button to bring panels back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
@@ -35,7 +35,7 @@ export function BoardsTab() {
         <OptionCards value={s.boardNotebookSide} onChange={(boardNotebookSide) => set({ boardNotebookSide })} options={[["right", "Notebook on the right"], ["left", "Notebook on the left"]]} />
         <div className="mt-3"><OptionCards value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Control size: automatic", "Bigger on dense screens such as 4K at 100%."], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} /></div>
       </section>
-      <section>
+      <section data-search="long press|barrel button|eraser|hold">
         <h3 className="mb-1 text-sm font-medium">Right click</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           The right mouse button and the pen's barrel button.
@@ -117,7 +117,7 @@ export function BoardsTab() {
           options={[["object", "Takes the whole stroke"], ["partial", "Rubs out only what it touches"]]}
         />
       </section>
-      <section>
+      <section data-search="snap|guides|grid|dots|undo|ruler|protractor">
         <h3 className="mb-1 text-sm font-medium">Selection</h3>
         <div className="flex flex-col gap-3">
           <ToggleRow label="Smart guides" description="Lines up with nearby edges and middles." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
@@ -171,7 +171,7 @@ function PenSetups() {
   const pens = cleanPens(raw);
   const put = (id: string, patch: Partial<(typeof pens)[number]>) => set({ boardPens: pens.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
   return (
-    <section>
+    <section data-search="alt+1|steadied|tool colour width">
       <h3 className="mb-1 text-sm font-medium">Pen setups</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
         Up to eight saved pens. Save from a board's right-click menu; switch with Alt+1 to Alt+8.

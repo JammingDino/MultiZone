@@ -443,7 +443,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
       <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
         {share?.active ? (
           <>
-            <button type="button" className={SECONDARY} disabled={busy} onClick={() => void run(() => api.updateChatShare(chatId, { newCode: true }))} title="A new code: the old link stops working for anyone who hasn't joined">
+            <button type="button" className={SECONDARY} disabled={busy} onClick={() => void run(() => api.updateChatShare(chatId, { newCode: true }))} title="New code: the old link stops for anyone yet to join">
               New link
             </button>
             <button type="button" className={`${SECONDARY} hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger)]`} disabled={busy} onClick={() => void run(() => api.endChatShare(chatId))} data-share-stop>

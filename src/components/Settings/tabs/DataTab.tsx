@@ -142,7 +142,7 @@ export function DataTab() {
       {/* Privacy first, because this tab is where someone comes to find out
           what the app is holding, and the two disclosures below are the ones a
           settings panel is otherwise free to leave unsaid. */}
-      <section>
+      <section data-search="telemetry|analytics|cloud sync|keychain|encrypted|plain text">
         <h3 className="mb-3 text-sm font-medium">Privacy</h3>
         <div className="flex flex-col gap-2.5 rounded border border-[var(--color-border)] px-3 py-3 text-xs text-[var(--color-text-muted)]">
           <p>
@@ -163,7 +163,7 @@ export function DataTab() {
       <SpeedSection />
 
       {/* Stats */}
-      <section>
+      <section data-search="vacuum|sqlite|compact">
         <h3 className="mb-3 text-sm font-medium">Database</h3>
         {loadingStats ? (
           <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -238,7 +238,7 @@ export function DataTab() {
               // overstates the cost — often by most of it on agentic turns.
               <span>{formatTokens(tokens.spent.cachedInputTokens)} of input served from cache</span>
             )}
-            <span title="Counted for chats since 0.23.2; earlier chats' writes weren't kept">
+            <span title="Counted since 0.23.2">
               {tokens.cacheWriteTokens === null ? "—" : formatTokens(tokens.cacheWriteTokens)} written to cache
             </span>
           </div>
@@ -251,7 +251,7 @@ export function DataTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file, synced both ways.</p>
 
         <ToggleRow
-          label="Store chats as markdown files"
+          label="Store chats as markdown"
           description={mirrorDir ? "Files sync two-way with the database." : "Choose an output folder below to start."}
           checked={mirrorOn}
           onChange={toggleMirror}
@@ -271,7 +271,7 @@ export function DataTab() {
               <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
               <span className="truncate font-mono text-xs" title={mirrorDir}>{mirrorDir}</span>
               <button
-                type="button" aria-label="Stop mirroring to that folder" title="Stop mirroring to that folder"
+                type="button" aria-label="Stop mirroring" title="Stop mirroring"
                 onClick={() => void moveMirror("")}
                 className="ml-auto shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               >
@@ -341,7 +341,7 @@ export function DataTab() {
       <ImportChatsSection />
 
       {/* Reset */}
-      <section>
+      <section data-search="attached files|exit">
         <h3 className="mb-1 text-sm font-medium">Reset</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Deletes everything. The app exits and starts fresh.</p>
 
@@ -592,7 +592,7 @@ function SettingsTransferSection() {
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">Providers, zones, skills, MCP servers, memories and preferences in one file. No chats.</p>
 
       <ToggleRow
-        label="Include API keys and tokens"
+        label="Include keys and tokens"
         description={
           sel.includeSecrets
             ? "The file holds your keys and MCP tokens in plain text. Keep it safe."
@@ -721,7 +721,7 @@ function ChatLocksSection() {
 
   const canSave = next.length > 0 && next === confirm && (!appPasswordSet || current.length > 0);
   return (
-    <section>
+    <section data-search="password|encrypted|idle|tray">
       <h3 className="mb-1 text-sm font-medium">Chat locks</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
         Lock a chat from its right-click menu. The app password opens every locked chat, including ones with their own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.

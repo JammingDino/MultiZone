@@ -60,7 +60,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
             <div className="text-xs text-[var(--color-text-muted)]">
               {isLocalBrowser()
                 ? "It may have been closed. Start it again and it opens a new tab."
-                : "It may be asleep or on a different network. Nothing is stored on this device, so there is nothing to show until it is back — you stay paired either way."}
+                : "It may be asleep or on another network. Nothing is stored here, so there's nothing to show until it's back. You stay paired."}
             </div>
           </>
         ) : (
@@ -86,7 +86,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
                 wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"));
               }}
               className="mz-tap rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs"
-              title="Same network only; the computer needs Wake-on-LAN turned on"
+              title="Same network only; needs Wake-on-LAN"
             >
               {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
             </button>

@@ -382,7 +382,7 @@ export function PlanReview({
             <DiscardPlan plan={plan} className="text-xs" />
             <button
               onClick={onKeepPlanning}
-              title="Say what to change in the composer; the plan waits until you send"
+              title="Say what to change; the plan waits for you"
               aria-label="Comment"
               disabled={busy}
               className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}

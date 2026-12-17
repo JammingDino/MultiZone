@@ -246,7 +246,7 @@ function SkillPacksSection() {
           </button>
         </div>
       </div>
-      <p className="text-xs text-[var(--color-text-muted)]">Installed by their own CLI; edit them where they were installed.</p>
+      <p className="text-xs text-[var(--color-text-muted)]">Installed by their own CLI. Edit them there.</p>
 
       {showHelp && (
         <div className="mt-3 rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-xs">

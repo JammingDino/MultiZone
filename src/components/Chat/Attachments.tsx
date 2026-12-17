@@ -393,13 +393,13 @@ export function AudioModeRow({ tray }: { tray: AttachmentTray }) {
       <AudioModeChip
         label="use it"
         active={!tray.review}
-        title="Put the transcript straight into the message box as soon as it's ready."
+        title="Put the transcript in the message box when ready."
         onClick={() => tray.setReview(false)}
       />
       <AudioModeChip
         label="review first"
         active={tray.review}
-        title="Keep the transcript on its chip so you can read and correct it before sending."
+        title="Keep the transcript on its chip to check before sending."
         onClick={() => tray.setReview(true)}
       />
     </div>
@@ -567,7 +567,7 @@ export function AttachmentPreview({
           {onUse && (
             <button
               onClick={onUse}
-              title="Move this transcript into the message box and remove the attachment"
+              title="Move the transcript to the message box"
               className={`shrink-0 rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}
             >
               Use as message

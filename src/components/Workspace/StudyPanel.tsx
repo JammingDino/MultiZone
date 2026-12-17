@@ -209,7 +209,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             type="button"
             disabled={overview.dueCount === 0}
             onClick={() => openStudyTab(studyReviewTab(projectId), "Review")}
-            title="Review in a tab beside the chat, at full size"
+            title="Review in a tab, full size"
             className="flex items-center justify-center rounded border border-[var(--color-border)] px-2 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
           >
             <SquareArrowOutUpRight size={12} />
@@ -232,7 +232,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             type="button"
             disabled={adding}
             onClick={addSources}
-            title="Copy files into the project's folder and index them"
+            title="Copy files into the project and index them"
             className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-60"
           >
             {adding ? <Loader2 size={12} className="animate-spin" /> : <FilePlus size={12} />}
@@ -426,7 +426,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
                   {[s.items && `${s.items} card${s.items === 1 ? "" : "s"}`, s.cited && `cited ${s.cited}×`].filter(Boolean).join(" · ")}
                 </span>
               )}
-              <button type="button" aria-label={`Open ${s.path} on the desk`} title="Open on the desk: the source with a board beside it"
+              <button type="button" aria-label={`Open ${s.path} on the desk`} title="Open the source with a board beside it"
                 onClick={() => { setError(null); openOnDesk(projectId, s.path).catch((e) => setError(plainError(e))); }}
                 className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
                 <PenLine size={11} />

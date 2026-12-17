@@ -806,7 +806,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               data-zone-model=""
               onClick={() => setModelOpen((v) => !v)}
               aria-expanded={modelOpen}
-              title="Which provider and model this zone runs on"
+              title="Provider and model for this zone"
               className="input flex min-w-0 flex-1 items-center gap-2 text-left hover:border-[var(--color-accent)]"
             >
               <span className="truncate">{modelLabel}</span>
@@ -1220,7 +1220,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {/* Questions mid-task (0.24): `ask_user: "off"` makes the tool answer "decide yourself" at once. */}
           {tools.includes("ask_user") && (
             <ToggleRow
-              label="Ask me questions while it works"
+              label="Ask me while it works"
               description="It asks when a choice is yours. Off: it decides itself. Scheduled runs and sub-agents never wait."
               checked={askUserOn}
               onChange={(on) => {
@@ -1235,7 +1235,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {/* A kept browser profile (docs/BROWSER.md): `browser_profile: true` in the tool config; off by default. */}
           {tools.includes("browser") && (
             <ToggleRow
-              label="Keep this zone's browser logged in"
+              label="Keep browser logged in"
               description="Cookies and logins stay in this zone's own profile, never yours. Wipe it in Settings → Runs."
               checked={browserKept}
               onChange={(on) => {
@@ -1359,7 +1359,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {!isLeader && (
             <>
               <ToggleRow
-                label="Sub-agents only when I ask"
+                label="Sub-agents when asked"
                 description="Off: it starts helpers and asks other zones on its own."
                 checked={agentsMode === "on_request"}
                 onChange={(on) => setToolConfig(setAgentsMode(toolConfig, on ? "on_request" : "auto"))}
@@ -1399,7 +1399,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {moreOpen && (
             <div className="mt-4 flex flex-col gap-5">
               <div className="grid gap-4 sm:grid-cols-2 [&>label]:mb-0">
-                <Field label="If the provider fails, answer with">
+                <Field label="If provider fails, use">
                   <select
                     value={fallbackZoneId ?? ""}
                     onChange={(e) => setFallbackZoneId(e.target.value || null)}
@@ -1419,7 +1419,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                     onChange={(e) => setTtsVoice(e.target.value)}
                     className="input"
                     placeholder="Default (Settings → Speech)"
-                    title="A voice name such as alloy or nova. Empty uses the default voice."
+                    title="A voice name such as alloy or nova. Empty: default."
                     spellCheck={false}
                   />
                 </Field>

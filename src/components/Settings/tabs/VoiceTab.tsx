@@ -87,7 +87,7 @@ export function VoiceTab() {
         )}
       </section>
 
-      <section>
+      <section data-search="whisper|speaker|diarization">
         <h3 className="mb-1 text-sm font-medium">Notebook transcription</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           What notebooks transcribe with. Local keeps audio here; a provider receives the audio.
@@ -113,7 +113,7 @@ export function VoiceTab() {
           )}
           {appSettings.notebookSttProviderId && (
             <ToggleRow
-              label="Use the provider's speaker labels"
+              label="Use provider speaker labels"
               description="Uses the provider's speaker labels. Otherwise voices are told apart here."
               checked={appSettings.notebookProviderSpeakers !== false}
               onChange={(notebookProviderSpeakers) => setAppSettings({ notebookProviderSpeakers })}
@@ -180,7 +180,7 @@ export function VoiceTab() {
 
         <div className="mt-4">
           <ToggleRow
-            label="Include timestamps and language"
+            label="Timestamps and language"
             description="Timings and detected language, where supported."
             checked={appSettings.sttUploadMetadata}
             onChange={(sttUploadMetadata) => setAppSettings({ sttUploadMetadata })}
@@ -279,7 +279,7 @@ export function VoiceTab() {
         />
       </section>
 
-      <section>
+      <section data-search="re-upload|billed">
         <h3 className="mb-1 text-sm font-medium">Live transcription</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Re-transcribes on an interval. Each pass is a full request: free locally, billed per call when hosted.

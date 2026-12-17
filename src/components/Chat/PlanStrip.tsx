@@ -351,7 +351,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             </button>
             <button
               onClick={() => focusWorkspace("plan")}
-              title="Every step's detail, one at a time, in the Plan panel"
+              title="Step details, in the Plan panel"
               className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
             >
               <Maximize2 size={10} /> Full detail
@@ -359,7 +359,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             {draft && (
               <button
                 onClick={() => keepPlanning(chatId)}
-                title="Say what to change in the composer; the plan waits until you send"
+                title="Say what to change; the plan waits for you"
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
               >
                 <MessageSquare size={11} /> Comment

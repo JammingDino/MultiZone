@@ -93,3 +93,14 @@ test("hits group by tab, best tab first, and marks become runs", () => {
     { text: "ey", hit: false },
   ]);
 });
+
+test("words the labels no longer show still find their setting (R7)", () => {
+  const has = (q, heading) => searchSettings(SETTINGS_INDEX, q).some((h) => h.entry.heading === heading);
+  assert.ok(has("searxng", "Web search"));
+  assert.ok(has("palm", "One finger"));
+  assert.ok(has("telemetry", "Privacy"));
+  assert.ok(has("catch up", "Automations"));
+  assert.ok(has("winner", "Sub-agents"));
+  assert.ok(has("funnel", "Live sharing"));
+  assert.ok(has("cat -n", "Reading files"));
+});

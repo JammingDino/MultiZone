@@ -589,7 +589,7 @@ export function QuizBlock({ setId, title, questions }: QuizData) {
               type="button"
               onClick={() => clear()}
               className="flex items-center gap-1 text-[11px] hover:text-[var(--color-text)]"
-              title="Clear the answers on screen; the record of past answers is kept"
+              title="Clear answers on screen (the record is kept)"
             >
               <RotateCcw size={11} /> Retry
             </button>

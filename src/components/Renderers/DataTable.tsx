@@ -324,7 +324,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
         )}
         <button
           onClick={() => setComposerDraft(tableReference(matrix, order), "append")}
-          title="Put these rows in the composer, so the next turn works from them"
+          title="Put these rows in the composer"
           className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
         >
           <Quote size={11} /> ask about this

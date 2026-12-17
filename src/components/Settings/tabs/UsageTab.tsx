@@ -232,7 +232,7 @@ export function PriceCell({ model, onSaved }: { model: string; onSaved?: () => v
       ))}
       <button onClick={save} className="rounded px-1.5 py-0.5 text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]">Save</button>
       <button onClick={() => { setDraft(null); setBad(false); }} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
-      {bad && <span role="alert" className="w-full text-red-500">Numbers of 0 or more; input and output are both needed.</span>}
+      {bad && <span role="alert" className="w-full text-red-500">Numbers of 0 or more; input and output are required.</span>}
     </span>
   );
 }
@@ -268,7 +268,7 @@ function AllTime({ lifetime: l }: { lifetime: LifetimeUsage }) {
   return (
     <p data-usage-all-time className="mt-3 text-xs text-[var(--color-text-muted)]">
       All time: {formatTokens(l.spent.inputTokens)} input, {formatTokens(l.spent.cachedInputTokens)} cached,{" "}
-      <span title="Counted for chats since 0.23.2; earlier chats' writes weren't kept">
+      <span title="Counted since 0.23.2">
         {writes} cache writes{l.cacheWrite1hTokens ? ` (${formatTokens(l.cacheWrite1hTokens)} kept an hour)` : ""}
       </span>
       , {formatTokens(l.spent.outputTokens)} output, across {l.chats} chat{l.chats === 1 ? "" : "s"}{l.deletedChats > 0 ? ", including deleted chats" : ""}.
@@ -332,7 +332,7 @@ function PeriodTable({ daily, plans }: { daily: UsageDay[]; plans: UsageHistory[
             <tr>
               {["", "Plan use", "Requests", "Tokens", "Share", "Cost"].map((h, i) => (
                 <th key={h || i} className={`border-b border-[var(--color-border)] px-2 py-1.5 font-normal ${i ? "text-right" : ""}`}
-                  title={h === "Plan use" ? "How much the weekly plan rose in this period, as the app saw it" : undefined}>{h}</th>
+                  title={h === "Plan use" ? "How much the weekly plan rose this period" : undefined}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -500,7 +500,7 @@ export function UsageTab() {
         )}
       </section>
 
-      <section>
+      <section data-search="openrouter|price list">
         <h3 className="mb-1 text-sm font-medium">Tokens by day</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           The last 30 days by provider, zone and model. Cost is the provider's figure, else your price.
@@ -526,7 +526,7 @@ export function UsageTab() {
         <div className="flex flex-col gap-2">
           <ToggleRow
             label="Keep usage history"
-            description="Plan use over time and tokens per day, for this page and the API."
+            description="Plan use and tokens per day, for this page and the API."
             checked={appSettings.usageHistory}
             onChange={(v) => setAppSettings({ usageHistory: v })}
           />
@@ -540,7 +540,7 @@ export function UsageTab() {
             <span className="text-xs text-[var(--color-text-muted)]">days kept</span>
           </label>
           <ToggleRow
-            label="Say when the plan is going unused"
+            label="Warn when plan goes unused"
             description="Shown here and on Schedules only. Never a notification."
             checked={appSettings.usageNudge}
             onChange={(v) => setAppSettings({ usageNudge: v })}

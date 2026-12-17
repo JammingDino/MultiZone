@@ -248,7 +248,7 @@ export function MemoryTab() {
                   {n.stale && (
                     <span
                       className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-accent)]"
-                      title="Something under it changed after its summary was written"
+                      title="Changed since its summary"
                       aria-label="Summary out of date"
                     />
                   )}
@@ -276,7 +276,7 @@ export function MemoryTab() {
   return (
     <div className="flex flex-col gap-6">
       {askDialog}
-      <section>
+      <section data-search="topic cap|entry cap|pinned">
         <h3 className="mb-1 text-sm font-medium">Memory</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Facts zones with the <span className="font-mono">Memory</span> tool save. Pinned ones go with every
@@ -286,13 +286,13 @@ export function MemoryTab() {
           until the chat is opened.
         </p>
         <ToggleRow
-          label="Let the model save memories"
+          label="Model can save memories"
           description="Off, it can still read and forget them, and only you add new ones."
           checked={appSettings.memoryAutoSave !== false}
           onChange={(v) => setAppSettings({ memoryAutoSave: v })}
         />
         <ToggleRow
-          label="Topic map in the system prompt"
+          label="Topic map in prompt"
           description="Lists top-level topics so the model can open one and file facts under it."
           checked={appSettings.memoryMap !== false}
           onChange={(v) => setAppSettings({ memoryMap: v })}
@@ -345,7 +345,7 @@ export function MemoryTab() {
                       <button
                         onClick={() => newTopic(g.memories[0]).catch(reportError("Couldn't add the topic"))}
                         className={`${textBtn} flex items-center gap-1 text-[var(--color-text-muted)]`}
-                        title="Add a topic to file this scope's memories under"
+                        title="Add a topic"
                       >
                         <FolderPlus size={12} /> New topic
                       </button>

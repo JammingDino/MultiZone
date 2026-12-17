@@ -166,7 +166,7 @@ export function ApiTab() {
         )}
       </section>
 
-      <section>
+      <section data-search="address|browser|pair">
         <h3 className="mb-1 text-sm font-medium">Network access</h3>
         <p className="mb-2 text-xs text-[var(--color-text-muted)]">Open MultiZone in a browser on another machine and pair it like a phone.</p>
         {/* Read per request by the server, so no restart: just the setting. */}

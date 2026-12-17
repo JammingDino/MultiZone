@@ -176,7 +176,7 @@ export function AutomationsTab() {
         </section>
       )}
 
-      <section>
+      <section data-search="webhook|folder|mail|pull request|catch up|carry on|calendar">
         <h3 className="mb-1 text-sm font-medium">Automations</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Runs that start themselves: on a file, webhook, schedule, email, calendar event or GitHub issue. They use the zone's normal tools and approvals, with the shell sandbox on, and only while MultiZone is running.
@@ -184,7 +184,7 @@ export function AutomationsTab() {
         {!draft && (
           <div className="flex gap-2">
             <button onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
-            <button onClick={replyPreset} className={BTN} title="A new Gmail message gets a draft reply for you to approve">Reply to emails</button>
+            <button onClick={replyPreset} className={BTN} title="New Gmail gets a draft reply for you to approve">Reply to emails</button>
           </div>
         )}
       </section>
@@ -216,7 +216,7 @@ export function AutomationsTab() {
               <Field label="Folder">
                 <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
               </Field>
-              <Field label="Files (patterns, comma-separated)">
+              <Field label="File patterns, comma-separated">
                 <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
               </Field>
               <Field label="On">
@@ -294,7 +294,7 @@ export function AutomationsTab() {
               <Field label="Only from (contains)">
                 <input className={INPUT} value={draft.config.from ?? ""} onChange={(e) => setConfig({ from: e.target.value })} placeholder="bank.com" />
               </Field>
-              <Field label="Only with subject (contains)">
+              <Field label="Subject contains">
                 <input className={INPUT} value={draft.config.subject ?? ""} onChange={(e) => setConfig({ subject: e.target.value })} />
               </Field>
             </>
@@ -383,23 +383,23 @@ export function AutomationsTab() {
             <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no cap" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
           </Field>
           <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">At the cap it pauses and tells you. Counts only models with a known price.</p>
-          <Field label="At most this many runs an hour">
+          <Field label="Max runs per hour">
             <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
           </Field>
           {closed && (
             <div className="mb-2" data-while-closed>
               <div className="mb-1 text-xs font-medium">If MultiZone closes</div>
               <ToggleRow
-                label="Carry on a run that was cut off"
+                label="Resume cut-off runs"
                 description="Resumes from its last finished step. If it was mid-command or mid-change, it waits and asks you. Off: marked failed."
                 checked={!!draft.carryOn}
                 onChange={(v) => set({ carryOn: v })}
               />
               {"catchUp" in closed ? (
                 <>
-                  <ToggleRow label="Catch up on what it missed" description={closed.catchUp} checked={(draft.catchUp ?? 0) > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
+                  <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={(draft.catchUp ?? 0) > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
                   {(draft.catchUp ?? 0) > 0 && (
-                    <Field label="Catch up on at most (1 to 50)">
+                    <Field label="Catch up on up to (1 to 50)">
                       <input type="number" min={1} max={50} className={INPUT} value={draft.catchUp} onChange={(e) => set({ catchUp: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} />
                     </Field>
                   )}
@@ -577,7 +577,7 @@ function GoogleSection() {
   usePoll(load, 3000, !status?.connected || status.signingIn || !!status.needsReconnect);
 
   return (
-    <section>
+    <section data-search="oauth|compose|send|draft|read-only">
       <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
         Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent unless you turn on drafts below.

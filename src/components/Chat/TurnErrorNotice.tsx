@@ -90,7 +90,7 @@ function UnsentCard({ chatId }: { chatId: string }) {
               <button
                 onClick={() => wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"))}
                 className={CARD_BUTTON}
-                title="Same network only; the computer needs Wake-on-LAN turned on"
+                title="Same network only; needs Wake-on-LAN"
               >
                 {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
               </button>

@@ -104,7 +104,7 @@ export function RemoteTab() {
 function PhoneMode() {
   const on = phoneMode() === "computer";
   return (
-    <section className="rounded-lg border border-[var(--color-border)] p-3">
+    <section className="rounded-lg border border-[var(--color-border)] p-3" data-search="api-key|cli providers|local mcp">
       <h3 className="mb-1 text-base font-medium">Connect to my computer <HelpLink topic="phone-and-pairing" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
       <ToggleRow
         label={on ? "On: use your computer from this phone" : "Off: this phone works on its own"}
@@ -211,7 +211,7 @@ function LiveSharing() {
     else setDraft(String(cap));
   };
   return (
-    <section>
+    <section data-search="funnel|public link|spending cap|daily limit|guest tools">
       <h3 className="mb-1 text-sm font-medium">Live sharing</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
         Share a chat from its header: guests on your network or Tailscale join live from a link. You pay for their messages, up to a daily limit each. A public link is off by default.

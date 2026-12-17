@@ -142,7 +142,7 @@ export function ChatTab() {
           ]}
         />
       </section>
-      <section>
+      <section data-search="activity rail|thinking|tool steps">
         <h3 className="mb-2 text-sm font-medium">Messages</h3>
         <div className="flex flex-col gap-2">
           <ToggleRow
@@ -165,7 +165,7 @@ export function ChatTab() {
           />
         </div>
       </section>
-      <section>
+      <section data-search="sampling|memories|skills">
         <h3 className="mb-1 text-sm font-medium">Zone edits and old chats</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           The zone's prompt, tools and approvals stay fixed. Its model still follows the chat.
@@ -177,7 +177,7 @@ export function ChatTab() {
           onChange={(v) => setAppSettings({ zoneSnapshots: v ? "keep" : "live" })}
         />
       </section>
-      <section>
+      <section data-search="resets|continue|weekly">
         <h3 className="mb-1 text-sm font-medium">Usage limits</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Shows your plan's 5-hour and weekly use beside the zone picker.
@@ -396,7 +396,7 @@ export function AgentsTab() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   return (
     <div className="flex flex-col gap-6">
-      <section>
+      <section data-search="loop|steps|backstop">
         <h3 className="mb-1 text-sm font-medium">Max task length</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           The most tool steps one response may take.
@@ -439,7 +439,7 @@ export function AgentsTab() {
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
         </div>
       </section>
-      <section>
+      <section data-search="write folders|network|read files">
         <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           {IS_MAC
@@ -456,7 +456,7 @@ export function AgentsTab() {
           ]}
         />
       </section>
-      <section>
+      <section data-search="searxng|json|search engines">
         <h3 className="mb-1 text-sm font-medium">Web search</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Your own SearXNG server, tried first (needs “json” in search.formats). Empty: built-in engines.
@@ -473,7 +473,7 @@ export function AgentsTab() {
           className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs"
         />
       </section>
-      <section>
+      <section data-search="chrome|brave|edge|logins">
         <h3 className="mb-1 text-sm font-medium">Agent browser</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Used by zones with browser tools, in a throwaway profile with none of your logins. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.
@@ -507,7 +507,7 @@ export function AgentsTab() {
           onChange={(v) => setAppSettings({ toolsOnDemand: v })}
         />
       </section>
-      <section>
+      <section data-search="json|misspelled|quoted|replay">
         <h3 className="mb-1 text-sm font-medium">When a step goes wrong</h3>
         <ToggleRow
           label="Repair tool calls"
@@ -645,7 +645,7 @@ export function AgentsTab() {
         />
       </section>
       <PromptSectionDefaults />
-      <section>
+      <section data-search="approve|looks good|go ahead">
         <h3 className="mb-1 text-sm font-medium">Plan mode</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Whether the model may start plan mode itself. You can always use /plan.
@@ -731,7 +731,7 @@ export function AgentsTab() {
           ]}
         />
       </section>
-      <section>
+      <section data-search="compete|winner|restore|never edit">
         <h3 className="mb-2 text-sm font-medium">Sub-agents</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           For zones that don't choose. On a smaller plan, pick Only when I ask.
@@ -753,7 +753,7 @@ export function AgentsTab() {
           />
         </div>
       </section>
-      <section>
+      <section data-search="background|composer">
         <h3 className="mb-2 text-sm font-medium">Reviewer</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           A read-only agent checks file changes and flags problems. Fix puts its prompt in the composer.
