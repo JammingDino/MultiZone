@@ -58,6 +58,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   browser_steps: { method: "GET", path: "/api/chats/:id/browser/steps" },
   browser_take_over: { method: "POST", path: "/api/chats/:id/browser/take-over" },
   browser_view: { method: "GET", path: "/api/chats/:id/browser" },
+  browser_window: { method: "POST", path: "/api/chats/:id/browser/window" },
   browser_wipe_profile: { method: "DELETE", path: "/api/browser/profiles/:zoneId" },
   calc_text: { method: "POST", path: "/api/calc" },
   cancel_goal: { method: "POST", path: "/api/goals/:id/cancel" },

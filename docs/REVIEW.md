@@ -14,7 +14,7 @@ From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has start
 | R2 | Bottom bars don't line up with no keyboard attached | Built, for the next release (0.23.10). Yours to judge once you have it. |
 | R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | Built, for the next release (0.23.10). Yours to judge once you have it. Opacity is there too. |
 | R4 | The main page is overloaded and needs a redesign | Three designs ready, with pictures: see Q8. Nothing is built until you say yes |
-| R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | To do |
+| R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | Built, for the next release (0.23.10): **Open window** in the Browser pane, or the agent opens it, and you use the same page with mouse, keyboard, pen or touch. Not yet tried on Windows: the list is in BROWSER.md |
 | R6 | An agent must be able to set up all of automations, and of goals | Built, for the next release (0.23.10): an agent can find and set up every part of both. You still approve each one |
 | R7 | Labels and descriptions are too wordy | Built, for the next release (0.23.10): about 3,000 words cut, a quarter of the text in Settings. The home screen waits for Q8 |
 | R8 | Connecting things should be easier and more obvious | To do |

@@ -151,6 +151,10 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         "input" if p.ends_with("/browser/input") => {
             Some("this is the user's own hand on a browser they took over; the `browser_*` tools drive it, and ask before a submit")
         }
+        "take-over" | "window" if p.contains("/browser/") => {
+            Some("who drives the browser is the user's to say; the `browser_show` tool gives them a window and the controls, and they hand back")
+        }
+        "browser" if p.starts_with("/api/chats/") && method.eq_ignore_ascii_case("DELETE") => Some("`browser_close` closes your browser, once the user has handed it back"),
         "approve" if p.starts_with("/api/mcp/") => {
             Some("an MCP server's command runs on the user's computer, so only they approve it, in Settings → MCP; tell them it is waiting there")
         }
@@ -311,6 +315,10 @@ mod tests {
         // The other two places the user's yes is given: an automation's approval step, a browser submit.
         assert!(refusal("POST", "/api/trigger-runs/r1/answer").unwrap().contains("the user's answer"));
         assert!(refusal("POST", "/api/chats/abc/browser/input").unwrap().contains("ask before a submit"));
+        for p in ["/api/chats/abc/browser/window", "/api/chats/abc/browser/take-over", "/api/chats/abc/browser/take-over?x=1"] {
+            assert!(refusal("POST", p).unwrap().contains("browser_show"), "{p}");
+        }
+        assert!(refusal("DELETE", "/api/chats/abc/browser").is_some() && refusal("GET", "/api/chats/abc/browser").is_none());
         assert!(refusal("POST", "/api/chats/abc/terminals/t1/input").is_none(), "asked about as shell");
         assert!(refusal("POST", "/api/study/questions/q1/answer").is_none());
         // A message the user is holding back is not the model's to send (12).

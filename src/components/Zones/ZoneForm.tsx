@@ -756,6 +756,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   };
   const askUserOn = (() => { try { return JSON.parse(toolConfig || "{}").ask_user !== "off"; } catch { return true; } })();
   const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
+  const browserPops = (() => { try { return JSON.parse(toolConfig || "{}").browser_show_unattended === true; } catch { return false; } })();
   const browserKept = (() => { try { return JSON.parse(toolConfig || "{}").browser_profile === true; } catch { return false; } })();
   const nudgeAsk = (() => { try { return String(JSON.parse(toolConfig || "{}").nudge_ask ?? ""); } catch { return ""; } })();
   const mcpSearch = (() => { try { return String(JSON.parse(toolConfig || "{}").mcp_tool_search ?? ""); } catch { return ""; } })();
@@ -1213,7 +1214,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {/* The agent's browser has its own switch here so it isn't buried in the tool tree (Web group). */}
           <ToggleRow
             label="Use a browser"
-            description="The agent drives Chrome or Edge in a fresh, signed-out profile. You can watch and take over."
+            description="The agent drives Chrome or Edge in a fresh, signed-out profile. Watch it, or open its window and take over."
             checked={tools.includes("browser")}
             onChange={() => toggleTool("browser")}
           />
@@ -1242,6 +1243,21 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 try {
                   const o = JSON.parse(toolConfig || "{}");
                   if (on) o.browser_profile = true; else delete o.browser_profile;
+                  setToolConfig(JSON.stringify(o));
+                } catch { /* the JSON is mid-edit in More options; leave it */ }
+              }}
+            />
+          )}
+          {/* A run nobody watches asks before it puts a window on the screen: `browser_show_unattended: true` lets it. */}
+          {tools.includes("browser") && (
+            <ToggleRow
+              label="Goals and automations may open its window"
+              description="Off: they ask first and wait. In a chat you're in, the agent can always open it."
+              checked={browserPops}
+              onChange={(on) => {
+                try {
+                  const o = JSON.parse(toolConfig || "{}");
+                  if (on) o.browser_show_unattended = true; else delete o.browser_show_unattended;
                   setToolConfig(JSON.stringify(o));
                 } catch { /* the JSON is mid-edit in More options; leave it */ }
               }}

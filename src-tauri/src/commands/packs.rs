@@ -489,8 +489,8 @@ fn renamed_skill_md(raw: &str, name: &str) -> String {
 
 /// A zone from a pack's zone, MCP ids remapped; provider, model and fallback left for this machine.
 /// Zone `toolConfig` keys that are this machine's own: the sandbox's extra
-/// writable folders, keeping a browser profile and the saved secrets it may use. A pack neither carries nor sets them.
-pub(super) const MACHINE_KEYS: [&str; 3] = ["shell_sandbox_allow", "browser_profile", "secrets"];
+/// writable folders, keeping a browser profile, opening its window unattended and the saved secrets it may use. A pack neither carries nor sets them.
+pub(super) const MACHINE_KEYS: [&str; 4] = ["shell_sandbox_allow", "browser_profile", "browser_show_unattended", "secrets"];
 
 /// `toolConfig` text without [`MACHINE_KEYS`]; anything that isn't a JSON object stays as it is.
 pub(super) fn without_machine_keys(tool_config: &str) -> String {

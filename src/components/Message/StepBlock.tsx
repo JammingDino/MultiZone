@@ -24,6 +24,7 @@ import { SavedFileChip } from "@/components/Renderers/SavedFileChip";
 import { PlanBlock, PlanCard, toPlanData, toPlanProposal } from "@/components/Renderers/PlanBlock";
 import { CheatsheetBlock, FlashcardDeckBlock, ProbeBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { ToolVisual, hasToolVisual } from "./visuals/ToolVisual";
+import { BrowserVisual } from "./visuals/BrowserVisual";
 import { RememberedLine } from "./visuals/StateVisual";
 import { familyIcon } from "./visuals/familyIcon";
 import { ToolChangedFiles, useToolChangeCount } from "./TurnChanges";
@@ -534,6 +535,9 @@ function renderToolOutput(
   }
   if (name === "exit_plan_mode") {
     return toPlanProposal(parsed) ? <PlanCard chatId={chatId} result={parsed} /> : null;
+  }
+  if (name === "browser_show") {
+    return <BrowserVisual name={name} args={args} result={parsed} />;
   }
   if (name === "present_file") {
     if (typeof parsed.path !== "string") return null;

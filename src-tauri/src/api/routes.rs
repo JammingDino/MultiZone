@@ -267,10 +267,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
     r("POST", "/api/chats/:id/terminals/:terminalId/input", "Type into a terminal ({input, submit?}); submit: false sends no newline"),
     r("DELETE", "/api/chats/:id/terminals/:terminalId", "Stop a terminal and everything it started"),
-    r("GET", "/api/chats/:id/browser", "The agent's browser in this chat (docs/BROWSER.md): {open, url, title, takenOver, browser, profile, tabs, image}; image is a JPEG data URL of the page now, left out with ?image=false"),
+    r("GET", "/api/chats/:id/browser", "The agent's browser in this chat (docs/BROWSER.md): {open, url, title, takenOver, shown (it is in a window of its own on the computer running MultiZone), reason (why the agent opened that window), canShow, browser, profile, tabs, image}; image is a JPEG data URL of the page now, left out with ?image=false, and null while the user has it in the window. Refused to app_read while the user has the controls"),
     r("GET", "/api/chats/:id/browser/steps", "Every browser step in the chat, oldest first: [{id, action, url, title, createdAt}]; each step's screenshot is GET /api/browser/shots/:id"),
     r("GET", "/api/browser/shots/:id", "One browser step's screenshot: {image} as a JPEG data URL"),
-    r("POST", "/api/chats/:id/browser/take-over", "Take over the chat's browser ({on: true}: the agent's next browser step waits) or hand it back ({on: false})"),
+    r("POST", "/api/chats/:id/browser/take-over", "Take over the chat's browser ({on: true}: the agent's next browser step waits) or hand it back ({on: false}). Not for app_control"),
+    r("POST", "/api/chats/:id/browser/window", "Put the chat's browser in a real window on the computer running MultiZone, the controls the user's ({on: true}), or take the window away and hand back ({on: false}); same tabs, page and sign-ins. {shown, url, title, window}. Not for app_control: an agent has browser_show"),
     r("POST", "/api/chats/:id/browser/input", "Drive the browser while taken over: {input: {kind: \"click\", x, y} | {kind: \"type\", text} | {kind: \"key\", key} | {kind: \"scroll\", dy} | {kind: \"open\", url} | {kind: \"back\"}}; x/y are page pixels of the 1280×800 view"),
     r("GET", "/api/browser/profiles", "The browser profiles zones keep between runs (tool_config browser_profile: true; docs/BROWSER.md): [{zoneId, zoneName, path, bytes, inUse}]"),
     r("DELETE", "/api/browser/profiles/:zoneId", "Wipe a zone's kept browser profile (its cookies and logins): closes that zone's browser if open, deletes the folder; {wiped}"),
@@ -824,6 +825,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("browser::browser_steps", Route("GET /api/chats/:id/browser/steps")),
     ("browser::browser_shot", Route("GET /api/browser/shots/:id -> image")),
     ("browser::browser_take_over", Route("POST /api/chats/:id/browser/take-over")),
+    ("browser::browser_window", Route("POST /api/chats/:id/browser/window")),
     ("browser::browser_input", Route("POST /api/chats/:id/browser/input")),
     ("browser::browser_close", Route("DELETE /api/chats/:id/browser")),
     ("browser::browser_profiles", Route("GET /api/browser/profiles")),
@@ -1145,6 +1147,14 @@ async fn agent_zone_check(db: &sqlx::SqlitePool, body: &mut commands::zones::Zon
         )));
     }
     body.tool_config = Some(kept);
+    // So is whether an unattended run may put a browser window on their screen.
+    let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
+    let pops = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).is_some_and(|v| v["browser_show_unattended"] == true);
+    if pops(body.tool_config.as_deref()) && !pops(stored.as_deref()) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "whether unattended runs may open a browser window on the user's screen is theirs to switch on, in the zone's settings".into(),
+        )));
+    }
     Ok(())
 }
 
@@ -2316,10 +2326,14 @@ pub async fn stop_terminal(
 // ── The agent's browser (docs/BROWSER.md) ────────────────────────────────────
 
 pub async fn browser_view(
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let image = q.get("image").map(|v| v != "false");
+    if agent.is_some() && crate::browser::is_taken(&id).await {
+        return Err(ApiError(crate::error::AppError::Invalid("the user has the controls of this browser, so what it shows is theirs; a browser_* step waits until they hand back".into())));
+    }
     Ok(Json(commands::browser::browser_view(id, image).await?).into_response())
 }
 
@@ -2336,6 +2350,11 @@ pub async fn browser_take_over(Path(id): Path<String>, Json(body): Json<Value>) 
     let on = b(&body, "on").ok_or_else(|| ApiError(crate::error::AppError::Invalid("`on` (true or false) is required".into())))?;
     commands::browser::browser_take_over(id, on).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn browser_window(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let on = b(&body, "on").ok_or_else(|| ApiError(crate::error::AppError::Invalid("`on` (true or false) is required".into())))?;
+    Ok(Json(commands::browser::browser_window(id, on).await?).into_response())
 }
 
 pub async fn browser_input(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
@@ -4850,6 +4869,9 @@ mod tests {
         assert_eq!(write("z", Some(r#"{"secrets":["MINE"]}"#)).await.ok().unwrap().0, json!({"secrets": ["MINE"]}), "sent back as read");
         assert_eq!(write("z", None).await.ok().unwrap().0, json!({"secrets": ["MINE"]}));
         assert_eq!(write("new", None).await.ok().unwrap().0, json!({}));
+        // Nor lets its own unattended runs put a browser window on the user's screen.
+        assert!(write("z", Some(r#"{"browser_show_unattended":true}"#)).await.unwrap_err().0.to_string().contains("theirs to switch on"));
+        assert!(write("z", Some(r#"{"browser_show_unattended":false}"#)).await.is_ok());
         // Nor through the settings row that holds their names.
         let agent = Some(axum::Extension(crate::api::FromAgent));
         assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());

@@ -860,6 +860,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::browser::browser_steps,
         commands::browser::browser_shot,
         commands::browser::browser_take_over,
+        commands::browser::browser_window,
         commands::browser::browser_input,
         commands::browser::browser_close,
         commands::browser::browser_profiles,

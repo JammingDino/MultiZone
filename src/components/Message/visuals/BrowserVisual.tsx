@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { Globe, MonitorPlay } from "lucide-react";
 import { browserShot } from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { useBrowserState } from "@/lib/browserState";
+import { usePaneChatId } from "@/lib/paneChat";
+import { onComputer } from "@/lib/remote/transport";
+import { BrowserWindowButton } from "@/components/Workspace/BrowserPanel";
 
 /**
  * A browser step (docs/BROWSER.md): where the page ended up and what it looked
@@ -12,6 +16,8 @@ export function BrowserVisual({ name, args, result }: { name: string; args: any;
   const shotId = typeof result.shot === "string" ? result.shot : null;
   const [src, setSrc] = useState<string | null>(null);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
+  const chatId = usePaneChatId();
+  const browser = useBrowserState(chatId);
   useEffect(() => {
     if (!shotId) return;
     let live = true;
@@ -25,6 +31,9 @@ export function BrowserVisual({ name, args, result }: { name: string; args: any;
   const title = typeof result.title === "string" ? result.title : "";
   const elements = Array.isArray(result.elements) ? result.elements.length : null;
   const what =
+    result.skipped ? "Not done: you had the browser" :
+    name === "browser_show" ? (onComputer() ? "Opened the browser in its own window" : "Opened the browser window on the computer running MultiZone") :
+    name === "browser_hide" ? "Hid the browser window" :
     name === "browser_click" ? `Clicked ${quote(result.clicked ?? args?.text ?? (args?.ref != null ? `[${args.ref}]` : ""))}` :
     name === "browser_type" ? `Typed ${quote(result.typed)}${args?.enter ? " and pressed Enter" : ""}` :
     name === "browser_key" ? `Pressed ${args?.key ?? ""}` :
@@ -40,20 +49,35 @@ export function BrowserVisual({ name, args, result }: { name: string; args: any;
 
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] text-xs" data-testid="browser-step">
-      <div className="flex items-center gap-1.5 border-b border-[var(--color-border)] px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--color-border)] px-2 py-1.5">
         <Globe size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-        <span className="shrink-0 font-medium">{what}</span>
-        {url && <span className="min-w-0 truncate text-[var(--color-text-muted)]" title={url}>{title || url}</span>}
+        <span className="max-w-[calc(100%-1.25rem)] truncate font-medium" title={what}>{what}</span>
+        {url && <span className="min-w-0 flex-[1_1_6rem] truncate text-[var(--color-text-muted)]" title={url}>{title || url}</span>}
         {name !== "browser_close" && (
-          <button
-            onClick={() => focusWorkspace("browser")}
-            title="Watch the browser live and take over"
-            className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
-          >
-            <MonitorPlay size={12} /> Live
-          </button>
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {chatId && browser?.open && <BrowserWindowButton chatId={chatId} view={browser} />}
+            <button
+              onClick={() => focusWorkspace("browser")}
+              title="Watch the browser live and take over"
+              className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+            >
+              <MonitorPlay size={12} /> Live
+            </button>
+          </span>
         )}
       </div>
+      {name === "browser_show" && (
+        <p className="px-2 py-1.5" data-testid="browser-window-step">
+          {typeof args?.reason === "string" && args.reason.trim() && <span className="mb-0.5 block font-medium">The agent asks: {args.reason}</span>}
+          <span className="text-[var(--color-text-muted)]">
+            {!browser?.shown
+              ? "The window is closed now."
+              : browser.takenOver
+                ? "You have the browser, and the agent waits. Press Hand back when you are done, or close the window."
+                : "The agent has the browser. Click or type in its window to take it."}
+          </span>
+        </p>
+      )}
       {src && <img src={src} alt={`The page after this step: ${title || url}`} className="block w-full max-w-md" />}
       {typeof result.new_tab === "string" && <p className="px-2 py-1 text-[var(--color-text-muted)]">{result.new_tab}</p>}
       {Array.isArray(result.tabs) && (

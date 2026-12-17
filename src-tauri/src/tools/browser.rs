@@ -6,9 +6,9 @@ use crate::llm::types::{Tool, ToolFunction};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 14] = [
     "browser_open", "browser_look", "browser_read", "browser_click", "browser_type",
-    "browser_key", "browser_scroll", "browser_wait", "browser_back", "browser_tabs", "browser_upload", "browser_close",
+    "browser_key", "browser_scroll", "browser_wait", "browser_back", "browser_tabs", "browser_upload", "browser_show", "browser_hide", "browser_close",
 ];
 
 fn tool(name: &str, description: &str, parameters: Value) -> Tool {
@@ -38,7 +38,7 @@ pub fn definitions(vision: bool) -> Vec<Tool> {
     vec![
         tool(
             "browser_open",
-            "Open a URL in your own browser (throwaway profile; the user can watch). For pages needing clicks or JavaScript; smart_fetch just reads.",
+            "Open a URL in your own browser (throwaway profile). It is hidden: the user sees no window until browser_show. For pages needing clicks or JavaScript; smart_fetch just reads.",
             json!({ "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }),
         ),
         tool(
@@ -93,6 +93,12 @@ pub fn definitions(vision: bool) -> Vec<Tool> {
             "Fill a file field (ref) with attachments by name or project files. May need approval.",
             json!({ "type": "object", "properties": { "ref": { "type": "integer" }, "files": { "type": "array", "items": { "type": "string" } } }, "required": ["files", "ref"] }),
         ),
+        tool(
+            "browser_show",
+            "Open this browser as a real window on the user's computer and give them the controls, e.g. to sign in or solve a captcha. Only after it succeeds is there a window to tell them about. `reason`: a few words they read.",
+            json!({ "type": "object", "properties": { "reason": { "type": "string" } }, "required": ["reason"] }),
+        ),
+        tool("browser_hide", "Take that window away and carry on hidden.", json!({ "type": "object", "properties": {} })),
         tool(
             "browser_close",
             "Close when done.",

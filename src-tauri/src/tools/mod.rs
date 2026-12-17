@@ -508,6 +508,8 @@ pub fn needs_computer(name: &str) -> bool {
 pub fn tool_safety_by_name(name: &str) -> u8 {
     match name {
         "get_current_datetime" | "ask_user" | "tag_chat"
+        // Hands the browser to the user, in a window; a run nobody watches asks first (browser::asks_first).
+        | "browser_show" | "browser_hide"
         // Only changes which schemas the next request carries.
         | "load_tools" | "tool_search"
         | "plot_function" | "draw_diagram" | "render_chart"

@@ -24,6 +24,8 @@ const VISUAL_TOOLS = new Set([
   "make_quiz",
   "make_cheatsheet",
   "save_memory",
+  // The window is open and waits for you: Hand back must not be folded away.
+  "browser_show",
 ]);
 
 /**
@@ -46,6 +48,8 @@ const TOOL_LABELS: Record<string, string> = {
   browser_back: "Going back",
   browser_tabs: "Checking the tabs",
   browser_upload: "Uploading a file",
+  browser_show: "Opening its browser window",
+  browser_hide: "Hiding its browser window",
   browser_close: "Closing the browser",
   ask_user: "Asking a question",
   make_flashcards: "Making flashcards",
