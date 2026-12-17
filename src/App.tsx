@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadDir } from "@tauri-apps/api/path";
+import { fillDefaultDirectory } from "./lib/fillDefaultDirectory";
 import { Sidebar } from "./components/Sidebar/Sidebar";
 import { ChatPanel } from "./components/Chat/ChatPanel";
 import { WorkspacePanel } from "@/components/Workspace/WorkspacePanel";
@@ -177,7 +178,7 @@ export default function App() {
     defaultDirRef.current = true;
     (async () => {
       try {
-        await setAppSettings({ defaultDirectory: await downloadDir() });
+        await fillDefaultDirectory(() => api.getSetting("app_settings"), (defaultDirectory) => setAppSettings({ defaultDirectory }), downloadDir);
       } catch (e) {
         // No Downloads folder (or not running in the Tauri shell) — leave it
         // blank and let the user pick one.

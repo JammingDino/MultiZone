@@ -140,6 +140,8 @@ export interface Trigger {
   projectId: string | null;
   prompt: string;
   config: Record<string, any>;
+  /** Keys in `config` this kind does not read, each with the closest one it does. Read-only. */
+  configWarnings?: string[];
   steps: TriggerStep[];
   enabled: boolean;
   maxPerHour: number;
