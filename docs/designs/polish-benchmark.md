@@ -7,7 +7,7 @@ Pictures live outside the repo (they show test data): `scratchpad/polish/roundN/
 same names every round, so a second marker can compare them blind. Variants: `laptop` (1600×1067 at 1.5×), `4k`
 (3840×2160 at 1×) and `phone` (390 px, touch), each `dark` and `light`. The harness scripts are `w4p-sweep.mjs`
 (every surface) and `w4p-firstrun.sh` (first run, on a fresh profile). The test profile has ten chats (one shared with two guests,
-one failed), two boards, a paused goal, and no projects or automations, so those two show their empty states.
+one failed), two boards, a paused goal, one project (two chats in it) and one paused automation (round 3 on; before that the seed failed and both showed empty states).
 
 ## Surfaces
 
@@ -75,33 +75,33 @@ Marked by the worker who made the changes (w4, 17 Dec), from the laptop pictures
 fit. Each mark is the mean of the eight criteria. A second, blind marking of the same pictures is still to come; trust
 it over these where they differ.
 
-| Surface | Round 0 | Round 1 | Round 2 |
-|---|---|---|---|
-| 01 Home | 6.6 | 6.8 | 6.8 |
-| 02 Sidebar | 7.0 | 7.0 | 7.0 |
-| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 |
-| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 |
-| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 |
-| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 |
-| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 |
-| 08 Tabs and panes | 6.3 | 7.1 | 7.1 |
-| 09 First run | 6.6 | 6.7 | 7.3 |
-| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 |
-| 11 Zone editor | 6.4 | 7.1 | 7.1 |
-| 12 Goals | 6.9 | 7.0 | 7.0 |
-| 13 Automations | 6.1 | 7.0 | 7.0 |
-| 14 Everything | 6.8 | 6.9 | 6.9 |
-| 15 Command palette | 7.5 | 7.6 | 7.6 |
-| 16 Projects | 6.0 | 6.7 | 7.1 |
-| 17 Board | 6.4 | 6.5 | 6.5 |
-| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 |
-| 19 Board: notebook | 6.4 | 6.5 | 6.5 |
-| 20 Board: export | 6.9 | 6.9 | 6.9 |
-| 21 Browser pane | 6.0 | 7.0 | 7.0 |
-| 22 Help | 6.8 | 6.8 | 7.3 |
-| 23 Notices | 7.1 | 7.3 | 7.3 |
-| 30 Guest page | 7.4 | 7.4 | 7.4 |
-| **Mean** | **6.71** | **7.01** | **7.08** |
+| Surface | Round 0 | Round 1 | Round 2 | Round 3 |
+|---|---|---|---|---|
+| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 |
+| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 |
+| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 |
+| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 |
+| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 |
+| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 |
+| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 |
+| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 |
+| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 |
+| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 |
+| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 |
+| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 |
+| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 |
+| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 |
+| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 |
+| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 |
+| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 |
+| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 |
+| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 |
+| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 |
+| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 |
+| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 |
+| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 |
+| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 |
+| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** |
 ## What each round changed
 
 **Round 0 (the app as it was, 0.23.10 work branch).** Lowest: Projects and the browser pane (6.0: a grey sentence for
@@ -131,8 +131,25 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Projects with none has a New project button in the middle; "New Project" is "New project", as the sidebar says.
 - Secrets and Memory use the same empty state.
 
+**Round 3 (what the blind marker found weakest).**
+- One type floor: every label size under 11 px (9, 9.5, 10, 10.5 and 11 px, 670 places) now uses one `text-2xs`
+  token of 11 px, so nothing reads as 8 to 9 px on a 1.5x laptop. Print and PDF export keep their own sizes.
+- Knowledge is three cards (your files, the embedding model, Everything) with short switch labels; a long folder
+  path is cut in the middle, so its start and last folder stay in view, with the whole path on hover and on focus.
+- Skill and skill-pack descriptions stop at two lines with More; folder paths there are cut in the middle too.
+- Secrets and Live sharing say it in one line, the rest behind More; Phone & remote is one card per subject.
+- Phone board: the notebook starts right of the tool rail instead of covering it; Paper and pen, missing from the
+  phone's zoom bar, is in the board bar's More row and puts the notebook away. The sweep now reaches Paper and pen,
+  Notebook and Export on the phone.
+- The seed makes a project and an automation, so both surfaces are shot with content.
+
 ## Not done, and why
 
+- **Round 3 marks** are the worker's own, from the laptop pictures of what changed and the phone board ones; the
+  rest carry round 2's mark. The type floor is not counted anywhere. A blind re-mark should check them.
+- **Projects with content** still opens on "Pick a project" while a project exists; it should open the first one on
+  a wide pane (the phone keeps the list first).
+- **Automations' Google section** is still a wall of help text; it wants the same one line and More.
 - **Boards (6.5)** gain least: their look waits for Q1. On the phone the notebook panel covers the tool rail; it
   should become a bottom sheet once the direction is chosen. The sweep cannot reach Paper and pen, Notebook or Export
   on the phone (they sit behind the board's ⋯ menu), so those phone pictures show the plain board.
