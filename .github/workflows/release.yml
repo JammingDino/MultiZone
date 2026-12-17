@@ -137,10 +137,9 @@ jobs:
           # public half is baked into tauri.conf.json.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Read-only token the shipped app authenticates its update checks
-          # with, since a private repo serves neither the manifest nor the
-          # installers anonymously. `build.rs` bakes it into the binary; it is
-          # never written to the working tree. Deliberately NOT the workflow's
+          # Fallback read token: the app asks GitHub without it first and only
+          # retries with it on a not-visible answer. `build.rs` bakes it into
+          # the binary; it is never written to the working tree. Deliberately NOT the workflow's
           # GITHUB_TOKEN, which expires when the job ends.
           MULTIZONE_UPDATER_TOKEN: ${{ secrets.UPDATER_READ_TOKEN }}
         with:

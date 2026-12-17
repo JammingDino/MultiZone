@@ -970,6 +970,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
+    ("updater_access::updater_retry_authorization", GuiOnly("hands the window the built-in read token for one retry; a remote caller must never receive it")),
     ("window::clear_window_effects", GuiOnly("the window takes its own blur off when its theme turns it off; an agent sets windowBlur and windowTransparent with PATCH /api/theme")),
     ("claude_import::scan_claude_code", GuiOnly("the window's scan carries credentials for its own import; an agent uses GET /api/claude-code/scan and POST /api/claude-code/import, which leave env and header values out")),
     ("files::open_path", GuiOnly("opens a path in this machine's shell — nothing a remote caller can observe")),
