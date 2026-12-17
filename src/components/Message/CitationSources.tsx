@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKept } from "@/lib/kept";
 import { ChevronDown, ChevronRight, Link2, FileType, Database } from "lucide-react";
 import { citationKey, type Citation } from "@/lib/citations";
 import { openPath, revealPath } from "@/lib/tauri";
@@ -21,8 +22,8 @@ function hostname(url: string): string {
  *    a secondary toggle so provenance stays available without cluttering.
  */
 export function CitationSources({ used, all }: { used: Citation[]; all: Citation[] }) {
-  const [open, setOpen] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useKept("sources", false);
+  const [showAll, setShowAll] = useKept("sourcesAll", false);
 
   if (all.length === 0) return null;
 

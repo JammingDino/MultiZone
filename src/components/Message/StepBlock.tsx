@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { KeptScope, useKept } from "@/lib/kept";
 import {
   ChevronRight,
   ChevronDown,
@@ -99,7 +100,7 @@ export function ToolStepVisual({ step, chatId }: { step: ToolStep; chatId: strin
 function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }) {
   const expandByDefault = useApp((s) => s.appSettings.expandThinkingByDefault);
   // Open while streaming, or if the user has opted into default-expanded.
-  const [open, setOpen] = useState(step.streaming || expandByDefault);
+  const [open, setOpen] = useKept(`think${index}`, step.streaming || expandByDefault);
   // Reasoning arrives token by token like the answer does, and a long think
   // repainted per token is the same jitter for a cheaper node — throttle it
   // onto the shared stream tick so it repaints with everything else.
@@ -154,13 +155,17 @@ function ToolStepView({
   redone?: boolean;
 }) {
   // Auto-expand while tool args are streaming so the user can see them build up.
-  const [open, setOpen] = useState(step.pending);
+  // Kept by its call (lib/kept.tsx): opened, it stays open when the turn scrolls out and back.
+  const stepKey = `tool:${step.toolCall.id || index}`;
+  const [open, setOpen, restored] = useKept(stepKey, step.pending);
   const [mermaidFailed, setMermaidFailed] = useState(false);
   const { toolCall, toolResult, pending } = step;
 
   // Keep open while running so the user sees the executing indicator.
-  // Collapse once the result is in.
+  // Collapse once the result is in. Not on drawing a turn again: it opens as the reader left it.
+  const leaveAsKept = useRef(restored);
   useEffect(() => {
+    if (leaveAsKept.current) { leaveAsKept.current = false; return; }
     if (!pending && !toolResult) {
       setOpen(true); // show executing state
     } else if (!pending && toolResult) {
@@ -213,6 +218,7 @@ function ToolStepView({
     );
 
   return (
+    <KeptScope id={stepKey}>
     <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen((v) => !v)}
@@ -310,6 +316,7 @@ function ToolStepView({
         />
       )}
     </div>
+    </KeptScope>
   );
 }
 
@@ -348,7 +355,7 @@ function ToolTabs({
   ) : null;
   // Visual is the landing tab whenever there is one — expanding a step is a
   // request to see what the tool did, not to read its arguments back.
-  const [tab, setTab] = useState<"visual" | "input" | "output">(visual ? "visual" : "input");
+  const [tab, setTab] = useKept<"visual" | "input" | "output">("tab", visual ? "visual" : "input");
   const active = tab === "visual" && !visual ? "input" : tab;
 
   return (

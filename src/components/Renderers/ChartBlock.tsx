@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { contentKey, useKept } from "@/lib/kept";
 import { Copy, Check, Table2, BarChart3, Quote } from "lucide-react";
 import {
   type ChartData,
@@ -105,7 +106,7 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
   const [hover, setHover] = useState<Hover | null>(null);
   const setComposerDraft = useApp((s) => s.setComposerDraft);
   const [ref, width] = useMeasuredWidth(600);
-  const [showData, setShowData] = useState(false);
+  const [showData, setShowData] = useKept(`chartData:${useMemo(() => contentKey(JSON.stringify(data)), [data])}`, false);
   const [copied, setCopied] = useState(false);
 
   // Horizontal bars grow downward with their categories; everything else keeps

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { contentKey, useKept } from "@/lib/kept";
 import { createPortal } from "react-dom";
 import type { Mermaid } from "mermaid";
 import {
@@ -427,7 +428,7 @@ export function MermaidBlock({
 function MermaidViewport({ svg }: { svg: string }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useKept(`diagram:${useMemo(() => contentKey(svg), [svg])}`, false);
   const [fullscreen, setFullscreen] = useState(false);
   // The height the block occupied in the thread, held while it is fullscreen.
   const slotRef = useRef<HTMLDivElement>(null);

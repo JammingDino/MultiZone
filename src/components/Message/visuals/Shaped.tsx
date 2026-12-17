@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { KeptScope, useKept } from "@/lib/kept";
 import { ChevronRight, ChevronDown } from "lucide-react";
 
 /**
@@ -160,7 +161,7 @@ function Row({ label, value, depth }: { label: string; value: unknown; depth: nu
   const nested = !!value && typeof value === "object";
   // Nested structure below the first level starts folded — the point is to make
   // the shape readable, not to reproduce the whole document inline.
-  const [open, setOpen] = useState(depth < 1);
+  const [open, setOpen] = useKept(`row:${label}`, depth < 1);
 
   if (!nested) {
     return (
@@ -193,7 +194,10 @@ function Row({ label, value, depth }: { label: string; value: unknown; depth: nu
       </button>
       {open && (
         <div className="mt-1 border-l border-[var(--color-border)] pl-2">
-          <Shaped value={value} depth={depth + 1} />
+          {/* What is open below is kept under this field's name, so two fields' "address" stay apart. */}
+          <KeptScope id={label}>
+            <Shaped value={value} depth={depth + 1} />
+          </KeptScope>
         </div>
       )}
     </div>

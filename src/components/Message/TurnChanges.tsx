@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKept } from "@/lib/kept";
 import {
   FilePlus2,
   FilePen,
@@ -94,7 +95,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
   const underTools = useApp((s) => s.appSettings.changedFilesShow === "tool");
   const revert = useApp((s) => s.revertCheckpoint);
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept("changes", false);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   // Paths the user has been told diverged and has chosen to overwrite anyway.

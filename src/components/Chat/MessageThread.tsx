@@ -17,6 +17,7 @@ import { watchChat } from "@/lib/streamDrain";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
+import { KeptScope } from "@/lib/kept";
 import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE, turnHeight, type Range } from "@/lib/threadWindow";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
@@ -467,7 +468,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
                       aria-setsize={n}
                       className={`pb-5 ${spansFull ? "" : columnsMode ? "mx-auto w-full max-w-3xl" : "flex flex-col gap-5"}`}
                     >
-                      <Row unit={unit} isLatest={i === lastBotIdx} />
+                      <KeptScope chat={chatId} id={unit.type === "user" ? unit.message.id : unit.messageIds[0] ?? keys[i]}>
+                        <Row unit={unit} isLatest={i === lastBotIdx} />
+                      </KeptScope>
                     </div>
                   );
                 })}
