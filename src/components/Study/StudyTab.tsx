@@ -338,7 +338,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
                   <button
                     type="button"
                     onClick={() => restart(missed.map((q) => q.id))}
-                    className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-white"
+                    className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-accent)]"
                   >
                     Retry the {missed.length} missed
                   </button>
@@ -709,7 +709,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               onClick={save}
               disabled={saving || !draft.trim()}
-              className="flex h-7 items-center gap-1 rounded bg-[var(--color-accent)] px-3 text-[11px] font-medium text-white disabled:opacity-50"
+              className="flex h-7 items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 text-[11px] font-medium text-[var(--color-on-accent)] disabled:opacity-50"
             >
               <Check size={12} /> {saving ? "Saving…" : "Save"}
             </button>

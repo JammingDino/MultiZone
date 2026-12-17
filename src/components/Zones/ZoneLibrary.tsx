@@ -10,7 +10,7 @@ import * as api from "@/lib/tauri";
 import type { LibraryEntry, Provider, Zone } from "@/lib/types";
 import { ALL_TOOLS } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
-import { fillFor, inkMix, inkOn } from "@/lib/color";
+import { inkMix } from "@/lib/color";
 import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { CODE_TEAM } from "@/lib/defaultZones";
 
@@ -709,7 +709,7 @@ function LibraryView(props: {
 
         {p.dragOver && (
           <div className="pointer-events-none absolute inset-2.5 z-30 flex flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10 backdrop-blur-[1px]">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-accent)] text-white"><Download size={24} /></span>
+            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"><Download size={24} /></span>
             <span className="text-sm font-semibold text-[var(--color-accent)]">Drop to add a zone to your library</span>
           </div>
         )}
@@ -803,8 +803,7 @@ function TeamCard({
           <button
             onClick={onInstallTeam}
             disabled={!canInstall || busy}
-            className="flex h-9 flex-shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-[12.5px] font-semibold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-            style={{ background: fillFor(accent), color: inkOn(accent) }}
+            className={`flex h-9 flex-shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
             Install team ({total - installedCount})
@@ -911,8 +910,7 @@ function ZoneCard({
         <button
           onClick={(e) => stop(e, onInstall)}
           disabled={!canInstall || busy}
-          className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ background: fillFor(accent), color: inkOn(accent) }}
+          className={`mt-3 flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold border border-[var(--color-border)] transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10 disabled:cursor-not-allowed disabled:opacity-50`}
         >
           <Download size={14} /> Install
         </button>
@@ -1010,7 +1008,7 @@ function DetailView({
               <Check size={14} /> <span className="group-hover:hidden">Installed</span><span className="hidden group-hover:inline">Uninstall</span>
             </button>
           ) : (
-            <button onClick={onInstall} disabled={!canInstall || busy} className="flex h-8 items-center gap-1.5 rounded-lg px-4 text-[12.5px] font-bold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50" style={{ background: fillFor(accent), color: inkOn(accent) }}>
+            <button onClick={onInstall} disabled={!canInstall || busy} className={`flex h-8 items-center gap-1.5 rounded-lg px-4 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}>
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Install zone
             </button>
           )}

@@ -36,7 +36,7 @@ export function BoardPreviewBody({ board, image, onClose }: { board: BoardRef; i
       <button
         type="button"
         onClick={() => { openBoard(board.id); onClose(); }}
-        className="flex items-center gap-1.5 rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs text-white hover:opacity-90"
+        className="flex items-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs text-[var(--color-on-accent)] hover:opacity-90"
       >
         <ExternalLink size={12} /> Open board
       </button>

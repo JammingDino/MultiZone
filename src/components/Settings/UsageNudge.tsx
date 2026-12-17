@@ -64,7 +64,7 @@ export function UsageNudgeCard({ nudge, onChange }: { nudge: Nudge; onChange: ()
         <SettingSelect value={String(pick)} onChange={(v) => setPick(Number(v))} className="min-w-[14rem]">
           {nudge.templates.map((t, i) => <option key={t.name} value={i}>{t.name}</option>)}
         </SettingSelect>
-        <button onClick={setUp} disabled={busy} className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white disabled:opacity-50">
+        <button onClick={setUp} disabled={busy} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">
           Set up daily at {nudge.timeOfDay}
         </button>
       </div>

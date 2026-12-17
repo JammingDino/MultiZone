@@ -912,7 +912,7 @@ function ModeButton({ active, onClick, title, children }: { active: boolean; onC
       title={title}
       aria-pressed={active}
       className={`px-1.5 py-0.5 ${
-        active ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
+        active ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
       }`}
     >
       {children}

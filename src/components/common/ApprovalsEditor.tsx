@@ -54,7 +54,7 @@ export function ApprovalsEditor({
                     }
                     className={`px-2 py-0.5 ${
                       current === state
-                        ? "bg-[var(--color-accent)] text-white"
+                        ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"
                         : "bg-[var(--color-panel)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                     }`}
                   >

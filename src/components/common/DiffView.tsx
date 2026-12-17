@@ -95,7 +95,7 @@ function HunkView({
             aria-pressed={taken}
             className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border ${
               taken
-                ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
+                ? "border-[var(--color-accent)] bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"
                 : "border-[var(--color-border)]"
             }`}
             title={taken ? "This hunk will be applied" : "This hunk will be left out"}

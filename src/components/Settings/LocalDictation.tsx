@@ -199,12 +199,12 @@ export function LocalDictation() {
             <button
               onClick={() => select(model.id).catch(reportError("Couldn't switch dictation"))}
               disabled={active === model.id}
-              className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white disabled:opacity-50"
+              className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50"
             >
               {active === model.id ? "In use for dictation" : "Use for dictation"}
             </button>
           ) : (
-            <button onClick={install} className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white">
+            <button onClick={install} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)]">
               {model?.installed ? "Download the GPU engine and use" : "Download and use"} ({formatBytes(downloadSize)})
             </button>
           )}

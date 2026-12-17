@@ -291,7 +291,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                     onClick={() => void setChatPerspectiveMode(chatId, opt.value)}
                     className={`px-1.5 py-0.5 ${
                       mode === opt.value
-                        ? "bg-[var(--color-accent)] text-white"
+                        ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"
                         : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
                     }`}
                   >

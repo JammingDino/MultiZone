@@ -181,7 +181,7 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
           <button
             onClick={importPicked}
             disabled={busy || count === 0}
-            className="flex items-center gap-1.5 rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs text-white disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs text-[var(--color-on-accent)] disabled:opacity-50"
           >
             {busy && <Loader2 size={12} className="animate-spin" />} Import {count}
           </button>

@@ -444,7 +444,7 @@ function StepDot({ active, done, icon, label }: { active: boolean; done: boolean
     <div className={`flex items-center gap-1.5 ${active || done ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"}`}>
       <span
         className={`flex h-5 w-5 items-center justify-center rounded-full ${
-          active ? "bg-[var(--color-accent)] text-white" : done ? "bg-[var(--color-accent)]/30" : "bg-[var(--color-panel-hover)]"
+          active ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : done ? "bg-[var(--color-accent-fill)]/30" : "bg-[var(--color-panel-hover)]"
         }`}
       >
         {done ? <Check size={12} /> : icon}

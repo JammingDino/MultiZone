@@ -183,7 +183,7 @@ export function SavedRunsTab() {
             <button
               onClick={save}
               disabled={!draft.name.trim() || !draft.template.trim()}
-              className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white disabled:opacity-50"
+              className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50"
             >
               Save
             </button>

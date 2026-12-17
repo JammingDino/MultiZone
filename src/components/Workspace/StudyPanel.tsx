@@ -201,7 +201,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             type="button"
             disabled={overview.dueCount === 0}
             onClick={() => setReviewing(true)}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-accent)] disabled:opacity-40"
           >
             <Play size={12} /> Review now
           </button>
@@ -314,7 +314,7 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
             disabled={!r.chatId && !activeChatId}
             onClick={() => send(r)}
             title="A short recap and a new check question: right pushes the next review further off"
-            className="flex items-center gap-1.5 rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-accent)] disabled:opacity-40"
           >
             <Play size={12} /> Review: {r.step.topic}
           </button>
