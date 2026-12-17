@@ -234,8 +234,8 @@ const raw = { label: LABEL, seed: SEED, load: loadavg(), builders: builders(), a
  *  (docs/PERFORMANCE.md, Boards), and well under what it was before. Full speed is held to the 4K screen, slowed to the Surface's. */
 const BOARD_BUDGET = { fast: { "resize everything": [10, 50], "turn everything": [8, 45], "move everything in view": [6, 35] }, slow: { "resize everything": [20, 100], "turn everything": [18, 80], "move everything in view": [18, 80] } };
 /** An agent's change and a picture for one, on a full board: the longest frame while an agent adds things as you draw, and how long
- *  a picture takes to come back, in ms. About twice what was measured after (docs/PERFORMANCE.md, "What is left" done, 17 December). */
-const BOARD_MOST = { fast: { "an agent adds things while you draw": ["worst", 1e9], "a picture of it": ["first", 1e9] }, slow: { "an agent adds things while you draw": ["worst", 1e9], "a picture of it": ["first", 1e9] } };
+ *  a picture takes to come back, in ms. Measured after: 280 and 400 at 4K full speed, 29 and 380 on the Surface slowed 3x (docs/PERFORMANCE.md, Boards); before, 730 to 1,020 and 690 to 880. */
+const BOARD_MOST = { fast: { "an agent adds things while you draw": ["worst", 400], "a picture of it": ["first", 550] }, slow: { "an agent adds things while you draw": ["worst", 400], "a picture of it": ["first", 700] } };
 const budgetOf = (board, step) => (argv.includes("--no-budget") || !/^(full|huge|busy|crowded)$/.test(board) ? null : BOARD_BUDGET[CPU > 1 ? "slow" : "fast"][step]);
 const mostOf = (board, step) => (argv.includes("--no-budget") || !/^(huge|crowded)$/.test(board) ? null : BOARD_MOST[CPU > 1 ? "slow" : "fast"][step]);
 if (BOARD.length) {
