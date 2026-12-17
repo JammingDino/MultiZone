@@ -120,7 +120,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
       {!out && live.length > 0 && (
         <div className="pointer-events-none absolute right-2 z-30 flex flex-col items-end gap-1" style={{ top: full && chrome ? top - 14 : 8 }}>
           {live.map((n) => { const pr = recs.get(n.id), on = isRec(n, recs); return (
-            <div key={n.id} role="group" aria-label="Recording now" className="mz-board-bar pointer-events-auto flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-xs shadow-md">
+            <div key={n.id} role="group" aria-label="Recording now" className="mz-board-bar pointer-events-auto flex items-center gap-0.5 mz-ink rounded-2xl bg-[var(--color-panel)] text-xs">
               <button type="button" onClick={() => show(n.id)} title={`${n.title}: open the notebook`} className="gap-1.5 rounded-lg px-2 hover:bg-[var(--color-panel-hover)]">
                 {on ? <><span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[var(--color-danger,#e5484d)]" /><span className="font-medium">Recording</span><Elapsed from={n.recStartedAt} /></>
                   : pr?.error ? <span className="text-[var(--color-danger,#e5484d)]">Not saved yet</span>
@@ -137,7 +137,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
         <div className="relative flex max-h-full">
           {out && !dx && handle(true, () => onOut(false), side === "left" ? "left-full" : "right-full")}
           <aside ref={box} aria-label="Notebook" onKeyDown={(e) => e.stopPropagation()}
-            className={`pointer-events-auto flex max-h-full min-h-0 flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-xs shadow-md ${full ? "w-full" : "w-80"}`}>
+            className={`pointer-events-auto flex max-h-full min-h-0 flex-col mz-ink rounded-2xl bg-[var(--color-panel)] text-xs ${full ? "w-full" : "w-80"}`}>
             <header className={`flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] py-1 pl-3 pr-1 ${full ? "" : "cursor-grab touch-none select-none active:cursor-grabbing"}`} title={full ? undefined : "Drag to the other side of the board"}
               onPointerDown={(e) => { if (full || (e.target as HTMLElement).closest("button")) return; e.currentTarget.setPointerCapture(e.pointerId); const b = box.current!; drag.current = { x: e.clientX, k: b.getBoundingClientRect().width / b.offsetWidth }; }}
               onPointerMove={(e) => { const d = drag.current; if (d) setDx((e.clientX - d.x) / d.k); }}

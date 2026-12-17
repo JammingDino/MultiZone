@@ -15,7 +15,7 @@ export function HistoryPanel({ boardId, onBefore, onRestored, onCopied }: { boar
   const restore = (id: string) => onBefore().then(() => api.restoreBoardVersion(boardId, id)).then((b) => { onRestored(b); void refresh(); }).catch((e) => setError(plainError(e)));
   const copy = (id: string) => api.copyBoardVersion(boardId, id).then(onCopied).catch((e) => setError(plainError(e)));
   return (
-    <div role="group" aria-label="Board history" className="pointer-events-auto flex max-h-72 w-80 max-w-full flex-col gap-1.5 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
+    <div role="group" aria-label="Board history" className="pointer-events-auto flex max-h-72 w-80 max-w-full flex-col gap-1.5 overflow-y-auto mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs">
       <div className="flex gap-1.5">
         <input aria-label="Name this version" value={label} placeholder="Name this version (optional)" maxLength={100} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void keep(); }}
           className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />

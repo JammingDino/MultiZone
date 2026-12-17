@@ -191,10 +191,10 @@ export function paintPaper(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: 
   ctx.globalAlpha = 1;
 }
 
-const strip = { c: null as HTMLCanvasElement | null };
+const strip = { c: null as HTMLCanvasElement | null, plus: null as HTMLCanvasElement | null };
 /**
  * The paper on screen, in device pixels: every line and dot sits on whole ones, so it is crisp at any zoom. As a zoom out
- * crowds them, they fade and leave every fifth, then every twenty-fifth.
+ * crowds them, they fade and leave every fifth, then every twenty-fifth. On dotted paper every fifth is a small plus.
  */
 export function paintGrid(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: View, dpr: number, W: number, H: number, ink: string) {
   if (paper === "plain") return;
@@ -203,10 +203,21 @@ export function paintGrid(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: V
   const t = Math.min(1, (gap - 6) / 8), px = paper === "dots" ? Math.max(1, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));
   const full = paper === "dots" ? 0.14 : (0.14 * dpr) / px, thin = full * t * t * (3 - 2 * t);
   ctx.fillStyle = ink;
-  for (const [step, alpha] of [[gap * dpr, thin], [gap * 5 * dpr, (full - thin) / (1 - thin)]]) { // the fives, over the rest, come to the full strength
-    if (alpha < 0.004) continue;
+  for (const [step, alpha, fives] of [[gap * dpr, thin, false], [gap * 5 * dpr, (full - thin) / (1 - thin), true]] as const) { // the fives, over the rest, come to the full strength
+    if (alpha < 0.004 && !(fives && paper === "dots")) continue;
     ctx.globalAlpha = Math.min(1, alpha);
     const x0 = (((v.x * dpr) % step) + step) % step, y0 = (((v.y * dpr) % step) + step) % step, c = Math.floor(px / 2);
+    if (paper === "dots" && fives) { // one row of pluses, laid down once a row; a hairline is fainter than a dot, so a little stronger
+      const arm = Math.round(3.5 * dpr), ln = Math.max(1, Math.round(dpr)), h = arm * 2 + ln, p = (strip.plus ??= document.createElement("canvas"));
+      if (p.width !== W + h || p.height !== h) { p.width = W + h; p.height = h; }
+      const g = p.getContext("2d")!;
+      g.clearRect(0, 0, p.width, h);
+      g.fillStyle = ink;
+      for (let x = x0 - step; x < W + h; x += step) { const X = Math.round(x); if (X + arm + ln < 0) continue; g.fillRect(X, 0, ln, h); g.fillRect(X - arm, arm, h, ln); }
+      ctx.globalAlpha = Math.min(1, Math.max(alpha, full) * 1.9);
+      for (let y = y0 - step; y < H + h; y += step) ctx.drawImage(p, 0, Math.round(y) - arm - Math.floor(ln / 2));
+      continue;
+    }
     if (paper === "dots") { // one row of dots, laid down once a row
       const s = (strip.c ??= document.createElement("canvas"));
       if (s.width !== W || s.height !== px) { s.width = W; s.height = px; }
@@ -547,15 +558,17 @@ function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
   g.fns.forEach((f, k) => { ctx.fillStyle = CURVES[k % CURVES.length]!; ctx.fillText(`y = ${f}`, px + 6, py + 4 + k * 13); });
 }
 
-/** A frame: a faint sheet with an outline, and its name above the top-left corner. */
+/** A frame: a faint sheet with soft corners and a quiet outline, and its name above the top-left corner. */
 function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "frame" }>, ink: string) {
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = ink;
-  ctx.globalAlpha = 0.05;
-  ctx.fillRect(it.x, it.y, it.w, it.h);
-  ctx.globalAlpha = 0.45;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(it.x, it.y, it.w, it.h);
+  ctx.beginPath();
+  ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(12, it.w / 6, it.h / 6));
+  ctx.globalAlpha = 0.04;
+  ctx.fill();
+  ctx.globalAlpha = 0.3;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
   if (it.rule) { // the sheet's ruling, clipped to it
     ctx.save(); ctx.beginPath(); ctx.rect(it.x, it.y, it.w, it.h); ctx.clip(); ctx.globalAlpha = 0.18; ctx.lineWidth = 1; ctx.beginPath();
     if (it.rule === "dots") for (let y = it.y + PAPER_STEP; y < it.y + it.h; y += PAPER_STEP) for (let x = it.x + PAPER_STEP; x < it.x + it.w; x += PAPER_STEP) ctx.rect(x - 1, y - 1, 2, 2);
@@ -563,10 +576,10 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     if (it.rule === "dots") ctx.fill(); else ctx.stroke();
     ctx.restore();
   }
-  ctx.globalAlpha = 0.8;
-  ctx.font = `600 14px sans-serif`;
+  ctx.globalAlpha = 0.72;
+  ctx.font = `600 13px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
-  ctx.fillText((it.s || "Frame").slice(0, 80), it.x + 2, it.y - 7, Math.max(40, it.w));
+  ctx.fillText((it.s || "Frame").slice(0, 80), it.x + 4, it.y - 8, Math.max(40, it.w - 4));
   ctx.restore();
 }
 
