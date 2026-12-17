@@ -371,10 +371,13 @@ const shifts = new WeakMap<BoardItem, { of: BoardItem; dx: number; dy: number }>
 export const shiftOf = (it: BoardItem | BoardStroke) => shifts.get(it as BoardItem);
 /** A line of `w` with the points `to` makes of its own, worked out when first asked for (a save, the rubber, its box): thousands let go of at once would hold a frame up. */
 export function lineBy(it: Extract<BoardItem, { t: "stroke" }>, w: number, to: (p: number[]) => number[]): BoardItem {
-  const { p: from, ...rest } = it;
-  let p: number[] | undefined, had: number[] | null = from;
-  return { ...rest, w, get p() { if (!p) { p = to(had!); had = null; } return p; } };
+  const { p: from, ...rest } = it, o = { ...rest, w };
+  late.set(o, { from, to });
+  return Object.defineProperty(o, "p", LATE) as BoardItem;
 }
+// One getter for all, and what it needs kept aside: a getter of each line's own would cost undo 340 bytes a line for every step it holds.
+const late = new WeakMap<object, number[] | { from: number[]; to: (p: number[]) => number[] }>();
+const LATE: PropertyDescriptor = { enumerable: true, configurable: true, get(this: object) { let v = late.get(this)!; if (!Array.isArray(v)) late.set(this, (v = v.to(v.from))); return v; } };
 /** The item moved by (dx, dy). */
 export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {

@@ -19,6 +19,7 @@
 //   --board   the steps inside a board instead (board.mjs), on these: full,huge (or empty, page, mixed, pictures, book); --use copies
 //             of each, --only "a step;another" for some of the steps, --prof "a step" prints where that step's time goes,
 //             --soak <minutes> goes on for that long and says what memory it left
+//             Resizing, turning and moving everything on a board of much ink fails over BOARD_BUDGET (--no-budget to only look)
 //   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
 //   --as      the test profile's name, and --port its port: runs by two people at once each need their own
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
@@ -229,6 +230,10 @@ sql(`DELETE FROM settings WHERE key='theme'; INSERT INTO settings(key,value) VAL
 /** Compilers at work: a number taken beside one is not worth quoting. */
 const builders = () => { try { return execFileSync("pgrep", ["-f", "bin/rustc |bin/cargo |vite(\\.js)? build"]).toString().trim().split("\n").length; } catch { return 0; } };
 const raw = { label: LABEL, seed: SEED, load: loadavg(), builders: builders(), at: new Date().toISOString(), screen: SCREEN, cpu: CPU, panes: PANES, startup: [], use: [] };
+/** Much ink changed at once (lift.ts), p95 of a frame and the longest stop on letting go, in ms: about twice what was measured after
+ *  (docs/PERFORMANCE.md, Boards), and well under what it was before. Full speed is held to the 4K screen, slowed to the Surface's. */
+const BOARD_BUDGET = { fast: { "resize everything": [10, 45], "turn everything": [8, 45], "move everything in view": [6, 35] }, slow: { "resize everything": [20, 100], "turn everything": [18, 160], "move everything in view": [18, 80] } };
+const budgetOf = (board, step) => (argv.includes("--no-budget") || !/^(full|huge|busy|crowded)$/.test(board) ? null : BOARD_BUDGET[CPU > 1 ? "slow" : "fast"][step]);
 if (BOARD.length) {
   sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");
   sql(seedBoards(BOARD, USE, "data:image/png;base64," + readFileSync(join(HERE, "../../src-tauri/icons/128x128@2x.png")).toString("base64")));
@@ -250,6 +255,7 @@ if (BOARD.length) {
       console.log(n.padEnd(36) + " " + Object.values(r).slice(1).map((v, k) => (Number.isNaN(v) ? "-" : k === 4 || k === 5 ? v + "%" : k ? v.toFixed(1) : String(v)).padStart(8)).join(""));
       return r;
     });
+    for (const r of raw.board[name]) { const most = budgetOf(name, r.name); if (most) for (const [what, n, limit] of [["p95", r.p95, most[0]], ["drop", r.drop, most[1]]]) if (n > limit) { console.log(`OVER BUDGET  ${name}, ${r.name}: ${what} ${n.toFixed(1)} ms, at most ${limit}`); process.exitCode = 1; } }
     for (const m of rounds.filter((r) => r.k === "memory")) console.log(`memory ${m.name}: ${Math.round(m.heap)} MB of the page's own, ${Math.round(m.canvas)} MB of pictures`);
     raw.use.push(rounds);
   }

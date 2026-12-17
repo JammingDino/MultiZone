@@ -157,6 +157,7 @@ export async function playBoard(b, { id, api, screen, prof, only, soak }) {
 
   // Everything chosen, on the whole board in view: where its handles are on screen.
   const all = async () => {
+    await settings({ boardActionBar: "off" }); // in older builds a pen's bar covered the turn handle
     await b.evaluate(`document.querySelector('${tab}').focus()`); await key("Escape"); await key("Escape"); await key("!", "Digit1", SHIFT); await sleep(900); await key("a", "KeyA", CTRL); await sleep(400);
     let { items, updatedAt } = await api(`/boards/${id}`);
     for (let was = -1; was !== updatedAt; ) { was = updatedAt; await sleep(1500); ({ items, updatedAt } = await api(`/boards/${id}`)); } // the last save of a full board comes late
@@ -197,11 +198,11 @@ export async function playBoard(b, { id, api, screen, prof, only, soak }) {
   // Everything turned and resized 20 times: once taken back each time, once all kept (which is what undo holds).
   if (!only || only.split(";").includes("20 drags")) {
     box = await all(); await memory("before 20 drags");
-    const drag = async (i) => { const [x, y] = i % 2 ? box.corner : box.turn, d = i % 4 < 2 ? 1 : -1; await stroke(250, (t) => [x - d * t * 60, y - t * 30]); await sleep(900); };
-    for (let i = 0; i < 20; i++) { await drag(i); await key("z", "KeyZ", CTRL); await sleep(700); }
+    const drag = async (i) => { const [x, y] = i % 2 ? box.corner : box.turn, d = i % 4 < 2 ? 1 : -1; await stroke(250, (t) => [x - d * t * 60, y - t * 30]); await sleep(1500); };
+    for (let i = 0; i < 20; i++) { await drag(i); await key("z", "KeyZ", CTRL); await sleep(1500); }
     await sleep(2500); await memory("after 20 drags, each taken back");
-    for (let i = 0; i < 20; i++) await drag(i * 2); // turns, whose handle stays about where it was
-    await sleep(2500); await memory("after 20 more, kept");
+    for (let i = 0; i < 20; i++) { box = await all(); await drag(i); } // the handles are where the last one left them
+    await sleep(2500); await memory("after 20 more, kept (undo holds each)");
   }
   if (soak) {
     const until = Date.now() + soak * 60000;
