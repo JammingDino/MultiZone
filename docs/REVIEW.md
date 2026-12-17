@@ -130,6 +130,9 @@ All in 0.23.8 unless it says otherwise.
 - T44: Agents can ask you a question mid-task (0.23.6)
 - T45: One-screen first run, help inside the app, importing chats from other apps (0.23.6)
 - T46: Several windows, PDF text search and middle-click to close a tab (0.23.3)
+- T60: Turning, resizing or moving everything on a full board keeps up with the pen: 0.7 s a frame to 4 ms on 10,000 strokes at 4K (0.23.10)
+- T61: Updates keep working without the built-in GitHub token (0.23.10)
+- T62: The run drawer fits narrow panes, the phone's message box is solid, and a mistyped automation setting is named with a suggestion (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
