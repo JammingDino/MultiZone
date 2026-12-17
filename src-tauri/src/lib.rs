@@ -110,6 +110,7 @@ mod tts_api;
 #[cfg(desktop)]
 mod startup_failure;
 #[cfg(desktop)]
+mod updater_access;
 mod updater_token;
 #[cfg(desktop)]
 mod screen_lock;
@@ -147,38 +148,14 @@ fn install_panic_hook(path: std::path::PathBuf) {
     }));
 }
 
-/// The updater plugin, authenticated against the private repository.
+/// The updater plugin. It sends no credentials: the repository is public. A
+/// retry with the built-in token, if GitHub says "not visible", is made per
+/// request (see `updater_access`).
 #[cfg_attr(mobile, allow(dead_code))]
-///
-/// A missing or malformed token is not fatal — the plugin is still installed so
-/// the Settings → Updates UI keeps working, it just reports that no manifest
-/// could be reached. That is the same failure the user sees when offline, and
-/// it beats the app refusing to start over a credential it only needs for an
-/// optional background check.
 #[cfg(desktop)]
 fn build_updater_plugin<R: tauri::Runtime>(
 ) -> tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config> {
-    let builder = tauri_plugin_updater::Builder::new();
-
-    let builder = match updater_token::updater_token() {
-        // `header` consumes the builder, so the error arm starts a fresh one
-        // rather than trying to hand back the value it just moved.
-        Some(token) => match builder.header("Authorization", format!("Bearer {token}")) {
-            Ok(authenticated) => authenticated,
-            Err(e) => {
-                tracing::error!("updater auth header rejected, updates will fail: {e}");
-                tauri_plugin_updater::Builder::new()
-            }
-        },
-        None => {
-            tracing::warn!(
-                "no updater token compiled in; update checks against the private repo will fail"
-            );
-            builder
-        }
-    };
-
-    builder.build()
+    tauri_plugin_updater::Builder::new().build()
 }
 
 /// The desktop entry point, called by `main`.
@@ -538,6 +515,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         #[cfg(mobile)]
         mobile::discover_desktops,
+        updater_access::updater_retry_authorization,
         sync::sync_now,
         wake::wake_computer,
         sync::sync_status,

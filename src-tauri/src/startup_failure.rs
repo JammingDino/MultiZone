@@ -34,10 +34,7 @@ pub fn handle(app: &AppHandle, err: AppError) {
 }
 
 fn run(app: &AppHandle, newer_data: bool, text: String) -> ! {
-    let unavailable = cannot_update(
-        cfg!(debug_assertions),
-        crate::updater_token::updater_token().is_some(),
-    );
+    let unavailable = cannot_update(cfg!(debug_assertions));
 
     let offer = match (unavailable, newer_data) {
         (Some(why), true) => {
@@ -64,7 +61,18 @@ fn run(app: &AppHandle, newer_data: bool, text: String) -> ! {
 
     let running = env!("CARGO_PKG_VERSION");
     let checked = tauri::async_runtime::block_on(async {
-        app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())
+        let first = app.updater().map_err(|e| e.to_string())?.check().await;
+        let Err(first) = first else { return first.map_err(|e| e.to_string()) };
+        // No credentials first; the token only if GitHub says "not visible".
+        let endpoint = app.config().plugins.0.get("updater").and_then(|c| c["endpoints"][0].as_str().map(String::from));
+        let auth = match endpoint {
+            Some(url) => crate::updater_access::retry_authorization(&url).await,
+            None => None,
+        };
+        match auth {
+            Some(auth) => app.updater_builder().header("Authorization", auth).and_then(|b| b.build()).map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string()),
+            None => Err(first.to_string()),
+        }
     });
     let update = match checked {
         Ok(Some(update)) => update,
@@ -117,7 +125,21 @@ fn run(app: &AppHandle, newer_data: bool, text: String) -> ! {
         ))
         .title("MultiZone — updating")
         .show(|_| {});
-    let installed = tauri::async_runtime::block_on(update.download_and_install(|_, _| {}, || {}));
+    let installed = tauri::async_runtime::block_on(async {
+        let mut update = update;
+        let first = update.download_and_install(|_, _| {}, || {}).await;
+        let Err(_) = first else { return first };
+        match crate::updater_access::retry_authorization(update.download_url.as_str()).await {
+            Some(auth) => match reqwest::header::HeaderValue::from_str(&auth) {
+                Ok(v) => {
+                    update.headers.insert(reqwest::header::AUTHORIZATION, v);
+                    update.download_and_install(|_, _| {}, || {}).await
+                }
+                Err(_) => first,
+            },
+            None => first,
+        }
+    });
     match installed {
         // Windows never gets here: the plugin runs the installer and exits.
         Ok(()) => app.restart(),
@@ -146,13 +168,10 @@ fn say(app: &AppHandle, kind: MessageDialogKind, text: &str) {
 
 /// Why this build cannot update itself, or `None` when it can.
 ///
-/// A dev build has no token to reach the private repo, and if it did, the
-/// updater would replace the installed app rather than the dev binary.
-fn cannot_update(debug: bool, has_token: bool) -> Option<&'static str> {
+/// A dev build's updater would replace the installed app, not the dev binary.
+fn cannot_update(debug: bool) -> Option<&'static str> {
     if debug {
         Some("Updating from here is only available in installed builds.")
-    } else if !has_token {
-        Some("This build was made without update access, so it cannot update itself.")
     } else {
         None
     }
@@ -183,10 +202,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_installed_builds_with_a_token_can_update() {
-        assert!(cannot_update(true, true).unwrap().contains("installed builds"));
-        assert!(cannot_update(false, false).unwrap().contains("without update access"));
-        assert_eq!(cannot_update(false, true), None);
+    fn only_installed_builds_can_update() {
+        assert!(cannot_update(true).unwrap().contains("installed builds"));
+        assert_eq!(cannot_update(false), None);
     }
 
     #[test]

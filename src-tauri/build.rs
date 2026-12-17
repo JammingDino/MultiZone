@@ -9,15 +9,15 @@ fn main() {
 
 /// Bake the updater's GitHub token into the binary, obfuscated.
 ///
-/// MultiZone's source repository is private, so release assets are not publicly
-/// downloadable and the updater has to authenticate. The token is read from the
+/// The repository is public, so the updater asks without it first; this token
+/// is only the fallback if GitHub answers "not visible". The token is read from the
 /// environment at compile time — never committed, never present in the working
 /// tree — and written out as an obfuscated byte array (see `keystream.rs` for
 /// what that does and does not protect against).
 ///
 /// Absent env var is not an error: local dev builds and anyone building from a
 /// checkout get a binary with no token, where update checks simply fail with the
-/// "no manifest found" message the UI already handles. Only release CI supplies
+/// "no manifest found" message the UI already handles (a public repo works without it). Only release CI supplies
 /// one.
 fn emit_updater_token() {
     println!("cargo:rerun-if-env-changed=MULTIZONE_UPDATER_TOKEN");
@@ -42,7 +42,7 @@ fn emit_updater_token() {
 
     if token.is_empty() {
         println!(
-            "cargo:warning=MULTIZONE_UPDATER_TOKEN not set — this build cannot check for updates."
+            "cargo:warning=MULTIZONE_UPDATER_TOKEN not set — no fallback token, updates work while the repo is public."
         );
     }
 }
