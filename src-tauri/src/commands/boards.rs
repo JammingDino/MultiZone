@@ -4,7 +4,7 @@
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, State};
 
@@ -116,6 +116,59 @@ pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Board> {
         }
     }
     local(db, id, joined.as_ref()).await
+}
+
+/// A board to show: `get`'s fields, with its items passed on as the text that is stored, never parsed and written out again.
+/// A 10,000-stroke board is 13 MB of text that turned into ~100 MB of values, twice over (items and the old `strokes` copy),
+/// on every open, and the allocator kept that memory for good. `strokes` (for clients from before items) is made one item at
+/// a time, only when asked for.
+#[derive(Serialize)]
+pub struct BoardView {
+    #[serde(flatten)]
+    board: Board,
+    items: Box<RawValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strokes: Option<Box<RawValue>>,
+}
+
+pub async fn view(db: &SqlitePool, id: &str, strokes: bool) -> AppResult<BoardView> {
+    let mut joined = crate::remote::joined::get(db, id).await;
+    if let Some(j) = joined.as_ref().filter(|j| !j.ended) {
+        if crate::remote::joined::fetch(db, j).await.is_err() {
+            joined = crate::remote::joined::get(db, id).await;
+        }
+    }
+    let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
+    let mut row = row.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    let raw = std::mem::replace(&mut row.5, "[]".into());
+    let mut board = board(row, false);
+    board.joined = joined.as_ref().map(crate::remote::joined::view);
+    let items = RawValue::from_string(raw).unwrap_or_else(|_| empty_list()); // unreadable reads as empty, as `get` has it
+    let strokes = strokes.then(|| strokes_of(items.get()));
+    Ok(BoardView { board, items, strokes })
+}
+
+fn empty_list() -> Box<RawValue> {
+    RawValue::from_string("[]".into()).expect("valid JSON")
+}
+
+/// The stroke items without their `t`, as `get` gives them, one item in memory at a time.
+fn strokes_of(items: &str) -> Box<RawValue> {
+    let list: Vec<&RawValue> = serde_json::from_str(items).unwrap_or_default();
+    let mut out = String::from("[");
+    for it in list {
+        let Ok(mut m) = serde_json::from_str::<serde_json::Map<String, Value>>(it.get()) else { continue };
+        if m.get("t").and_then(Value::as_str) != Some("stroke") {
+            continue;
+        }
+        m.remove("t");
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(&serde_json::to_string(&m).unwrap_or_else(|_| "{}".into()));
+    }
+    out.push(']');
+    RawValue::from_string(out).unwrap_or_else(|_| empty_list())
 }
 
 /// The board as this app holds it (for a joined board, the copy, at the host's revision).
@@ -595,8 +648,8 @@ pub async fn list_boards(state: State<'_, AppState>, project_id: Option<String>)
 }
 
 #[tauri::command]
-pub async fn get_board(state: State<'_, AppState>, board_id: String) -> AppResult<Board> {
-    get(&state.db, &board_id).await
+pub async fn get_board(state: State<'_, AppState>, board_id: String) -> AppResult<BoardView> {
+    view(&state.db, &board_id, false).await // the window reads items, never strokes
 }
 
 #[tauri::command]
@@ -881,6 +934,20 @@ mod tests {
         assert!(words(20 << 20).is_ok());
         assert!(words(MAX_STROKES_BYTES).unwrap_err().to_string().contains("this board is full"));
         assert!(MAX_STROKES_BYTES < crate::api::BOARD_BODY, "a full board still fits in a request");
+    }
+
+    #[tokio::test]
+    async fn a_view_reads_as_get_does_without_parsing() {
+        let pool = pool().await;
+        let items = json!([{ "t": "note", "s": "a" }, { "t": "stroke", "c": "ink", "w": 2.2, "p": [0.1, 1e21, 0.30000000000000004] }]);
+        let b = create(&pool, &json!({ "title": "B", "items": items })).await.unwrap();
+        let full = serde_json::to_value(get(&pool, &b.id).await.unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(view(&pool, &b.id, true).await.unwrap()).unwrap(), full, "the same, strokes and all");
+        let lean = serde_json::to_value(view(&pool, &b.id, false).await.unwrap()).unwrap();
+        assert!(lean.get("strokes").is_none());
+        assert_eq!(lean["items"], full["items"]);
+        sqlx::query("UPDATE boards SET items = 'not json'").execute(&pool).await.unwrap();
+        assert_eq!(serde_json::to_value(view(&pool, &b.id, true).await.unwrap()).unwrap()["items"], json!([]), "unreadable reads as empty");
     }
 
     #[tokio::test]
