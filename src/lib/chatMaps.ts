@@ -10,11 +10,11 @@
  * Returns only the maps that lost an entry, so an unchanged state stays
  * unchanged and nothing re-renders.
  */
-export function pruneChatMaps(state: object, deleted: Set<string>): Record<string, Record<string, unknown>> {
+export function pruneChatMaps(state: object, deleted: Set<string>, only?: readonly string[]): Record<string, Record<string, unknown>> {
   if (deleted.size === 0) return {};
   const changed: Record<string, Record<string, unknown>> = {};
   for (const [key, map] of Object.entries(state)) {
-    if (!key.endsWith("ByChat") || !map || typeof map !== "object" || Array.isArray(map)) continue;
+    if (!key.endsWith("ByChat") || (only && !only.includes(key)) || !map || typeof map !== "object" || Array.isArray(map)) continue;
     const gone = Object.keys(map).filter((id) => deleted.has(id));
     if (gone.length === 0) continue;
     const next = { ...(map as Record<string, unknown>) };
@@ -22,6 +22,25 @@ export function pruneChatMaps(state: object, deleted: Set<string>): Record<strin
     changed[key] = next;
   }
   return changed;
+}
+
+/** What a chat reads again whenever it is opened (`loadMessages`), so it can be let go while no tab shows the chat. */
+export const REREAD_ON_OPEN = ["messagesByChat", "checkpointsByChat", "turnChangesByChat", "reviewsByChat", "rewindByChat"] as const;
+/** Chats read last that keep their messages though no tab shows them: going back to one of these draws it at once. */
+export const KEEP_READ = 12;
+
+/**
+ * Chats whose messages can be let go: read before, not open in any tab, not among the `recent` ones, and with nothing
+ * live (an answer, a question or an approval) that its messages are needed for. Every chat opened in a long session
+ * otherwise stayed in memory, tool output and all, until the window closed.
+ */
+export function chatsToForget(
+  s: { messagesByChat: object; streamingByChat: Record<string, unknown>; perspectiveStreamsByChat: Record<string, object>; pendingApprovalByChat: Record<string, unknown[]>; questionsByChat: Record<string, unknown[]> },
+  openTabs: readonly string[], recent: readonly string[],
+): Set<string> {
+  const keep = new Set([...recent, ...openTabs.map((t) => (t.startsWith("chat:") || t.startsWith("plan:") ? t.slice(5) : ""))]);
+  return new Set(Object.keys(s.messagesByChat).filter((id) => !keep.has(id) && !s.streamingByChat[id]
+    && !Object.keys(s.perspectiveStreamsByChat[id] ?? {}).length && !s.pendingApprovalByChat[id]?.length && !s.questionsByChat[id]?.length));
 }
 
 /**

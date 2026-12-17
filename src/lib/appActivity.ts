@@ -65,3 +65,19 @@ export function onAppActivity(fn: Listener): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
+
+/** How long nobody can see the window before what is kept only to make the next step quick is let go. */
+export const AWAY_MS = 5 * 60_000;
+let awayTimer = 0;
+const onAway = new Set<() => void>();
+/** Run `fn` each time the window has been out of sight for `AWAY_MS` (hidden to the tray, minimised, covered). */
+export function whenAway(fn: () => void): void {
+  onAway.add(fn);
+  if (onAway.size > 1) return;
+  const arm = (a: AppActivity) => {
+    window.clearTimeout(awayTimer);
+    if (a.hidden) awayTimer = window.setTimeout(() => onAway.forEach((f) => f()), AWAY_MS);
+  };
+  onAppActivity(arm);
+  arm(current);
+}

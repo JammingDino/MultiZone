@@ -13,6 +13,7 @@ import { ownMacros, rehypeKatexLenient } from "@/lib/markdownMath";
 import { normalizeMath } from "@/lib/normalizeMath";
 import { openPath, revealPath } from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { whenAway } from "@/lib/appActivity";
 
 /** http(s) links can't navigate inside the Tauri webview — route them through
  *  the OS default browser. Other hrefs (in-page anchors) fall through to default. */
@@ -105,6 +106,7 @@ const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const parsed = new Map<string, ReactElement>();
 let parsedChars = 0;
 const PARSED_MAX = 1_500_000;
+whenAway(() => { parsed.clear(); parsedChars = 0; }); // tens of MB of elements, worth one parse on the way back
 
 function parseOnce(text: string, plainTables: boolean): ReactElement {
   const key = (plainTables ? "p" : "m") + text;

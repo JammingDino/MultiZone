@@ -6,7 +6,8 @@ import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
-import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
+import { whenAway } from "@/lib/appActivity";
+import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 // Dictation goes through its own seam: the microphone is on this device, and
 // on a phone that means the WebView rather than the machine running the app.
 import * as dictation from "@/lib/dictation";
@@ -248,6 +249,15 @@ export interface TurnAggregate {
 export const LIVE_RATE_WINDOW_MS = 5_000;
 
 /** Whether the active chat is in a study project, where the Study workspace tab belongs. */
+/** The chats opened last, newest first (`chatsToForget`). */
+let readLately: string[] = [];
+// Out of sight for a while: only the chats a tab shows keep their messages.
+whenAway(() => {
+  readLately = [];
+  const s = useApp.getState(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), []);
+  if (gone.size) useApp.setState(pruneChatMaps(s, gone, REREAD_ON_OPEN));
+});
+
 export function inStudyProject(s: Pick<AppStore, "chats" | "projects" | "activeChatId">): boolean {
   const pid = s.chats.find((c) => c.id === s.activeChatId)?.projectId;
   return !!pid && !!s.projects.find((p) => p.id === pid)?.studyMode;
@@ -1595,6 +1605,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       if (!streamingHere) await get().loadMessages(id);
       else if (!get().messagesByChat[id]) await get().loadMessages(id);
       speed.finish(timed);
+      readLately = [id, ...readLately.filter((c) => c !== id)].slice(0, KEEP_READ);
+      const s = get(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), readLately);
+      if (gone.size) set(pruneChatMaps(s, gone, REREAD_ON_OPEN));
       if (!get().tagsByChat[id]) await get().loadChatTags(id);
       await get().loadChatZones(id);
     }
