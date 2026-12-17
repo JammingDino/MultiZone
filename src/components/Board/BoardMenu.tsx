@@ -53,7 +53,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
       onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}
       tabIndex={-1}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (sub) setSub(null); else onClose(); } else arrow(e); }}
-      className={`pointer-events-auto absolute z-40 flex ${big ? "w-[18rem] [&_button]:min-h-11" : "w-[15.5rem]"} outline-none max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-lg`}>
+      className={`pointer-events-auto absolute z-40 flex select-none ${big ? "w-[18rem] [&_button]:min-h-11" : "w-[15.5rem]"} outline-none max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-lg`}>
       {sub && <button type="button" onClick={() => setSub(null)} className={`${itemCls} font-medium`}>← {model.title}</button>}
       {sections.map((s, n) => {
         if (s.k === "title") return <p key={n} className="px-2 pt-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">{s.text}</p>;
