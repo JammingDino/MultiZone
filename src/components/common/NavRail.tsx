@@ -21,7 +21,7 @@ export function NavRail({ children }: { children: ReactNode }) {
   return (
     <nav
       onKeyDown={(e) => rovingKeyDown(e, "[data-nav-item]", { select: true })}
-      className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-[var(--color-border)] p-2 text-sm narrow:w-full narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:[mask-image:linear-gradient(to_right,black_88%,transparent)] narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
+      className="flex w-44 shrink-0 flex-col gap-px overflow-y-auto border-r border-[var(--color-border)] p-2 text-sm narrow:w-full narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:[mask-image:linear-gradient(to_right,black_88%,transparent)] narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
       {children}
     </nav>
   );
@@ -30,7 +30,7 @@ export function NavRail({ children }: { children: ReactNode }) {
 /** A heading in the rail. Hidden in the narrow strip, where it would read as another tab. */
 export function NavGroup({ label }: { label: string }) {
   return (
-    <div className="mt-3 px-2 pb-1 pt-1 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
+    <div className="mt-2 px-2 pb-1 pt-1 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
       {label}
     </div>
   );
@@ -38,7 +38,7 @@ export function NavGroup({ label }: { label: string }) {
 
 /** Row classes, exported for rows that carry more than an icon and a label. */
 export function navItemClass(active: boolean): string {
-  return `flex w-full items-center gap-2 rounded px-2 py-1.5 text-left narrow:w-auto narrow:shrink-0 narrow:whitespace-nowrap narrow:px-3 narrow:py-2 coarse:min-h-10 ${
+  return `flex w-full items-center gap-2 rounded px-2 py-1 text-left narrow:w-auto narrow:shrink-0 narrow:whitespace-nowrap narrow:px-3 narrow:py-2 coarse:min-h-10 ${
     active
       ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]"
       : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
