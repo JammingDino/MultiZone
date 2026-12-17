@@ -1544,6 +1544,83 @@ fn image_only_title(count: usize) -> Option<String> {
     }
 }
 
+/// A chat on the home screen's list (docs/designs/home-screen.md): one with
+/// something in it, and the opening line of its latest message. `line` is None
+/// for a locked chat, one kept out of Everything, or with Settings → Appearance
+/// → "Last line of each chat" off.
+#[derive(Debug, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeChat {
+    pub id: String,
+    pub line: Option<String>,
+    pub at: i64,
+}
+
+#[tauri::command]
+pub async fn home_chats(state: State<'_, AppState>, limit: Option<i64>) -> AppResult<Vec<HomeChat>> {
+    home_chats_in(&state.db, limit.unwrap_or(12).clamp(1, 50)).await
+}
+
+pub async fn home_chats_in(db: &SqlitePool, limit: i64) -> AppResult<Vec<HomeChat>> {
+    // Sub-agents' chats are their leader's work, not a place to carry on from.
+    let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT c.id, c.updated_at, c.project_id FROM chats c
+          WHERE c.initiated_by_zone_id IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
+          ORDER BY c.updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_optional(db).await?;
+    let lines_on = raw
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("homeLastLines").and_then(|b| b.as_bool()))
+        .unwrap_or(true);
+    let locked = crate::chat_lock::locked_chats(db).await?;
+    let optout: Vec<(String, String)> = sqlx::query_as("SELECT kind, id FROM brain_optout").fetch_all(db).await?;
+    let out_of = |kind: &str, id: &str| optout.iter().any(|(k, i)| k == kind && i == id);
+    let mut out = Vec::with_capacity(rows.len());
+    for (id, at, project) in rows {
+        // Locked: never, not even while unlocked; it is readable over a shoulder.
+        let hide = !lines_on || locked.contains_key(&id) || out_of("chat", &id) || project.as_deref().is_some_and(|p| out_of("project", p));
+        let line = if hide { None } else { last_line(db, &id).await? };
+        out.push(HomeChat { id, line, at });
+    }
+    Ok(out)
+}
+
+/// The opening line of the newest user or primary answer that has words.
+async fn last_line(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    let recent: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE chat_id = ?1 AND zone_id IS NULL AND role IN ('user', 'assistant')
+          ORDER BY created_at DESC LIMIT 4",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?;
+    Ok(recent.iter().find_map(|c| opening_line(&strip_thinking_blocks(&extract_text_from_content_json(c)))))
+}
+
+/// The first line of prose: headings, fences, rules and list marks dropped, at most 160 characters.
+fn opening_line(text: &str) -> Option<String> {
+    let mut in_fence = false;
+    let mut heading = None; // a bare heading ("Summary") says little: only used when nothing else
+    for l in text.lines() {
+        let t = l.trim();
+        if t.starts_with("```") { in_fence = !in_fence; continue; }
+        if in_fence || t.is_empty() || t.starts_with('|') || t.chars().all(|c| matches!(c, '-' | '*' | '_' | '=')) { continue; }
+        let is_heading = t.starts_with('#');
+        let t = t.trim_start_matches(['#', '>', '-', '*', '+', ' ']).replace("**", "").replace('`', "");
+        let t = t.trim();
+        if t.is_empty() { continue; }
+        let mut s: String = t.chars().take(160).collect();
+        if t.chars().count() > 160 { s.push('…'); }
+        if is_heading { heading.get_or_insert(s); continue; }
+        return Some(s);
+    }
+    heading
+}
+
 fn extract_text_from_content_json(content_json: &str) -> String {
     if let Ok(parts) = serde_json::from_str::<Vec<serde_json::Value>>(content_json) {
         let mut buf = String::new();
@@ -2124,5 +2201,46 @@ mod perspective_tests {
         assert!(persp(db.clone()).await.is_empty());
         let smart: i64 = sqlx::query_scalar("SELECT smart_routing FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
         assert_eq!(smart, 0);
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    /// The home list: chats with words, newest first, no sub-agents; locked and
+    /// opted-out chats never show a line, and the setting turns lines off.
+    #[tokio::test]
+    async fn home_chats_show_lines_only_where_they_may() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, at, sub, lock) in [("open", 5, false, None), ("sub", 9, true, None), ("locked", 8, false, Some("chat")), ("empty", 10, false, None), ("hidden", 7, false, None)] {
+            sqlx::query("INSERT INTO chats (id, title, initiated_by_zone_id, lock_kind, created_at, updated_at) VALUES (?1, 't', ?2, ?3, 0, ?4)")
+                .bind(id).bind(sub.then_some("z")).bind(lock).bind(at).execute(&db).await.unwrap();
+        }
+        for (i, chat) in ["open", "sub", "locked", "hidden"].iter().enumerate() {
+            let content = serde_json::json!([{ "type": "text", "text": format!("## Heading\n\n**Wires** hold for {chat}\nmore") }]).to_string();
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?2, 'assistant', ?3, ?4)")
+                .bind(format!("m{i}")).bind(chat).bind(content).bind(i as i64).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO brain_optout (kind, id) VALUES ('chat', 'hidden')").execute(&db).await.unwrap();
+        let got = home_chats_in(&db, 10).await.unwrap();
+        assert_eq!(got.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["locked", "hidden", "open"]);
+        assert_eq!(got[2].line.as_deref(), Some("Wires hold for open"));
+        assert_eq!(got[0].line, None);
+        assert_eq!(got[1].line, None);
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"homeLastLines\": false}')
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value").execute(&db).await.unwrap();
+        assert!(home_chats_in(&db, 10).await.unwrap().iter().all(|c| c.line.is_none()));
+    }
+
+    #[test]
+    fn the_opening_line_skips_code_and_marks() {
+        assert_eq!(opening_line("```\ncode\n```\n---\n> - Done: `x`").as_deref(), Some("Done: x"));
+        assert_eq!(opening_line("\n\n"), None);
+        assert_eq!(opening_line("# Summary\n\nAll good").as_deref(), Some("All good"));
+        assert_eq!(opening_line("## Only a title").as_deref(), Some("Only a title"));
+        assert_eq!(opening_line(&"a".repeat(200)).map(|s| s.chars().count()), Some(161));
     }
 }

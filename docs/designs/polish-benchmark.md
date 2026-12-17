@@ -75,33 +75,34 @@ Marked by the worker who made the changes (w4, 17 Dec), from the laptop pictures
 fit. Each mark is the mean of the eight criteria. A second, blind marking of the same pictures is still to come; trust
 it over these where they differ.
 
-| Surface | Round 0 | Round 1 | Round 2 | Round 3 |
-|---|---|---|---|---|
-| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 |
-| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 |
-| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 |
-| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 |
-| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 |
-| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 |
-| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 |
-| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 |
-| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 |
-| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 |
-| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 |
-| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 |
-| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 |
-| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 |
-| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 |
-| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 |
-| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 |
-| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 |
-| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 |
-| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 |
-| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 |
-| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 |
-| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 |
-| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 |
-| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** |
+| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 |
+|---|---|---|---|---|---|
+| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 |
+| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
+| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 |
+| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 |
+| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 |
+| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 |
+| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 |
+| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 |
+| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 |
+| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 |
+| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 |
+| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 |
+| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 |
+| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 |
+| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 |
+| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 |
+| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** |
+
 ## What each round changed
 
 **Round 0 (the app as it was, 0.23.10 work branch).** Lowest: Projects and the browser pane (6.0: a grey sentence for
@@ -143,13 +144,27 @@ tools. Best: the palette (7.5) and the guest page (7.4).
   Notebook and Export on the phone.
 - The seed makes a project and an automation, so both surfaces are shot with content.
 
+**Round 4 (the blind marking's to-do, then the next lowest).**
+- Phone board: the tool rail's fold tab sits at the rail's foot, so it no longer covers the "Pressure" row of Paper
+  and pen.
+- Phone page bar: page names show whole ("Transcript" was cut before its +); when the tabs do run past the bar, that
+  end fades instead of cutting a word.
+- Settings' side list fits a laptop screen: Phone & remote, API, Usage and Data are in view without scrolling (rows
+  28 px, was 34; touch keeps its 40 px).
+- Projects opens on the first project on a wide pane, instead of "Pick a project"; the phone keeps the list first.
+- Automations' Google section: one line on top, and the drafts option says it in one line with the detail behind More.
+- Goals: the goal's kind (code, or research and writing) is the shared segmented choice, so the picked one is plain
+  to see (it was two outlined buttons, one in blue text).
+- The browser pane's "No browser open" sits in the middle of the pane, as every other empty section does.
+- Everything: browsing lists each chat and board once (one chat filled the page with one row per indexed part); a
+  search still shows every matching part.
+
 ## Not done, and why
 
 - **Round 3 marks** are the worker's own, from the laptop pictures of what changed and the phone board ones; the
   rest carry round 2's mark. The type floor is not counted anywhere. A blind re-mark should check them.
-- **Projects with content** still opens on "Pick a project" while a project exists; it should open the first one on
-  a wide pane (the phone keeps the list first).
-- **Automations' Google section** is still a wall of help text; it wants the same one line and More.
+- **Round 4 marks** are the worker's own again, for the surfaces that changed; the rest carry round 3's. A blind
+  re-mark should check them.
 - **Boards (6.5)** gain least: their look waits for Q1. On the phone the notebook panel covers the tool rail; it
   should become a bottom sheet once the direction is chosen. The sweep cannot reach Paper and pen, Notebook or Export
   on the phone (they sit behind the board's ⋯ menu), so those phone pictures show the plain board.
@@ -163,4 +178,11 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 
 Round 0 against round 2, by an agent that didn't make the changes and wasn't told which side was which: 56 pairs (every laptop dark view, ten phone views), on the six criteria a still picture shows. **Mean 6.18 → 6.92.** The new side was better in 48 pairs, the old in 1, and 7 looked the same. Still weak on either side: the Knowledge tab (a long path runs over, many switches without grouping), Skills (long descriptions), walls of help text in Secrets and Phone & remote, and label type about 8 to 9 px at laptop scale.
 
-Round 2 against round 3, marked blind the same way (57 pairs): **7.06 and 7.08**, so level overall; most pairs differ only in test data. Where they differ, round 3 is better in 9 of 10 (Skills, Secrets, Knowledge on the laptop and the phone, the phone's notebook). The one worse: on a phone, the tool rail's fold tab now sits over the "Pressure" row of Paper and pen. No text was cut off by the 11 px floor. **Next round, from this marking:** that fold tab; the phone's page bar cuts "Transcript" before its +; Phone & remote is half cut at the bottom of Settings' side list on the laptop; the Projects page says "Pick a project" when one exists; Automations' Google section is still a wall of text.
+Round 2 against round 3, marked blind the same way (57 pairs): **7.06 and 7.08**, so level overall; most pairs differ only in test data. Where they differ, round 3 is better in 9 of 10 (Skills, Secrets, Knowledge on the laptop and the phone, the phone's notebook). The one worse: on a phone, the tool rail's fold tab now sits over the "Pressure" row of Paper and pen. No text was cut off by the 11 px floor. **Next round, from this marking:** that fold tab; the phone's page bar cuts "Transcript" before its +; Phone & remote is half cut at the bottom of Settings' side list on the laptop; the Projects page says "Pick a project" when one exists; Automations' Google section is still a wall of text. Round 4 did all five.
+
+### Round 4 against round 3, marked blind (18 Dec)
+
+57 pairs, sides in random order, marked by a fresh agent from the pictures and the rubric only. Round 4 7.57, round 3 7.49. Round 4 better in 25, round 3 in 4, the same in 28.
+
+- Better: the Settings side list fits a laptop (most of the 25), the shorter Gmail drafts line, Goals' kind as the shared segmented choice.
+- Worse: on the phone board, the tool rail's fold tab now sits low beside the hand tool and looks out of place (3 pairs). It moved there to clear "Pressure"; the next round finds it a place that is clear of both.

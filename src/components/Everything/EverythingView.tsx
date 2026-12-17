@@ -127,6 +127,9 @@ function EverythingBody() {
   const [who, setWho] = useState<BrainEntity[]>([]);
   const [choices, setChoices] = useState<BrainEntity[]>([]);
 
+  // Browsing, a chat is one row (the first of its parts in the list), not one per indexed piece; a search keeps every matching part.
+  const shown = query.trim() ? hits : hits.filter((h, i) => hits.findIndex((x) => x.kind === h.kind && x.sourceId === h.sourceId) === i);
+
   const search = useCallback(async (q: string) => {
     const days = RANGES.find((r) => r.id === range)?.days ?? 0;
     setHits(await api.brainSearch({
@@ -300,12 +303,12 @@ function EverythingBody() {
         )}
 
         {tab === "results" ? (
-          hits.length === 0 ? (
+          shown.length === 0 ? (
             <p className="text-xs text-[var(--color-text-muted)]">{query.trim() ? `Nothing matches “${query.trim()}”.` : "Nothing indexed yet. Chats, boards and memories are added in the background."}</p>
           ) : (
             <ul className="flex flex-col gap-1" data-testid="everything-results">
-              {hits.map((h, i) => {
-                const heading = timeline && (i === 0 || weekOf(hits[i - 1].at) !== weekOf(h.at));
+              {shown.map((h, i) => {
+                const heading = timeline && (i === 0 || weekOf(shown[i - 1].at) !== weekOf(h.at));
                 return (
                   <li key={`${h.kind}:${h.sourceId}:${h.ref}:${i}`}>
                     {heading && <div className="mb-1 mt-2 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Week of {day(weekOf(h.at))}</div>}

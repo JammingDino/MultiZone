@@ -174,6 +174,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   google_status: { method: "GET", path: "/api/google" },
   grant_chat_path: { method: "POST", path: "/api/chats/:id/paths" },
   help_topics: { method: "GET", path: "/api/help" },
+  home_chats: { method: "GET", path: "/api/home/chats" },
   import_chat_from_markdown: { method: "POST", path: "/api/mirror/import" },
   import_chats: { method: "POST", path: "/api/import/chats" },
   import_chats_upload: { method: "POST", path: "/api/import/chats/upload" },
