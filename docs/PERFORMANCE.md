@@ -10,6 +10,8 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **17 December:** a second try took a new chat from 64 to 57 ms and fixed a search hit that jumped; a seen chat stayed at 14 to 18 ms. See [the second try](#switching-chats-second-try-17-december).
 
+**18 December:** a long chat draws only the turns on screen and a screen around them. Scrolling the 2,000-message chat misses the 4.17 ms frame a third to half as often, and the page holds 10,700 elements instead of 35,100. See [Long chats draw only what is on screen](#long-chats-draw-only-what-is-on-screen-18-december).
+
 ## Switching chats (16 December)
 
 w3, branch `work/w3-switch` at `cdfff96c` against `efc2ff36`, the 0.23.8 line before this work. 4K, CPU slowed 3 times, two rounds each side in turns, no compiler running. Milliseconds from the click until **the first frame that shows the chat**, before → **after**.
@@ -65,6 +67,29 @@ Memory after the steps (the page's JavaScript heap, elements on the page): the s
 **Not reached.** The goals were 10 ms for a seen chat and 20 for a new one. A seen chat is still 14 to 18 ms. In the trace about half of that is style, painting and layers for the tab being shown (4K repaints in about 3.5 ms; one style pass of 80 elements costs about 4 ms, for a reason not found), and the rest is the click's own script (the store's selectors, Trellis, the tab strip). A new chat is still 35 to 57 ms: the turns that fill the screen have to be built, styled and laid out. Getting under 20 would need the chat drawn during the press, before the click (a hidden copy moved into the tab on the click), a larger change that was not started.
 
 **Not fixed.** The reading place moving 230 to 720 px in the 2,000-message chat as earlier turns load was not reproduced: wheeling up through two loads in Chromium showed no backward step and none beyond what three wheel notches in one frame give, before or after. Where it was seen (the Mac's window, a touchpad fling) was not tried.
+
+## Long chats draw only what is on screen (18 December)
+
+w1, branch `work/w1-virtual` against `3f38937a`. `perf.mjs --seed heavy --screen 4k --cpu 3 --runs 5 --use 1`, one release binary showing each side's page (`--dist`), before and after in turns, two rounds each, load 3 to 6, no compiler. Medians (p95), ms.
+
+| | before | after |
+|---|---|---|
+| Scroll the 2,000-message chat up, a frame | 3.9 (23) | **2.6** (15) |
+| frames over 4.17 ms | 46% | **22%** |
+| Scroll it down, a frame | 4.0 (7.4) | **2.6** (13.6) |
+| frames over 4.17 ms | 48% | **15%** |
+| Elements on the page after the scrolls | 35,100 | **10,700** |
+| Open a chat not seen yet | 38 (42) | **33.5** (37) |
+| A key while an answer streams, work | 3.0 | **1.4** |
+| Back to the 2,000-message chat, first frame | **15.2** | 18.5 |
+| Drag a pane's edge beside it, a frame | **10.9** | 12.5 |
+| Start-up, main thread busy | **101** | 116 |
+
+**What changed.** The thread keeps every turn's height (measured once drawn, guessed from its length before) and draws only the turns in view plus a screen above and below; the rest is padding of their height, so the scrollbar stays true. As the reader scrolls it draws a turn or two at a time. The reader's place is held by the turn at the top of the view: when turns above it are drawn for the first time or change height, the view moves by the same amount, so nothing on screen jumps (the browser's own scroll anchoring is off, so WebKit and Chromium act the same). Following an answer, opening at the latest turn, the jump button and a search hit far up work as before; a hit 1,900 turns up now lands centred and stays (it landed 390 px off before). A turn with keyboard focus stays drawn while it is near. The turns are articles in a feed with their place and the count, for screen readers.
+
+**Worse, and why.** Scrolling back down over turns already seen draws them again (p95 7.4 to 13.6 ms), where before they stayed on the page. Showing the long chat's tab again and dragging a pane's edge beside it lay out the screen of turns above the view for real (before, `content-visibility` skipped them); putting `content-visibility` back on that margin made turns jump as they scrolled in (228 px in one wheel step) and was dropped. Start-up opens on the long chat and measures its turns, 15 ms more of main thread.
+
+**Differs for the user.** The browser's own find (Ctrl+F in WebView2) finds only the turns near the view; the sidebar's message search finds any turn and jumps to it. A block opened inside a turn (steps, a long tool output) closes again once the turn is a screen or more out of view and drawn again. The "Show earlier messages" button is gone: the whole chat is in the scrollbar.
 
 ## How it is measured
 
