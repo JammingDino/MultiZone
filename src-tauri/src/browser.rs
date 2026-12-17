@@ -8,6 +8,8 @@
 //! run ending, ten idle minutes, the chat being deleted, the app quitting), and
 //! anything a crash left behind is swept at the next start.
 //!
+//! It becomes a real window on the computer on request, and back ([`window`]).
+//!
 //! A click or Enter that would submit a form, sign in or pay is told apart here
 //! ([`classify`]) and decided by the approval rules' `submit` category.
 
@@ -23,6 +25,9 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio_tungstenite::tungstenite::Message;
+
+mod window;
+pub use window::{asks_first, can_show, hide, show};
 
 /// A browser left alone this long is closed and its profile deleted.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -99,6 +104,51 @@ fn candidates() -> Vec<PathBuf> {
 
 // ── The DevTools connection ──────────────────────────────────────────────────
 
+/// Who has the browser. Shared with its DevTools connections, which notice the
+/// person's own clicks and keys in the visible window.
+#[derive(Default)]
+pub struct Hands {
+    chat: String,
+    /// The user has the controls; the agent's next step waits for Hand back.
+    pub taken: AtomicBool,
+    /// The user has had the browser since the agent's last step, so it must look again before acting.
+    touched: AtomicBool,
+    /// It is a window on this computer's screen, not headless.
+    shown: AtomicBool,
+    /// An unattended run waits for the user's yes to show it: not idle.
+    held: AtomicBool,
+    /// Clicks and keys of our own going in, and when the last one was done (ms since [`T0`]).
+    own: AtomicU64,
+    own_until: AtomicU64,
+}
+
+fn now_ms() -> u64 {
+    static T0: OnceLock<Instant> = OnceLock::new();
+    T0.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+impl Hands {
+    fn on(b: &AtomicBool) -> bool {
+        b.load(Ordering::SeqCst)
+    }
+
+    /// The controls are the user's from now on.
+    fn take(&self) {
+        self.taken.store(true, Ordering::SeqCst);
+        self.touched.store(true, Ordering::SeqCst);
+    }
+
+    /// A click, tap or key reached the page in the visible window. Not ours, then it is the
+    /// user's: using the window is taking over. `true` when that is news.
+    fn felt(&self) -> bool {
+        if !Self::on(&self.shown) || Self::on(&self.taken) || self.own.load(Ordering::SeqCst) > 0 || now_ms() < self.own_until.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.take();
+        true
+    }
+}
+
 type Pending = Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 struct Cdp {
@@ -109,6 +159,7 @@ struct Cdp {
     dialog: Arc<std::sync::Mutex<Option<String>>>,
     /// Iframes that run in another process (cross-site), as `(sessionId, frameId)`.
     attached: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    hands: Arc<Hands>,
 }
 
 impl Drop for Cdp {
@@ -119,7 +170,7 @@ impl Drop for Cdp {
 
 impl Cdp {
     /// `downloads` counts the downloads the page began (see [`Session::dl`]).
-    async fn connect(ws_url: &str, downloads: Arc<AtomicU64>) -> Result<Self, String> {
+    async fn connect(ws_url: &str, downloads: Arc<AtomicU64>, hands: Arc<Hands>) -> Result<Self, String> {
         let (ws, _) = tokio_tungstenite::connect_async(ws_url)
             .await
             .map_err(|e| format!("could not connect to the browser: {e}"))?;
@@ -135,7 +186,7 @@ impl Cdp {
         let pending: Pending = Default::default();
         let dialog: Arc<std::sync::Mutex<Option<String>>> = Default::default();
         let attached: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
-        let (p, d, t, at) = (pending.clone(), dialog.clone(), tx.clone(), attached.clone());
+        let (p, d, t, at, hd) = (pending.clone(), dialog.clone(), tx.clone(), attached.clone(), hands.clone());
         tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
                 let Message::Text(text) = msg else { continue };
@@ -144,7 +195,15 @@ impl Cdp {
                     if let Some(s) = p.lock().unwrap().remove(&id) {
                         let _ = s.send(v);
                     }
+                } else if v["method"] == "Runtime.bindingCalled" && v["params"]["name"] == window::BINDING {
+                    if hd.felt() {
+                        changed(&hd.chat);
+                    }
                 } else if v["method"] == "Page.javascriptDialogOpening" {
+                    // In the window, with the user driving, the dialog is theirs to answer.
+                    if Hands::on(&hd.shown) && Hands::on(&hd.taken) {
+                        continue;
+                    }
                     let kind = v["params"]["type"].as_str().unwrap_or("dialog");
                     let text = v["params"]["message"].as_str().unwrap_or("");
                     *d.lock().unwrap() = Some(format!("{kind}: {text}"));
@@ -156,6 +215,11 @@ impl Cdp {
                 } else if v["method"] == "Target.attachedToTarget" && v["params"]["targetInfo"]["type"] == "iframe" {
                     let (sid, fid) = (v["params"]["sessionId"].as_str().unwrap_or(""), v["params"]["targetInfo"]["targetId"].as_str().unwrap_or(""));
                     at.lock().unwrap().push((sid.to_string(), fid.to_string()));
+                    if Hands::on(&hd.shown) {
+                        for (method, params) in window::feel() {
+                            let _ = t.send(Message::text(json!({ "id": 0, "sessionId": sid, "method": method, "params": params }).to_string()));
+                        }
+                    }
                 } else if v["method"] == "Target.detachedFromTarget" {
                     let sid = v["params"]["sessionId"].as_str().unwrap_or("");
                     at.lock().unwrap().retain(|(s, _)| s != sid);
@@ -175,7 +239,16 @@ impl Cdp {
             // Dropping the senders wakes every waiting call with "closed".
             p.lock().unwrap().clear();
         });
-        Ok(Self { tx, pending, next: AtomicU64::new(1), dialog, attached })
+        Ok(Self { tx, pending, next: AtomicU64::new(1), dialog, attached, hands })
+    }
+
+    /// `call` for a click or key of our own, so [`Hands::felt`] doesn't take it for the user's.
+    async fn input(&self, method: &str, params: Value) -> Result<(), String> {
+        self.hands.own.fetch_add(1, Ordering::SeqCst);
+        let r = self.call(method, params).await;
+        self.hands.own_until.store(now_ms() + 300, Ordering::SeqCst);
+        self.hands.own.fetch_sub(1, Ordering::SeqCst);
+        r.map(|_| ())
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -226,6 +299,7 @@ impl Cdp {
 
 pub struct Session {
     child: tokio::process::Child,
+    exe: PathBuf,
     pub profile: PathBuf,
     cdp: Cdp,
     pub browser: String,
@@ -240,12 +314,16 @@ pub struct Session {
     dl: Arc<AtomicU64>,
     /// The frame the last click landed in: where typing goes.
     focus: Option<String>,
+    /// The tabs, cookies and half-filled forms of the visible window, kept in memory so that
+    /// closing it loses nothing ([`window`]).
+    snap: window::Snap,
 }
 
 pub struct Handle {
     pub inner: Mutex<Session>,
-    /// The user has the controls; the agent's next step waits for Hand back.
-    pub taken_over: AtomicBool,
+    pub hands: Arc<Hands>,
+    /// Why the agent asked for the window, in its words.
+    reason: std::sync::Mutex<Option<String>>,
     pub profile: PathBuf,
     /// A zone's kept profile: closing the browser leaves its folder.
     pub persist: bool,
@@ -260,22 +338,37 @@ pub async fn get(chat_id: &str) -> Option<Arc<Handle>> {
     sessions().lock().await.get(chat_id).cloned()
 }
 
-const ARGS: &[&str] = &[
-    "--headless=new",
-    "--remote-debugging-port=0",
-    "--remote-allow-origins=*",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-sync",
-    "--disable-extensions",
-    "--disable-background-networking",
-    "--disable-component-update",
-    "--disable-default-apps",
-    "--password-store=basic",
-    "--use-mock-keychain",
-    "--hide-scrollbars",
-    "--mute-audio",
-];
+/// The browser's switches. Only `profile` differs from run to run, and it is always one of our own folders.
+fn args(headed: bool, restore: bool, profile: &Path) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "--remote-debugging-port=0",
+        "--remote-allow-origins=*",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-sync",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-default-apps",
+        "--password-store=basic",
+        "--use-mock-keychain",
+    ]
+    .map(String::from)
+    .into();
+    a.extend(
+        match headed {
+            false => &["--headless=new", "--hide-scrollbars", "--mute-audio"][..],
+            // Covered by another window or minimised, the page still draws for the agent's pictures.
+            true => &["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-features=CalculateNativeWinOcclusion"][..],
+        }
+        .iter()
+        .map(|s| s.to_string()),
+    );
+    a.push(format!("--window-size={WIDTH},{HEIGHT}"));
+    a.push(format!("--user-data-dir={}", profile.display()));
+    a.push(if restore { "--restore-last-session" } else { "about:blank" }.into());
+    a
+}
 
 /// The chat's browser, started on a fresh profile if it has none.
 /// `keep_for_zone`: the zone whose kept profile to use (its folder survives closing); `None` is a throwaway.
@@ -297,31 +390,13 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
         return Err("This zone's kept browser profile is open in another chat; close that browser first.".into());
     }
     std::fs::create_dir_all(&profile).map_err(|e| format!("could not make a browser profile: {e}"))?;
-    let mut cmd = tokio::process::Command::new(&exe);
-    cmd.args(ARGS)
-        .arg(format!("--window-size={WIDTH},{HEIGHT}"))
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg("about:blank")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            if !persist {
-                remove_profile(&profile);
-            }
-            return Err(format!("could not start {}: {e}", exe.display()));
-        }
-    };
     let dl_dir = profile.join("mz-downloads");
     let _ = std::fs::create_dir_all(&dl_dir);
     let dl: Arc<AtomicU64> = Default::default();
-    let (cdp, port, target_id) = match connect(&mut child, &profile, &dl_dir, &dl).await {
+    let hands = Arc::new(Hands { chat: chat_id.to_string(), ..Default::default() });
+    let (child, cdp, port, target_id) = match launch(&exe, &profile, false, &dl_dir, &dl, &hands).await {
         Ok(c) => c,
         Err(e) => {
-            let _ = child.kill().await;
             if !persist {
                 let p = profile.clone();
                 let _ = tokio::task::spawn_blocking(move || remove_profile(&p)).await;
@@ -331,8 +406,9 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
     };
     let browser = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let h = Arc::new(Handle {
-        inner: Mutex::new(Session { child, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None }),
-        taken_over: AtomicBool::new(false),
+        inner: Mutex::new(Session { child, exe, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None, snap: Default::default() }),
+        hands,
+        reason: Default::default(),
         profile,
         persist,
     });
@@ -342,10 +418,31 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
     Ok(h)
 }
 
-async fn connect(child: &mut tokio::process::Child, profile: &Path, dl_dir: &Path, dl: &Arc<AtomicU64>) -> Result<(Cdp, u16, String), String> {
+/// Start the browser on `profile` (as a window when `hands.shown` says so) and connect to its first tab.
+async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(tokio::process::Child, Cdp, u16, String), String> {
+    // The profile may hold the last run's port file; the new browser rewrites it.
+    let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+    let mut child = tokio::process::Command::new(exe)
+        .args(args(Hands::on(&hands.shown), restore, profile))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("could not start {}: {e}", exe.display()))?;
+    // A crash of ours must not leave it behind, least of all a window on the screen.
+    crate::util::children::track(child.id());
+    match connect(&mut child, profile, dl_dir, dl, hands).await {
+        Ok((cdp, port, id)) => Ok((child, cdp, port, id)),
+        Err(e) => {
+            let _ = child.kill().await;
+            Err(e)
+        }
+    }
+}
+
+async fn connect(child: &mut tokio::process::Child, profile: &Path, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(Cdp, u16, String), String> {
     let port_file = profile.join("DevToolsActivePort");
-    // A kept profile may hold the last run's port file; the new browser rewrites it.
-    let _ = std::fs::remove_file(&port_file);
     let start = Instant::now();
     let port = loop {
         if let Some(p) = std::fs::read_to_string(&port_file).ok().and_then(|s| s.lines().next()?.trim().parse::<u16>().ok()) {
@@ -359,12 +456,12 @@ async fn connect(child: &mut tokio::process::Child, profile: &Path, dl_dir: &Pat
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    let (cdp, id) = attach(port, None, dl_dir, dl).await?;
+    let (cdp, id) = attach(port, None, dl_dir, dl, hands).await?;
     Ok((cdp, port, id))
 }
 
 /// A DevTools connection to one tab (the first, or `want`).
-async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<AtomicU64>) -> Result<(Cdp, String), String> {
+async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(Cdp, String), String> {
     let mut found = None;
     for _ in 0..50 {
         found = page_targets(port).await.into_iter().find(|t| want.is_none_or(|w| t.id == w));
@@ -374,10 +471,15 @@ async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<AtomicU64
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let t = found.ok_or("the browser opened no page")?;
-    let cdp = Cdp::connect(&t.ws, dl.clone()).await?;
+    let cdp = Cdp::connect(&t.ws, dl.clone(), hands.clone()).await?;
     cdp.call("Page.enable", json!({})).await?;
     // Only `file:` loads are held for [`closed_page`]; web pages run untouched.
     cdp.call("Fetch.enable", json!({ "patterns": [{ "urlPattern": "file://*" }] })).await?;
+    if Hands::on(&hands.shown) {
+        for (method, params) in window::feel() {
+            let _ = cdp.call(method, params).await;
+        }
+    }
     // Cross-site iframes get their own session so the agent can look inside them.
     let _ = cdp.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true })).await;
     // Downloads land in a folder of ours, to be taken into the chat's files.
@@ -417,16 +519,32 @@ async fn page_targets(port: u16) -> Vec<Tab> {
 pub async fn close(chat_id: &str) -> Option<bool> {
     let h = sessions().lock().await.remove(chat_id)?;
     let mut s = h.inner.lock().await;
-    let _ = tokio::time::timeout(Duration::from_secs(2), s.cdp.call("Browser.close", json!({}))).await;
-    if tokio::time::timeout(Duration::from_secs(3), s.child.wait()).await.is_err() {
-        let _ = s.child.kill().await;
-    }
+    s.quit().await;
     let _ = std::fs::remove_dir_all(s.profile.join("mz-uploads"));
     let p = s.profile.clone();
     // A zone's kept profile stays; a throwaway goes.
     let gone = !h.persist && tokio::task::spawn_blocking(move || remove_profile(&p)).await.unwrap_or(false);
     changed(chat_id);
     Some(gone)
+}
+
+/// An unattended run is over: its browser goes, unless the user is in the middle of using it.
+pub async fn run_ended(chat_id: &str) {
+    if get(chat_id).await.is_some_and(|h| !Hands::on(&h.hands.taken)) {
+        close(chat_id).await;
+    }
+}
+
+/// Keep the browser from closing as idle while an approval waits.
+pub async fn hold(chat_id: &str, on: bool) {
+    if let Some(h) = get(chat_id).await {
+        h.hands.held.store(on, Ordering::SeqCst);
+    }
+}
+
+/// Whether the user has this chat's browser now: an agent may not look at it then, by any route.
+pub async fn is_taken(chat_id: &str) -> bool {
+    get(chat_id).await.is_some_and(|h| Hands::on(&h.hands.taken))
 }
 
 /// Every browser, on quit.
@@ -447,10 +565,8 @@ fn start_reaper() {
             tokio::time::sleep(Duration::from_secs(60)).await;
             let all: Vec<(String, Arc<Handle>)> = sessions().lock().await.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
             for (id, h) in all {
-                let idle = match h.inner.try_lock() {
-                    Ok(s) => s.last_used.elapsed() > IDLE && !h.taken_over.load(Ordering::Relaxed),
-                    Err(_) => false,
-                };
+                let in_use = [&h.hands.taken, &h.hands.shown, &h.hands.held].into_iter().any(Hands::on);
+                let idle = !in_use && h.inner.try_lock().is_ok_and(|s| s.last_used.elapsed() > IDLE);
                 if idle {
                     close(&id).await;
                 }
@@ -583,7 +699,7 @@ fn stop_orphan(dir: &Path) {
         }
     }
     #[cfg(not(unix))]
-    let _ = dir; // shortcut: Windows leaves an orphaned browser running until reboot; kill by profile when it is tested there.
+    let _ = dir; // Windows ends it with the app: `util::children::track` puts it in a job that closes with us.
 }
 
 // ── Submit detection ─────────────────────────────────────────────────────────
@@ -740,7 +856,7 @@ for (const el of document.querySelectorAll(SEL)) {
   const t = el.tagName.toLowerCase(), ty = (el.getAttribute('type') || '').toLowerCase(), r = el.getBoundingClientRect();
   let line = '[' + n + '] ' + (t === 'a' ? 'link' : t) + (t === 'input' && ty ? '[' + ty + ']' : '') + ' "' + label(el) + '"';
   if (/^(input|textarea|select)$/.test(t) && !/^(submit|button|image)$/.test(ty)) {
-    const v = ty === 'password' ? (el.value ? '(filled)' : '') : (ty === 'checkbox' || ty === 'radio') ? (el.checked ? 'checked' : 'unchecked') : String(el.value || '');
+    const v = ty === 'password' || /password|one-time-code/.test(el.autocomplete || '') ? (el.value ? '(filled)' : '') : (ty === 'checkbox' || ty === 'radio') ? (el.checked ? 'checked' : 'unchecked') : String(el.value || '');
     line += ' value="' + v.slice(0, 60) + '"';
   }
   if (t === 'a') line += ' -> ' + (el.getAttribute('href') || '').slice(0, 80);
@@ -775,6 +891,13 @@ pub struct View {
     pub profile: String,
     /// Tabs open (the pane follows the current one).
     pub tabs: usize,
+    /// It is in a window of its own on the computer running MultiZone.
+    pub shown: bool,
+    /// Why the agent opened that window.
+    pub reason: Option<String>,
+    /// This computer can open one (a phone on its own can't).
+    #[serde(rename = "canShow")]
+    pub can_show: bool,
     /// A JPEG as a data URL.
     pub image: Option<String>,
 }
@@ -861,7 +984,7 @@ impl Session {
 
     /// Move to another tab: the agent and the pane follow it.
     async fn switch_to(&mut self, id: &str) -> Result<(), String> {
-        let (cdp, id) = attach(self.port, Some(id), &self.dl_dir, &self.dl).await?;
+        let (cdp, id) = attach(self.port, Some(id), &self.dl_dir, &self.dl, &self.cdp.hands).await?;
         self.cdp = cdp;
         self.target_id = id;
         self.focus = None;
@@ -906,7 +1029,18 @@ impl Session {
 
     pub async fn screenshot(&self, quality: u8) -> Result<Vec<u8>, String> {
         use base64::Engine;
-        let r = self.cdp.call("Page.captureScreenshot", json!({ "format": "jpeg", "quality": quality })).await?;
+        let mut p = json!({ "format": "jpeg", "quality": quality });
+        // A window on a scaled screen (150%) is drawn larger than the page's own pixels, which
+        // are what a click at x/y on the picture means.
+        if Hands::on(&self.cdp.hands.shown) {
+            let dpr = self.cdp.eval("devicePixelRatio").await.ok().and_then(|v| v.as_f64()).unwrap_or(1.0);
+            let m = self.cdp.call("Page.getLayoutMetrics", json!({})).await?;
+            let v = &m["cssVisualViewport"];
+            if (dpr - 1.0).abs() > 0.01 && v.is_object() {
+                p["clip"] = json!({ "x": v["pageX"], "y": v["pageY"], "width": v["clientWidth"], "height": v["clientHeight"], "scale": 1.0 / dpr });
+            }
+        }
+        let r = self.cdp.call("Page.captureScreenshot", p).await?;
         base64::engine::general_purpose::STANDARD
             .decode(r["data"].as_str().unwrap_or(""))
             .map_err(|e| e.to_string())
@@ -917,7 +1051,7 @@ impl Session {
         if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
             p.extend(e.clone());
         }
-        self.cdp.call("Input.dispatchMouseEvent", p).await.map(|_| ())
+        self.cdp.input("Input.dispatchMouseEvent", p).await
     }
 
     pub async fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
@@ -948,8 +1082,8 @@ impl Session {
         if !text.is_empty() {
             down["text"] = json!(text);
         }
-        self.cdp.call("Input.dispatchKeyEvent", down).await?;
-        self.cdp.call("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk })).await?;
+        self.cdp.input("Input.dispatchKeyEvent", down).await?;
+        self.cdp.input("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk })).await?;
         Ok(())
     }
 
@@ -991,23 +1125,52 @@ pub struct Env<'a> {
 }
 
 pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: &Env<'_>) -> Result<(Value, Option<Vec<u8>>), String> {
-    if tool == "browser_close" {
-        let deleted = close(chat_id).await;
-        return Ok((json!({ "closed": deleted.is_some(), "profile_deleted": deleted.unwrap_or(false) }), None));
-    }
-    let h = if tool == "browser_open" { ensure(db, chat_id, env.keep_zone).await? } else {
-        get(chat_id).await.ok_or("No browser is open in this chat. Start with browser_open and a URL.")?
+    let none = || "No browser is open in this chat, so there is nothing on the user's screen either. Start with browser_open and a URL.".to_string();
+    let h = match get(chat_id).await {
+        Some(h) => h,
+        None if tool == "browser_open" => ensure(db, chat_id, env.keep_zone).await?,
+        None if tool == "browser_close" => return Ok((json!({ "closed": false, "profile_deleted": false }), None)),
+        None => return Err(none()),
     };
-    let mut took_over = false;
-    let waited = Instant::now();
-    while h.taken_over.load(Ordering::Relaxed) {
-        took_over = true;
-        if waited.elapsed() > TAKEOVER_WAIT {
-            return Err("The user has taken over the browser and has not handed it back. Tell them what you were about to do and stop here.".into());
-        }
-        tokio::time::sleep(Duration::from_millis(400)).await;
+    if tool == "browser_show" {
+        return show(chat_id, args["reason"].as_str()).await.map(|v| (v, None));
     }
-    let mut s = h.inner.lock().await;
+    let waited = Instant::now();
+    let mut s = loop {
+        while Hands::on(&h.hands.taken) {
+            if waited.elapsed() > TAKEOVER_WAIT {
+                return Err("The user has taken over the browser and has not handed it back. Tell them what you were about to do and stop here.".into());
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        let s = h.inner.lock().await;
+        // Taken while this step waited for the lock (the window opening, say): wait on.
+        if !Hands::on(&h.hands.taken) {
+            break s;
+        }
+    };
+    if Hands::on(&h.hands.shown) && s.gone().await {
+        window::closed_by_hand(&h, &mut s).await?;
+    }
+    match tool {
+        "browser_close" => {
+            drop(s);
+            let deleted = close(chat_id).await;
+            return Ok((json!({ "closed": deleted.is_some(), "profile_deleted": deleted.unwrap_or(false) }), None));
+        }
+        "browser_hide" => {
+            drop(s);
+            return hide(chat_id).await.map(|v| (v, None));
+        }
+        _ => {}
+    }
+    let touched = h.hands.touched.swap(false, Ordering::SeqCst);
+    // What this step was aimed at (and any approval it has) belongs to the page as it was before
+    // the user had it, so it does not run on the page as it is now.
+    if touched && matches!(tool, "browser_click" | "browser_type" | "browser_key" | "browser_upload" | "browser_back") {
+        let (url, title) = s.where_().await;
+        return Ok((json!({ "skipped": true, "url": url, "title": title, "note": "The user had the browser and has handed it back, so this step was NOT done: the page may have changed. Call browser_look, then decide the next step." }), None));
+    }
     s.last_used = Instant::now();
     let mut out = json!({});
     let mut image = None;
@@ -1115,6 +1278,9 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
                 Some(t) => {
                     let probe = format!("document.body && document.body.innerText.includes({})", serde_json::to_string(t).unwrap_or_default());
                     loop {
+                        if Hands::on(&h.hands.taken) {
+                            break;
+                        }
                         if s.cdp.eval(&probe).await? == Value::Bool(true) {
                             out = json!({ "found": t });
                             break;
@@ -1183,6 +1349,19 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         }
         other => return Err(format!("unknown browser tool `{other}`")),
     }
+    // The user took it while this step ran: what is on the page from here on is theirs, so nothing of it is kept or sent.
+    if Hands::on(&h.hands.taken) {
+        drop(s);
+        changed(chat_id);
+        let note = "The user took over the browser during this step, so what it read is left out. Your next browser step waits until they hand back; look again then.";
+        let mut kept = json!({ "note": note });
+        for k in ["clicked", "typed", "uploaded"] {
+            if let Some(v) = out.get(k) {
+                kept[k] = v.clone();
+            }
+        }
+        return Ok((kept, None));
+    }
     // A page may have opened a tab (or closed ours): the agent and the pane go there.
     if tool != "browser_tabs" {
         if let Some(url) = s.follow_tabs().await {
@@ -1203,7 +1382,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
     }
     // Every step is on record with what the page looked like after it.
     let (url, title) = s.where_().await;
-    let shot = s.screenshot(55).await.ok();
+    let shot = s.screenshot(55).await.ok().filter(|_| !Hands::on(&h.hands.taken));
     drop(s);
     let obj = out.as_object_mut().expect("object");
     obj.insert("url".into(), json!(url));
@@ -1216,7 +1395,10 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
     if let Some(d) = h.inner.lock().await.cdp.dialog.lock().unwrap().take() {
         obj.insert("dialog".into(), json!(format!("The page showed a dialog and it was accepted: {d}")));
     }
-    if took_over {
+    if tool == "browser_open" {
+        obj.insert("window".into(), json!(if Hands::on(&h.hands.shown) { window::IS_SHOWN } else { window::IS_HIDDEN }));
+    }
+    if touched {
         obj.insert("note".into(), json!("The user took over the browser and has handed it back; the page may have changed. Look again before going on."));
     }
     changed(chat_id);
@@ -1225,27 +1407,46 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
 
 /// The live view for the pane (a fresh screenshot) and the API.
 pub async fn view(chat_id: &str, with_image: bool) -> View {
+    let can_show = can_show().is_ok();
     let Some(h) = get(chat_id).await else {
-        return View { open: false, url: String::new(), title: String::new(), taken_over: false, browser: String::new(), profile: String::new(), tabs: 0, image: None };
+        return View { open: false, url: String::new(), title: String::new(), taken_over: false, browser: String::new(), profile: String::new(), tabs: 0, shown: false, reason: None, can_show, image: None };
     };
     let mut s = h.inner.lock().await;
-    s.follow_tabs().await;
-    let (url, title) = s.where_().await;
-    let tabs = s.tabs().await.len();
-    let image = if with_image {
+    let (taken_over, shown) = (Hands::on(&h.hands.taken), Hands::on(&h.hands.shown));
+    // The user is in the window: what they do there is on their own screen, and theirs to move about in.
+    let theirs = taken_over && shown;
+    let (url, title, tabs) = if theirs {
+        s.snap.front()
+    } else {
+        s.follow_tabs().await;
+        let (url, title) = s.where_().await;
+        (url, title, s.tabs().await.len())
+    };
+    let image = if with_image && !theirs {
         use base64::Engine;
         s.screenshot(60).await.ok().map(|b| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
     } else {
         None
     };
-    View { open: true, url, title, taken_over: h.taken_over.load(Ordering::Relaxed), browser: s.browser.clone(), profile: s.profile.display().to_string(), tabs, image }
+    let reason = h.reason.lock().unwrap().clone().filter(|_| theirs);
+    View { open: true, url, title, taken_over, browser: s.browser.clone(), profile: s.profile.display().to_string(), tabs, shown, reason, can_show, image }
 }
 
 /// Take over or hand back.
 pub async fn set_taken_over(chat_id: &str, on: bool) -> Result<(), String> {
     let h = get(chat_id).await.ok_or("No browser is open in this chat.")?;
-    h.taken_over.store(on, Ordering::Relaxed);
-    h.inner.lock().await.last_used = Instant::now();
+    if on {
+        h.hands.take();
+    }
+    let mut s = h.inner.lock().await;
+    s.last_used = Instant::now();
+    if !on {
+        if Hands::on(&h.hands.shown) && Hands::on(&h.hands.taken) {
+            s.follow_the_user().await;
+        }
+        h.hands.taken.store(false, Ordering::SeqCst);
+    }
+    drop(s);
     changed(chat_id);
     Ok(())
 }
@@ -1254,8 +1455,11 @@ pub async fn set_taken_over(chat_id: &str, on: bool) -> Result<(), String> {
 /// pixels), `type` text, `key`, or `scroll` by dy.
 pub async fn user_input(chat_id: &str, input: &Value) -> Result<(), String> {
     let h = get(chat_id).await.ok_or("No browser is open in this chat.")?;
-    if !h.taken_over.load(Ordering::Relaxed) {
+    if !Hands::on(&h.hands.taken) {
         return Err("Take over first: the agent is driving this browser.".into());
+    }
+    if Hands::on(&h.hands.shown) {
+        return Err("The browser is in its own window on the computer: use it there, or hide the window first.".into());
     }
     let mut s = h.inner.lock().await;
     s.last_used = Instant::now();

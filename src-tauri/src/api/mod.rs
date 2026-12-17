@@ -525,6 +525,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/browser", get(h::browser_view).delete(h::browser_close))
         .route("/api/chats/:id/browser/steps", get(h::browser_steps))
         .route("/api/chats/:id/browser/take-over", post(h::browser_take_over))
+        .route("/api/chats/:id/browser/window", post(h::browser_window))
         .route("/api/chats/:id/browser/input", post(h::browser_input))
         .route("/api/browser/shots/:id", get(h::browser_shot))
         .route("/api/browser/profiles", get(h::browser_profiles))

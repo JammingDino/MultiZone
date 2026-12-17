@@ -973,6 +973,12 @@ export interface BrowserView {
   profile: string;
   /** Tabs open; the pane follows the current one. */
   tabs: number;
+  /** It is in a window of its own on the computer running MultiZone. */
+  shown: boolean;
+  /** Why the agent opened that window. */
+  reason: string | null;
+  /** That computer has a screen to open one on. */
+  canShow: boolean;
   /** The page now, a JPEG data URL. */
   image: string | null;
 }
@@ -986,6 +992,8 @@ export type BrowserInput =
 export const browserView = (chatId: string, image = true) => invoke<BrowserView>("browser_view", { chatId, image });
 export const browserShot = (id: string) => invoke<string>("browser_shot", { id });
 export const browserTakeOver = (chatId: string, on: boolean) => invoke<void>("browser_take_over", { chatId, on });
+/** Put the browser in a real window on the computer running MultiZone, the controls yours; off: hide it and hand back. */
+export const browserWindow = (chatId: string, on: boolean) => invoke<{ shown: boolean }>("browser_window", { chatId, on });
 export const browserInput = (chatId: string, input: BrowserInput) => invoke<void>("browser_input", { chatId, input });
 export const browserClose = (chatId: string) => invoke<{ closed: boolean; profileDeleted: boolean }>("browser_close", { chatId });
 export interface KeptBrowserProfile { zoneId: string; zoneName: string | null; path: string; bytes: number; inUse: boolean }

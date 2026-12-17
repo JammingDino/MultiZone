@@ -33,6 +33,14 @@ pub async fn browser_take_over(chat_id: String, on: bool) -> AppResult<()> {
     browser::set_taken_over(&chat_id, on).await.map_err(AppError::Other)
 }
 
+/// Put the chat's browser in a real window on this computer, the controls the user's (`on: true`),
+/// or take the window away and hand back. `{shown, url, title, …}`.
+#[tauri::command]
+pub async fn browser_window(chat_id: String, on: bool) -> AppResult<serde_json::Value> {
+    let r = if on { browser::show(&chat_id, None).await } else { browser::hide(&chat_id).await };
+    r.map_err(AppError::Other)
+}
+
 /// The user's own click, typing, key, scroll, address or back while they have taken over.
 #[tauri::command]
 pub async fn browser_input(chat_id: String, input: serde_json::Value) -> AppResult<()> {

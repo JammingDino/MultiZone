@@ -1,18 +1,51 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Hand, Undo2, X } from "lucide-react";
-import { browserClose, browserInput, browserTakeOver, browserView, onBrowserChanged, type BrowserInput, type BrowserView } from "@/lib/tauri";
+import { AppWindow, ArrowLeft, EyeOff, Hand, Undo2, X } from "lucide-react";
+import { browserClose, browserInput, browserTakeOver, browserView, browserWindow, onBrowserChanged, type BrowserInput, type BrowserView } from "@/lib/tauri";
+import { readBrowserState } from "@/lib/browserState";
 import { reportError } from "@/lib/reportError";
+import { onComputer } from "@/lib/remote/transport";
 import { useApp } from "@/store/app";
 import { usePoll } from "@/lib/usePoll";
 import { useInFront } from "@/lib/paneChat";
 
-/** The page is 1280 px wide (browser.rs WIDTH); a click on the picture is scaled to it. */
-const PAGE_WIDTH = 1280;
+const BTN = "flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-[11px] disabled:opacity-60";
+const PLAIN = `${BTN} border-[var(--color-border)] hover:bg-[var(--color-panel-hover)]`;
+const MAIN = `${BTN} border-[var(--color-accent)] text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]`;
+
+/**
+ * The one thing to press about the browser's window: open it, or, while you
+ * have it there, hand it back. The window is on the computer running MultiZone,
+ * so from anywhere else the button says so.
+ */
+export function BrowserWindowButton({ chatId, view, main }: { chatId: string; view: BrowserView; main?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const here = onComputer();
+  if (view.shown && view.takenOver)
+    return (
+      <button onClick={() => void browserTakeOver(chatId, false).catch(reportError)} title="Let the agent carry on" className={MAIN}>
+        <Undo2 size={12} /> Hand back
+      </button>
+    );
+  if (view.shown || !view.canShow) return null;
+  return (
+    <button
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void browserWindow(chatId, true).catch(reportError).finally(() => setBusy(false));
+      }}
+      title={here ? "Open this browser in a real window and use it yourself. The agent waits." : "Opens on the computer running MultiZone, not on this device"}
+      className={main ? MAIN : PLAIN}
+    >
+      <AppWindow size={12} /> {busy ? "Opening…" : here ? "Open window" : "Open window on the computer"}
+    </button>
+  );
+}
 
 /**
  * The agent's browser, live (docs/BROWSER.md): what it sees about once a
- * second, with Take over (the agent's next step waits; clicks and typing here
- * go to the page) and Hand back.
+ * second, who has it, and the ways to use it yourself: in its own window, or
+ * here on the picture.
  */
 export function BrowserPanel({ chatId }: { chatId: string }) {
   const [view, setView] = useState<BrowserView | null>(null);
@@ -52,11 +85,13 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   if (!view.open)
     return (
       <p className="text-[11px] text-[var(--color-text-muted)]">
-        {closed ?? "No browser is open in this chat. A zone with the “Use a browser” tools opens one in a throwaway profile when it needs it, and you can watch it here."}
+        {closed ?? "No browser is open in this chat. A zone with the “Use a browser” tools opens one in a throwaway profile when it needs it. You can watch it here, take it over, or open it in a window of its own."}
       </p>
     );
 
-  const control = view.takenOver;
+  // Yours, and here on the picture (in the window it is used there).
+  const control = view.takenOver && !view.shown;
+  const where = onComputer() ? "in its own window" : "in a window on the computer running MultiZone, not on this device";
   return (
     <div className="flex flex-col gap-2" data-testid="browser-pane">
       <div className="flex items-center gap-1.5">
@@ -65,15 +100,6 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
           {view.title ? `${view.title} · ` : ""}
           {view.url}
         </span>
-        {control ? (
-          <button onClick={() => takeOver(false)} className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-accent)] px-2 py-1 text-[11px] text-[var(--color-accent)]">
-            <Undo2 size={12} /> Hand back
-          </button>
-        ) : (
-          <button onClick={() => takeOver(true)} title="Pause the agent's browsing and use the page yourself" className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:bg-[var(--color-panel-hover)]">
-            <Hand size={12} /> Take over
-          </button>
-        )}
         <button
           onClick={() =>
             browserClose(chatId)
@@ -88,20 +114,70 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
           <X size={14} />
         </button>
       </div>
-      {control && <p className="text-[11px] text-[var(--color-accent)]">You have the controls. The agent waits until you hand back.</p>}
+      <div className={`flex flex-wrap items-center gap-1.5 rounded border px-2 py-1.5 ${view.takenOver ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} data-testid="browser-who">
+        <p className="min-w-[11rem] flex-1 text-xs" aria-live="polite">
+          <span className="font-medium">{view.takenOver ? "You have the browser" : "The agent has the browser"}</span>
+          <span className="text-[var(--color-text-muted)]">
+            {view.takenOver ? `${view.shown ? `, ${where}` : ""}. The agent waits.` : view.shown ? `, ${where}. Click or type there to take it.` : ". Use it yourself:"}
+          </span>
+        </p>
+        {/* Yours in the window: the button hands back. Not in a window yet: it opens one. */}
+        {control ? (
+          <button onClick={() => takeOver(false)} title="Let the agent carry on" className={MAIN}>
+            <Undo2 size={12} /> Hand back
+          </button>
+        ) : (
+          <BrowserWindowButton chatId={chatId} view={view} main />
+        )}
+        {control && <BrowserWindowButton chatId={chatId} view={view} />}
+        {!view.takenOver && (
+          <button onClick={() => takeOver(true)} title={view.shown ? "Pause the agent and use the window yourself" : "Pause the agent and use the page on the picture below"} className={PLAIN}>
+            <Hand size={12} /> {view.shown ? "Take over" : "Take over here"}
+          </button>
+        )}
+        {view.shown && (
+          <button onClick={() => browserWindow(chatId, false).then(refresh).catch(reportError)} title="Take the window away. The browser stays open here, and the agent carries on" className={PLAIN}>
+            <EyeOff size={12} /> Hide window
+          </button>
+        )}
+      </div>
+      {view.shown && view.takenOver && (
+        <div className="flex flex-col items-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-8 text-center" data-testid="browser-in-window">
+          <AppWindow size={20} className="text-[var(--color-accent)]" />
+          {view.reason && <p className="text-xs font-medium">The agent asks: {view.reason}</p>}
+          <p className="text-[11px] text-[var(--color-text-muted)]">
+            The page is {where}. What you type there is not shown to the agent. Hand back or close the window when you are done.
+          </p>
+        </div>
+      )}
       {view.image && (
-        <img
-          src={view.image}
-          alt={`What the agent's browser shows: ${view.title || view.url}`}
-          className={`block w-full rounded border border-[var(--color-border)] ${control ? "cursor-pointer" : ""}`}
-          onClick={(e) => {
-            if (!control) return;
-            const r = e.currentTarget.getBoundingClientRect();
-            const scale = PAGE_WIDTH / r.width;
-            void send({ kind: "click", x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale });
-          }}
-          onWheel={(e) => control && void send({ kind: "scroll", dy: e.deltaY })}
-        />
+        <div className="group relative">
+          <img
+            src={view.image}
+            alt={`What the agent's browser shows: ${view.title || view.url}`}
+            className={`block w-full rounded border ${control ? "cursor-pointer border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
+            onClick={(e) => {
+              if (!control) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              // The picture is one page pixel to a pixel.
+              const scale = e.currentTarget.naturalWidth / r.width;
+              void send({ kind: "click", x: (e.clientX - r.left) * scale, y: (e.clientY - r.top) * scale });
+            }}
+            onWheel={(e) => control && void send({ kind: "scroll", dy: e.deltaY })}
+          />
+          {/* Clicking the picture is what people try first: it takes over, and the next click reaches the page. */}
+          {!view.takenOver && !view.shown && (
+            <button
+              onClick={() => takeOver(true)}
+              aria-label="Take over on the picture"
+              className="absolute inset-0 flex items-center justify-center rounded opacity-0 transition-opacity hover:bg-black/30 hover:opacity-100 focus-visible:bg-black/30 focus-visible:opacity-100"
+            >
+              <span className="flex items-center gap-1.5 rounded bg-[var(--color-panel)] px-2.5 py-1.5 text-xs text-[var(--color-text)] shadow">
+                <Hand size={13} /> Click to take over here
+              </span>
+            </button>
+          )}
+        </div>
       )}
       {control && (
         <form
@@ -135,16 +211,26 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   );
 }
 
-/** The first time a chat's browser opens, show the Browser pane, once per chat. */
+/** The first time a chat's browser opens, show the Browser pane, once per chat; and when its window opens, for Hand back. */
 const revealed = new Set<string>();
+const inWindow = new Set<string>();
 export function useRevealBrowser(chatId: string | null) {
   const focusWorkspace = useApp((s) => s.focusWorkspace);
   useEffect(() => {
     if (!chatId) return;
     const un = onBrowserChanged((id) => {
-      if (id !== chatId || useApp.getState().activeChatId !== id || revealed.has(id)) return;
-      revealed.add(id);
-      focusWorkspace("browser");
+      if (id !== chatId || useApp.getState().activeChatId !== id) return;
+      if (!revealed.has(id)) {
+        revealed.add(id);
+        focusWorkspace("browser");
+      }
+      void readBrowserState(id).then((v) => {
+        if (!v?.shown) inWindow.delete(id);
+        else if (!inWindow.has(id)) {
+          inWindow.add(id);
+          focusWorkspace("browser");
+        }
+      });
     });
     return () => void un.then((f) => f());
   }, [chatId, focusWorkspace]);

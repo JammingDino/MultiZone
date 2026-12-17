@@ -73,6 +73,8 @@ export const FAMILY: Record<string, Family> = {
   browser_back: "browser",
   browser_tabs: "browser",
   browser_upload: "browser",
+  browser_show: "browser",
+  browser_hide: "browser",
   browser_close: "browser",
   // 9 · agent
   spawn_subagent: "agent",

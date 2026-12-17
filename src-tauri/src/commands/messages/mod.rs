@@ -2357,7 +2357,7 @@ async fn run_agentic_loop(
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
     // An unattended run's browser goes with it, profile and all (docs/BROWSER.md).
     if ov.autonomous {
-        crate::browser::close(chat_id).await;
+        crate::browser::run_ended(chat_id).await;
     }
     // Refused on the plan's usage limit: wait for the reset and continue (0.23.0).
     if let Err(e) = &result {
@@ -4323,6 +4323,11 @@ async fn run_participant_turn_inner(
                     project_dir.as_deref(),
                 ),
             };
+            // A window on the screen of someone who isn't in this chat waits for their yes: the
+            // request is the "needs you" it leaves (docs/BROWSER.md).
+            let nobody_here = unattended || agent_driven || sandbox.unattended || policy.autonomous;
+            let pops_up = tc.function.name == "browser_show" && crate::browser::asks_first(nobody_here, &zone_config);
+            let decision = if pops_up && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
             let shown_arguments = match &submit {
                 Some(why) => {
                     let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
@@ -4330,6 +4335,14 @@ async fn run_participant_turn_inner(
                         o.insert("submits".into(), Value::String(why.clone()));
                     }
                     crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "browser_submit", why.clone(), Some(serde_json::json!({ "tool": tc.function.name, "decision": if decision == crate::approvals::Decision::Auto { "auto" } else { "ask" } }))).await;
+                    v.to_string()
+                }
+                None if pops_up => {
+                    let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
+                    let why = v["reason"].as_str().unwrap_or("").trim().to_string();
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("submits".into(), Value::String(format!("Opens its browser window on your computer{}", if why.is_empty() { String::new() } else { format!(": “{why}”") })));
+                    }
                     v.to_string()
                 }
                 None => tc.function.arguments.clone(),
@@ -4427,7 +4440,9 @@ async fn run_participant_turn_inner(
                 // Registered before it is announced, so the queue a remote
                 // client reads can never be missing a call the stream has
                 // already told it about.
-                let timeout_secs = approval_timeout(&tc.function.name, unattended || agent_driven);
+                // A scheduled run or a goal that wants its window waits however long the user is away.
+                let timeout_secs = if pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
+                crate::browser::hold(chat_id, true).await;
                 ctx.tool_approvals.lock().await.insert(
                     approval_key.clone(),
                     PendingApproval {
@@ -4462,6 +4477,7 @@ async fn run_participant_turn_inner(
                 };
 
                 ctx.tool_approvals.lock().await.remove(&approval_key);
+                crate::browser::hold(chat_id, false).await;
                 if let Some(run) = &journal {
                     crate::triggers::restart::waits(&ctx.db, run, false).await?;
                 }
