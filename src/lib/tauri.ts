@@ -180,6 +180,13 @@ export const answerTriggerApproval = (id: string, approve: boolean, note?: strin
 export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
 export const googleConnect = (services?: string[]) =>
   invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });
+/** Connections: model servers and SearXNG already running on this computer (127.0.0.1 only). */
+export const findLocalServices = () =>
+  invoke<{ kind: "models" | "search"; name: string; url: string; models: string[]; needsKey: boolean }[]>("find_local_services");
+/** Try a connection without saving it; resolves to a sentence saying it works. */
+export const checkConnection = (
+  check: { kind: "search"; url: string } | { kind: "mail"; config: Record<string, unknown>; password: string } | { kind: "github"; repo: string; token: string },
+) => invoke<string>("check_connection", { check });
 export const googleDisconnect = () => invoke<void>("google_disconnect");
 // Saved secrets (docs/designs/secrets.md): names come back, values never do.
 export const listSecrets = () => invoke<string[]>("list_secrets");

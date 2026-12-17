@@ -5,6 +5,7 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { pickBundleFile } from "@/lib/importSettings";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { FREE_TIER_PRESETS } from "@/lib/providerPresets";
+import { openConnections } from "@/lib/connections";
 import { errorText } from "@/lib/errors";
 
 /**
@@ -18,7 +19,6 @@ import { errorText } from "@/lib/errors";
 export function NoProviderBanner() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   const stageImport = useApp((s) => s.stageImport);
-  const openSettings = useApp((s) => s.openSettings);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,10 +75,10 @@ export function NoProviderBanner() {
             Import settings…
           </button>}
           <button
-            onClick={openSettings}
+            onClick={() => openConnections("models")}
             className="rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
-            Open settings
+            Connections
           </button>
         </div>
       </div>

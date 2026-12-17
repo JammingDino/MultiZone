@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, ChartColumn, KeyRound } from "lucide-react";
+import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -8,6 +8,7 @@ import { CHROME_QUIET } from "@/lib/chrome";
 import { SETTINGS_TAB, focusedGroup } from "@/lib/tabLayout";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { NavGroup, NavItem, NavRail } from "@/components/common/NavRail";
+import { ConnectionsTab } from "./tabs/ConnectionsTab";
 import { ApiTab } from "./tabs/ApiTab";
 import { AppearanceTab } from "./tabs/AppearanceTab";
 import { AgentsTab, ApprovalsTab, ChatTab } from "./tabs/ChatTab";
@@ -32,9 +33,9 @@ import { ZoneLibrary } from "@/components/Zones/ZoneLibrary";
 import { useSettingsSearch } from "./SettingsSearch";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 
-type Tab = "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "secrets" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
+type Tab = "connections" | "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "automations" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "secrets" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
 
-const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data"];
+const TAB_IDS: Tab[] = ["connections", "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns", "voice", "speech", "skills", "mcp", "secrets", "knowledge", "memory", "remote", "api", "usage", "data"];
 /** On the phone (0.24) "Phone & remote" comes first: it holds "Connect to my
  *  computer". On its own, a phone has no schedules to set up. */
 const PHONE = isPhoneApp();
@@ -43,10 +44,13 @@ const PHONE_ALONE = phoneStandalone();
 /** The nav label for each tab, reused when a tab fails to render so the message
  * names the screen the user actually clicked. */
 const TAB_LABELS: Record<Tab, string> = {
-  providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", boards: "Boards", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", automations: "Automations", savedRuns: "Saved runs",
+  connections: "Connections", providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", boards: "Boards", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", automations: "Automations", savedRuns: "Saved runs",
   voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP", secrets: "Secrets",
   knowledge: "Knowledge", memory: "Memory", remote: "Phone & remote", api: "API", usage: "Usage", data: "Data",
 };
+
+/** Tabs that set up one kind of connection: each links to the page that lists them all. */
+const HOOKS_UP = new Set<Tab>(["providers", "mcp", "automations", "voice", "speech", "remote"]);
 
 function isTab(v: string | null): v is Tab {
   return !!v && (TAB_IDS as string[]).includes(v);
@@ -164,6 +168,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
   const rail = (zoneItems?: React.ReactNode) => (
     <NavRail>
       {PHONE && <NavItem active={tab === "remote"} icon={<Smartphone size={14} />} label="Phone & remote" onClick={() => setTab("remote")} />}
+      <NavItem active={tab === "connections"} icon={<Cable size={14} />} label="Connections" onClick={() => setTab("connections")} />
       <NavGroup label="Models" />
       <NavItem active={tab === "providers"} icon={<Server size={14} />} label="Providers" onClick={() => setTab("providers")} />
       <NavItem active={tab === "zones"} icon={<Layers size={14} />} label="Zones" onClick={() => setTab("zones")} />
@@ -235,6 +240,12 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
               {/* Capped at the dialog's width: a wide pane does not stretch
                   a row of controls across the screen. */}
               <div className="min-w-0 max-w-3xl flex-1 pb-10">
+                {HOOKS_UP.has(tab) && (
+                  <button type="button" onClick={() => setTab("connections")} className="mb-3 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-10">
+                    <Cable size={13} /> All connections
+                  </button>
+                )}
+                {tab === "connections" && <ConnectionsTab />}
                 {tab === "providers" && <ProvidersTab />}
                 {tab === "appearance" && <AppearanceTab />}
                 {tab === "chat" && <ChatTab />}

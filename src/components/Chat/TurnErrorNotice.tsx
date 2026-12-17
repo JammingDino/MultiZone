@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
+import { openConnections } from "@/lib/connections";
 import { useApp } from "@/store/app";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { friendlyError } from "@/lib/errors";
@@ -133,7 +134,6 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const errors = useApp((s) => s.errorsByChat[chatId]);
   const zones = useApp((s) => s.zones);
   const dismiss = useApp((s) => s.dismissChatErrors);
-  const openSettings = useApp((s) => s.openSettings);
   const interrupted = useApp((s) => s.interruptedByChat[chatId]);
   const limit = useApp((s) => s.limitResumeByChat[chatId]);
   const unsent = useApp((s) => s.unsentByChat[chatId]);
@@ -172,7 +172,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
             message={e.message}
             zoneName={e.zoneId ? zones.find((z) => z.id === laneZone(e.zoneId!))?.name ?? "A zone" : null}
             onDismiss={() => dismiss(chatId)}
-            onOpenSettings={openSettings}
+            onOpenSettings={() => openConnections()}
           />
         ),
       )}
@@ -344,7 +344,7 @@ function ErrorCard({
                 className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 <SettingsIcon size={12} />
-                Open settings
+                Open Connections
               </button>
             )}
             {action === "retry" && (

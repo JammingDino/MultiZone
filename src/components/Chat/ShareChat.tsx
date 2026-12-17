@@ -132,16 +132,16 @@ export function BoardShareButton({ boardId, onShare }: { boardId: string; onShar
 export function ShareDialogHost() {
   const chatId = useApp((s) => s.shareChatId);
   const openShare = useApp((s) => s.openShare);
-  if (chatId === JOIN) return <JoinBoardDialog onClose={() => openShare(null)} />;
+  if (chatId === JOIN || chatId?.startsWith(`${JOIN}:`)) return <JoinBoardDialog start={chatId.slice(JOIN.length + 1)} onClose={() => openShare(null)} />;
   return chatId ? <ShareDialog chatId={chatId} onClose={() => openShare(null)} /> : null;
 }
 
-/** `openShare(JOIN)` opens "Join a shared board…" (live sharing phase 4). */
+/** `openShare(JOIN)` opens "Join a shared board…" (live sharing phase 4); `join:<link>` with the link filled in. */
 export const JOIN = "join";
 
 /** Join another MultiZone app's shared board by its link: the board opens as a tab synced live with the host. */
-function JoinBoardDialog({ onClose }: { onClose: () => void }) {
-  const [link, setLink] = useState("");
+function JoinBoardDialog({ start, onClose }: { start: string; onClose: () => void }) {
+  const [link, setLink] = useState(start);
   const [name, setName] = useState(() => { try { return localStorage.getItem("mz.joinName") ?? ""; } catch { return ""; } });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

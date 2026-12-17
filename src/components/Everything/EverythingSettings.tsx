@@ -1,3 +1,4 @@
+import { openConnections } from "@/lib/connections";
 import { useEffect, useState } from "react";
 import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
@@ -21,7 +22,7 @@ function MailSources() {
   return (
     <div data-testid="everything-mail-settings">
       <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Email</div>
-      {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox connected. Add one under Automations, then tick it here. Email is never indexed until you do.</p>}
+      {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox connected. <button type="button" onClick={() => openConnections()} className="text-[var(--color-accent)] hover:underline">Connect one</button>, then tick it here. Email is never indexed until you do.</p>}
       {list?.map((m) => (
         <div key={m.id} className="mb-2 rounded border border-[var(--color-border)] p-2">
           <ToggleRow label={`Search ${m.label}`} description={m.enabled ? `${m.indexed} messages in Everything${m.error ? ` · ${m.error}` : ""}` : "Off: nothing from this mailbox is read."} checked={m.enabled} onChange={(v) => save(m, { enabled: v })} />

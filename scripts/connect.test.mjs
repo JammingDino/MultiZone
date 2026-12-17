@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { problemOf, recognise, samePlace, splitCommand } from "../src/lib/connect.ts";
+import { serverPrefix, toolsOn, withTools } from "../src/lib/zoneTools.ts";
+import { missingConnection, problemOf, recognise, samePlace, splitCommand } from "../src/lib/connect.ts";
 
 const k = (t) => recognise(t);
 const server = (t) => { const r = k(t); assert.equal(r.kind, "mcp", JSON.stringify(r)); return r.servers[0]; };
@@ -88,4 +89,29 @@ test("a failure reads as words and a fix, never a code", () => {
 test("localhost and 127.0.0.1 are one place", () => {
   assert.ok(samePlace("http://localhost:11434/v1/", "http://127.0.0.1:11434/v1"));
   assert.ok(!samePlace("http://localhost:11434/v1", "http://localhost:1234/v1"));
+});
+
+test("a failed tool points at Connections only when the connection is why", () => {
+  const id = "0123abcd-1111-2222-3333-444455556666";
+  const at = (state, pending = false) => [{ id, name: "Notes", state, pending }];
+  const google = { error: "Google isn't connected. The user can connect it in Settings → Connections." };
+  assert.deepEqual(missingConnection("gmail_search", google, []), { text: "Gmail isn't connected.", button: "Connect", target: "google" });
+  assert.equal(missingConnection("gmail_search", { error: "No message has that id." }, []), null);
+  assert.equal(missingConnection("read", google, []), null, "another tool quoting it is not a Gmail failure");
+  assert.equal(missingConnection("mcp__0123abcd__add", { error: "boom" }, at("error")).target, `server:${id}`);
+  assert.equal(missingConnection("mcp__0123abcd__add", { error: "boom" }, at("disconnected", true)).button, "Review");
+  assert.equal(missingConnection("mcp__0123abcd__add", { error: "no such note" }, at("connected")), null);
+  assert.equal(missingConnection("mcp__0123abcd__add", { ok: true }, at("error")), null);
+  assert.equal(missingConnection("smart_search", { error: "x", for_the_user: "adding a SearXNG address" }, []).target, "search");
+});
+
+test("giving a server's tools to a zone adds and takes only those", () => {
+  const ids = ["mcp__0123abcd__a", "mcp__0123abcd__b"];
+  const on = withTools('["read","mcp__0123abcd__a"]', ids, true);
+  assert.equal(on, '["read","mcp__0123abcd__a","mcp__0123abcd__b"]');
+  assert.equal(toolsOn(on, ids), "all");
+  assert.equal(toolsOn('["mcp__0123abcd__a"]', ids), "some");
+  assert.equal(withTools(on, ids, false), '["read"]');
+  assert.equal(withTools("not json", ids, false), "[]");
+  assert.ok(ids[0].startsWith(serverPrefix("0123abcd-1111-2222-3333-444455556666")));
 });

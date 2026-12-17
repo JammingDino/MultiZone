@@ -203,7 +203,7 @@ const MODEL_PORTS = /^(11434|1234|8000|1337|5001|4891)$/;
 function readUrl(u: URL, text: string): Pasted {
   const at = u.pathname.replace(/\/+$/, "");
   if (/\/(mcp|sse)(\/|$)/.test(at) || /^mcp\./.test(u.hostname)) return { kind: "mcp", servers: [draft({ url: text })] };
-  if (/\/share\//.test(at) || /[#&?](share|board)=/.test(text)) return { kind: "board", link: text };
+  if (/\/guest\/board$/.test(at)) return { kind: "board", link: text };
   const service = HOSTS.find(([r]) => r.test(u.hostname))?.[1];
   if (service) return { kind: "model", service, apiKey: "" };
   if (/searx/i.test(u.hostname + at)) return { kind: "search", url: `${u.origin}${at}` };
@@ -281,4 +281,30 @@ export function problemOf(raw: string): Problem {
 export function samePlace(a: string, b: string): boolean {
   const norm = (s: string) => s.trim().toLowerCase().replace(/\/\/(localhost|\[::1\]|0\.0\.0\.0)(?=[:/]|$)/, "//127.0.0.1").replace(/\/+$/, "").replace(/\/v1$/, "");
   return norm(a) === norm(b);
+}
+
+/**
+ * A tool call that failed because something isn't connected: what to say, and
+ * where Connections should open. Null for every other failure. `servers` are
+ * the MCP servers as they are now, so a tool that failed for its own reasons
+ * on a working server is left alone.
+ */
+export function missingConnection(
+  tool: string,
+  result: { error?: unknown; for_the_user?: unknown } | null | undefined,
+  servers: { id: string; name: string; state: string; pending: boolean }[],
+): { text: string; button: string; target: "google" | "search" | `server:${string}` } | null {
+  if (!result || typeof result !== "object") return null;
+  const error = typeof result.error === "string" ? result.error : "";
+  if (/^(gmail|calendar)_/.test(tool) && /google (isn't|is not) (connected|set up)|reconnect|connect (it|google) (again|in)/i.test(error)) {
+    return { text: `${tool.startsWith("gmail") ? "Gmail" : "Calendar"} isn't connected.`, button: "Connect", target: "google" };
+  }
+  if (tool === "smart_search" && typeof result.for_the_user === "string" && result.for_the_user.includes("SearXNG")) {
+    return { text: "The free search engines are refusing just now.", button: "Use your own", target: "search" };
+  }
+  const short = /^mcp__([0-9a-f]+)__/.exec(tool)?.[1];
+  const server = error && short ? servers.find((s) => s.id.replace(/-/g, "").startsWith(short)) : undefined;
+  if (server?.pending) return { text: `${server.name} is waiting for your approval.`, button: "Review", target: `server:${server.id}` };
+  if (server?.state === "error") return { text: `${server.name} isn't connected.`, button: "Fix", target: `server:${server.id}` };
+  return null;
 }

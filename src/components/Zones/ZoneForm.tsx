@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
-import { RefreshCw, Trash2, BookOpen, ChevronDown, ChevronRight, Crown } from "lucide-react";
+import { RefreshCw, Trash2, BookOpen, Cable, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
 import { useAutosave } from "@/lib/useAutosave";
@@ -14,6 +14,7 @@ import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage,
 import { LEVEL_LABELS, applyPick, pickerOptions, pickerValue } from "@/lib/thinkingPicker";
 import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { ALL_TOOLS, TOOL_CATEGORIES, mcpToolEnableId } from "@/lib/types";
+import { openConnections } from "@/lib/connections";
 import { zoneMcpGroups, type McpGap } from "@/lib/zoneMcp";
 import { useApp } from "@/store/app";
 import { PriceCell } from "@/components/Settings/tabs/UsageTab";
@@ -85,7 +86,6 @@ function GroupToggle({
 /** An MCP server that is on but has no tools to tick: why, and the way out. */
 function McpGapRow({ id, name, gap }: { id: string; name: string; gap: McpGap }) {
   const refresh = useApp((s) => s.refreshMcpServers);
-  const setSettingsTab = useApp((s) => s.setSettingsTab);
   const [busy, setBusy] = useState(false);
   async function retry() {
     setBusy(true);
@@ -104,12 +104,25 @@ function McpGapRow({ id, name, gap }: { id: string; name: string; gap: McpGap })
         <button
           type="button"
           disabled={busy}
-          onClick={() => (gap.fix === "retry" ? void retry() : setSettingsTab("mcp"))}
+          onClick={() => (gap.fix === "retry" ? void retry() : openConnections(`server:${id}`))}
           className="shrink-0 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
         >
           {gap.fix === "retry" ? "Try again" : "Review"}
         </button>
       )}
+    </div>
+  );
+}
+
+/** This zone has the Gmail & Calendar tools, and nobody has signed in. */
+function GoogleGap() {
+  const [off, setOff] = useState(false);
+  useEffect(() => { api.googleStatus().then((g) => setOff(!g.connected)).catch(() => {}); }, []);
+  if (!off) return null;
+  return (
+    <div className="mt-2 flex items-center gap-3 rounded border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs" data-testid="zone-google-gap">
+      <span className="min-w-0 flex-1">Gmail isn't connected.</span>
+      <button type="button" onClick={() => openConnections("google")} className="shrink-0 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">Connect</button>
     </div>
   );
 }
@@ -1193,8 +1206,14 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                   </ToolGroup>
                 );
               })}
+            {zone?.id && (
+              <button type="button" onClick={() => openConnections("tools")} className="flex items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-2 py-2 coarse:min-h-10 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+                <Cable size={13} /> Connect more tools
+              </button>
+            )}
           </div>
           )}
+          {tools.includes("google") && <GoogleGap />}
         </Group>
 
         <Group label="Behaviour">

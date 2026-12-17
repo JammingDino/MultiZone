@@ -1,3 +1,4 @@
+import { openConnections } from "@/lib/connections";
 import "@danfessler/trellis/style.css";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
@@ -435,6 +436,7 @@ function boardEntries(): MenuEntry[] {
     ...(phoneStandalone() ? [] : [{ label: "Join a shared board…", run: () => useApp.getState().openShare(JOIN) } as MenuEntry]),
     { label: "Goals", run: () => openGoals() },
     { label: "Everything", run: openEverything },
+    { label: "Connections", run: () => openConnections() },
     "separator",
   ];
 }

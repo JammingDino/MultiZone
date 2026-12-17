@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
 import { X, Plus, Trash2, RefreshCw, Loader2, Wifi, WifiOff, Library, ChevronRight, Stethoscope, ExternalLink, Download } from "lucide-react";
@@ -12,10 +12,13 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
 import { SettingSelect } from "../controls";
 import { phoneStandalone } from "@/lib/remote/phone";
+import type { McpDraft } from "@/lib/connect";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
 
 /** A phone on its own: it runs hosted servers only, and connects one when something uses it. */
 const ALONE = phoneStandalone();
+
+const whereItRuns = (transport: string) => (transport === "stdio" ? "Program" : "Web");
 
 const DANGER_META: Record<number, { label: string; cls: string }> = {
   0: { label: "Safe",      cls: "border-green-600/40  bg-green-600/10  text-green-500" },
@@ -190,8 +193,8 @@ export function McpTab() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 narrow:flex-wrap">
                     <span className="truncate text-sm font-medium">{s.name}</span>
-                    <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--color-text-muted)]">
-                      {s.transport}
+                    <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+                      {whereItRuns(s.transport)}
                     </span>
                     {s.trust.state === "needsComputer"
                       ? <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">Needs a computer</span>
@@ -243,17 +246,7 @@ export function McpTab() {
                 </div>
               )}
 
-              {s.trust.state === "pending" && (
-                <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
-                  <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
-                  <div className="mt-1 text-[var(--color-text-muted)]">
-                    Runs: <span className="font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
-                    {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
-                  </div>
-                  <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
-                  <button onClick={() => approve(s)} className="mt-1.5 rounded border border-amber-500/60 px-2 py-1 coarse:min-h-10 hover:bg-amber-500/20">Approve this command</button>
-                </div>
-              )}
+              {s.trust.state === "pending" && <ApproveCommand server={s} onApprove={() => void approve(s)} />}
 
               {errorById[s.id] && (
                 <ErrorNote error={errorById[s.id]} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />
@@ -276,6 +269,21 @@ export function McpTab() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A command waiting for the user's yes: what it runs, in full, and the one button that lets it. */
+export function ApproveCommand({ server: s, onApprove }: { server: McpServerView; onApprove: () => void }) {
+  return (
+    <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
+      <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
+      <div className="mt-1 text-[var(--color-text-muted)]">
+        Runs: <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
+        {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
+      </div>
+      <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
+      <button onClick={onApprove} className="mt-1.5 rounded border border-amber-500/60 px-2 py-1 coarse:min-h-10 hover:bg-amber-500/20">Approve this command</button>
     </div>
   );
 }
@@ -393,10 +401,22 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
  * imported ones live in the connectors folder — so "import from a URL" is the
  * whole extensibility story and widening the set needs no release.
  */
-function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
+  onDone: (serverId: string) => void;
+  onCancel: () => void;
+  /** In Connections, which has its own heading and way back. */
+  embedded?: boolean;
+  /** Open on this entry, with these fields filled in (a key pasted in Connections). */
+  start?: { entry: string; values: Record<string, string> };
+}) {
   const [ask, askDialog] = useConfirmDelete();
   const [catalog, setCatalog] = useState<ConnectorCatalog | null>(null);
   const [chosen, setChosen] = useState<ConnectorEntry | null>(null);
+  const startAt = useRef(start);
+  useEffect(() => {
+    const entry = startAt.current && catalog?.entries.find((e) => e.id === startAt.current!.entry);
+    if (entry) setChosen(entry);
+  }, [catalog]);
   const [importUrl, setImportUrl] = useState("");
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
@@ -447,8 +467,9 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
     return (
       <ConnectorInstallForm
         entry={chosen}
+        initial={startAt.current?.entry === chosen.id ? startAt.current.values : undefined}
         alreadyInstalled={Boolean(catalog?.installed[chosen.id])}
-        onCancel={() => setChosen(null)}
+        onCancel={() => { startAt.current = undefined; setChosen(null); }}
         onInstalled={onDone}
       />
     );
@@ -463,10 +484,10 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
   return (
     <div className="flex flex-col gap-4">
       {askDialog}
-      <div className="flex items-center justify-between">
+      {!embedded && <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Connector catalog</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
-      </div>
+      </div>}
       <p className="text-xs text-[var(--color-text-muted)]">Installing connects it. If it needs a key, add one under Edit.</p>
 
       {!catalog ? (
@@ -483,7 +504,7 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-medium">{e.name}</span>
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--color-text-muted)]">{e.transport}</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">{whereItRuns(e.transport)}</span>
                       {catalog.installed[e.id] && (
                         <span className="rounded border border-green-600/40 bg-green-600/10 px-1.5 py-0.5 text-[10px] text-green-500">Installed</span>
                       )}
@@ -545,18 +566,20 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
  */
 function ConnectorInstallForm({
   entry,
+  initial,
   alreadyInstalled,
   onInstalled,
   onCancel,
 }: {
   entry: ConnectorEntry;
+  initial?: Record<string, string>;
   alreadyInstalled: boolean;
-  onInstalled: () => void;
+  onInstalled: (serverId: string) => void;
   onCancel: () => void;
 }) {
   const fields: ConnectorField[] = [...(entry.env ?? []), ...(entry.headers ?? [])];
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fields.map((f) => [f.key, f.default ?? ""])),
+    Object.fromEntries(fields.map((f) => [f.key, initial?.[f.key] ?? f.default ?? ""])),
   );
   const [name, setName] = useState(entry.name);
   const [suffix, setSuffix] = useState("");
@@ -570,14 +593,14 @@ function ConnectorInstallForm({
     setSaving(true);
     setError("");
     try {
-      await api.installConnector({
+      const saved = await api.installConnector({
         entryId: entry.id,
         values,
         name: name.trim() || null,
         commandSuffix: suffix.trim() || null,
         replace,
       });
-      onInstalled();
+      onInstalled(saved.id);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -666,7 +689,7 @@ function ConnectorInstallForm({
           {saving ? "Installing…" : "Install"}
         </button>
       </div>
-      <p className="text-[11px] text-[var(--color-text-muted)]">Stored locally. Sent nowhere until you connect.</p>
+      <p className="text-[11px] text-[var(--color-text-muted)]">Stored on this device. Sent only to this service.</p>
     </div>
   );
 }
@@ -744,21 +767,66 @@ function withBearer(headers: string, token: string): string {
   return Object.keys(o).length ? JSON.stringify(o) : "";
 }
 
-function McpServerEditor({
+/**
+ * Names and their hidden values, over the JSON object the server row keeps. The
+ * values are keys more often than not, so they are never shown in clear.
+ */
+function SecretRows({ label, value, onChange, name }: { label: string; value: string; onChange: (json: string) => void; name: string }) {
+  const read = (): [string, string][] => Object.entries(headerMap(value) ?? {}).map(([k, v]) => [k, String(v)]);
+  const [rows, setRows] = useState(read);
+  const wrote = useRef(value);
+  // The token field edits the same JSON: follow it, but keep a half-typed row of our own.
+  useEffect(() => { if (value !== wrote.current) { wrote.current = value; setRows(read()); } }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (headerMap(value) === null) {
+    return (
+      <label className="block">
+        <div className="mb-1 text-xs text-[var(--color-text-muted)]">{label}</div>
+        <textarea value={value} onChange={(e) => onChange(e.target.value)} rows={3} className="input font-mono" />
+      </label>
+    );
+  }
+  const set = (next: [string, string][]) => {
+    setRows(next);
+    const o = Object.fromEntries(next.filter(([k]) => k.trim()).map(([k, v]) => [k.trim(), v]));
+    wrote.current = Object.keys(o).length ? JSON.stringify(o) : "";
+    onChange(wrote.current);
+  };
+  return (
+    <div>
+      <div className="mb-1 text-xs text-[var(--color-text-muted)]">{label}</div>
+      {rows.map(([k, v], i) => (
+        <div key={i} className="mb-1.5 flex gap-1.5">
+          <input aria-label={`Name ${i + 1}`} value={k} onChange={(e) => set(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} autoCapitalize="none" spellCheck={false} placeholder={name} className="input min-w-0 flex-1 font-mono" />
+          <input aria-label={`Value of ${k || `name ${i + 1}`}`} type="password" autoComplete="off" value={v} onChange={(e) => set(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} placeholder="Value" className="input min-w-0 flex-[1.5] font-mono" />
+          <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-w-10 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"><X size={13} /></button>
+        </div>
+      ))}
+      <button type="button" onClick={() => set([...rows, ["", ""]])} className="flex items-center gap-1 py-1 coarse:min-h-10 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Plus size={12} /> Add one</button>
+    </div>
+  );
+}
+
+export function McpServerEditor({
   server,
+  initial,
+  embedded,
   onDone,
   onCancel,
 }: {
   server: McpServerView | null;
-  onDone: () => void;
+  /** In Connections, which has its own heading and way back. */
+  embedded?: boolean;
+  /** A new one's fields, read from what the user pasted. */
+  initial?: McpDraft;
+  onDone: (serverId?: string) => void;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState(server?.name ?? "");
-  const [transport, setTransport] = useState<"stdio" | "sse">(server ? (server.transport === "stdio" ? "stdio" : "sse") : ALONE ? "sse" : "stdio");
-  const [command, setCommand] = useState(server?.command ?? "");
-  const [url, setUrl] = useState(server?.url ?? "");
-  const [env, setEnv] = useState(server?.env ?? "");
-  const [headers, setHeaders] = useState(server?.headers ?? "");
+  const [name, setName] = useState(server?.name ?? initial?.name ?? "");
+  const [transport, setTransport] = useState<"stdio" | "sse">(server ? (server.transport === "stdio" ? "stdio" : "sse") : ALONE ? "sse" : initial?.transport ?? "stdio");
+  const [command, setCommand] = useState(server?.command ?? initial?.command ?? "");
+  const [url, setUrl] = useState(server?.url ?? initial?.url ?? "");
+  const [env, setEnv] = useState(server?.env ?? initial?.env ?? "");
+  const [headers, setHeaders] = useState(server?.headers ?? initial?.headers ?? "");
   const [enabled, setEnabled] = useState(server?.enabled ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -767,8 +835,8 @@ function McpServerEditor({
   /** What's wrong with the form as it stands, or null when it can be written. */
   function invalid(): string | null {
     if (!name.trim()) return "A server needs a name.";
-    if (transport === "stdio" && !command.trim()) return "A stdio server needs a command.";
-    if (transport === "sse" && !url.trim()) return "An SSE/HTTP server needs a URL.";
+    if (transport === "stdio" && !command.trim()) return "A server on this computer needs a command.";
+    if (transport === "sse" && !url.trim()) return "A server on the web needs an address.";
     if (env.trim()) {
       try { JSON.parse(env); } catch { return "Env must be valid JSON (e.g. {\"API_KEY\":\"…\"})."; }
     }
@@ -797,8 +865,7 @@ function McpServerEditor({
     setSaving(true);
     setError("");
     try {
-      await api.upsertMcpServer(payload());
-      onDone();
+      onDone((await api.upsertMcpServer(payload())).id);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -820,24 +887,12 @@ function McpServerEditor({
     } finally { setSaving(false); }
   } : null, [name, transport, command, url, env, headers, enabled]);
 
-  const headersField = (
-    <label className="block">
-      <div className="mb-1 text-xs text-[var(--color-text-muted)]">Headers <span className="opacity-60">(optional JSON)</span></div>
-      <textarea value={headers} onChange={(e) => setHeaders(e.target.value)} rows={3} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder={'{ "Authorization": "Bearer \u2026" }'} />
-      <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-        Sent with every request. Almost every hosted MCP server wants an
-        <span className="font-mono"> Authorization </span> header here; without one it will
-        answer 401 and nothing else will work.
-      </div>
-    </label>
-  );
-
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
+      {!embedded && <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">{server ? "Edit MCP server" : "Add MCP server"}</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
-      </div>
+      </div>}
 
       <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
@@ -845,10 +900,10 @@ function McpServerEditor({
       </label>
 
       {!ALONE && <label className="block">
-        <div className="mb-1 text-xs text-[var(--color-text-muted)]">Transport</div>
+        <div className="mb-1 text-xs text-[var(--color-text-muted)]">Where it runs</div>
         <SettingSelect value={transport} onChange={(v) => setTransport(v as "stdio" | "sse")}>
-          <option value="stdio">stdio (local command)</option>
-          <option value="sse">SSE / HTTP (remote URL)</option>
+          <option value="stdio">On this computer (a command)</option>
+          <option value="sse">On the web (an address)</option>
         </SettingSelect>
       </label>}
 
@@ -858,10 +913,7 @@ function McpServerEditor({
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">Command</div>
             <input value={command} onChange={(e) => setCommand(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="npx -y @modelcontextprotocol/server-filesystem ." />
           </label>
-          <label className="block">
-            <div className="mb-1 text-xs text-[var(--color-text-muted)]">Environment variables <span className="opacity-60">(optional JSON)</span></div>
-            <textarea value={env} onChange={(e) => setEnv(e.target.value)} rows={3} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder='{ "API_KEY": "…" }' />
-          </label>
+          <SecretRows label="Environment variables" value={env} onChange={setEnv} name="API_KEY" />
         </>
       ) : (
         <>
@@ -869,23 +921,20 @@ function McpServerEditor({
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">URL</div>
             <input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="https://example.com/mcp" />
           </label>
-          {ALONE && (
-            <label className="block">
+          <label className="block">
               <div className="mb-1 text-xs text-[var(--color-text-muted)]">Access token <span className="opacity-60">(if the server needs one)</span></div>
               <input type="password" autoComplete="off" value={bearerOf(headers)} onChange={(e) => setHeaders(withBearer(headers, e.target.value))} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="Paste the token, without the word Bearer" />
               <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                Browser sign-in isn't supported. Paste a token from the service. It is stored on this phone, like your provider keys.
+                Browser sign-in isn't supported. Paste a token from the service. It is stored on this {ALONE ? "phone" : "computer"}, like your provider keys.
               </div>
             </label>
-          )}
-          {/* The JSON shows the token in clear, so on a phone it is folded under the token's own field. */}
-          {ALONE ? <details className="text-xs"><summary className="cursor-pointer py-1 text-[var(--color-text-muted)]">Other headers</summary>{headersField}</details> : headersField}
+          <details className="text-xs"><summary className="cursor-pointer py-1 text-[var(--color-text-muted)]">All headers</summary><SecretRows label="Sent with every request" value={headers} onChange={setHeaders} name="X-Api-Key" /></details>
         </>
       )}
 
       <label className="flex cursor-pointer items-center gap-2 text-sm">
         <Toggle checked={enabled} onChange={() => setEnabled((v) => !v)} />
-        <span>Enabled — its tools are available to zones</span>
+        <span>On: zones can be given its tools</span>
       </label>
 
       {error && (
@@ -898,7 +947,7 @@ function McpServerEditor({
             <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">
               {saving ? "Saving…" : "Changes save as you make them"}
             </span>
-            <button onClick={onDone} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Done</button>
+            <button onClick={() => onDone()} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Done</button>
           </>
         ) : (
           <>
