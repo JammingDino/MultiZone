@@ -2,6 +2,7 @@ import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useState } from "react";
 import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
+import { More } from "@/components/common/ClampText";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
@@ -627,7 +628,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
     <section data-search="oauth|compose|send|draft|read-only">
       {!embedded && <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>}
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent, even with drafts on below.
+        Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
       </p>
       {!status?.connected && <>
       <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={embedded && !!status && !status.configured && !pasted}>
@@ -650,13 +651,14 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
       <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
         onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
       </>}
-      <label className="mb-2 flex items-start gap-2 text-xs">
+      <label className="flex items-start gap-2 text-xs">
         <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
         <span>
-          Let zones draft Gmail (off by default). Each draft needs your approval and MultiZone never sends mail. Google has no drafts-only permission, so this grants compose access, which could also send.
+          Let zones draft Gmail, each draft for your approval
           {status?.connected && drafts !== !!status.canDraft && <b> Disconnect and connect Google again for this to take effect.</b>}
         </span>
       </label>
+      <More className="mb-3 ml-5">MultiZone never sends mail. Google has no drafts-only permission, so turning this on grants compose access, which could also send.</More>
       {status?.connected ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Connected{status.email ? ` as ${status.email}` : ""}{status.services?.length ? ` (${status.services.join(", ")})` : ""}.</span>
