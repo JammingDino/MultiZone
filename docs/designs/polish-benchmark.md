@@ -179,3 +179,11 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 Round 0 against round 2, by an agent that didn't make the changes and wasn't told which side was which: 56 pairs (every laptop dark view, ten phone views), on the six criteria a still picture shows. **Mean 6.18 → 6.92.** The new side was better in 48 pairs, the old in 1, and 7 looked the same. Still weak on either side: the Knowledge tab (a long path runs over, many switches without grouping), Skills (long descriptions), walls of help text in Secrets and Phone & remote, and label type about 8 to 9 px at laptop scale.
 
 Round 2 against round 3, marked blind the same way (57 pairs): **7.06 and 7.08**, so level overall; most pairs differ only in test data. Where they differ, round 3 is better in 9 of 10 (Skills, Secrets, Knowledge on the laptop and the phone, the phone's notebook). The one worse: on a phone, the tool rail's fold tab now sits over the "Pressure" row of Paper and pen. No text was cut off by the 11 px floor. **Next round, from this marking:** that fold tab; the phone's page bar cuts "Transcript" before its +; Phone & remote is half cut at the bottom of Settings' side list on the laptop; the Projects page says "Pick a project" when one exists; Automations' Google section is still a wall of text. Round 4 did all five.
+
+### Round 4 against round 3, marked blind (18 Dec)
+
+57 pairs, sides in random order, marked by a fresh agent from the pictures and the rubric only. Round 4 7.57, round 3 7.49. Round 4 better in 25, round 3 in 4, the same in 28.
+
+- Better: the Settings side list fits a laptop (most of the 25), the shorter Gmail drafts line, Goals' kind as the shared segmented choice.
+- Worse: on the phone board, the tool rail's fold tab now sits low beside the hand tool and looks out of place (3 pairs). It moved there to clear "Pressure"; the next round finds it a place that is clear of both.
+- Next round also: the Settings list still runs past the bottom on a few pages at laptop size (Schedules, Knowledge, Memory, Remote, API).
