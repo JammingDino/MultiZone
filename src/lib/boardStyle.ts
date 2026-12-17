@@ -186,7 +186,7 @@ export function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): B
     return Math.abs(rot) < 1e-9 ? n : { ...n, rot };
   }
   switch (it.t) {
-    case "stroke": return { ...it, p: strokeTo(it.p, X, Y) };
+    case "stroke": return lineBy(it, it.w, (p) => strokeTo(p, X, Y));
     case "shape": case "dim": case "ruler": return withPts({ ...it, x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) }, (x, y) => [X(x, y), Y(x, y)]);
     case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x, it.y), x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
     default: { const [x0, y0, x1, y1] = bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]; return moveItem(it, X(mx, my) - mx, Y(mx, my) - my); }
