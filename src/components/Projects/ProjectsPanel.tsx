@@ -185,15 +185,12 @@ function ProjectsTab({
                   : "border-[var(--color-border)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               }`}
             >
-              <Plus size={12} /> New Project
+              <Plus size={12} /> New project
             </button>
           </div>
           {/* One Tab stop, the arrows opening each project as they go, as the Settings rail does:
               as Tab stops, fifty projects stood between the list and the one opened. */}
           <div className="flex-1 overflow-y-auto py-1" onKeyDown={(e) => rovingKeyDown(e, "[data-project-row]", { orientation: "vertical", select: true })}>
-            {projects.length === 0 && (
-              <div className="px-3 py-4 text-xs text-[var(--color-text-muted)]">No projects yet.</div>
-            )}
             {projects.map((p, i) => {
               const isSelected = p.id === selectedId && !isNew;
               const Icon = getZoneIcon(p.icon);
@@ -231,7 +228,8 @@ function ProjectsTab({
             onDeleted={onDeleteProject}
           />
         ) : (
-          <EmptyState icon={<FolderOpen size={16} />} title={projects.length ? "Pick a project" : "No projects yet"} className="flex-1">
+          <EmptyState icon={<FolderOpen size={16} />} title={projects.length ? "Pick a project" : "No projects yet"} className="flex-1"
+            action={projects.length ? undefined : <button onClick={() => { setSelectedId(null); setIsNew(true); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}><Plus size={12} /> New project</button>}>
             {projects.length ? "Choose one on the left to edit it." : "A project keeps a folder, its chats, notes and rules together."}
           </EmptyState>
         )

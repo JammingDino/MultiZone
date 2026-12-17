@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Layers, Loader2, Server, Sparkles, ArrowRight, Check, FileUp, Upload, ExternalLink, Gift } from "lucide-react";
+import { Layers, Loader2, Server, Sparkles, ArrowRight, Check, ChevronDown, FileUp, Upload, ExternalLink, Gift } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { openPath } from "@/lib/tauri";
@@ -61,6 +61,8 @@ export function Onboarding() {
   // see this screen, so their autoApproveLevel stays as it was.
   const baseUrlRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  // Four free services, the rest one press away (polish round 2): eight two-line rows pushed the form off the first screen.
+  const [allFree, setAllFree] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepth = useRef(0);
@@ -285,7 +287,7 @@ export function Onboarding() {
                 No key yet? These are free to start
               </div>
               <div className="flex flex-col overflow-hidden rounded-md border border-[var(--color-border)]">
-                {FREE_TIER_PRESETS.map((p) => (
+                {FREE_TIER_PRESETS.filter((p, i) => allFree || i < 4 || presetForBaseUrl(baseUrl)?.id === p.id).map((p) => (
                   <FreeTierRow
                     key={p.id}
                     preset={p}
@@ -293,6 +295,11 @@ export function Onboarding() {
                     onPick={() => applyPreset(p)}
                   />
                 ))}
+                {!allFree && FREE_TIER_PRESETS.length > 4 && (
+                  <button type="button" onClick={() => setAllFree(true)} className="flex min-h-8 items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-10">
+                    <ChevronDown size={12} /> {FREE_TIER_PRESETS.length - 4} more free
+                  </button>
+                )}
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
                 {FREE_TIER_CAVEAT}
@@ -489,12 +496,12 @@ function FreeTierRow({
         selected ? "bg-[var(--color-panel-hover)]" : ""
       }`}
     >
-      <button type="button" onClick={onPick} className="flex-1 text-left">
+      <button type="button" onClick={onPick} className="min-w-0 flex-1 text-left">
         <div className="flex items-center gap-1.5 text-xs font-medium">
           {preset.name}
           {selected && <Check size={11} className="text-[var(--color-accent)]" />}
         </div>
-        <div className="text-[11px] text-[var(--color-text-muted)]">
+        <div className="truncate text-[11px] text-[var(--color-text-muted)]" title={`${preset.freeTier} · ${preset.blurb}`}>
           {preset.freeTier} · {preset.blurb}
         </div>
       </button>
