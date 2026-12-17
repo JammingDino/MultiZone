@@ -1,4 +1,5 @@
 import { HelpLink } from "@/components/common/HelpModal";
+import { More } from "@/components/common/ClampText";
 import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -74,7 +75,7 @@ export function RemoteTab() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="mz-set-cards flex flex-col gap-4">
       {error && (
         <div className="flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
           <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
@@ -213,18 +214,15 @@ function LiveSharing() {
   return (
     <section data-search="funnel|public link|spending cap|daily limit|guest tools">
       <h3 className="mb-1 text-sm font-medium">Live sharing</h3>
-      <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Share a chat from its header: guests on your network or Tailscale join live from a link. You pay for their messages, up to a daily limit each. A public link is off by default.
-      </p>
+      <p className="text-xs text-[var(--color-text-muted)]">Guests join a chat live from its link. You pay for their messages, up to a daily limit each.</p>
+      <More className="mb-2 mt-1">Share from a chat's header. Guests on your network or Tailscale can join; a public link is off by default.</More>
       <label className="flex items-center gap-2 text-xs">
         Daily limit per guest, $
         <input value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && save()} inputMode="decimal"
           aria-label="Daily limit per guest in dollars" className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs" />
       </label>
       <div className="mt-3 text-xs font-medium">Tools for guests</div>
-      <p className="mb-1 text-xs text-[var(--color-text-muted)]">
-        While shared, the agent gets only the tools ticked here, never files, commands, the browser, MCP servers, memories or settings.
-      </p>
+      <p className="mb-1 text-xs text-[var(--color-text-muted)]">A shared chat gets only these: never files, commands, the browser, MCP, memories or settings.</p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {GUEST_SAFE.map((t) => (
           <label key={t.id} className="flex items-center gap-1.5 text-xs">

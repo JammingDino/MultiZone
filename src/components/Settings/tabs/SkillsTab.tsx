@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ClampText } from "@/components/common/ClampText";
+import { MiddlePath } from "@/components/common/MiddlePath";
 import { onComputer } from "@/lib/remote/transport";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -147,7 +149,7 @@ export function SkillsTab() {
                       </span>
                     )}
                   </div>
-                  {s.description && <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{s.description}</div>}
+                  {s.description && <ClampText text={s.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
@@ -306,7 +308,7 @@ function SkillPacksSection() {
           {extraDirs.map((dir) => (
             <div key={dir} className="flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
               <Folder size={11} className="shrink-0" />
-              <span className="truncate font-mono">{dir}</span>
+              <MiddlePath path={dir} className="flex-1" />
               <button
                 onClick={() => removeFolder(dir)}
                 className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger)]"
@@ -341,11 +343,9 @@ function SkillPacksSection() {
                     )}
                   </div>
                   {pack.description && (
-                    <div className="mt-0.5 line-clamp-3 text-xs text-[var(--color-text-muted)]">{pack.description}</div>
+                    <ClampText text={pack.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />
                   )}
-                  <div className="mt-1 truncate font-mono text-2xs text-[var(--color-text-muted)]" title={pack.dir}>
-                    {pack.dir}
-                  </div>
+                  <MiddlePath path={pack.dir} className="mt-1 block text-2xs text-[var(--color-text-muted)]" />
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <span title={pack.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} label={`${pack.name} enabled`} /></span>

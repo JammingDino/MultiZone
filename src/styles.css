@@ -2120,6 +2120,8 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
    scrolling strip along the top and its group headings go. Unlayered, so it
    wins over the rail's own utility classes. */
 .mz-settings-tab { container: mz-settings / inline-size; }
+/* Phone & remote: one bordered card per subject, as Knowledge and Speech group theirs. */
+.mz-set-cards section { border: 1px solid var(--color-border); border-radius: 0.5rem; padding: 0.75rem; }
 .mz-settings-tab-head > div { margin-left: 0; width: min(18rem, 100%); }
 @container mz-settings (max-width: 40rem) {
   /* A class, not :has(> nav): see "Boot splash" on what a loose :has() costs. */

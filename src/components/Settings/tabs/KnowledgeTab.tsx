@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { Toggle } from "@/components/common/Toggle";
+import { ToggleRow } from "@/components/common/Toggle";
+import { MiddlePath } from "@/components/common/MiddlePath";
 import { RefreshCw, Loader2, Folder, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -121,104 +122,58 @@ export function KnowledgeTab() {
       {askDialog}
       <section>
         <h3 className="mb-1 text-sm font-medium">Knowledge</h3>
-        <p className="text-xs text-[var(--color-text-muted)]">New projects use this model. For a local one, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
-      </section>
-
-      {/* Default embedding provider + model */}
-      <section>
-        <div className="mb-1.5 text-xs font-medium">Default embedding model</div>
-        <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
-          <label className="block">
-            <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Provider</div>
-            <select value={providerId ?? ""} onChange={(e) => setProviderId(e.target.value || null)} className="input">
-              <option value="">— none —</option>
-              {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Model</div>
-            <ModelCombobox
-              value={model}
-              onChange={setModel}
-              options={modelOptions}
-              placeholder="e.g. text-embedding-3-small"
-              className="input"
-              disabled={!providerId}
-            />
-          </label>
-        </div>
-        {dirty && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
-            {/* Not a save button: applying this *discards* the existing index,
-                because the vectors belong to the old model's space. It stays an
-                explicit press for the same reason a delete does. */}
-            <span>Applying this discards the global index and rebuilds it with the new model.</span>
-            <button onClick={saveConfig} disabled={savingCfg} className={`shrink-0 rounded px-2 py-1 ${PRIMARY_ACTION}`}>
-              {savingCfg ? "Applying…" : "Apply & rebuild"}
-            </button>
-          </div>
-        )}
+        <p className="text-xs text-[var(--color-text-muted)]">Let chats search your own files, and set up the one search over everything.</p>
       </section>
 
       {/* Default directory + global index: a phone has no folders */}
       {!phoneStandalone() && (
-      <section>
-        <div className="mb-1.5 text-xs font-medium">Global knowledge base</div>
+      <section className={CARD}>
+        <h4 className="text-sm font-medium">Your files</h4>
+        <p className="mb-2.5 text-xs text-[var(--color-text-muted)]">Chats search this folder with the model below.</p>
         <div className="mb-2 flex items-center gap-2">
           {dir ? (
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-xs">
               <FolderOpen size={13} className="shrink-0 text-[var(--color-text-muted)]" />
-              <span className="truncate font-mono text-xs" title={dir}>{dir}</span>
+              <MiddlePath path={dir} className="flex-1" />
             </div>
           ) : (
-            <span className="flex-1 text-xs text-[var(--color-text-muted)]">No default directory set.</span>
+            <span className="flex-1 text-xs text-[var(--color-text-muted)]">No folder chosen yet.</span>
           )}
           {onComputer() && (
-<button onClick={pickDir} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
-            <Folder size={12} /> {dir ? "Change" : "Choose"}
-          </button>
-)}
+            <button onClick={pickDir} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+              <Folder size={12} /> {dir ? "Change" : "Choose"}
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={runIndex}
             disabled={indexing || !configured || !dir || dirty}
             title={
-              !dir ? "Choose a default directory first."
+              !dir ? "Choose a folder first."
                 : !configured ? "Set an embedding provider and model first."
                 : dirty ? "Apply the embedding change first."
-                : "Walk the default directory and (re)index it."
+                : "Read the folder and (re)index it."
             }
             className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}
           >
             {indexing ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-            {indexing ? "Indexing…" : (kb && kb.documentCount > 0 ? "Re-index" : "Index directory")}
+            {indexing ? "Indexing…" : (kb && kb.documentCount > 0 ? "Re-index" : "Index folder")}
           </button>
           {kb && kb.documentCount > 0 && (
             <button onClick={clearAll} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]">
               Clear index
             </button>
           )}
+          {kb && (
+            <span className="text-2xs text-[var(--color-text-muted)]">
+              {kb.documentCount > 0
+                ? <>{kb.documentCount} document{kb.documentCount === 1 ? "" : "s"} · {kb.chunkCount} chunk{kb.chunkCount === 1 ? "" : "s"}{kb.dimensions ? ` · ${kb.dimensions}-dim` : ""}{kb.indexedAt ? ` · indexed ${new Date(kb.indexedAt).toLocaleString()}` : ""}</>
+                : "Not indexed yet."}
+            </span>
+          )}
         </div>
-
-        {kb && (
-          <div className="mt-2 text-2xs text-[var(--color-text-muted)]">
-            {kb.documentCount > 0
-              ? <>{kb.documentCount} document{kb.documentCount === 1 ? "" : "s"} · {kb.chunkCount} chunk{kb.chunkCount === 1 ? "" : "s"}{kb.dimensions ? ` · ${kb.dimensions}-dim` : ""}{kb.indexedAt ? ` · indexed ${new Date(kb.indexedAt).toLocaleString()}` : ""}</>
-              : "Not indexed yet."}
-          </div>
-        )}
-
-        <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs">
-          <Toggle checked={!!appSettings.autoReindex} onChange={() => setAppSettings({ autoReindex: !appSettings.autoReindex })} />
-          <span>Auto re-index — watch indexed directories and re-embed changed files automatically</span>
-        </label>
-
-        <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs">
-          <Toggle checked={!!appSettings.knowledgeDefaultEnabled} onChange={() => setAppSettings({ knowledgeDefaultEnabled: !appSettings.knowledgeDefaultEnabled })} />
-          <span>Enable knowledge in new chats by default — the <code className="rounded bg-[var(--color-bg)] px-1">search_local_files</code> tool is available from the first message (projects can override this)</span>
-        </label>
 
         {summary && (
           <div className="mt-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs text-[var(--color-text-muted)]">
@@ -245,7 +200,7 @@ export function KnowledgeTab() {
               <div className="mt-1.5 flex max-h-48 flex-col gap-1 overflow-y-auto">
                 {docs.map((d) => (
                   <div key={d.id} className="flex items-center justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-2xs">
-                    <span className="truncate font-mono" title={d.path}>{d.path}</span>
+                    <MiddlePath path={d.path} className="flex-1" />
                     <span className="shrink-0 text-[var(--color-text-muted)]">{d.chunkCount} chunk{d.chunkCount === 1 ? "" : "s"}</span>
                   </div>
                 ))}
@@ -253,11 +208,57 @@ export function KnowledgeTab() {
             )}
           </div>
         )}
+
+        <div className="mt-2 border-t border-[var(--color-border)] pt-1.5">
+          <ToggleRow label="Keep the index up to date" description="Re-reads files in the folder when they change." checked={!!appSettings.autoReindex} onChange={() => setAppSettings({ autoReindex: !appSettings.autoReindex })} />
+          <ToggleRow label="On in new chats" description="Chats can search these files from the first message. A project can turn it off." checked={!!appSettings.knowledgeDefaultEnabled} onChange={() => setAppSettings({ knowledgeDefaultEnabled: !appSettings.knowledgeDefaultEnabled })} />
+        </div>
       </section>
       )}
-      {!phoneStandalone() && <EverythingSettings />}
+
+      {/* Default embedding provider + model */}
+      <section className={CARD}>
+        <h4 className="text-sm font-medium">Embedding model</h4>
+        <p className="mb-2.5 text-xs text-[var(--color-text-muted)]">Turns files into something chats can search. New projects use it too. For a local one, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
+        <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
+          <label className="block">
+            <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Provider</div>
+            <select value={providerId ?? ""} onChange={(e) => setProviderId(e.target.value || null)} className="input">
+              <option value="">— none —</option>
+              {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Model</div>
+            <ModelCombobox
+              value={model}
+              onChange={setModel}
+              options={modelOptions}
+              placeholder="e.g. text-embedding-3-small"
+              className="input"
+              disabled={!providerId}
+            />
+          </label>
+        </div>
+        {dirty && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
+            {/* Not a save button: applying this *discards* the existing index,
+                because the vectors belong to the old model's space. It stays an
+                explicit press for the same reason a delete does. */}
+            <span>Applying this discards the index and rebuilds it with the new model.</span>
+            <button onClick={saveConfig} disabled={savingCfg} className={`shrink-0 rounded px-2 py-1 ${PRIMARY_ACTION}`}>
+              {savingCfg ? "Applying…" : "Apply & rebuild"}
+            </button>
+          </div>
+        )}
+      </section>
+
+      {!phoneStandalone() && <div className={CARD}><EverythingSettings /></div>}
     </div>
   );
 }
+
+/** Settings cards: one bordered group per subject, as Phone & remote and Speech use. */
+const CARD = "rounded-lg border border-[var(--color-border)] p-3";
 
 // ─── Memory ─────────────────────────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { More } from "@/components/common/ClampText";
 import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import * as api from "@/lib/tauri";
@@ -45,13 +46,13 @@ export function SecretsTab() {
     <div className="flex flex-col gap-6">
       <section data-testid="secrets-settings">
         <h3 className="mb-1 text-sm font-medium">Secrets</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Tokens and passwords an agent can use without seeing them. The model writes <code>&lt;secret:NAME&gt;</code>; the
-          value is filled in when a command, code run, HTTP request, terminal or MCP tool runs, and shows as{" "}
-          <code>&lt;secret:NAME&gt;</code> in every result. A zone uses only the secrets ticked in its settings. Values are
-          kept in the keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed):
-          only tick a secret for zones you trust with it.
-        </p>
+        <p className="text-xs text-[var(--color-text-muted)]">Tokens and passwords agents can use without seeing them. A zone uses only the ones you tick for it.</p>
+        <More className="mb-3 mt-1">
+          The model writes <code>&lt;secret:NAME&gt;</code>; the value is filled in when a command, code run, HTTP request,
+          terminal or MCP tool runs, and shows as <code>&lt;secret:NAME&gt;</code> in every result. Values are kept in the
+          keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick
+          a secret for zones you trust with it.
+        </More>
         <ul className="mb-3 space-y-1">
           {names.length === 0 && <li><EmptyState icon={<KeyRound size={16} />} title="No secrets yet" className="rounded-lg border border-dashed border-[var(--color-border)]">Add one below; zones see only the ones you tick.</EmptyState></li>}
           {names.map((n) =>
