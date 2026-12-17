@@ -34,6 +34,9 @@ const geomOf = (c: HTMLElement): ScrollGeom => ({
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_PERSPECTIVE_STREAMS: Record<string, StreamingState> = {};
 
+/** A measured turn's stand-in size: `contain-intrinsic-size` is the content box, so the row's `pb-5` (20 px) comes off. */
+const standIn = (h: number) => `auto ${Math.max(0, h - 20)}px`;
+
 export function MessageThread({ chatId, bottomInset = 0 }: {
   chatId: string;
   /** Height of whatever floats over the bottom of the thread — the composer
@@ -80,6 +83,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // measured height, or a guess from their length until they have been drawn once.
   const rowsRef = useRef<HTMLDivElement>(null);
   const heightsRef = useRef(new Map<string, number>());
+  // Turns marked `data-seen` (measured while out of view); a re-render keeps the mark and adds none.
+  const markedRef = useRef(new Set<string>());
   const chars = useMemo(() => new Map(messages.map((m) => [m.id, m.content.length])), [messages]);
   const keys = useMemo(() => units.map(unitKey), [units]);
   const lengths = useMemo(
@@ -126,24 +131,27 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     // A turn drawn in full (not yet measured) or in view is measured. Once measured it skips layout and paint while out of
     // view (`data-seen`, styles.css), standing in at that height, so the turns kept around the view cost little.
     // All reads before any write: a write between two reads lays the page out again for each turn.
+    // Following: snap first, so the turns are measured where the view will be.
+    if (from !== "scroll" && pinnedRef.current) c.scrollTop = c.scrollHeight;
     const box = c.getBoundingClientRect();
     const changed: [HTMLElement, string, number][] = [];
     for (const el of rowEls()) {
       const key = el.dataset.key, seen = el.hasAttribute("data-seen");
       if (!key) continue;
-      const r = el.getBoundingClientRect();
-      if (seen && !(r.bottom > box.top && r.top < box.bottom)) continue;
-      if (heightsRef.current.get(key) !== r.height || !seen) changed.push([el, key, r.height]);
+      const r = el.getBoundingClientRect(), inView = r.bottom > box.top && r.top < box.bottom;
+      if (seen && !inView) continue;
+      heightsRef.current.set(key, r.height);
+      // Marked once out of view: marking a turn in view makes the browser lay it out again for nothing.
+      if (seen ? el.style.containIntrinsicSize !== standIn(r.height) : !inView) changed.push([el, key, r.height]);
     }
     for (const [el, key, h] of changed) {
-      heightsRef.current.set(key, h);
-      el.style.containIntrinsicSize = `auto ${h}px`;
+      markedRef.current.add(key);
+      el.style.containIntrinsicSize = standIn(h);
       el.setAttribute("data-seen", "");
     }
     const a = anchorRef.current;
     // A scroll is the reader's (or focus moving up a turn while following, left where it went, as before).
-    if (from !== "scroll" && pinnedRef.current) c.scrollTop = c.scrollHeight;
-    else if (from !== "scroll" && a) {
+    if (from !== "scroll" && !pinnedRef.current && a) {
       const el = rowEls().find((r) => r.dataset.key === a.key);
       const d = el ? el.getBoundingClientRect().top - c.getBoundingClientRect().top - a.top : 0;
       if (Math.abs(d) >= 0.5) c.scrollTop += d;
@@ -557,13 +565,13 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
                   const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
                   // Anchor for cross-chat search (0.15.0). A bot turn lists every assistant message it merged, so a hit
                   // on any of them finds the turn that rendered it.
-                  const h = heightsRef.current.get(keys[i]);
+                  const h = markedRef.current.has(keys[i]) ? heightsRef.current.get(keys[i]) : undefined;
                   return (
                     <div
                       key={keys[i]}
                       data-key={keys[i]}
                       data-seen={h === undefined ? undefined : ""}
-                      style={h === undefined ? undefined : { containIntrinsicSize: `auto ${h}px` }}
+                      style={h === undefined ? undefined : { containIntrinsicSize: standIn(h) }}
                       data-i={i}
                       data-msg={unit.type === "user" ? unit.message.id : unit.messageIds.join(" ")}
                       role="article"

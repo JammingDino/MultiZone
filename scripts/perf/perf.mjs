@@ -279,6 +279,7 @@ if (SCREEN) {
   for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`page: ${m}`, r.starts.map((s) => s?.at[m]).filter(Number.isFinite));
   row("page: main thread busy", r.starts.map((s) => s?.long.reduce((n, [, d]) => n + d, 0)).filter(Number.isFinite));
   raw.startWhere = breakdown(r.startTrace); console.log("start, ms by kind: " + JSON.stringify(raw.startWhere));
+  if (PROFILE_JS && r.startTrace) { const f = openSync(join(OUT, `${NAME}-start-trace.jsonl`), "w"); r.startTrace.forEach((e) => writeSync(f, JSON.stringify(e) + "\n")); }
   report(r.uses.flat());
   if (r.useTrace) {
     raw.useWhere = {}; raw.frameWork = {};
