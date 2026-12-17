@@ -35,7 +35,7 @@
 
 **Still true in the window.** Submitting, signing in and paying ask first when the agent does them. `file:` blocks hold. DevTools listens on 127.0.0.1 only. The profile is never your own.
 
-**Goals, automations and API calls with `?wait=true`.** Nobody may be there, so `browser_show` asks first ("Opens its browser window on your computer: ...") and shows as a request that needs you. A goal or scheduled run waits for it with no time limit and the browser is kept open. A zone can allow it without asking: *Let goals and automations open the browser window* (`toolConfig: {"browser_show_unattended": true}`). Only a person can switch that on, not an agent and not a pack.
+**Goals, automations and API calls with `?wait=true`.** Nobody may be there, so `browser_show` asks first ("Opens its browser window on your computer: ...") and shows as a request that needs you. A goal or scheduled run waits for it with no time limit and the browser is kept open. A zone can allow it without asking: *Goals and automations may open its window* (`toolConfig: {"browser_show_unattended": true}`). Only a person can switch that on, not an agent and not a pack.
 
 **From a phone, another computer or the web.** The window opens on the computer running MultiZone and the button says so. **Take over here** works where you are. When that computer has no screen to open a window on, the button is not shown and `browser_show` tells the agent why. Guests in a shared chat can't open or use it, and an agent answering a guest does not get the browser tools.
 
