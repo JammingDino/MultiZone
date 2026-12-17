@@ -186,4 +186,3 @@ Round 2 against round 3, marked blind the same way (57 pairs): **7.06 and 7.08**
 
 - Better: the Settings side list fits a laptop (most of the 25), the shorter Gmail drafts line, Goals' kind as the shared segmented choice.
 - Worse: on the phone board, the tool rail's fold tab now sits low beside the hand tool and looks out of place (3 pairs). It moved there to clear "Pressure"; the next round finds it a place that is clear of both.
-- Next round also: the Settings list still runs past the bottom on a few pages at laptop size (Schedules, Knowledge, Memory, Remote, API).
