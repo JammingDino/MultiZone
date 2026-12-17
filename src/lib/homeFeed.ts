@@ -1,0 +1,186 @@
+/**
+ * The home screen's list (docs/designs/home-screen.md): what needs you on top,
+ * then your latest chats, boards, notebooks and goals, newest first. Pure, so
+ * the choosing and ordering are tested (scripts/home-feed.test.mjs).
+ */
+
+export type HomeKind = "chat" | "board" | "notebook" | "goal";
+export type NeedWhat = "approval" | "question" | "stopped" | "limit" | "review" | "capped";
+
+export interface HomeRow {
+  key: string;
+  kind: HomeKind;
+  id: string;
+  title: string;
+  /** Where you left off: a chat's last line, a goal's progress, a board's project. */
+  detail: string | null;
+  at: number;
+  need?: { what: NeedWhat; text: string; action: string };
+  zoneId?: string | null;
+  /** A goal's items done and in all. */
+  progress?: [number, number];
+}
+
+export interface FeedChat {
+  id: string; title: string; zoneId: string | null; projectId: string | null;
+  initiatedByZoneId: string | null; updatedAt: number;
+}
+export interface FeedBoard { id: string; title: string; projectId: string | null; createdAt: number; updatedAt: number; notebookId?: string }
+export interface FeedGoal {
+  id: string; title: string; status: string; itemsTotal: number; itemsMerged: number; openCards: number;
+  updatedAt: number; leadChatId: string | null; boardId: string | null; kind: string;
+}
+
+export interface FeedInput {
+  chats: FeedChat[];
+  /** The backend's latest chats with words in them and their lines (`home_chats`); null until read. */
+  homeChats: { id: string; line: string | null; at: number }[] | null;
+  /** Locked chats: a name at most, never a line or a question. */
+  locked: (id: string) => boolean;
+  /** Tool names waiting for approval, per chat. */
+  approvals: Record<string, string[]>;
+  /** The first question a chat's turn is paused on. */
+  questions: Record<string, string>;
+  /** Runs that stopped and wait for you: closed mid-run, provider gone, spending limit. */
+  stopped: Record<string, "closed" | "outage" | "limit">;
+  goals: FeedGoal[];
+  boards: FeedBoard[];
+  projectName: (id: string | null) => string | undefined;
+  lastLines: boolean;
+}
+
+const UNTITLED_BOARD = /^untitled( board)?$/i;
+const GOAL_STATUS: Record<string, string> = {
+  planning: "Planning", running: "Working", paused: "Paused", done: "Done", capped: "Stopped at the cap", cancelled: "Cancelled",
+};
+
+/** Every row the list could show, needs first (newest first), then the rest newest first. */
+export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
+  const rows: HomeRow[] = [];
+  const goalChats = new Set(f.goals.map((g) => g.leadChatId).filter(Boolean));
+  const goalBoards = new Set(f.goals.map((g) => g.boardId).filter(Boolean));
+  const byId = new Map(f.chats.map((c) => [c.id, c]));
+  const lines = new Map((f.homeChats ?? []).map((h) => [h.id, h]));
+  // Until the backend answers, the store's chats stand in (no lines, empty ones included).
+  const recent = f.homeChats ?? f.chats.filter((c) => !c.initiatedByZoneId).slice(0, 50).map((c) => ({ id: c.id, line: null, at: c.updatedAt }));
+  const seen = new Set<string>();
+  const chatRow = (c: FeedChat, at: number): HomeRow => {
+    const locked = f.locked(c.id);
+    const line = !locked && f.lastLines ? lines.get(c.id)?.line ?? null : null;
+    return { key: `chat:${c.id}`, kind: "chat", id: c.id, title: c.title, detail: line ?? f.projectName(c.projectId) ?? null, at, zoneId: c.zoneId };
+  };
+  // Chats waiting for you come first wherever they are in the history.
+  for (const id of new Set([...Object.keys(f.approvals), ...Object.keys(f.questions), ...Object.keys(f.stopped)])) {
+    const c = byId.get(id);
+    if (!c || goalChats.has(id)) continue;
+    const locked = f.locked(id);
+    const row = chatRow(c, c.updatedAt);
+    const tool = f.approvals[id]?.[0];
+    const q = f.questions[id];
+    const stop = f.stopped[id];
+    row.need = tool
+      ? { what: "approval", text: `Wants to run ${tool}`, action: "Review" }
+      : q !== undefined
+      ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
+      : stop === "limit"
+      ? { what: "limit", text: "Stopped at its spending limit", action: "Open" }
+      : { what: "stopped", text: stop === "outage" ? "Stopped when the provider went away" : "Stopped when MultiZone closed", action: "Resume" };
+    rows.push(row);
+    seen.add(id);
+  }
+  for (const h of recent) {
+    const c = byId.get(h.id);
+    if (!c || seen.has(c.id) || goalChats.has(c.id) || c.initiatedByZoneId) continue;
+    rows.push(chatRow(c, h.at));
+  }
+  for (const b of f.boards) {
+    if (goalBoards.has(b.id)) continue;
+    // An untitled board nobody drew on is not work to carry on with.
+    if (!b.notebookId && UNTITLED_BOARD.test(b.title.trim()) && b.updatedAt <= b.createdAt) continue;
+    const where = f.projectName(b.projectId);
+    rows.push({
+      key: `board:${b.id}`, kind: b.notebookId ? "notebook" : "board", id: b.id, title: b.title, at: b.updatedAt,
+      detail: b.notebookId ? (where ? `Meeting notebook in ${where}` : "Meeting notebook") : where ? `Board in ${where}` : "Board",
+    });
+  }
+  for (const g of f.goals) {
+    const row: HomeRow = {
+      key: `goal:${g.id}`, kind: "goal", id: g.id, title: g.title, at: g.updatedAt, progress: [g.itemsMerged, g.itemsTotal],
+      detail: `${GOAL_STATUS[g.status] ?? g.status}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
+    };
+    if (g.openCards > 0) row.need = { what: "review", text: `${g.openCards} ${g.openCards === 1 ? "card" : "cards"} to look at`, action: "Review" };
+    else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending cap", action: "Open" };
+    rows.push(row);
+  }
+  const newest = (a: HomeRow, b: HomeRow) => b.at - a.at;
+  return { needs: rows.filter((r) => r.need).sort(newest), rest: rows.filter((r) => !r.need).sort(newest) };
+}
+
+/** Up to three that need you, then the newest; `limit` rows in all. */
+export function pickRows(all: { needs: HomeRow[]; rest: HomeRow[] }, limit: number): HomeRow[] {
+  const top = all.needs.slice(0, 3);
+  const others = [...all.needs.slice(3), ...all.rest].sort((a, b) => b.at - a.at);
+  return [...top, ...others].slice(0, Math.max(top.length, limit));
+}
+
+/** Rows that fit under the box (about 360 px above the list, 52 a row): the setting, or 3 to 8. */
+export function rowsFor(paneHeight: number, setting: number): number {
+  if (setting > 0) return Math.min(setting, 30);
+  return Math.max(3, Math.min(8, Math.floor((paneHeight - 360) / 52)));
+}
+
+export type TryKind = "file" | "research" | "board" | "meeting" | "goal";
+const TRY_ORDER: TryKind[] = ["file", "research", "board", "meeting", "goal"];
+
+/** "Try one of these" for the free rows: kinds you have not used yet first; they give way as your own rows arrive. */
+export function tryRows(own: HomeRow[], hasGoal: boolean, free: number): TryKind[] {
+  const used = new Set<TryKind>();
+  if (own.some((r) => r.kind === "board")) used.add("board");
+  if (own.some((r) => r.kind === "notebook")) used.add("meeting");
+  if (hasGoal) used.add("goal");
+  const order = [...TRY_ORDER.filter((k) => !used.has(k)), ...TRY_ORDER.filter((k) => used.has(k))];
+  return free > 0 && own.length < 5 ? order.slice(0, free) : [];
+}
+
+/** "12 min", "3 h", "Yesterday", "Tue", "12 Dec". */
+export function relTime(at: number, now: number): string {
+  const min = Math.max(0, Math.round((now - at) / 60_000));
+  if (min < 1) return "Now";
+  if (min < 60) return `${min} min`;
+  const d = new Date(at), n = new Date(now);
+  const days = Math.round((new Date(n.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
+  if (days === 0) return `${Math.round(min / 60)} h`;
+  if (days === 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString(undefined, { weekday: "short" });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+export interface DayEvent {
+  key: string; at: number; row?: HomeRow;
+  /** The goal card this is, for a goal's question, finished item or check-in. */
+  card?: { goalId: string; goalTitle: string; kind: string; title: string; question: string | null; open: boolean };
+}
+
+/** The day so far (picked Goal): what happened, newest first, grouped by day; three days at most. */
+export function dayLog(rows: HomeRow[], cards: NonNullable<DayEvent["card"] & { id: string; at: number }>[], now: number): { label: string; events: DayEvent[] }[] {
+  const since = new Date(new Date(now).toDateString()).getTime() - 2 * 86_400_000;
+  const events: DayEvent[] = [
+    ...rows.filter((r) => r.at >= since || r.need).map((r) => ({ key: r.key, at: r.need ? Math.max(r.at, since) : r.at, row: r })),
+    ...cards.filter((c) => c.at >= since || c.open).map(({ id, at, ...card }) => ({ key: `card:${id}`, at, card })),
+  ].sort((a, b) => b.at - a.at).slice(0, 14);
+  const groups: { label: string; events: DayEvent[] }[] = [];
+  for (const e of events) {
+    const label = dayLabel(e.at, now);
+    const last = groups[groups.length - 1];
+    if (last?.label === label) last.events.push(e);
+    else groups.push({ label, events: [e] });
+  }
+  return groups;
+}
+
+function dayLabel(at: number, now: number): string {
+  const day = (t: number) => new Date(t).toDateString();
+  if (day(at) === day(now)) return "Today";
+  if (day(at) === day(now - 86_400_000)) return "Yesterday";
+  return new Date(at).toLocaleDateString(undefined, { weekday: "long" });
+}

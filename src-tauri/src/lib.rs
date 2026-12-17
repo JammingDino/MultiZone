@@ -532,6 +532,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::zones::return_zone,
         commands::zones::thinking_profile,
         commands::chats::list_chats,
+        commands::chats::home_chats,
         commands::search::search_messages,
         commands::brain::brain_search,
         commands::brain::brain_ask,

@@ -30,6 +30,7 @@ export const UI_KEYS = [
   "study.padCols", // "1" | "2" | …
   "study.sheetCols",
   "study.sheetDensity", // "comfortable" | "compact"
+  "home.start", // the home screen's start: "chat" | "research" | "goal" | "board" | "meeting"
 ] as const;
 const synced = new Set<string>(UI_KEYS);
 

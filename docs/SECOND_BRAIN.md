@@ -11,7 +11,7 @@
 - **Zones can search it**: the `ask_everything` tool (in the Memory tool group) returns numbered sources for the model to cite.
 - **Leave things out**: a chat from its pane menu (Include in Everything), a project from Settings → Knowledge → Everything. Locked chats are never indexed.
 
-Where to find it: the palette ("Everything"), the sidebar search ("Search everything for …") and its collapsed rail, the home screen, and every pane menu.
+Where to find it: the palette ("Everything"), the sidebar search ("Search everything for …") and the sidebar footer (open or collapsed), **Everything →** over the home screen's list, and every pane menu.
 
 ## Privacy rules
 

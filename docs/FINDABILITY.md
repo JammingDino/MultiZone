@@ -9,22 +9,22 @@
 |---|---|---|---|---|---|
 | Connections (17 Dec) | Settings > **Connections** (first item); pane menu; palette; zone editor > **Connect more tools** | 2 / 3 | | obvious | New: lists what is connected and what can be. |
 | Goals | sidebar footer **Goals** | 1 / 2 | obvious | obvious | |
-| New goal | home chip **New goal** | 1 / 1 | obvious | obvious | |
+| New goal | home screen **Goal** start (box takes folder, check, cap; **Plan it**) | 1 / 1 | obvious | obvious | 18 Dec: the chip became a start on the box. |
 | Automations | sidebar footer **Automations** | 1 / 2 | obvious | obvious | |
 | Gmail, Calendar, GitHub automations | Automations > New automation > the **When** row of source buttons | 2 / 3 | findable | obvious | The Automations intro now names GitHub issues and pull requests. The "When" drop-down is now a row of buttons (File, Webhook, Schedule, Email (IMAP), Gmail, GitHub, Calendar) that wraps at 390 px; same saved values (w3). |
 | Reply to emails preset | Automations > **Reply to emails** button (also zone library card) | 2 / 3 | obvious | obvious | |
 | Approved drafts (opt-in) | Automations > "Let zones put drafts in Gmail" tick | 2 / 3 | obvious | obvious | A proposed draft raises its own card, the top bar ("Read it") and "Waiting for you"; not exercised here (needs real Google). |
 | Requests at once | Settings (opens on Providers) > open a provider | 2 / 3 | obvious | obvious | |
-| Everything | home chip **Everything** (pane menu too) | 1 / 1 | obvious | obvious | |
+| Everything | sidebar footer **Everything**; **Everything →** over the home list (pane menu too) | 1 / 2 | obvious | obvious | 18 Dec: moved from a home chip into the open sidebar. |
 | People & Topics | Everything > **People & Topics** tab | 2 / 2 | obvious | obvious | |
 | Mail sources for Everything | Everything > bottom-right control | 2 / 2 | findable | obvious | The control was a lone icon; it now reads **Sources & settings**. |
-| Notebook | sidebar icon beside New board (label only when the sidebar is wide) | 1 / 2 | findable | obvious | New home chip **New notebook** (1 click at both widths); **New notebook** also in the pane menu. |
+| Notebook | sidebar icon beside New board (label only when the sidebar is wide) | 1 / 2 | findable | obvious | Home screen **Meeting** start, then **New notebook** (2 clicks, both widths); **New notebook** also in the pane menu. |
 | Packs | Zones > **Packs** button in the library header (or Settings > Data > Packs) | 2 / 3 | findable | obvious | The button opens Settings > Data > Packs; the header wraps at 390 px. Also from a board's or zone's menu (w3). |
 | Library (GitHub repo of packs) | Zones > the library address and pack cards sit under the curated zones | 1 + scroll / 2 + scroll | findable | findable | |
 | Live shared chat | open a chat > **Share** in its header | 2 / 3 | obvious | obvious | |
 | Public link | chat > Share > Share this chat > "Public link" tick | 4 / 5 | findable | findable | By design (off by default, after the share exists). |
 | Live shared board | open a board > people icon in the board toolbar (tooltip only) | 2 / 3 | findable | findable | **Decision** below. |
-| Join a shared board | home chip **Join a board** | 1 / 1 | obvious | obvious | Now also in the pane menu (**Join a shared board...**), as the palette and board menu already had it. |
+| Join a shared board | home screen **Board** start > **Join with a link** | 2 / 2 | obvious | obvious | Now also in the pane menu (**Join a shared board...**), as the palette and board menu already had it. |
 | Agent browser | Zones > zone > **Use a browser** | 5 / 6 (inside Choose tools > Web group) before; 3 / 4 after | hidden | findable | **Use a browser** is now a switch in the zone editor's Behaviour section. |
 | Shell sandbox | Settings > Runs > Shell sandbox | 2 / 3 | obvious | obvious | |
 | Zone sandbox folders | Zones > zone > a Code-type tool set, then scroll Behaviour | 3 / 4 | findable | findable | Only shown when the zone has shell tools (the Runs page says where to find it). |

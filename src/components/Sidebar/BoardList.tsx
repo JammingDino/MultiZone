@@ -25,8 +25,8 @@ export async function newBoard(title = "Untitled board", projectId?: string): Pr
 
 const showNotebook = () => useApp.getState().setAppSettings({ boardNotebookShown: true });
 /** Start a meeting notebook on a board of its own and open it, with its panel out. */
-export async function newNotebook(projectId?: string): Promise<string> {
-  const nb = await api.createNotebook({ projectId });
+export async function newNotebook(projectId?: string, title?: string): Promise<string> {
+  const nb = await api.createNotebook({ projectId, title });
   await Promise.all([useApp.getState().loadBoards(), showNotebook()]);
   openBoard(nb.boardId);
   return nb.id;

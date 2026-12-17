@@ -145,7 +145,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   // the labels and moves nothing.
   const footer = (
     <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--color-border)] p-2">
-      {/* Work that runs on its own, together; then the app's own places. */}
+      {/* Everything you have made, searched and asked across (moved here from the home screen's links); then work that runs on its own; then the app's own places. */}
+      <RailButton icon={<Library size={16} />} label="Everything" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); openEverything(); }} />
       <RailButton icon={<Flag size={16} />} label="Goals" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); openGoals(); }} />
       {!phoneStandalone() && <RailButton icon={<Zap size={16} />} label="Automations" open={sidebarOpen} onClick={() => { useApp.setState({ settingsTab: "automations" }); openSettings(); }} />}
       <RailButton icon={<Layers size={16} />} label="Zones" open={sidebarOpen} onClick={() => openZoneLibrary()} />
@@ -179,7 +180,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           />
           <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
           <RailButton icon={<Search size={16} />} label="Search messages" open={false} onClick={focusChatSearch} />
-          <RailButton icon={<Library size={16} />} label="Everything" open={false} onClick={() => openEverything()} />
         </div>
         {footer}
       </aside>

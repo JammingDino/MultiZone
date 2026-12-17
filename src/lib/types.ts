@@ -1665,6 +1665,12 @@ export interface AppSettings {
   usageNudge: boolean;
   /** Chats the sidebar's Chats list draws before "Show more" (a very long history is slow to draw); 0 = all. */
   sidebarChatLimit: number;
+  /** The home screen lists what needs you and your latest work under the box (docs/designs/home-screen.md). Off: just the box. */
+  homeWork: boolean;
+  /** Under each chat on the home screen, the opening line of its latest message. Off: names only. Locked chats never show one. */
+  homeLastLines: boolean;
+  /** Rows in the home screen's list; 0 fits the pane (3 to 8). */
+  homeRows: number;
   /** The share of the weekly plan, in percent, projected unused before the nudge shows (0.23.3). */
   usageNudgeUnusedPct: number;
   /**
@@ -2255,6 +2261,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   usageRetentionDays: 90,
   usageNudge: true,
   sidebarChatLimit: 0,
+  homeWork: true,
+  homeLastLines: true,
+  homeRows: 0,
   usageNudgeUnusedPct: 30,
   modelPrices: {},
   zoneSnapshots: "live",
