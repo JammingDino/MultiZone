@@ -24,7 +24,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
       {tab}
       {list && <PagesList pages={pages} cur={cur} thumb={thumb} onReorder={onReorder} onGo={(i) => { setList(false); onGo(i); }} onClose={() => setList(false)} />}
     <div role="group" aria-label="Pages" className="mz-board-bar pointer-events-auto flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-xs shadow-md">
-      <button type="button" aria-label="Pages list" title="All pages, small: click one to go there, drag its grip to move it" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList /></button>
+      <button type="button" aria-label="Pages list" title="All pages: click to go, drag to move" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList /></button>
       {many && !brief && <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft /></button>}
       <div ref={tabs} role="tablist" aria-label="Board pages" className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {pages.map((p, i) => i === cur && renaming ? (
@@ -39,7 +39,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
       {many && !brief && <button type="button" aria-label="Next page" title="Next page" disabled={cur === pages.length - 1} onClick={() => onGo(cur + 1)} className={btn}><ChevronRight /></button>}
       <button type="button" aria-label="Add a page" title="Add a page after this one" onClick={onAdd} className={btn}><Plus /></button>
       <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" aria-hidden />
-      <button type="button" aria-label="Rename page" title="Rename this page (or double-click its name)" onClick={() => setRenaming(true)} className={btn}><Pencil /></button>
+      <button type="button" aria-label="Rename page" title="Rename (or double-click the name)" onClick={() => setRenaming(true)} className={btn}><Pencil /></button>
       {many && <>
       {!brief && <>
       <button type="button" aria-label="Move page earlier" title="Move this page earlier" disabled={cur === 0} onClick={() => onMove(-1)} className={btn}><MoveLeft /></button>
@@ -89,7 +89,7 @@ function PagesList({ pages, cur, thumb, onGo, onReorder, onClose }: { pages: Boa
               <span className="min-w-0 flex-1 truncate">{pageName(p, i)}</span>
             </button>
             {pages.length > 1 && (
-              <span role="button" tabIndex={0} aria-label={`Move page ${i + 1}`} title="Drag to move this page (or Alt+Up and Alt+Down)" className="cursor-grab touch-none p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              <span role="button" tabIndex={0} aria-label={`Move page ${i + 1}`} title="Drag to move (or Alt+Up and Alt+Down)" className="cursor-grab touch-none p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                 onKeyDown={(e) => { if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); const to = i + (e.key === "ArrowUp" ? -1 : 1); if (to >= 0 && to < pages.length) onReorder(i, to); } }}
                 onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag({ from: i, y: 0, to: i }); (e.currentTarget as HTMLElement).dataset.y0 = String(e.clientY); }}
                 onPointerMove={(e) => { if (drag?.from !== i) return; const y0 = Number((e.currentTarget as HTMLElement).dataset.y0); setDrag({ from: i, y: e.clientY - y0, to: dropIndex(mids(), i, e.clientY) }); }}

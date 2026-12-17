@@ -68,9 +68,7 @@ function UnsavableWarning() {
   return (
     <div className="shrink-0 border-b border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 px-4 py-2 text-xs">
       Your saved settings could not be read
-      {settingsLoaded !== themeLoaded ? " in full" : ""}, so changes here will not
-      stick — nothing is written over what is stored until the read succeeds. If
-      this is a phone, check that it can still reach your computer.
+      {settingsLoaded !== themeLoaded ? " in full" : ""}, so changes won't stick. Nothing is overwritten until the read works. On a phone, check it can reach your computer.
     </div>
   );
 }
@@ -96,7 +94,7 @@ export function SettingsModal() {
             showSettingsTab();
           }}
           aria-label="Open as tab"
-          title="Open as tab — dock it beside a chat, split it or float it"
+          title="Open as a tab"
           className={`rounded-md p-1.5 ${CHROME_QUIET}`}
         >
           <SquareArrowOutUpRight size={15} />

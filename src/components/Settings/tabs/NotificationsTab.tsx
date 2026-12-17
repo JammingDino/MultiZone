@@ -17,7 +17,7 @@ export function NotificationsTab() {
     <div className="flex flex-col gap-6">
       <section>
         <h3 className="mb-1 text-sm font-medium">Notify me when</h3>
-        <p className="mb-2 text-xs text-[var(--color-text-muted)]">Only while the window is in the background. On a phone: while the app is out of sight but still running — Android may close it, and then nothing can be sent.</p>
+        <p className="mb-2 text-xs text-[var(--color-text-muted)]">Only while the window is in the background. On a phone, Android may close the app, and then nothing is sent.</p>
         <ToggleRow
           label="A run needs my input"
           description="Approvals, questions, plans and a compete run ready to pick."
@@ -54,7 +54,7 @@ export function NotificationsTab() {
         </button>
         {test === "sent" && <span className="text-xs text-[var(--color-text-muted)]">Sent — it should appear now.</span>}
         {test === "blocked" && (
-          <span className="text-xs text-[var(--color-danger)]">Blocked by the system. Allow MultiZone in its notification settings.</span>
+          <span className="text-xs text-[var(--color-danger)]">Blocked by the system. Allow MultiZone in notification settings.</span>
         )}
       </section>
     </div>

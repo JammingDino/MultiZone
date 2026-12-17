@@ -217,7 +217,7 @@ export function SchedulesTab() {
                   {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </SettingSelect>
               </Field>
-              <Field label="Report on a chat (optional)">
+              <Field label="Report to a chat (optional)">
                 <SettingSelect value={draft.watchChatId ?? ""} onChange={(v) => set({ watchChatId: v || null })}>
                   <option value="">— none —</option>
                   {chats.filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}

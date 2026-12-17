@@ -64,9 +64,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
             Nothing further will run in this session — including sub-agents — until you decide.
           </div>
           <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-            This is spend, not context: every request the session has been billed for, added up. A
-            long turn re-sends its whole context on each step, so it runs far ahead of the context
-            figure in the header.
+            Spend, not context: every request billed this session, added up. Each step re-sends context, so it runs ahead of the header figure.
           </div>
           <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
             Whatever you choose applies to <strong>this chat and its sub-agents only</strong> — every
@@ -91,7 +89,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
             <button
               onClick={() => choose(0)}
               disabled={busy}
-              title="Removes the limit entirely — this session and every future one run unmetered"
+              title="Removes the limit: this and future sessions run unmetered"
               className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
             >
               No limit
@@ -105,7 +103,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
             </button>
           </div>
           <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
-            Leaving it alone is also an answer: the run stays stopped and nothing more is spent.
+            Doing nothing keeps the run stopped; nothing more is spent.
           </p>
         </div>
       </div>

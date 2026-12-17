@@ -256,7 +256,7 @@ function PlanRows({
             <button
               onClick={onStop}
               disabled={plan.stopRequested}
-              title="Let the current step finish, then stop and report — rather than cancelling and losing it"
+              title="Let the current step finish, then stop and report"
               className="flex items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)] disabled:opacity-50"
             >
               <Square size={8} />

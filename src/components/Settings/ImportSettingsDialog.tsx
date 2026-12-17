@@ -170,9 +170,9 @@ export function ImportSettingsDialog() {
 
             {plan.includePreferences && risky.approvals.length > 0 && (
               <RiskBox
-                title="This file lets more run without asking you"
+                title="This file lets more run without asking"
                 lines={risky.approvals}
-                after="You can change these afterwards in Settings → Approvals."
+                after="Change these later in Settings → Approvals."
               />
             )}
 
@@ -184,10 +184,10 @@ export function ImportSettingsDialog() {
                 : plan.includeTheme
                 ? "The theme is applied too. "
                 : ""}
-              Your chats, projects and local paths are untouched.
+              Your chats, projects and paths are untouched.
               {plan.keptLocal.length > 0 && ` Kept from this machine: ${keptWords(plan.keptLocal)}.`}
               {!pending.bundle.includesSecrets &&
-                " This export carries no API keys — you'll need to add them after."}
+                " No API keys in this export; add them after."}
             </p>
           </>
         )}

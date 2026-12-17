@@ -70,7 +70,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
             <Undo2 size={12} /> Hand back
           </button>
         ) : (
-          <button onClick={() => takeOver(true)} title="Pause the agent's browsing and use the page yourself" className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:bg-[var(--color-panel-hover)]">
+          <button onClick={() => takeOver(true)} title="Pause the agent and use the page yourself" className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:bg-[var(--color-panel-hover)]">
             <Hand size={12} /> Take over
           </button>
         )}

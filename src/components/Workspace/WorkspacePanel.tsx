@@ -243,7 +243,7 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
           <p className="text-[11px] text-[var(--color-text-muted)]">This chat is not in a study project.</p>
         ))}
       {section === "review" && (
-        <ReviewQueue chatId={chatId} embedded empty={<p className="text-[11px] text-[var(--color-text-muted)]">Nothing is waiting for review. Edits this chat's zones make will be staged here for you to apply.</p>} />
+        <ReviewQueue chatId={chatId} embedded empty={<p className="text-[11px] text-[var(--color-text-muted)]">Nothing to review. Staged edits will appear here for you to apply.</p>} />
       )}
       {section === "context" && <ContextPanel chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}

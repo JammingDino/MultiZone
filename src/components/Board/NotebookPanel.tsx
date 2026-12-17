@@ -143,7 +143,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
               onPointerMove={(e) => { const d = drag.current; if (d) setDx((e.clientX - d.x) / d.k); }}
               onPointerUp={(e) => drop(e.clientX)} onPointerCancel={() => drop(null)}>
               <h3 className="min-w-0 flex-1 truncate font-medium">Notebook</h3>
-              <button type="button" onClick={another} title="Another recording on this board, with its own transcript and write-up" className={HEAD}><Plus size={14} />New</button>
+              <button type="button" onClick={another} title="Another recording on this board" className={HEAD}><Plus size={14} />New</button>
               {!full && <button type="button" aria-label={side === "left" ? "Move to the right" : "Move to the left"} title={side === "left" ? "Move to the right" : "Move to the left"} onClick={() => onSide(side === "left" ? "right" : "left")} className={HEAD}>{side === "left" ? <PanelRight size={14} /> : <PanelLeft size={14} />}</button>}
               <button type="button" aria-label="Hide the notebook" title="Hide the notebook; a recording goes on" onClick={() => onOut(false)} className={HEAD}><X size={15} /></button>
             </header>
@@ -243,7 +243,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
 
   const recording = !!nb && isRec(nb, recs);
 
-  const replaces = async () => !nb?.segments.length || ask({ name: nb.title, action: "Replace", detail: "Replace this notebook's recording and transcript? The board keeps anything you added." });
+  const replaces = async () => !nb?.segments.length || ask({ name: nb.title, action: "Replace", detail: "Replace this notebook's recording and transcript? Your additions stay." });
   const record = async () => {
     setError(null);
     try { if (!localStorage.getItem(CONSENT_KEY)) { setConsent(true); return; } } catch { /* private window */ }
@@ -298,7 +298,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       </div>
       {consent && (
         <div role="alertdialog" aria-label="Ask first" className="flex flex-col gap-1.5 rounded border border-[var(--color-border)] p-2">
-          <p>Recording people needs their agreement: ask everyone first. A red badge shows while it records.</p>
+          <p>Ask everyone before recording them. A red badge shows while recording.</p>
           <div className="flex gap-1.5">
             <button type="button" onClick={() => { try { localStorage.setItem(CONSENT_KEY, "1"); } catch { /* private window */ } setConsent(false); void record(); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Everyone agreed, record</button>
             <button type="button" onClick={() => setConsent(false)} className="rounded border border-[var(--color-border)] px-2 py-0.5">Not now</button>
@@ -323,7 +323,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
           placeholder="A reading, e.g. pH 7.2" aria-label="A reading" maxLength={200}
           className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 outline-none focus:border-[var(--color-accent)]" />
         <button type="button" disabled={!typed.trim()} onClick={addReading} title="Add the reading at this moment" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50"><Plus size={13} />Add</button>
-        <button type="button" onClick={() => photoRef.current?.click()} title="Take or choose a photo; the number on it is read for you to check" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)]"><Camera size={13} />Photo</button>
+        <button type="button" onClick={() => photoRef.current?.click()} title="Take or choose a photo; you check the number read" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)]"><Camera size={13} />Photo</button>
         <input ref={photoRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { addPhoto(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
       {nb.entries.some((e) => e.state !== "ok") && (
@@ -355,7 +355,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       {nb.error && <p className="text-[var(--color-danger,#e5484d)]">{nb.error}</p>}
       {sent && (
         <p role="status" aria-label="On your computer" className="rounded border border-[var(--color-border)] p-1.5">
-          {sent.nb?.status === "ready" ? "Your computer has transcribed and written it up: the notes come to this board when it syncs."
+          {sent.nb?.status === "ready" ? "Transcribed and written up on your computer. Notes arrive here on sync."
             : sent.nb?.status === "failed" ? `Your computer could not finish: ${sent.nb.error ?? "see the notebook there"}`
             : `Sent to your computer. ${sent.nb ? `${STATUS[sent.nb.status]}${sent.nb.progress ? `: ${sent.nb.progress}` : ""}…` : "Starting…"}`}
         </p>
@@ -369,7 +369,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
             ? <input key={i} autoFocus aria-label={`Name for ${n}`} value={naming.value} maxLength={60} onChange={(e) => setNaming({ speaker: i, value: e.target.value })}
                 onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") rename(); if (e.key === "Escape") setNaming(null); }} onBlur={rename}
                 className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1 py-0.5 outline-none" />
-            : <button key={i} type="button" title="Name this speaker; the name applies everywhere" onClick={() => setNaming({ speaker: i, value: nb.speakers[String(i)] ?? "" })}
+            : <button key={i} type="button" title="Name this speaker everywhere" onClick={() => setNaming({ speaker: i, value: nb.speakers[String(i)] ?? "" })}
                 className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]"><span className={`h-2 w-2 rounded-full ${DOTS[i % DOTS.length]}`} />{n}<Pencil size={10} /></button>)}
         </div>
       )}
@@ -398,14 +398,14 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                     <select aria-label="Zone for the schedule" value={sendOn.zoneId} onChange={(e) => setSendOn({ ...sendOn, zoneId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5">
                       {sendOn.zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
                     </select>
-                    <button type="button" onClick={() => makeSchedule(r)} title="A scheduled run at the reminder's time, with this to-do as the prompt" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">Make this a schedule</button>
+                    <button type="button" onClick={() => makeSchedule(r)} title="Schedule a run at the reminder time with this to-do" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">Make this a schedule</button>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <select aria-label="Automation to run" value={sendOn.autoId} onChange={(e) => setSendOn({ ...sendOn, autoId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5">
                       {sendOn.autos.length === 0 && <option value="">No automations yet</option>}
                       {sendOn.autos.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                     </select>
-                    <button type="button" disabled={!sendOn.autoId} onClick={() => runAutomation(r)} title="Run it now, passing this to-do's text" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] disabled:opacity-50">Run an automation</button>
+                    <button type="button" disabled={!sendOn.autoId} onClick={() => runAutomation(r)} title="Run now with this to-do's text" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] disabled:opacity-50">Run an automation</button>
                   </div>
                   {sendOn.note && <p role="status" className="text-[var(--color-text-muted)]">{sendOn.note}</p>}
                 </div>

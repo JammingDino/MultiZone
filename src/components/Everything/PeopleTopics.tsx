@@ -154,7 +154,7 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs narrow:ml-0 narrow:w-full" />
       </div>
       {!list ? <Loader2 size={14} className="mt-3 animate-spin" />
-        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics are found as chats go quiet, in mail you opted in and in notebooks with named speakers.") : "Finding people and topics is off (it goes with finding decisions and to-dos, in Everything settings)."}</p>
+        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics appear as chats go quiet.") : "Finding people and topics is off (Everything settings)."}</p>
         : (
           <ul className="mt-2 flex flex-col gap-0.5" data-testid="entity-list">
             {list.map((e) => (

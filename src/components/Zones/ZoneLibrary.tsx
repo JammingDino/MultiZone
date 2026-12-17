@@ -877,7 +877,7 @@ function ZoneCard({
       {installed && (
         updateAvailable ? (
           <span
-            title="The shipped version of this preset has changed — open it to update your zone"
+            title="This preset has an update"
             className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-500"
           >
             <Download size={11} /> Update
@@ -1007,7 +1007,7 @@ function DetailView({
             <button
               onClick={onUpdate}
               disabled={busy}
-              title="Re-apply the shipped prompt, tools and settings to your installed zone (keeps its name, provider and model)"
+              title="Re-apply the shipped setup (keeps name, provider and model)"
               className="flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-[12.5px] font-semibold text-amber-500 transition hover:bg-amber-500/10 disabled:opacity-50"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Update from library

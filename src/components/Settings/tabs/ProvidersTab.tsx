@@ -68,7 +68,7 @@ export function ProvidersTab() {
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
         <h3 className="text-sm font-medium">Providers <HelpLink topic="local-models" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
-      <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">Open a provider to set its key, default model and requests at once (how many automation requests it takes in parallel).</p>
+      <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">Open a provider to set its key, default model and parallel requests.</p>
         </div>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
@@ -86,7 +86,7 @@ export function ProvidersTab() {
           <button
             onClick={() => (confirmFollow ? void followTheChat() : setConfirmFollow(true))}
             disabled={following}
-            title="Each zone then runs on the base zone's model unless a chat picks another. The base zone keeps its own."
+            title="Zones then use the base zone's model unless a chat picks another."
             className="ml-auto rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
           >
             {confirmFollow ? `Unpin ${pinned.length} — sure?` : "Make them follow the chat"}
@@ -299,7 +299,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
       {!value.id && (
         <div className="mb-3">
           <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
-            Start from a known service, or fill the fields in yourself.{" "}
+            Start from a known service or fill in the fields.{" "}
             <span className="text-[var(--color-accent)]">Free</span> marks the ones with a standing
             free tier and no card.
           </div>
@@ -336,7 +336,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
           placeholder="http://localhost:11434/v1"
         />
       </Field>
-      <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed — the CLI uses its own sign-in)" : "API key (not needed for a local server)") : "API key (optional)"}>
+      <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed; the CLI signs in itself)" : "API key (not needed for a local server)") : "API key (optional)"}>
         <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="input" placeholder="sk-..." />
       </Field>
       {/* Said where the key is typed rather than only in the privacy statement,
@@ -371,7 +371,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
         <input value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} inputMode="numeric" className="input" placeholder="Automatic" />
       </Field>
       <p className="-mt-1 mb-2 text-[11px] text-[var(--color-text-muted)]">
-        How many requests automations, schedules and goal workers may send this provider at once; the rest wait their turn. Blank: 1 for a local or private address, no limit otherwise. 0: no limit. Your own chats never wait.
+        Most requests automations, schedules and goals send at once; the rest wait. Blank: 1 for local, else no limit. Your chats never wait.
       </p>
       {defaultModel.trim() && (
         <div className="mb-2">

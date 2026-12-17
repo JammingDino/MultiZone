@@ -153,7 +153,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 onClick={() => void toggleProjectContext(chatId, !chat.projectContextEnabled)}
                 title={
                   !projectHasSnippet
-                    ? "This project has no context snippet, so enabling does nothing. Add one in Manage Projects."
+                    ? "No context snippet, so this does nothing. Add one in Manage Projects."
                     : chat.projectContextEnabled
                       ? "Project context ON — its snippet is added to the system prompt."
                       : "Project context OFF — click to inject the project's snippet."
@@ -249,7 +249,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
             <button
               onClick={() => setShowInjected((v) => !v)}
               className="flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-              title="Show the context being prepended to this chat's system prompt"
+              title="Show the context added to the system prompt"
             >
               <Eye size={10} />
               {showInjected ? "Hide" : "Show"} what these add to the prompt ({injected.length})
@@ -350,7 +350,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
       <div>
         <Label>This chat</Label>
         <div className="flex flex-wrap gap-1.5">
-          <ActionButton onClick={() => openReplay(chatId)} title="Every tool call, approval, failure and plan decision, in order">
+          <ActionButton onClick={() => openReplay(chatId)} title="Every tool call, approval and plan decision">
             <History size={12} /> Replay
           </ActionButton>
           <ActionButton onClick={() => void exportAs("md")} disabled={!!busy} title="Save the conversation as a Markdown file">

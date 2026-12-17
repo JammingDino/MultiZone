@@ -90,7 +90,7 @@ function UnsentCard({ chatId }: { chatId: string }) {
               <button
                 onClick={() => wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"))}
                 className={CARD_BUTTON}
-                title="Same network only; the computer needs Wake-on-LAN turned on"
+                title="Same network only; needs Wake-on-LAN"
               >
                 {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
               </button>
@@ -210,7 +210,7 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-amber-400">Usage limit reached — continues at {whenLocal(at)}</div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            At the reset MultiZone sends a continue message, so the model carries on from what is above
+            At the reset a continue message is sent so the model carries on
             {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
           </div>
           <div className="mt-2 flex gap-2">
@@ -250,7 +250,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
           </div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
             {reason === "stopped"
-              ? "Continue picks it up from what is above, including what a stopped command had printed."
+              ? "Continue picks up from above, including a stopped command's output."
               : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.`}
           </div>
           <div className="mt-2">
@@ -301,7 +301,7 @@ function RunawayCard({
           </div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{message}.</div>
           <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-            Tools were withdrawn for the rest of the turn — the reply below is what it made of it.
+            Tools were withdrawn for the rest of the turn.
           </div>
         </div>
         <button

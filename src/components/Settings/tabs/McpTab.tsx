@@ -147,8 +147,8 @@ export function McpTab() {
         <h3 className="mb-1 text-sm font-medium">MCP servers</h3>
         <p className="text-xs text-[var(--color-text-muted)]">
           {ALONE
-            ? "Hosted servers (a web address) run on this phone, and connect only when used. One that starts a program needs a computer. Tick their tools in a zone."
-            : "Local commands or remote endpoints. Enable their tools per zone."}
+            ? "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer."
+            : "Local commands or remote endpoints. Enable tools per zone."}
         </p>
       </section>
 
@@ -221,7 +221,7 @@ export function McpTab() {
                   <button
                     onClick={() => diagnose(s)}
                     disabled={busyId === s.id}
-                    title="Run the checks in the order they can fail and report the first one that does"
+                    title="Run the checks and report the first failure"
                     className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     <Stethoscope size={11} /> Diagnose
@@ -239,13 +239,13 @@ export function McpTab() {
 
               {s.trust.state === "needsComputer" && (
                 <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
-                  It starts a program, which a phone can't do, so it never runs here and no zone is offered its tools. Use it from your computer.
+                  It starts a program, so it can't run on a phone. Use it from your computer.
                 </div>
               )}
 
               {s.trust.state === "pending" && (
                 <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
-                  <div className="font-medium">Waiting for your approval. This will not run until you approve it.</div>
+                  <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
                   <div className="mt-1 text-[var(--color-text-muted)]">
                     Runs: <span className="font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
                     {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
@@ -467,7 +467,7 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
         <h3 className="text-sm font-medium">Connector catalog</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
       </div>
-      <p className="text-xs text-[var(--color-text-muted)]">Installing writes the server and connects it; one that needs a key shows an error until you add it under Edit.</p>
+      <p className="text-xs text-[var(--color-text-muted)]">Installing connects it. If it needs a key, add one under Edit.</p>
 
       {!catalog ? (
         <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -649,7 +649,7 @@ function ConnectorInstallForm({
       {alreadyInstalled && (
         <label className="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
           <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-          Update the server already installed from this entry, rather than adding a second one
+          Update the installed server instead of adding another
         </label>
       )}
 
@@ -690,7 +690,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
           value={tool.dangerLevel}
           onChange={(e) => onSetDanger(Number(e.target.value))}
           className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
-          title="Danger level — drives the approval prompt"
+          title="Danger level (sets approval)"
         >
           <option value={0}>Safe</option>
           <option value={1}>Moderate</option>
@@ -874,7 +874,7 @@ function McpServerEditor({
               <div className="mb-1 text-xs text-[var(--color-text-muted)]">Access token <span className="opacity-60">(if the server needs one)</span></div>
               <input type="password" autoComplete="off" value={bearerOf(headers)} onChange={(e) => setHeaders(withBearer(headers, e.target.value))} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="Paste the token, without the word Bearer" />
               <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                Signing in through a browser isn't supported. Get a token from the service's website and paste it here. It is kept in the app's own storage on this phone, as your provider keys are.
+                Browser sign-in isn't supported. Paste a token from the service. It is stored on this phone, like your provider keys.
               </div>
             </label>
           )}
@@ -910,7 +910,7 @@ function McpServerEditor({
         )}
       </div>
       <p className="text-[11px] text-[var(--color-text-muted)]">
-        An enabled server connects when it is saved, which fetches its tools.
+        A saved, enabled server connects and fetches its tools.
       </p>
     </div>
   );

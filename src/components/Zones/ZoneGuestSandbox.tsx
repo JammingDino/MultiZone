@@ -60,7 +60,7 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
     <div className="mb-2" data-testid="zone-sandbox-folders">
       <div className="text-sm">
         Folders sandboxed commands may write in
-        <span className="block text-[11px] text-[var(--color-text-muted)]">Commands can always write in the project, temp and tool caches. Add more folders here; never your home folder or anything wider.</span>
+        <span className="block text-[11px] text-[var(--color-text-muted)]">Commands can always write in the project, temp and tool caches. Add folders here; never your home folder or wider.</span>
       </div>
       <ul className="mt-1 space-y-1">
         {folders.map((f) => (
@@ -100,7 +100,7 @@ export function ZoneSecrets({ toolConfig, setToolConfig }: Props) {
       <div className="text-sm">
         Secrets this zone may use
         <span className="block text-[11px] text-[var(--color-text-muted)]">
-          {names.length ? "The model writes <secret:NAME>; the value is filled in when a command, HTTP request or MCP tool runs, and hidden from results." : "None saved yet: add them in Settings → Secrets."}
+          {names.length ? "The model writes <secret:NAME>; the value is filled in when a tool runs and hidden from results." : "None saved yet: add them in Settings → Secrets."}
         </span>
       </div>
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">

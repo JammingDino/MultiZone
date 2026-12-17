@@ -169,9 +169,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         </>
       ) : (
         <p className="px-2.5 py-2.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
-          No working directory. Give this chat a project with a directory, drop a folder on
-          it, or set a default directory in Settings, and the file tools — and this tree —
-          will be scoped to it.
+          No working directory. Give this chat a project folder, or set a default in Settings.
         </p>
       )}
     </div>

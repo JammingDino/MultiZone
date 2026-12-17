@@ -160,7 +160,7 @@ function Palette() {
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
       { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
-      { id: "act:goal", label: "New goal…", detail: "A multi-day goal, code or research: a lead plans, workers do the items, you review cards", group: "Actions", icon: <Flag size={14} />,
+      { id: "act:goal", label: "New goal…", detail: "A multi-day goal: a lead plans, workers do it, you review cards", group: "Actions", icon: <Flag size={14} />,
         run: go(() => openGoals()) },
       { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,
         run: go(() => void newNotebook().catch(reportError("Couldn't start the notebook"))) },
@@ -177,7 +177,7 @@ function Palette() {
         run: go(() => { useApp.setState({ settingsTab: "automations" }); s.openSettings(); }) }]),
       { id: "act:packs", label: "Share or install a pack…", detail: "Zones, skills, MCP servers, saved runs and boards as one file", group: "Actions", icon: <Package size={14} />,
         run: go(() => openPacks()) },
-      ...(phoneStandalone() ? [] : [{ id: "act:join-board", label: "Join a shared board…", detail: "Paste a share link from someone's MultiZone: draw on their board live, your own agent too", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(JOIN)) }]),
+      ...(phoneStandalone() ? [] : [{ id: "act:join-board", label: "Join a shared board…", detail: "Paste a share link to draw on someone's board live", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(JOIN)) }]),
       ...(() => {
         const b = boardOf(focusedGroup(s.tabLayout).active);
         return b ? [{ id: "act:share-board", label: "Share this board…", detail: "Draw on it live with someone on your network or Tailscale, with everyone's cursors", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(`board:${b}`)) }] : [];

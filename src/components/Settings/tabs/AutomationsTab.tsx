@@ -176,15 +176,15 @@ export function AutomationsTab() {
         </section>
       )}
 
-      <section>
+      <section data-search="webhook|folder|mail|pull request|catch up|carry on|calendar">
         <h3 className="mb-1 text-sm font-medium">Automations</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running; each one can be set to carry on and catch up when it starts again.
+          Runs that start themselves: on a file, webhook, schedule, email, calendar event or GitHub issue. They use the zone's normal tools and approvals, with the shell sandbox on, and only while MultiZone is running.
         </p>
         {!draft && (
           <div className="flex gap-2">
             <button onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
-            <button onClick={replyPreset} className={BTN} title="A new Gmail message gets a draft reply for you to approve">Reply to emails</button>
+            <button onClick={replyPreset} className={BTN} title="New Gmail gets a draft reply for you to approve">Reply to emails</button>
           </div>
         )}
       </section>
@@ -216,7 +216,7 @@ export function AutomationsTab() {
               <Field label="Folder">
                 <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
               </Field>
-              <Field label="Files (patterns, comma-separated)">
+              <Field label="File patterns, comma-separated">
                 <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
               </Field>
               <Field label="On">
@@ -234,14 +234,14 @@ export function AutomationsTab() {
           )}
           {draft.kind === "webhook" && (
             <>
-              <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, POST anything to the address shown on the automation. It needs the API on (Settings → API).</p>
+              <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, POST to the address shown. Needs the API on (Settings → API).</p>
               <ToggleRow
                 label="Public link"
-                description="Off: only this computer, your network and Tailscale can call it. On: anyone with the address (it holds a secret token) can, for example through a tunnel."
+                description="Off: only this computer, your network and Tailscale. On: anyone with the address (it holds a secret token)."
                 checked={!!draft.config.public}
                 onChange={(v) => setConfig({ public: v })}
               />
-              {draft.id && <ToggleRow label="Make a new address (the old one stops working)" checked={!!draft.newToken} onChange={(v) => set({ newToken: v })} />}
+              {draft.id && <ToggleRow label="New address (old one stops)" checked={!!draft.newToken} onChange={(v) => set({ newToken: v })} />}
             </>
           )}
           {draft.kind === "schedule" && (
@@ -287,14 +287,14 @@ export function AutomationsTab() {
               <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Kept in the macOS keychain when this app can use it, otherwise in MultiZone's own database on this device. Use an app password, not your normal one.</p>
+              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
               <Field label="Folder">
                 <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
               </Field>
               <Field label="Only from (contains)">
                 <input className={INPUT} value={draft.config.from ?? ""} onChange={(e) => setConfig({ from: e.target.value })} placeholder="bank.com" />
               </Field>
-              <Field label="Only with subject (contains)">
+              <Field label="Subject contains">
                 <input className={INPUT} value={draft.config.subject ?? ""} onChange={(e) => setConfig({ subject: e.target.value })} />
               </Field>
             </>
@@ -312,7 +312,7 @@ export function AutomationsTab() {
               <Field label={draft.id ? "Token (leave empty to keep it)" : "Token"}>
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="A personal access token that can read issues" />
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Kept in the macOS keychain when this app can use it, otherwise in MultiZone's own database on this device. The first check only notes what is already there.</p>
+              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
               <Field label="Fire on">
                 <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>
                   <option value="issue">A new issue</option>
@@ -368,38 +368,38 @@ export function AutomationsTab() {
           <Field label="Prompt">
             <textarea className={`${INPUT} min-h-[90px]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
           </Field>
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Fields you can use: {kind.fields} {"{{time}}"} {"{{event}}"}. The run always sees the whole event too.</p>
+          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Fields: {kind.fields} {"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
 
           <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />
-          <Field label="Retry a failed step this many times (0 to 5)">
+          <Field label="Retries (0 to 5)">
             <input type="number" min={0} max={5} className={INPUT} value={draft.retries ?? 0} onChange={(e) => set({ retries: Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
           </Field>
           {(draft.retries ?? 0) > 0 && (
-            <Field label="First wait before a retry (seconds, doubling each time)">
+            <Field label="First retry wait (seconds, doubles)">
               <input type="number" min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onChange={(e) => set({ backoffSeconds: Math.max(1, Number(e.target.value) || 1) })} />
             </Field>
           )}
-          <Field label="Spend cap per day (dollars, empty for none)">
+          <Field label="Daily spend cap ($)">
             <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no cap" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
           </Field>
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">At the cap the automation is paused and you are told. It counts what its runs' chats cost (a model's price must be known, or the provider must report it).</p>
-          <Field label="At most this many runs an hour">
+          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">At the cap it pauses and tells you. Counts only models whose price is set or reported by the provider.</p>
+          <Field label="Max runs per hour">
             <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
           </Field>
           {closed && (
             <div className="mb-2" data-while-closed>
               <div className="mb-1 text-xs font-medium">If MultiZone closes</div>
               <ToggleRow
-                label="Carry on a run that was cut off"
-                description="After a quit, a crash or a restart it goes on from its last finished step. If it was in the middle of a command, a file change or anything else that can't simply be repeated, it waits and asks you. Off: the run is marked failed."
+                label="Resume cut-off runs"
+                description="Resumes from its last finished step. If it was mid-command or mid-change, it waits and asks you. Off: marked failed."
                 checked={!!draft.carryOn}
                 onChange={(v) => set({ carryOn: v })}
               />
               {"catchUp" in closed ? (
                 <>
-                  <ToggleRow label="Catch up on what it missed" description={closed.catchUp} checked={(draft.catchUp ?? 0) > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
+                  <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={(draft.catchUp ?? 0) > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
                   {(draft.catchUp ?? 0) > 0 && (
-                    <Field label="Catch up on at most (1 to 50)">
+                    <Field label="Catch up on up to (1 to 50)">
                       <input type="number" min={1} max={50} className={INPUT} value={draft.catchUp} onChange={(e) => set({ catchUp: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} />
                     </Field>
                   )}
@@ -577,17 +577,17 @@ function GoogleSection() {
   usePoll(load, 3000, !status?.connected || status.signingIn || !!status.needsReconnect);
 
   return (
-    <section>
+    <section data-search="oauth|compose|send|draft|read-only">
       <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on "Gmail & Calendar" in a zone's tools). Read-only unless you turn on drafts below; nothing is ever sent.
+        Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent, even with drafts on below.
       </p>
-      <Field label="Your Google OAuth client (paste the downloaded JSON or the client ID)">
+      <Field label="Google OAuth client (JSON or client ID)">
         <textarea className={`${INPUT} min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
           onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
       </Field>
       <details className="mb-2 text-xs text-[var(--color-text-muted)]">
-        <summary className="cursor-pointer">How to get one (about 5 minutes, once)</summary>
+        <summary className="cursor-pointer">How to get one (5 minutes)</summary>
         <ol className="ml-4 mt-1 list-decimal space-y-1">
           <li>Open console.cloud.google.com and create a project (any name).</li>
           <li>APIs &amp; Services → Library: enable <b>Gmail API</b> and <b>Google Calendar API</b>.</li>
@@ -599,8 +599,7 @@ function GoogleSection() {
       <label className="mb-2 flex items-start gap-2 text-xs">
         <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
         <span>
-          Let zones put drafts in Gmail (off by default). Each draft shows you the recipient, subject and text, and is made only when you approve it; MultiZone never sends mail.
-          Google has no "drafts only" permission, so this asks Google for permission to compose mail, which would also allow sending.
+          Let zones draft Gmail (off by default). Each draft needs your approval and MultiZone never sends mail. Google has no drafts-only permission, so this grants compose access, which could also send.
           {status?.connected && drafts !== !!status.canDraft && <b> Disconnect and connect Google again for this to take effect.</b>}
         </span>
       </label>

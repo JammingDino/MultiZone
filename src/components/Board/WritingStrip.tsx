@@ -154,7 +154,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
         <button type="button" aria-label="On along the line" title="On along the line" onClick={advance} className={btn}><ChevronRight size={15} /></button>
         <button type="button" aria-label="New line" title="New line" onClick={newLine} className={btn}><CornerDownLeft size={14} /></button>
         <span className="flex-1" />
-        <button type="button" aria-label="Smaller writing" title="Smaller writing (more of the board in the pad)" onClick={() => zoom(1 / 1.25)} className={btn}><Minus size={14} /></button>
+        <button type="button" aria-label="Smaller writing" title="Smaller writing" onClick={() => zoom(1 / 1.25)} className={btn}><Minus size={14} /></button>
         <span className="w-10 text-center tabular-nums text-[var(--color-text-muted)]">{Math.round(mag * 100)}%</span>
         <button type="button" aria-label="Larger writing" title="Larger writing" onClick={() => zoom(1.25)} className={btn}><Plus size={14} /></button>
         <button type="button" aria-label="Close the zoom pad" title="Close the zoom pad" onClick={onClose} className={btn}><X size={14} /></button>

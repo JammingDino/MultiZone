@@ -61,7 +61,7 @@ export function VoiceTab() {
           </p>
         ) : providers.length === 0 ? (
           <p className="text-xs text-amber-600 dark:text-amber-400">
-            No providers configured yet — add one in the Providers tab, then choose it here.
+            No providers yet. Add one in Providers.
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -87,10 +87,10 @@ export function VoiceTab() {
         )}
       </section>
 
-      <section>
+      <section data-search="whisper|speaker|diarization">
         <h3 className="mb-1 text-sm font-medium">Notebook transcription</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          What meeting notebooks transcribe with. This computer keeps recordings here; a provider sends the audio to it.
+          What notebooks transcribe with. Local keeps audio here; a provider receives the audio.
         </p>
         <div className="flex flex-col gap-2">
           <SettingSelect
@@ -113,8 +113,8 @@ export function VoiceTab() {
           )}
           {appSettings.notebookSttProviderId && (
             <ToggleRow
-              label="Use the provider's speaker labels"
-              description="When it says who spoke, use that. Otherwise (or when off) voices are told apart on this computer."
+              label="Use provider speaker labels"
+              description="Uses the provider's speaker labels. Otherwise voices are told apart here."
               checked={appSettings.notebookProviderSpeakers !== false}
               onChange={(notebookProviderSpeakers) => setAppSettings({ notebookProviderSpeakers })}
             />
@@ -125,7 +125,7 @@ export function VoiceTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Notebook photos</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          What reads the numbers off bench photos (a meter, a display). It needs a model that sees pictures; you check each number before it goes in the table.
+          Reads numbers off bench photos. Needs a vision model; you check each number first.
         </p>
         <div className="flex flex-col gap-2">
           <SettingSelect
@@ -151,7 +151,7 @@ export function VoiceTab() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Audio uploads</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Audio dropped into the composer is transcribed for models that can't hear.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Transcribes audio in the composer for models that can't hear.</p>
         {(!appSettings.sttProviderId || !appSettings.sttModel) && (
           <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
             Audio uploads need the transcription provider above configured first.
@@ -180,7 +180,7 @@ export function VoiceTab() {
 
         <div className="mt-4">
           <ToggleRow
-            label="Include timestamps and language"
+            label="Timestamps and language"
             description="Timings and detected language, where supported."
             checked={appSettings.sttUploadMetadata}
             onChange={(sttUploadMetadata) => setAppSettings({ sttUploadMetadata })}
@@ -279,11 +279,10 @@ export function VoiceTab() {
         />
       </section>
 
-      <section>
+      <section data-search="re-upload|billed">
         <h3 className="mb-1 text-sm font-medium">Live transcription</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Re-transcribes the recording on an interval. Each pass is a full request — free against
-          a local server, billed per call against a hosted one.
+          Re-transcribes on an interval. Each pass is a full request: free locally, billed per call when hosted.
           {recordsHere() && (
             /* The desktop re-transcribes the utterance so far every couple of
                seconds. Doing that from a phone means re-uploading the whole
@@ -293,8 +292,7 @@ export function VoiceTab() {
             <>
               {" "}
               <span className="text-[var(--color-text)]">
-                This device does not do this: it would re-upload the whole recording on every
-                pass. The setting below applies when you dictate on the computer itself.
+                Not on this device: it would re-upload the whole recording each pass.
               </span>
             </>
           )}

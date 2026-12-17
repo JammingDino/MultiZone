@@ -275,7 +275,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
             ) : filtered.length === 0 ? (
               <div className="p-4 text-xs text-[var(--color-text-muted)]">
                 {placed.length === 0
-                  ? "Nothing recorded for this chat yet. The log starts with the next turn — it records what happens as it happens rather than reconstructing it afterwards."
+                  ? "Nothing recorded yet. The log starts with the next turn."
                   : "Nothing in this run matches."}
               </div>
             ) : (

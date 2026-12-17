@@ -163,7 +163,7 @@ function JoinBoardDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose} header={<ModalTitle>Join a shared board</ModalTitle>} size="dialog" className="w-[460px]">
       <form className="flex flex-col gap-3 px-5 py-4 text-sm" onSubmit={(e) => { e.preventDefault(); void join(); }}>
-        <p className="text-[var(--color-text-muted)]">Paste the link someone sent you from their MultiZone. You draw on their board live, and your own agent can draw on it too, on your models.</p>
+        <p className="text-[var(--color-text-muted)]">Paste a link from someone's MultiZone to draw on their board live. Your own agent can draw too, on your models.</p>
         <label className="flex flex-col gap-1">Share link
           <input autoFocus className={INPUT} value={link} onChange={(e) => setLink(e.target.value)} placeholder="http://100.101.102.103:8765/guest/board#ABCD-EFGH-JKMN" data-join-link />
         </label>
@@ -233,7 +233,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
         <button type="button" aria-label="Close" onClick={onClose}><X size={14} /></button>
       </div>
       <div ref={log} className="flex-1 space-y-2 overflow-y-auto px-3 py-2 text-[13px]">
-        {st.msgs.length === 0 && <p className="text-[var(--color-text-muted)]">This is the host's chat for the board. Your question goes to their agent, on their models; everyone on the board sees it. Your own agent is "Ask my agent".</p>}
+        {st.msgs.length === 0 && <p className="text-[var(--color-text-muted)]">The host's chat for the board. Your question goes to their agent, on their models; everyone sees it. Yours is “Ask my agent”.</p>}
         {st.msgs.filter((m) => m.text || m.tool).map((m) => (
           <div key={m.id} data-host-msg={m.role}>
             <div className="text-[11px] text-[var(--color-text-muted)]">{m.who}</div>
@@ -259,7 +259,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
   const [err, setErr] = useState("");
   const [asking, setAsking] = useState(false);
   const leave = async () => {
-    if (!(await ask({ name: "this board", action: "Leave", detail: "Your copy and its link are removed from this app. The host's board is untouched." }))) return;
+    if (!(await ask({ name: "this board", action: "Leave", detail: "Removes your copy and its link here. The host's board is untouched." }))) return;
     try { await api.deleteBoard(boardId); } catch (e) { setErr(errorText(e)); }
   };
   return (
@@ -280,19 +280,19 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
       {!joined.ended && (
         <button type="button" data-joined-ask-host onClick={() => setAsking((a) => !a)}
           className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-          title="Your question goes to the host's agent, in their chat for this board, on their models. Their limits apply.">
+          title="Your question goes to the host's agent, on their models. Their limits apply.">
           Ask the host's agent
         </button>
       )}
       {asking && !joined.ended && <HostAskPanel boardId={boardId} host={joined.host} onClose={() => setAsking(false)} />}
       {joined.ended && (
         <button type="button" data-joined-copy onClick={() => void makeEditableCopy(boardId).catch((e) => setErr(errorText(e)))}
-          title="A board of your own with this drawing: no link to the host. This copy stays as it is."
+          title="A board of your own with this drawing, not linked to the host."
           className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
           Make an editable copy
         </button>
       )}
-      <button type="button" data-joined-leave onClick={() => void leave()} title="Remove this board from this app and forget its link; the host is not touched"
+      <button type="button" data-joined-leave onClick={() => void leave()} title="Remove this board and forget its link; the host's board is untouched"
         className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-danger,#e5484d)] hover:text-[var(--color-danger,#e5484d)]">
         Leave
       </button>
@@ -346,18 +346,15 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
           <>
             {board ? (
               <p>
-                Invite someone on your network or Tailscale. They open a link in their browser, no account, and draw on this board with you, live, each
-                with their own cursor. Edits made at once are merged, and undo takes back only your own. They can ask the agent in the board's chat.
+                Invite someone on your network or Tailscale. They open a link, no account, and draw on this board with you live. They can ask the agent in the board's chat.
               </p>
             ) : (
               <p>
-                Invite someone on your network or Tailscale. They open a link in their browser, no account, and see this chat live. They can ask the agent;
-                everyone sees the answer.
+                Invite someone on your network or Tailscale. They open a link, no account, and see this chat live. They can ask the agent.
               </p>
             )}
             <p className="text-xs text-[var(--color-text-muted)]">
-              Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While it's shared, the agent here only searches the web and draws charts: no
-              files, commands, browser, MCP servers, memories or settings. You pay for the model, up to a daily limit per guest.
+              Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While shared, the agent only searches the web and draws charts: no files, commands, browser, MCP servers, memories or settings. You pay for the model, up to a daily limit per guest.
             </p>
             <label className="flex items-center gap-2 text-xs">
               Daily limit per guest, $
@@ -367,7 +364,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
         ) : (
           <>
             <div>
-              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Send this link (or the code). It works for 24 hours; anyone with it can join.</div>
+              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Send this link or code. It works for 24 hours; anyone with it can join.</div>
               <div className="flex items-center gap-2">
                 <input readOnly value={link ?? share.path ?? ""} className={`${INPUT} min-w-0 flex-1 font-mono text-xs`} aria-label="Invite link" data-share-link onFocus={(e) => e.target.select()} />
                 <button
@@ -384,8 +381,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </div>
               {!share.onNetwork && !share.public && (
                 <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  This computer isn't on the network yet, so only it can open the link. Turn on remote access in Settings → Phone &amp; remote and pick your
-                  network or Tailscale.
+                  Only this computer can open the link yet. Turn on remote access in Settings → Phone & remote.
                 </div>
               )}
             </div>
@@ -397,8 +393,8 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </label>
               <p className={`mt-1 ${share.public ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>
                 {share.public
-                  ? "On: anyone with the link can join from the open internet, through Tailscale Funnel. It reaches only this share's guest page, nothing else on your computer. It goes off when you switch this off, stop sharing, or quit."
-                  : "Off. On puts this share on the open internet through Tailscale Funnel: anyone with the link can join, not only people on your network. Needs Tailscale signed in, with Funnel allowed in your tailnet. Guests can bring their own API key."}
+                  ? "On: anyone with the link can join from the internet (Tailscale Funnel). It reaches only this share's guest page. Goes off when you switch off, stop sharing or quit."
+                  : "Off. On opens this share to the internet via Tailscale Funnel: anyone with the link can join. Needs Tailscale with Funnel allowed. Guests can bring their own API key."}
               </p>
             </div>
             <div>
@@ -447,7 +443,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
       <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
         {share?.active ? (
           <>
-            <button type="button" className={SECONDARY} disabled={busy} onClick={() => void run(() => api.updateChatShare(chatId, { newCode: true }))} title="A new code: the old link stops working for anyone who hasn't joined">
+            <button type="button" className={SECONDARY} disabled={busy} onClick={() => void run(() => api.updateChatShare(chatId, { newCode: true }))} title="New code: the old link stops for anyone yet to join">
               New link
             </button>
             <button type="button" className={`${SECONDARY} hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger)]`} disabled={busy} onClick={() => void run(() => api.endChatShare(chatId))} data-share-stop>

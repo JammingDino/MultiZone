@@ -73,7 +73,7 @@ function SpeechSynthesisSettings() {
         </p>
         {providers.length === 0 ? (
           <p className="text-xs text-amber-600 dark:text-amber-400">
-            No providers configured yet — add one in the Providers tab, then choose it here.
+            No providers yet. Add one in Providers.
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -143,7 +143,7 @@ function SpeechSynthesisSettings() {
         <h3 className="mb-1 text-sm font-medium">Summarize long responses</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Speak a short summary of long answers.</p>
         <ToggleRow
-          label="Auto-summarize before speaking"
+          label="Summarize before speaking"
           checked={appSettings.ttsAutoSummarize}
           onChange={(v) => setAppSettings({ ttsAutoSummarize: v })}
         />
@@ -164,9 +164,9 @@ function SpeechSynthesisSettings() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Auto-speak</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads answers aloud as they arrive. With no speech provider set, the device's own voice reads each finished answer.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads answers aloud as they arrive. No provider: your device's voice reads finished answers.</p>
         <ToggleRow
-          label="Speak responses automatically"
+          label="Speak answers automatically"
           checked={appSettings.ttsAutoSpeak}
           onChange={(v) => setAppSettings({ ttsAutoSpeak: v })}
         />
@@ -256,7 +256,7 @@ function VoiceCloningSettings() {
       </div>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">For local models that clone a voice from a sample, like F5-TTS.</p>
       <ToggleRow
-        label="My speech model supports voice cloning"
+        label="Voice cloning supported"
         checked={supported}
         onChange={(v) => setAppSettings({ ttsSupportsCloning: v })}
       />
@@ -304,7 +304,7 @@ function VoiceCloningSettings() {
                 onClick={autoTranscribe}
                 disabled={!audioPath || busy !== null}
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] disabled:opacity-40"
-                title="Transcribe the sample using your dictation provider"
+                title="Transcribe with your dictation provider"
               >
                 {busy === "transcribing" ? <Loader2 size={11} className="animate-spin" /> : <Mic size={11} />}
                 Auto-transcribe
@@ -314,7 +314,7 @@ function VoiceCloningSettings() {
               value={refText}
               onChange={(e) => setRefText(e.target.value)}
               rows={2}
-              placeholder="Exact words spoken in the sample. Leave empty to let the server transcribe it."
+              placeholder="Words spoken in the sample. Empty: the server transcribes."
               className="input font-normal"
             />
           </div>
@@ -357,7 +357,7 @@ function VoiceCloningSettings() {
                         if (e.target.value.trim() !== v.refText) { await api.setClonedVoiceText(v.name, e.target.value); refreshVoices(); }
                       }}
                       className="input min-w-0 flex-1 !py-0.5 text-[11px]"
-                      title="The sample's text; edit it if it is wrong"
+                      title="The sample's text; edit if wrong"
                     />
                     <button
                       onClick={async () => { await api.deleteClonedVoice(v.name); refreshVoices(); }}
@@ -385,7 +385,7 @@ function ConversationModeSettings() {
   return (
     <section>
       <h3 className="mb-1 text-sm font-medium">Conversation mode (hands-free)</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Hands-free: the mic reopens after each answer. Needs dictation and speech.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">The mic reopens after each answer. Needs dictation and speech.</p>
       <ToggleRow
         label="Enable conversation mode"
         checked={appSettings.voiceConversationEnabled}

@@ -232,7 +232,7 @@ export function PriceCell({ model, onSaved }: { model: string; onSaved?: () => v
       ))}
       <button onClick={save} className="rounded px-1.5 py-0.5 text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]">Save</button>
       <button onClick={() => { setDraft(null); setBad(false); }} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
-      {bad && <span role="alert" className="w-full text-red-500">Numbers of 0 or more; input and output are both needed.</span>}
+      {bad && <span role="alert" className="w-full text-red-500">Numbers of 0 or more; input and output are required.</span>}
     </span>
   );
 }
@@ -268,7 +268,7 @@ function AllTime({ lifetime: l }: { lifetime: LifetimeUsage }) {
   return (
     <p data-usage-all-time className="mt-3 text-xs text-[var(--color-text-muted)]">
       All time: {formatTokens(l.spent.inputTokens)} input, {formatTokens(l.spent.cachedInputTokens)} cached,{" "}
-      <span title="Counted for chats since 0.23.2; earlier chats' writes weren't kept">
+      <span title="Counted since 0.23.2">
         {writes} cache writes{l.cacheWrite1hTokens ? ` (${formatTokens(l.cacheWrite1hTokens)} kept an hour)` : ""}
       </span>
       , {formatTokens(l.spent.outputTokens)} output, across {l.chats} chat{l.chats === 1 ? "" : "s"}{l.deletedChats > 0 ? ", including deleted chats" : ""}.
@@ -332,7 +332,7 @@ function PeriodTable({ daily, plans }: { daily: UsageDay[]; plans: UsageHistory[
             <tr>
               {["", "Plan use", "Requests", "Tokens", "Share", "Cost"].map((h, i) => (
                 <th key={h || i} className={`border-b border-[var(--color-border)] px-2 py-1.5 font-normal ${i ? "text-right" : ""}`}
-                  title={h === "Plan use" ? "How much the weekly plan rose in this period, as the app saw it" : undefined}>{h}</th>
+                  title={h === "Plan use" ? "How much the weekly plan rose this period" : undefined}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -395,8 +395,7 @@ function HowItWorks({ trends }: { trends: UsageTrends | null }) {
       <div className="flex flex-col gap-1">
         <div className="font-medium text-[var(--color-text)]">How this works</div>
         <p>
-          Plan use is the share of each limit that Claude Code (and Codex) report with every turn the app runs; the app never probes
-          the plan, and use in a terminal shows up at its next turn. Tokens and cost are counted per request the app makes.{" "}
+          Plan use is what Claude Code and Codex report each turn; the app never probes your plan. Tokens and cost count requests the app makes.{" "}
           The <span className="text-[var(--color-text)]">daily average</span> is how much of the weekly limit a day uses,
           weighted to recent days so it follows a change of habit; the{" "}
           <span className="text-[var(--color-text)]">projected week</span> assumes every day to the reset is average, and{" "}
@@ -430,7 +429,7 @@ function ReviewButton() {
     <button
       onClick={review}
       disabled={busy}
-      title="Start a chat in which an agent reviews your plan's use and projects, and builds a plan to make the most of it"
+      title="Start a chat that reviews your plan use and makes a plan"
       className="flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10 text-xs hover:bg-[var(--color-panel-hover)] disabled:opacity-50"
     >
       <Sparkles size={13} className="text-[var(--color-accent)]" />
@@ -471,7 +470,7 @@ export function UsageTab() {
           <ReviewButton />
         </div>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          The 5-hour and weekly use Claude Code reports on each turn, kept over time.
+          Claude Code's 5-hour and weekly use, kept over time.
           {history?.since && ` Collecting since ${history.since}.`}
         </p>
         {trends === null ? null : clis.length === 0 ? (
@@ -501,11 +500,10 @@ export function UsageTab() {
         )}
       </section>
 
-      <section>
+      <section data-search="openrouter|price list">
         <h3 className="mb-1 text-sm font-medium">Tokens by day</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          The last 30 days, per provider, zone and model. Cost is what the provider reported (OpenRouter), else your price for
-          the model; no price list ships with the app.
+          The last 30 days by provider, zone and model. Cost is the provider's figure, else your price.
         </p>
         {spend && <ChartBlock data={spend} height={260} />}
         {!history ? null : days.length === 0 ? (
@@ -523,12 +521,12 @@ export function UsageTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Usage history</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Read off the reports the app already gets; the plan is never probed. Kept on this computer only.
+          Kept on this computer only.
         </p>
         <div className="flex flex-col gap-2">
           <ToggleRow
             label="Keep usage history"
-            description="Plan use over time and tokens per day, for this page and the API."
+            description="Plan use and tokens per day, for this page and the API."
             checked={appSettings.usageHistory}
             onChange={(v) => setAppSettings({ usageHistory: v })}
           />
@@ -542,8 +540,8 @@ export function UsageTab() {
             <span className="text-xs text-[var(--color-text-muted)]">days kept</span>
           </label>
           <ToggleRow
-            label="Say when the plan is going unused"
-            description="On this page and atop Schedules only, with a one-click night run. Never a notification."
+            label="Warn when plan goes unused"
+            description="Shown here and on Schedules only. Never a notification."
             checked={appSettings.usageNudge}
             onChange={(v) => setAppSettings({ usageNudge: v })}
           />

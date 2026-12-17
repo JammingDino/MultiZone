@@ -169,7 +169,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
             onClick={() => run("all", undefined, diverged.length === 0 ? undefined : false)}
             disabled={busy !== null || restorable.length === 0}
             className={`ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
-            title="Put every file this turn's file tools changed back the way it was"
+            title="Put back every file this turn changed"
           >
             {busy === "all" ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
             Revert turn
@@ -314,7 +314,7 @@ function FileRow({
         {checkpoint?.diverged && (
           <span
             className="flex shrink-0 items-center gap-1 text-amber-500"
-            title="This file has been edited since the assistant wrote it — reverting would discard that edit"
+            title="Edited since the assistant wrote it. Reverting would discard that edit."
           >
             <TriangleAlert size={12} />
             edited since

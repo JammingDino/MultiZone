@@ -139,7 +139,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-[10px]">
         <Tests c={c} />
         {c.tests && (
-          <span className="text-[var(--color-text-muted)]" title="Its own repro test, and the other candidates' repro tests its code passes">
+          <span className="text-[var(--color-text-muted)]" title="Its repro test, and other candidates' repro tests it passes">
             repro {c.ownRepro ? "✓" : "✗"} · others {c.crossPassed}
           </span>
         )}
@@ -254,7 +254,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
         <div className="mt-1.5 space-y-1.5 text-[11px]">
           {run.status === "armed" && (
             <p className="text-[var(--color-text-muted)]">
-              The agent reads the issue, then hands the fix to candidates that each work in their own copy of the project.
+              The agent reads the issue, then candidates each fix it in their own copy.
             </p>
           )}
           {run.error && <p className="text-[var(--color-danger)]">{run.error}</p>}

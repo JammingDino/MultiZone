@@ -131,7 +131,7 @@ function NewGoal() {
           placeholder={code ? "Get the phone app to parity with the desktop's settings screens" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
       {!code && (
-        <label className="block text-xs text-[var(--color-text-muted)]">Finish line: how the lead judges it done (empty = the goal above)
+        <label className="block text-xs text-[var(--color-text-muted)]">Finish line (empty: the goal above)
           <input className={`${INPUT} mt-1`} value={finishLine} onChange={(e) => setFinishLine(e.target.value)}
             placeholder="A shortlist of 3 with prices, weight and one pick, each with sources" />
         </label>
@@ -191,8 +191,8 @@ function NewGoal() {
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
         <span className="text-[11px] text-[var(--color-text-muted)]">{code
-          ? "It runs by itself; it never pushes, and ends with a branch for you to merge."
-          : "It runs by itself with the worker zone's tools; the results and their sources go on a board."}</span>
+          ? "Runs by itself, never pushes, and ends with a branch for you to merge."
+          : "Runs by itself with the worker zone's tools; results go on a board."}</span>
       </div>
     </section>
   );

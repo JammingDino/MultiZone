@@ -8,7 +8,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "providers",
     "tabLabel": "Providers",
     "heading": "Providers",
-    "description": "Open a provider to set its key, default model and requests at once (how many automation requests it takes in parallel).",
+    "description": "Open a provider to set its key, default model and parallel requests.",
     "keywords": [
       "Add provider"
     ]
@@ -29,9 +29,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Bubble",
-      "A bold bubble on the right, with the skills it ran in a drawer under it",
+      "A bold bubble on the right",
       "Editorial",
-      "Large text with commands as keycaps, and each skill a step into the reply"
+      "Large text; commands as keycaps"
     ]
   },
   {
@@ -75,7 +75,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "appearance",
     "tabLabel": "Appearance",
     "heading": "Settings opens",
-    "description": "A tab docks beside a chat, splits and floats like any other. While one is open, Settings always opens there.",
+    "description": "Opens as a tab; docks, splits and floats like any other.",
     "keywords": [
       "In a dialog",
       "As a tab"
@@ -176,15 +176,15 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Every step",
       "One card per tool call and reasoning block.",
       "Condensed",
-      "Each run of steps on one line, as the chat shows it. Plans, diagrams and files still drawn.",
+      "Each run of steps on one line. Plans, diagrams and files stay.",
       "Text only",
       "The conversation and its attachments, nothing else.",
       "Follow app",
       "Light",
       "Dark",
       "For one page: Margins “None”, Background graphics on.",
-      "Include sub-agent conversations",
-      "Nested under the turns that spawned them.",
+      "Include sub-agents",
+      "Nested under their turns.",
       "Append the session log",
       "Every turn and tool, timed. PDF only."
     ],
@@ -204,7 +204,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Quick assistant",
-    "description": "A shortcut that works in any app, even with MultiZone in the tray, opens a small window on the base zone. Each one is saved as a chat tagged Quick.",
+    "description": "A shortcut that works in any app opens a small window on the base zone. Each is saved as a chat tagged Quick.",
     "keywords": [
       "Open it with a shortcut",
       "Off frees the shortcut for other apps.",
@@ -217,8 +217,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Deep research",
-    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes through its budget, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Behaviour).",
+    "description": "Press the telescope or type /research. One agent searches, reads and answers with sources.",
     "keywords": [
+      "zone editor",
+      "numbered sources",
+      "read twice",
       "Agent decides",
       "It sets a budget to fit the question, up to 20 searches and 15 pages",
       "Fixed",
@@ -227,9 +230,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Pages read",
       "Characters kept per page",
       "Team research",
-      "Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once.",
+      "Sub-agents research parts of a question, then merge their answers.",
       "Use the whole budget",
-      "A run makes every search and reads every page of its budget before it answers; an earlier answer is sent back with what is left. It stops early only when searches stop finding new pages or it answers again without searching, and says so. Off: the budget is a ceiling."
+      "Off: a run may stop early once searches stop finding new pages."
     ]
   },
   {
@@ -247,7 +250,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Clicking a chat",
-    "description": "In the sidebar and the command palette; New chat follows it too. A chat that is already open is brought forward. Middle-click always opens a new tab, Ctrl+click opens it to the side.",
+    "description": "In the sidebar and command palette. Middle-click opens a new tab; Ctrl+click opens to the side.",
     "keywords": [
       "Opens a new tab",
       "Replaces the current tab"
@@ -257,7 +260,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Jumping to a search result",
-    "description": "From message search in the sidebar. A chat that is already open is brought forward.",
+    "description": "From message search in the sidebar.",
     "keywords": [
       "Opens a new tab",
       "Same as clicking a chat"
@@ -269,34 +272,42 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Messages",
     "description": "",
     "keywords": [
+      "activity rail",
+      "thinking",
+      "tool steps",
       "Auto-generate chat titles",
       "Names a chat from its first response.",
-      "Compact steps into one activity rail",
-      "Off shows every thinking and tool step as its own card.",
+      "Compact steps",
+      "Off: every step is its own card.",
       "Expand reasoning by default",
-      "Off collapses thinking blocks once streaming finishes."
+      "Off: collapsed once the answer is done."
     ]
   },
   {
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Zone edits and old chats",
-    "description": "Covers the zone's prompt, tools, approvals and sampling settings. Its model still follows the chat, and memories, skills and project context still change.",
+    "description": "The zone's prompt, tools and approvals stay fixed. Its model still follows the chat.",
     "keywords": [
-      "Keep each chat's zone as it was when the chat started",
-      "Editing a zone then changes new chats only. An old chat shows when its zone has been edited, with a button to use the new setup."
+      "sampling",
+      "memories",
+      "skills",
+      "Freeze each chat's zone",
+      "Zone edits apply to new chats; old chats offer a button to update."
     ]
   },
   {
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Usage limits",
-    "description": "Claude Code reports the plan's 5-hour and weekly use on every turn; it shows beside the zone picker.",
+    "description": "Shows your plan's 5-hour and weekly use beside the zone picker.",
     "keywords": [
-      "Continue after a usage limit resets",
-      "A turn stopped by the limit waits for the reset, then MultiZone sends a continue message. Up to three tries.",
-      "Hold scheduled runs near the weekly limit",
-      "Due runs wait while the plan's weekly use is at or above the level below, and fire once it drops or resets.",
+      "resets",
+      "continue",
+      "Continue after reset",
+      "A stopped turn resumes at the reset, up to three tries.",
+      "Hold runs near the limit",
+      "Due runs wait while weekly use is at or above the level below.",
       "% of the weekly limit"
     ]
   },
@@ -304,7 +315,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Changed files",
-    "description": "What a turn changed in the chat's folders, found by comparing them before and after, so files a command made count too.",
+    "description": "What each turn changed in the chat's folders, including files made by commands.",
     "keywords": [
       "A dropdown at the end of the turn",
       "Under the tool that changed them"
@@ -354,10 +365,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "boards",
     "tabLabel": "Boards",
     "heading": "One finger",
-    "description": "On every board, at once. Two fingers always pan and zoom, a pen always draws, and a resting palm does nothing. The same switch is in a board's zoom bar on a touch screen.",
+    "description": "Applies to every board. Two fingers always pan and zoom; a pen always draws.",
     "keywords": [
-      "Draws, or pans once you use a pen",
-      "Until a pen has touched a board on this device, a finger draws.",
+      "palm",
+      "touch screen",
+      "zoom bar",
+      "Draws, then pans after a pen",
+      "A finger draws until a pen is used here.",
       "A pen still draws."
     ]
   },
@@ -365,56 +379,66 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "boards",
     "tabLabel": "Boards",
     "heading": "Panels",
-    "description": "Each folds away by the handle on its edge, on the board. Ctrl+\\ (Cmd+\\ on a Mac) clears them all, and brings them back.",
+    "description": "Each folds from its edge. Ctrl+\\ (Cmd+\\ on a Mac) hides or shows all.",
     "keywords": [
+      "handle",
+      "small button",
+      "notebook",
+      "phone",
       "Clear the board",
-      "No panels at all: only the board, and one small button to bring them back.",
+      "Only the board, plus one button to bring panels back.",
       "Tools",
       "Down the left side.",
       "Colour and style",
-      "On the right side. Starts folded on a phone, where it would cover the board.",
+      "On the right. Folded on a phone.",
       "Actions",
-      "Undo, send to a chat, share, export and the rest, along the top.",
+      "Undo, share, export and more, along the top.",
       "Zoom and pages",
       "Along the bottom.",
       "Notebook",
-      "On a board with a recording or a transcript.",
+      "For boards with a recording.",
       "Notebook on the right",
       "Notebook on the left",
       "Control size: automatic",
-      "Bigger on a large screen with small pixels, such as 4K at 100%."
+      "Bigger on dense screens such as 4K at 100%."
     ]
   },
   {
     "tab": "boards",
     "tabLabel": "Boards",
     "heading": "Right click",
-    "description": "What the right mouse button does on a board, and a pen's barrel button. The middle button always pans, and the pen's eraser end always erases.",
+    "description": "The right mouse button and the pen's barrel button.",
     "keywords": [
+      "long press",
+      "eraser",
+      "hold",
       "Open a menu",
-      "Click for a menu that suits what is under it, or hold, slide to an item and let go on it. Drag at once to draw a selection.",
+      "Click for a menu; drag to select.",
       "Erase",
-      "Drag over drawing to rub it out, whatever tool is out.",
+      "Drag over a drawing to rub it out.",
       "Pan",
       "Drag to move the board.",
       "Select",
       "Drag a box around items.",
       "Nothing",
       "Hold for the menu",
-      "Hold a finger still on the board and the same menu opens there. Slide to an item and let go to pick it, or let go at once and tap. A ring fills while you hold.",
+      "Hold a finger still to open the menu. Slide to an item and let go.",
       "Hold the pen for the menu",
-      "A pen held still where it landed opens the menu too, and slides to an item the same way. Holding still at the end of a stroke is the shape snap, never the menu.",
+      "A still pen opens the menu too. Holding at a stroke's end is shape snap.",
       "Hold for",
       "Keep the tool",
-      "After drawing a shape, the tool stays in hand and nothing is selected. Off, what you drew is selected and the select tool comes out."
+      "Off: the shape you drew is selected after drawing."
     ]
   },
   {
     "tab": "boards",
     "tabLabel": "Boards",
     "heading": "Pen setups",
-    "description": "Pens kept to come back to (up to eight): the tool, colour and width, and how the line is steadied. Keep the pen in hand from a board's right-click menu or its pen setups button, then switch between them there or with Alt+1 to Alt+8.",
+    "description": "Up to eight saved pens. Save from a board's right-click menu; switch with Alt+1 to Alt+8.",
     "keywords": [
+      "alt+1",
+      "steadied",
+      "tool colour width",
       "None yet."
     ]
   },
@@ -435,7 +459,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Marker",
       "Round nib",
       "Chisel nib",
-      "Thick across the nib, thin along it, like a calligraphy pen.",
+      "Thick across, thin along, like a calligraphy pen.",
       "Opacity",
       "Highlighter opacity",
       "Pressure",
@@ -443,9 +467,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Smoothing",
       "Hold to snap shapes",
       "Fast ink",
-      "Draws the line under the pen without redrawing the board. Turn it off if the line flickers as you write.",
+      "Turn off if the line flickers as you write.",
       "Scribble to erase",
-      "Scrubbing over drawing rubs it out."
+      "Scrub over a drawing to rub it out."
     ]
   },
   {
@@ -464,32 +488,39 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Selection",
     "description": "",
     "keywords": [
+      "snap",
+      "guides",
+      "grid",
+      "dots",
+      "undo",
+      "ruler",
+      "protractor",
       "Smart guides",
-      "Dragging lines up with the edges and middles of what is near, and draws a line to show it.",
+      "Lines up with nearby edges and middles.",
       "Action bar on touch",
-      "Copy, delete, arrange and edit, just over what is selected, on a phone or tablet.",
+      "Copy, delete and arrange, over the selection.",
       "Action bar always",
       "No action bar",
       "Snap to grid",
-      "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
+      "Plain and lined paper have no grid.",
       "Snap to points",
-      "Lines, arrows, boxes, ellipses, polygons, arcs, parts, wires, dimensions, measuring, rulers and protractors start and end on the ends, corners, middles and edges of what is near; a marker shows what it caught as the pen or mouse moves. A pen stroke begun on a ruler edge or protractor arm runs along it.",
+      "Starts and ends on the ends, corners and middles of nearby shapes.",
       "Tap to undo",
-      "On touch, two fingers tapped together undo and three redo."
+      "Two fingers undo, three redo."
     ]
   },
   {
     "tab": "boards",
     "tabLabel": "Boards",
     "heading": "Export",
-    "description": "What a board's Export window starts with. Changing a choice there changes it here too.",
+    "description": "Where a board's Export window starts.",
     "keywords": [
       "Match the app",
-      "Ink and paper of a PNG or SVG as the app shows them now.",
+      "Ink and paper as the app shows them.",
       "Light",
       "Dark",
       "Transparent background",
-      "Only what is on the board, ready for a slide of any colour.",
+      "Only what is on the board.",
       "Paper colour",
       "PNG 1×",
       "PNG 2×",
@@ -516,7 +547,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Ctrl with the wheel, or a pinch, always zooms.",
     "keywords": [
       "Zoom pad on touch",
-      "A round pad in the corner: drag up to zoom in, down to zoom out.",
+      "A round pad in the corner: drag up to zoom in.",
       "Zoom pad always",
       "No zoom pad",
       "The wheel pans",
@@ -539,7 +570,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "notifications",
     "tabLabel": "Notifications",
     "heading": "Notify me when",
-    "description": "Only while the window is in the background. On a phone: while the app is out of sight but still running — Android may close it, and then nothing can be sent.",
+    "description": "Only while the window is in the background. On a phone, Android may close the app, and then nothing is sent.",
     "keywords": [
       "A run needs my input",
       "Approvals, questions, plans and a compete run ready to pick.",
@@ -562,8 +593,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Max task length",
-    "description": "A backstop on how many tool steps one response may take. A response ends when the work is done, and a model repeating itself is warned and then stopped; Stop ends one at any time. The model is told the number only when you set one.",
+    "description": "The most tool steps one response may take.",
     "keywords": [
+      "loop",
+      "backstop",
       "steps per response (4–1000)"
     ]
   },
@@ -571,7 +604,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Longest command",
-    "description": "The most a single shell command may ask to run for. A command runs 2 minutes unless the model asks for longer; Stop ends one at any time.",
+    "description": "The longest one shell command may run. Default 2 minutes; Stop ends one at any time.",
     "keywords": [
       "minutes (0 is no limit)"
     ]
@@ -582,8 +615,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Shell sandbox",
     "description": "",
     "keywords": [
-      "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own, and list extra folders it may write in (Zones, edit a zone, Behaviour).",
-      "Not available on this OS yet: commands run with your normal rights whatever this says, and their result says so.",
+      "write folders",
+      "network",
+      "read files",
+      "Commands write only in the project, added folders, temp and tool caches. They can still read files and use the network.",
+      "Not on this OS yet: commands run with your normal rights.",
       "Unattended runs",
       "On for scheduled runs, compete and their sub-agents; off in ordinary chats.",
       "Always",
@@ -596,15 +632,21 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Web search",
-    "description": "Search engines often refuse automated searches. If you have a SearXNG server, put its address here and agents search there first; one on your own network or Tailscale works. It needs \"json\" under search.formats in its settings.yml. One run at home asks the same engines from the same connection, so they can refuse it too. Leave empty to use the built-in engines.",
-    "keywords": []
+    "description": "Your own SearXNG server, tried first (needs “json” in search.formats). Empty: built-in engines.",
+    "keywords": [
+      "searxng",
+      "search engines"
+    ]
   },
   {
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Agent browser",
-    "description": "Zones with the \"Use a browser\" tools drive this browser in a throwaway profile with none of your logins, deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed. Submitting a form, signing in or paying follows the Submit approval rule. A zone can keep its sign-in profile between runs; wipe it below.",
+    "description": "Used by zones with browser tools, in a throwaway profile with none of your logins, deleted when it closes. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.",
     "keywords": [
+      "chrome",
+      "brave",
+      "edge",
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       "Found automatically"
     ]
@@ -615,8 +657,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Reading files",
     "description": "",
     "keywords": [
-      "Number the lines the read tool returns",
-      "Each line comes back with its line number, like cat -n. It can help smaller models point at the right place when editing. A zone can override it with file_system.line_numbers in its tool config."
+      "cat -n",
+      "line_numbers",
+      "tool config",
+      "Number read lines",
+      "Helps smaller models point at the right line when editing."
     ]
   },
   {
@@ -625,8 +670,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Tools on demand",
     "description": "",
     "keywords": [
-      "Load heavy tools on demand",
-      "The browser, terminals, charts, boards, schedules, Google, app control and site crawling go to the model as one line each until it asks for them, so every request is smaller. Off sends every tool in full. A zone can override it with tools_on_demand in its tool config."
+      "tools_on_demand",
+      "tool config",
+      "heavy tools",
+      "Heavy tools on demand",
+      "Big tools are described briefly until the model asks. Smaller requests."
     ]
   },
   {
@@ -635,21 +683,25 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "When a step goes wrong",
     "description": "",
     "keywords": [
-      "Repair malformed tool calls",
-      "Fix broken JSON, a misspelled tool name or a number sent as text before the call runs. The fix is shown on the tool's result.",
-      "Run tool calls written as text",
-      "For small local models that write a tool call in their reply instead of making it. Off by default: a call the model only quotes from a web page, a file, an email or a guest looks the same and would run too. Approvals and the zone's tools still apply.",
-      "Tell the model what failed",
-      "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay.",
+      "json",
+      "misspelled",
+      "quoted",
+      "replay",
+      "Repair tool calls",
+      "Fixes broken JSON, misspelled tool names and numbers sent as text.",
+      "Run text tool calls",
+      "For small local models that write a call in their reply. Off by default: a call merely quoted from a web page, file, email or guest would run too. Approvals still apply.",
+      "Explain failed calls",
+      "The model gets a short note on what went wrong.",
       "Stop a looping reply",
-      "Cut off a reply that writes tool calls as text instead of making them, or keeps repeating itself, and say why."
+      "Cuts off a reply that repeats itself or writes calls as text."
     ]
   },
   {
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Rolling context",
-    "description": "Forgets the oldest messages past this size, keeping what the model marks important. 0 is off.",
+    "description": "Drops the oldest messages past this size. 0 is off.",
     "keywords": [
       "tokens"
     ]
@@ -658,7 +710,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Smart compaction",
-    "description": "Trims old tool output by rule, with no model call. Runs before a chat outgrows its model.",
+    "description": "Trims old tool output by rule, with no model call.",
     "keywords": [
       "Keep",
       "characters of each old tool result",
@@ -684,33 +736,36 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "The project's own instructions",
     "description": "",
     "keywords": [
-      "Read AGENTS.md and CLAUDE.md from the project"
+      "Read AGENTS.md and CLAUDE.md"
     ]
   },
   {
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "System prompt sections",
-    "description": "What every zone's system prompt may include. A zone can override each one in its editor (More options → Request size), where sizes are shown.",
+    "description": "What every zone's system prompt may include. A zone can override each.",
     "keywords": []
   },
   {
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Plan mode",
-    "description": "You can always turn it on with /plan or the switch in the Plan panel. This is whether the model may switch it on itself.",
+    "description": "Whether the model may start plan mode itself. You can always use /plan.",
     "keywords": [
+      "approve",
+      "looks good",
+      "go ahead",
       "Automatic",
       "The model switches to plan mode whenever it thinks the work needs a plan.",
       "Ask first",
       "The model can ask to switch, and you approve or decline.",
       "Only when I ask",
       "The model never switches by itself.",
-      "Approve a plan by replying to it",
-      "A short “looks good, go ahead” or “approve” approves the waiting plan; anything more goes to the model as feedback.",
-      "No approval for a plan you asked for",
-      "When your message asks for a plan (“make a plan”, “plan this out”), the model goes straight to planning.",
-      "Full planning offer in the system prompt",
+      "Approve plan by reply",
+      "A short “approve” or “go ahead” approves it; more text is feedback.",
+      "Skip approval when asked",
+      "If you ask for a plan, the model plans straight away.",
+      "Full planning prompt",
       "Off sends one line instead (~270 tokens less)."
     ]
   },
@@ -753,23 +808,28 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Sub-agents",
-    "description": "For zones that don't choose. On a smaller plan, choose Only when I ask so chats don't start extra agents on their own. Leader zones always can.",
+    "description": "For zones that don't choose. On a smaller plan, pick Only when I ask.",
     "keywords": [
+      "compete",
+      "winner",
+      "restore",
+      "never edit",
       "Automatic",
       "Zones start sub-agents and ask other zones when they judge it useful.",
-      "Only on a message that asks: /agents, the switch in Options for this message, or words like \"use sub-agents\". Every other request is shorter.",
-      "Compete runs fully automatic",
-      "The lead picks the winner and its change is applied without asking you. The run's card still shows what happened, with Use this one instead and Restore. A project can set its own; a Never edit list still asks."
+      "Only when a message asks (/agents or “use sub-agents”).",
+      "Automatic compete runs",
+      "The lead's pick is applied without asking you. Restore is always available; Never edit still asks."
     ]
   },
   {
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Reviewer",
-    "description": "A read-only agent checks each response that changed files, in the background, and flags it only when something looks wrong. Fix puts its prompt in the composer for you to send. A project can set its own.",
+    "description": "A read-only agent checks file changes and flags problems. Fix puts its prompt in the composer.",
     "keywords": [
-      "Review responses that change files",
-      "Off by default. Each review is a model call on the provider below."
+      "background",
+      "Review file changes",
+      "Off by default. Each review is a paid model call on the provider below."
     ]
   },
   {
@@ -778,8 +838,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Subagent depth limit",
     "description": "",
     "keywords": [
-      "Show the team's total context",
-      "Adds sub-agents' context to the meter."
+      "Show team context",
+      "Adds sub-agents to the meter."
     ]
   },
   {
@@ -868,7 +928,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "— the default —",
       "Project",
       "— none —",
-      "Report on a chat (optional)",
+      "Report to a chat (optional)",
       "Each run sees that chat's latest messages.",
       "Enabled",
       "Save",
@@ -886,10 +946,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Automations",
-    "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running; each one can be set to carry on and catch up when it starts again.",
+    "description": "Runs that start themselves: on a file, webhook, schedule, email, calendar event or GitHub issue. They use the zone's normal tools and approvals, with the shell sandbox on, and only while MultiZone is running.",
     "keywords": [
+      "folder",
+      "pull request",
+      "catch up",
+      "carry on",
       "New automation",
-      "A new Gmail message gets a draft reply for you to approve",
+      "New Gmail gets a draft reply for you to approve",
       "Reply to emails"
     ]
   },
@@ -897,11 +961,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Google (Gmail and Calendar)",
-    "description": "Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on \"Gmail & Calendar\" in a zone's tools). Read-only unless you turn on drafts below; nothing is ever sent.",
+    "description": "Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent, even with drafts on below.",
     "keywords": [
-      "Your Google OAuth client (paste the downloaded JSON or the client ID)",
+      "oauth",
+      "compose",
+      "send",
+      "Google OAuth client (JSON or client ID)",
       "{\"installed\":{\"client_id\":\"…apps.googleusercontent.com\",\"client_secret\":\"…\"}}",
-      "How to get one (about 5 minutes, once)",
+      "How to get one (5 minutes)",
       "Open console.cloud.google.com and create a project (any name).",
       "APIs & Services → Library: enable",
       "Gmail API",
@@ -916,7 +983,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "→ Create →",
       "Download JSON",
       "Open the file and paste all of it above, then press Connect. Google will warn that the app isn't verified: it is your own, so choose Advanced → Go to (your app).",
-      "Let zones put drafts in Gmail (off by default). Each draft shows you the recipient, subject and text, and is made only when you approve it; MultiZone never sends mail. Google has no \"drafts only\" permission, so this asks Google for permission to compose mail, which would also allow sending.",
+      "Let zones draft Gmail (off by default). Each draft needs your approval and MultiZone never sends mail. Google has no drafts-only permission, so this grants compose access, which could also send.",
       "Disconnect and connect Google again for this to take effect.",
       "Connected",
       "Disconnect",
@@ -983,7 +1050,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Using this computer (see above).",
       "Use a provider instead",
-      "No providers configured yet — add one in the Providers tab, then choose it here.",
+      "No providers yet. Add one in Providers.",
       "Provider",
       "— choose a provider —",
       "Model",
@@ -994,19 +1061,22 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "voice",
     "tabLabel": "Dictation",
     "heading": "Notebook transcription",
-    "description": "What meeting notebooks transcribe with. This computer keeps recordings here; a provider sends the audio to it.",
+    "description": "What notebooks transcribe with. Local keeps audio here; a provider receives the audio.",
     "keywords": [
+      "whisper",
+      "speaker",
+      "diarization",
       "This computer (whisper)",
       "Model, e.g. whisper-1",
-      "Use the provider's speaker labels",
-      "When it says who spoke, use that. Otherwise (or when off) voices are told apart on this computer."
+      "Use provider speaker labels",
+      "Uses the provider's speaker labels. Otherwise voices are told apart here."
     ]
   },
   {
     "tab": "voice",
     "tabLabel": "Dictation",
     "heading": "Notebook photos",
-    "description": "What reads the numbers off bench photos (a meter, a display). It needs a model that sees pictures; you check each number before it goes in the table.",
+    "description": "Reads numbers off bench photos. Needs a vision model; you check each number first.",
     "keywords": [
       "The base zone's model",
       "Model (blank: the provider's default)"
@@ -1016,7 +1086,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "voice",
     "tabLabel": "Dictation",
     "heading": "Audio uploads",
-    "description": "Audio dropped into the composer is transcribed for models that can't hear.",
+    "description": "Transcribes audio in the composer for models that can't hear.",
     "keywords": [
       "When a transcript is ready",
       "Use it",
@@ -1028,7 +1098,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "The transcript becomes the text you send",
       "As an attachment",
       "Model reads it as context; the message box stays yours",
-      "Include timestamps and language",
+      "Timestamps and language",
       "Timings and detected language, where supported.",
       "Maximum file size",
       "Maximum duration",
@@ -1082,9 +1152,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "voice",
     "tabLabel": "Dictation",
     "heading": "Live transcription",
-    "description": "Re-transcribes the recording on an interval. Each pass is a full request — free against a local server, billed per call against a hosted one.",
+    "description": "Re-transcribes on an interval. Each pass is a full request: free locally, billed per call when hosted.",
     "keywords": [
-      "This device does not do this: it would re-upload the whole recording on every pass. The setting below applies when you dictate on the computer itself.",
+      "re-upload",
+      "Not on this device: it would re-upload the whole recording each pass.",
       "Show words while speaking",
       "Refresh interval"
     ]
@@ -1105,7 +1176,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Speech (read aloud)",
     "description": "Any provider with an OpenAI-compatible /audio/speech endpoint, including a local one.",
     "keywords": [
-      "No providers configured yet — add one in the Providers tab, then choose it here.",
+      "No providers yet. Add one in Providers.",
       "Provider",
       "— choose a provider —",
       "Model",
@@ -1131,7 +1202,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Summarize long responses",
     "description": "Speak a short summary of long answers.",
     "keywords": [
-      "Auto-summarize before speaking",
+      "Summarize before speaking",
       "Summarize above"
     ]
   },
@@ -1139,9 +1210,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "speech",
     "tabLabel": "Speech",
     "heading": "Auto-speak",
-    "description": "Reads answers aloud as they arrive. With no speech provider set, the device's own voice reads each finished answer.",
+    "description": "Reads answers aloud as they arrive. No provider: your device's voice reads finished answers.",
     "keywords": [
-      "Speak responses automatically"
+      "Speak answers automatically"
     ]
   },
   {
@@ -1160,7 +1231,6 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Voice cloning",
     "description": "For local models that clone a voice from a sample, like F5-TTS.",
     "keywords": [
-      "My speech model supports voice cloning",
       "Choose a speech provider and model above first.",
       "Voice name",
       "e.g. my-voice",
@@ -1168,9 +1238,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Choose audio…",
       "3–10 seconds of clean, single-speaker speech works best.",
       "Sample transcript (optional; filled in from the clip if empty)",
-      "Transcribe the sample using your dictation provider",
+      "Transcribe with your dictation provider",
       "Auto-transcribe",
-      "Exact words spoken in the sample. Leave empty to let the server transcribe it.",
+      "Words spoken in the sample. Empty: the server transcribes.",
       "Create voice",
       "Your cloned voices"
     ]
@@ -1179,7 +1249,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "speech",
     "tabLabel": "Speech",
     "heading": "Conversation mode (hands-free)",
-    "description": "Hands-free: the mic reopens after each answer. Needs dictation and speech.",
+    "description": "The mic reopens after each answer. Needs dictation and speech.",
     "keywords": [
       "Enable conversation mode"
     ]
@@ -1193,7 +1263,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "New skill",
       "Import.md",
       "1 skill written by a zone is waiting for your review",
-      "They are disabled — no agent can load them until you enable them below.",
+      "Disabled until you enable them below.",
       "No skills yet."
     ]
   },
@@ -1201,7 +1271,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "skills",
     "tabLabel": "Skills",
     "heading": "Installed skill folders",
-    "description": "Installed by their own CLI; edit them where they were installed.",
+    "description": "Installed by their own CLI. Edit them there.",
     "keywords": [
       "Rescan the folders below",
       "Rescan",
@@ -1222,7 +1292,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "tool and a working Node install; without them an agent gets the instructions but not the scripts.",
       "Open skills folder",
       "Add folder",
-      "No skill folders found. Install one into the skills folder, or add a folder that already has some."
+      "No skills found. Install one, or add a folder that has some."
     ]
   },
   {
@@ -1233,7 +1303,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Back",
       "Looking…",
-      "Nothing to bring over: no sub-agents or MCP servers were found.",
+      "Nothing to bring over.",
       "Agents → zones",
       "Cancel",
       "Import"
@@ -1243,7 +1313,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "mcp",
     "tabLabel": "MCP",
     "heading": "Connector catalog",
-    "description": "Installing writes the server and connects it; one that needs a key shows an error until you add it under Edit.",
+    "description": "Installing connects it. If it needs a key, add one under Edit.",
     "keywords": [
       "← Back",
       "Loading…",
@@ -1260,8 +1330,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "MCP servers",
     "description": "",
     "keywords": [
-      "Hosted servers (a web address) run on this phone, and connect only when used. One that starts a program needs a computer. Tick their tools in a zone.",
-      "Local commands or remote endpoints. Enable their tools per zone.",
+      "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer.",
+      "Local commands or remote endpoints. Enable tools per zone.",
       "Browse catalog",
       "Add manually",
       "From Claude Code",
@@ -1326,15 +1396,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "knowledge",
     "tabLabel": "Knowledge",
     "heading": "Everything",
-    "description": "One search over your chats, boards, memories and files, with the decisions and to-dos in your chats, the people and topics that keep coming up, and email from each mailbox you tick below. Locked chats are never included.",
+    "description": "One search over chats, boards, memories, files, decisions, people and the mailboxes you tick below. Locked chats are never included.",
     "keywords": [
-      "Index chats, boards and memories",
+      "ollama",
+      "lm studio",
+      "embedding",
+      "topics",
+      "Index chats and boards",
       "Off stops indexing; what is indexed stays searchable.",
       "Local embedding provider",
       "None: search by words",
       "Embedding model",
       "e.g. nomic-embed-text",
-      "Only a model on this computer or your network (Ollama, LM Studio) is used, so your chats are never sent to a cloud embedding service. Changing it rebuilds the index.",
+      "Uses only a model on this computer or your network, never a cloud service. Changing it rebuilds the index.",
       "Find decisions and to-dos",
       "Model provider",
       "Each chat's own (its small model)",
@@ -1349,7 +1423,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "its own provider's small model",
       "Stop",
       "Projects included",
-      "A single chat can be left out from its pane menu (Include in Everything)."
+      "Leave one chat out from its pane menu."
     ]
   },
   {
@@ -1358,14 +1432,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Memory",
     "description": "Facts zones with the Memory tool save. Pinned ones go with every message; the rest only when a message is about them. Each lives in one place: the app (every chat), a project (its chats) or a chat (only that conversation). The model picks; move one to change who sees it. Facts can sit under topics, which the model files them into. What a locked chat remembered stays hidden until the chat is opened.",
     "keywords": [
-      "Let the model save memories",
+      "topic cap",
+      "entry cap",
+      "pinned",
+      "Model can save memories",
       "Off, it can still read and forget them, and only you add new ones.",
-      "Topic map in the system prompt",
-      "Lists the app's and the project's top-level topics, so the model can open one and file new facts under it. Topics made during a chat join the map from the next chat.",
+      "Topic map in prompt",
+      "Lists top-level topics so the model can open one and file facts under it.",
       "Token budget per message",
       "Max entries per scope",
       "Max topics per scope",
-      "Pinned memories count against the budget first. Past the entry cap, the oldest unpinned facts go; topics never do. Past the topic cap, the model is told to reuse one."
+      "Pinned memories count first. Past the cap the oldest unpinned facts go; topics never do."
     ]
   },
   {
@@ -1385,10 +1462,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Connect to my computer",
     "description": "",
     "keywords": [
-      "On: this phone is a remote for your computer",
+      "api-key",
+      "cli providers",
+      "local mcp",
+      "On: use your computer from this phone",
       "Off: this phone works on its own",
-      "Chats, files and tools are the computer's, over your network or Tailscale. Turn off to use the phone on its own.",
-      "Chat, web search, memory, knowledge, plans, research and hosted MCP servers run here, with API-key providers saved on this phone. Files, the shell, MCP servers that start a program and CLI providers need the computer."
+      "Chats, files and tools come from the computer. Off: the phone works alone.",
+      "Chat, search, memory, knowledge and hosted MCP run here. Files, the shell, local MCP and CLI providers need the computer."
     ]
   },
   {
@@ -1398,7 +1478,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Sync chats",
-      "When this phone can reach your paired computer (same network or Tailscale), chats, tags, memories and plans are copied both ways. Nothing goes through anyone else's servers. Providers and keys stay on each device.",
+      "Chats, tags, memories and plans copy both ways when your computer is reachable. Nothing goes through anyone else's servers. Providers and keys stay on each device.",
       "Sync now"
     ]
   },
@@ -1406,11 +1486,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Open MultiZone in",
-    "description": "Some things need the app window: unlocking locked chats, setting up local dictation, and the API and remote-access switches below.",
+    "description": "The app window is needed to unlock chats, set up dictation and change the switches below.",
     "keywords": [
       "Your browser",
       "Change this on the computer itself.",
-      "Starts in the tray without the window and opens a tab in your default browser, signed in for this computer only. Takes effect the next time MultiZone starts. The tray icon can open the app window at any time.",
+      "Starts in the tray and opens a browser tab signed in on this computer only. Applies at next start.",
       "Open in browser now"
     ]
   },
@@ -1423,18 +1503,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Switch computer",
       "This device stays paired.",
       "Sign out",
-      "Signs this browser out; it has to pair again. Other devices are not touched."
+      "Signs this browser out; it must pair again."
     ]
   },
   {
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Remote access",
-    "description": "Drive this app from another device on your network. Everything still runs here.",
+    "description": "Use this app from another device. Everything still runs here.",
     "keywords": [
+      "drive",
       "Change this on the computer itself.",
-      "Reachable from this network",
-      "This machine has no network address right now, so nothing could reach it.",
+      "Reachable on this network",
+      "No network address right now, so nothing can reach it.",
       "The app listens on a network address instead of only this machine.",
       "MultiZone is on your network. Anything that can reach",
       "this machine",
@@ -1455,24 +1536,28 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Web app over Tailscale",
-    "description": "Open MultiZone in a browser on any of your devices on Tailscale, at a secure https address where the microphone, copy buttons and install as an app work.",
+    "description": "Open MultiZone on any Tailscale device at a secure https address (microphone and install work).",
     "keywords": [
-      "Serve the web app over Tailscale HTTPS",
+      "copy buttons",
+      "install as an app",
+      "Tailscale HTTPS",
       "Change this on the computer itself.",
-      "Only devices on your Tailscale network can reach it, never the public internet. Each browser still has to be paired, and one unused for 30 days is signed out.",
+      "Only your Tailscale devices can reach it, never the public internet. Each browser must pair; unused for 30 days, it signs out.",
       "Asking Tailscale…",
-      "Open this in a browser on a device signed in to your Tailscale, then pair it below:"
+      "Open on a Tailscale device, then pair below:"
     ]
   },
   {
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Pair a device",
-    "description": "Tap below, then pick this computer on the device. A one-time code appears here.",
+    "description": "Tap below, then pick this computer on the device.",
     "keywords": [
+      "one-time code",
+      "phone",
       "Turn on remote access first.",
       "Waiting for a device…",
-      "Open MultiZone on your phone and choose this computer. A code will appear here when it asks — you do not have to type anything yet.",
+      "On your phone, choose this computer. A code appears here.",
       "Waiting for another",
       "Stop waiting",
       "Show a code now instead",
@@ -1503,18 +1588,21 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Live sharing",
-    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale.",
+    "description": "Share a chat from its header: guests on your network or Tailscale join live from a link. You pay for their messages, up to a daily limit each. A public link is off by default.",
     "keywords": [
+      "funnel",
+      "spending cap",
+      "guest tools",
       "Daily limit per guest, $",
       "Tools for guests",
-      "While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat."
+      "While shared, the agent gets only the tools ticked here, never files, commands, the browser, MCP servers, memories or settings."
     ]
   },
   {
     "tab": "api",
     "tabLabel": "API",
     "heading": "Local HTTP API",
-    "description": "A REST + SSE API for everything the app does. Local only unless remote access is on.",
+    "description": "A REST API for everything the app does. Local unless remote access is on.",
     "keywords": [
       "Change this on the computer itself.",
       "Enable API server",
@@ -1526,8 +1614,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "api",
     "tabLabel": "API",
     "heading": "Network access",
-    "description": "Open MultiZone in a browser on another machine by typing this computer's address, then pair it like a phone.",
+    "description": "Open MultiZone in a browser on another machine and pair it like a phone.",
     "keywords": [
+      "address",
       "Serve the app to browsers",
       "Browsers can open",
       ". Each one still has to be paired before it sees anything.",
@@ -1565,7 +1654,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "usage",
     "tabLabel": "Usage",
     "heading": "Plans",
-    "description": "The 5-hour and weekly use Claude Code reports on each turn, kept over time.",
+    "description": "Claude Code's 5-hour and weekly use, kept over time.",
     "keywords": [
       "No plan use seen yet: it appears after a turn on a Claude Code zone."
     ]
@@ -1574,8 +1663,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "usage",
     "tabLabel": "Usage",
     "heading": "Tokens by day",
-    "description": "The last 30 days, per provider, zone and model. Cost is what the provider reported (OpenRouter), else your price for the model; no price list ships with the app.",
+    "description": "The last 30 days by provider, zone and model. Cost is the provider's figure, else your price.",
     "keywords": [
+      "openrouter",
+      "price list",
       "Nothing recorded yet.",
       "By zone",
       "By model"
@@ -1585,13 +1676,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "usage",
     "tabLabel": "Usage",
     "heading": "Usage history",
-    "description": "Read off the reports the app already gets; the plan is never probed. Kept on this computer only.",
+    "description": "Kept on this computer only.",
     "keywords": [
       "Keep usage history",
-      "Plan use over time and tokens per day, for this page and the API.",
+      "Plan use and tokens per day, for this page and the API.",
       "days kept",
-      "Say when the plan is going unused",
-      "On this page and atop Schedules only, with a one-click night run. Never a notification.",
+      "Warn when plan goes unused",
+      "Shown here and on Schedules only. Never a notification.",
       "% of the weekly plan projected unused before it says so"
     ]
   },
@@ -1599,24 +1690,30 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Privacy",
-    "description": "Everything is on this machine. No account, no telemetry, no analytics, no cloud sync — nothing is collected, by anyone. What leaves the machine leaves because you sent a message to a cloud model, ran a web search, or connected a service, and each of those is listed in the statement.",
+    "description": "Everything stays on this machine: no account, telemetry or cloud sync. Data leaves only when you message a cloud model, search the web or connect a service; the statement lists each.",
     "keywords": [
+      "analytics",
+      "keychain",
+      "encrypted",
+      "plain text",
       "Provider API keys are stored in plain text",
-      "in the database below — not encrypted, not in your OS keychain. Anyone who can read your user profile can read them, so treat that file as being as sensitive as the keys themselves. Moving them to the keychain is scheduled work, not a thing already done."
+      "in the database below, not encrypted or in your OS keychain. Anyone who can read your user profile can read them. Moving them to the keychain is planned."
     ]
   },
   {
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Chat locks",
-    "description": "Lock a chat from its right-click menu in the sidebar. The app password opens every chat locked with it, and any chat with its own password too — the way back into one whose password is forgotten. While a chat is locked and nobody has it open, its messages, title and files are encrypted on disk, so a forgotten password loses the chat. Agents can lock a chat, never unlock one or set a password.",
+    "description": "Lock a chat from its right-click menu. The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.",
     "keywords": [
+      "idle",
+      "tray",
       "Lock again after",
-      "Idle: no keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.",
+      "Idle means no input on that screen, or the window is in the tray.",
       "minutes",
       "An app password is set.",
       "No app password yet.",
-      "Passwords are set and changed only in the app window on this computer (open it from the tray icon), so nothing reaching the app over the network can set one.",
+      "Set only in the app window on this computer, never over the network.",
       "Current app password",
       "New app password",
       "App password",
@@ -1642,8 +1739,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Database",
-    "description": "Deleted chats leave free space inside the file. Compacting (SQLite VACUUM) gives it back to the disk. It only runs while no chat is working.",
+    "description": "Gives deleted chats' space back to the disk. Runs only while no chat is working.",
     "keywords": [
+      "vacuum",
+      "sqlite",
+      "compact",
       "Loading…",
       "Chats",
       "Messages",
@@ -1668,7 +1768,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "chat",
       ", including deleted chats",
       "of input served from cache",
-      "Counted for chats since 0.23.2; earlier chats' writes weren't kept",
+      "Counted since 0.23.2",
       "written to cache"
     ]
   },
@@ -1678,11 +1778,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Plaintext markdown storage",
     "description": "Every chat as an editable.md file, synced both ways.",
     "keywords": [
-      "Store chats as markdown files",
+      "Store chats as markdown",
       "Files sync two-way with the database.",
       "Choose an output folder below to start.",
       "Choose folder…",
-      "Stop mirroring to that folder",
+      "Stop mirroring",
       "No output folder set",
       "The old folder",
       "still has",
@@ -1699,12 +1799,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "File checkpoints",
-    "description": "Files as they were before each turn, so it can be reverted.",
+    "description": "Files before each turn, for reverting.",
     "keywords": [
       "Turns kept",
       "On disk",
-      "Size ceiling (MB) — 0 for no limit",
-      "Keep for (days) — 0 to keep forever",
+      "Size limit (MB, 0 = none)",
+      "Keep for (days, 0 = forever)",
       "Apply limits now"
     ]
   },
@@ -1712,14 +1812,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Settings backup & transfer",
-    "description": "Providers, zones, skills, MCP servers, memories and preferences as one file. Chats are not included.",
+    "description": "Providers, zones, skills, MCP servers, memories and preferences in one file. No chats.",
     "keywords": [
-      "Include API keys and tokens",
-      "The exported file will contain your provider keys and MCP tokens in plain text — keep it somewhere safe.",
-      "Provider keys and MCP server values are left out; you'll re-enter them on the other machine.",
+      "Include keys and tokens",
+      "The file holds your keys and MCP tokens in plain text. Keep it safe.",
+      "Provider keys and MCP values are left out.",
       "Choose what to include",
       "Preferences",
-      "send key, tool approval, layout and voice (not this machine's API or window settings)",
+      "send key, tool approval, layout and voice (not API or window settings)",
       "Appearance",
       "theme, colours, fonts",
       "what the model has remembered about you",
@@ -1727,7 +1827,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Skills",
       "selected zone",
       "use a provider you haven't included (",
-      "). They'll import without a provider unless the other install already has one with a matching name.",
+      "). They import without a provider unless the other install has a matching one.",
       "Export settings…",
       "Import settings…"
     ]
@@ -1736,13 +1836,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Packs",
-    "description": "Share zones, skills, MCP servers, saved runs, automations and boards as one file a friend can install. API keys, tokens, passwords and your folder paths are never put in.",
+    "description": "Share zones, skills, MCP servers, saved runs, automations and boards as one file. API keys, tokens, passwords and folder paths are never included.",
     "keywords": [
+      "friend",
+      "install",
+      "updates",
+      "github",
       "Library",
-      "A GitHub repo of packs (yours or a friend’s). Its packs appear in the zone library, with updates. Leave empty for none.",
+      "A GitHub repo of packs. They appear in the zone library.",
       "Choose what to share",
       "Pack name (optional)",
-      "A zone brings the MCP servers its tools use; a saved run or an automation brings its zones.",
+      "A zone brings its MCP servers; a run or automation brings its zones.",
       "Zones",
       "zoneIds",
       "Skills",
@@ -1759,7 +1863,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Save pack…",
       "Install a pack…",
       "Install “",
-      "Skills arrive switched on, automations paused; zones use the chat's model.",
+      "Skills arrive on, automations paused.",
       "Install",
       "Cancel",
       "Installed",
@@ -1771,7 +1875,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Import chats",
-    "description": "From ChatGPT (Settings → Data controls → Export), Claude.ai (Settings → Privacy → Export data), or a Claude Code or Codex session file. Pick the zip as it came, or the conversations.json inside it. Importing a file twice adds nothing.",
+    "description": "From ChatGPT or Claude.ai exports (the zip or conversations.json), or a Claude Code or Codex session file. Importing twice adds nothing.",
     "keywords": [
       "Zone",
       "None",
@@ -1786,8 +1890,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Reset",
     "description": "Deletes everything. The app exits and starts fresh.",
     "keywords": [
+      "attached files",
       "This cannot be undone.",
-      "All chats, messages, zones, projects, tags, providers and attached files will be permanently deleted. The app will exit immediately after.",
+      "Permanently deletes all chats, zones, projects, tags, providers and attached files, then exits.",
       "Cancel",
       "Yes, delete everything and exit",
       "Deleting… the app will exit shortly."

@@ -192,7 +192,7 @@ export function PromptSections({
         <button
           type="button"
           onClick={() => set(lean ? {} : leanSwitches(tools))}
-          title="For small local models: only the sections these tools need, and one-sentence tool descriptions"
+          title="For small local models: fewer sections, shorter tool descriptions"
           className={`ml-auto rounded border px-2 py-0.5 ${lean ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}
         >
           {lean ? "Lean ✓" : "Lean"}
@@ -244,7 +244,7 @@ export function PromptSections({
             );
           })}
           <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
-            The zone's own prompt and plan mode are always sent. "Not sent here" means this zone or chat has nothing for that section.
+            The zone's prompt and plan mode are always sent. “Not sent here”: nothing for that section.
             {Object.keys(zone).length > 0 && (
               <>
                 {" "}
@@ -276,7 +276,7 @@ export function PromptSectionDefaults() {
     <section>
       <h3 className="mb-1 text-sm font-medium">System prompt sections</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        What every zone's system prompt may include. A zone can override each one in its editor (More options → Request size), where sizes are shown.
+        What every zone's system prompt may include. A zone can override each.
       </p>
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         {SECTION_SWITCHES.map((s) => (

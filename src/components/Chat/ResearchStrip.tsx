@@ -219,14 +219,14 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
         <button
           onClick={() => focusWorkspace("research")}
           className={`hidden shrink-0 rounded px-1.5 py-0.5 sm:block ${CHROME_QUIET}`}
-          title="Every research run in this chat, in the workspace's Research section"
+          title="Every research run in this chat"
         >
           All research
         </button>
         <button
           onClick={() => { hidden.add(run.id); rerender((n) => n + 1); }}
           aria-label="Hide the research card"
-          title="Hide this card. The run carries on, and stays in the Research section"
+          title="Hide this card; the run carries on"
           className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}
         >
           <X size={12} />
@@ -245,8 +245,7 @@ export function ResearchSection({ chatId }: { chatId: string }) {
   if (runs.length === 0) {
     return (
       <p className="text-[11px] text-[var(--color-text-muted)]">
-        No research in this chat yet. Press the telescope in the composer, or type /research and a question: the agent
-        searches and reads pages on a budget, then answers with its sources.
+        No research here yet. Press the telescope or type /research.
       </p>
     );
   }

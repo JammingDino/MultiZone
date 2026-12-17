@@ -17,7 +17,7 @@ import { errorText } from "@/lib/errors";
 
 /** Said wherever a lock is set: what is encrypted, and when (0.21, `chat_lock/seal.rs`). */
 const ENCRYPTION =
-  "While it's locked and nobody has it open, its messages, title and files are encrypted on disk, and search can't see it.";
+  "While locked and closed, its messages, title and files are encrypted on disk and hidden from search.";
 
 const INPUT =
   "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
@@ -163,8 +163,8 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
         <p className="text-xs text-[var(--color-text-muted)]">
           {perChat && appPasswordSet
             ? "Forgot it? The app password opens this chat too."
-            : "A forgotten password can't be recovered here; the chat can still be deleted."}
-          {" "}It locks again when you lock it, after a while without use, or when the app restarts.
+            : "A forgotten password can't be recovered; the chat can still be deleted."}
+          {" "}It locks again when you lock it, after idling, or on restart.
         </p>
       </form>
     </div>
@@ -232,7 +232,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
           <p className="text-xs text-[var(--color-text-muted)]">
             {ENCRYPTION}
             {mode === "chat"
-              ? " Forget this password and only the app password can open it, if one was set before you lock it."
+              ? " Forget it and only the app password (if set before locking) can open this."
               : " Forget the app password and the chat is lost: nobody can decrypt it."}
           </p>
           {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
@@ -321,7 +321,7 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-xs text-[var(--color-text-muted)]">
-            This chat is locked. Enter its password, or the app password, to delete it and its branches. This can't be undone.
+            Locked. Enter its password or the app password to delete it and its branches. This can't be undone.
           </p>
           <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />

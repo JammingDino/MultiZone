@@ -440,7 +440,7 @@ function ProjectForm({
                     setDrawing(false);
                   }
                 }}
-                title="Have the model draw an SVG icon for this project. It is kept in the icon picker under Generated."
+                title="Have the model draw an icon. It's kept under Generated."
                 className="mt-1 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] disabled:opacity-60"
               >
                 {drawing ? <Loader2 size={11} className="animate-spin" /> : <PenTool size={11} />}
@@ -473,8 +473,7 @@ function ProjectForm({
             <div>
               <div className="text-sm font-medium">Study project</div>
               <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                Chats answer only from this project's sources and say when they don't cover
-                something. Adds flashcards with spaced review, quizzes, and a Study tab.
+                Chats answer only from this project's sources. Adds flashcards, quizzes and a Study tab.
               </div>
             </div>
           </div>
@@ -646,7 +645,7 @@ function ProjectForm({
               <ReviewerModel value={review} onChange={setReview} />
             </div>
           )}
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">A read-only agent checks each response that changed files and flags it only when something looks wrong.</p>
+          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">A read-only agent checks file changes and flags problems.</p>
         </div>
         </>)}
 
@@ -657,8 +656,7 @@ function ProjectForm({
           <KnowledgeSection project={project} />
         ) : (
           <div className="mt-4 rounded border border-dashed border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">
-            <Database size={13} className="mb-1 inline" /> Knowledge (document search) can be set
-            up here after you create the project and give it a directory.
+            <Database size={13} className="mb-1 inline" /> Set up Knowledge here once the project has a directory.
           </div>
         )}
         </>)}
@@ -850,7 +848,7 @@ function KnowledgeSection({ project }: { project: Project }) {
           <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-500" />
           <span>
             {indexed
-              ? "Applying this discards the current index — the vectors belong to the old model — and rebuilds it with the new one."
+              ? "Applying this discards the current index and rebuilds it with the new model."
               : "Apply the embedding settings, then index the directory."}
           </span>
         </div>

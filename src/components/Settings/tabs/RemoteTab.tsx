@@ -104,14 +104,14 @@ export function RemoteTab() {
 function PhoneMode() {
   const on = phoneMode() === "computer";
   return (
-    <section className="rounded-lg border border-[var(--color-border)] p-3">
+    <section className="rounded-lg border border-[var(--color-border)] p-3" data-search="api-key|cli providers|local mcp">
       <h3 className="mb-1 text-base font-medium">Connect to my computer <HelpLink topic="phone-and-pairing" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
       <ToggleRow
-        label={on ? "On: this phone is a remote for your computer" : "Off: this phone works on its own"}
+        label={on ? "On: use your computer from this phone" : "Off: this phone works on its own"}
         description={
           on
-            ? "Chats, files and tools are the computer's, over your network or Tailscale. Turn off to use the phone on its own."
-            : "Chat, web search, memory, knowledge, plans, research and hosted MCP servers run here, with API-key providers saved on this phone. Files, the shell, MCP servers that start a program and CLI providers need the computer."
+            ? "Chats, files and tools come from the computer. Off: the phone works alone."
+            : "Chat, search, memory, knowledge and hosted MCP run here. Files, the shell, local MCP and CLI providers need the computer."
         }
         checked={on}
         onChange={(v) => void setPhoneMode(v ? "computer" : "standalone")}
@@ -141,7 +141,7 @@ function PhoneSync() {
       <h3 className="mb-1 text-base font-medium">Sync with my computer</h3>
       <ToggleRow
         label="Sync chats"
-        description="When this phone can reach your paired computer (same network or Tailscale), chats, tags, memories and plans are copied both ways. Nothing goes through anyone else's servers. Providers and keys stay on each device."
+        description="Chats, tags, memories and plans copy both ways when your computer is reachable. Nothing goes through anyone else's servers. Providers and keys stay on each device."
         checked={enabled}
         onChange={(v) => void setAppSettings({ phoneSync: v })}
       />
@@ -176,7 +176,7 @@ function OpenIn() {
       <h3 className="mb-1 text-sm font-medium">Open MultiZone in</h3>
       <ToggleRow
         label="Your browser"
-        description={readOnly ? "Change this on the computer itself." : "Starts in the tray without the window and opens a tab in your default browser, signed in for this computer only. Takes effect the next time MultiZone starts. The tray icon can open the app window at any time."}
+        description={readOnly ? "Change this on the computer itself." : "Starts in the tray and opens a browser tab signed in on this computer only. Applies at next start."}
         checked={openIn === "browser"}
         onChange={(v) => { if (!readOnly) void setAppSettings({ openIn: v ? "browser" : "window" }); }}
       />
@@ -191,7 +191,7 @@ function OpenIn() {
       )}
       {inBrowser && (
         <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">
-          Some things need the app window: unlocking locked chats, setting up local dictation, and the API and remote-access switches below.
+          The app window is needed to unlock chats, set up dictation and change the switches below.
         </p>
       )}
     </section>
@@ -211,10 +211,10 @@ function LiveSharing() {
     else setDraft(String(cap));
   };
   return (
-    <section>
+    <section data-search="funnel|public link|spending cap|daily limit|guest tools">
       <h3 className="mb-1 text-sm font-medium">Live sharing</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale.
+        Share a chat from its header: guests on your network or Tailscale join live from a link. You pay for their messages, up to a daily limit each. A public link is off by default.
       </p>
       <label className="flex items-center gap-2 text-xs">
         Daily limit per guest, $
@@ -223,7 +223,7 @@ function LiveSharing() {
       </label>
       <div className="mt-3 text-xs font-medium">Tools for guests</div>
       <p className="mb-1 text-xs text-[var(--color-text-muted)]">
-        While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat.
+        While shared, the agent gets only the tools ticked here, never files, commands, the browser, MCP servers, memories or settings.
       </p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {GUEST_SAFE.map((t) => (

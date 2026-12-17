@@ -1588,7 +1588,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     // A keyboard's paste may always read it. What was copied on a board could be older than the screenshot, so it isn't pasted as if it were.
     if (got.blocked && !phoneNow()) { pasteSpot.current = where; setNote(`The menu can't read the clipboard here. Press ${MOD}V and it goes in this spot.`); return; }
     const pasted = pasteClip(where);
-    if (got.blocked) setNote(pasted ? "The clipboard can't be read here, so this is what you last copied on a board." : "This phone doesn't let the menu read the clipboard. Words can be pasted into a text box.");
+    if (got.blocked) setNote(pasted ? "The clipboard can't be read here, so this is what you last copied on a board." : "This phone won't let the menu read the clipboard. Paste into a text box.");
     else if (!pasted) setNote("The clipboard is empty.");
   };
 
@@ -3179,7 +3179,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <button key={t} type="button" role="menuitemradio" aria-checked={tool === t} aria-label={label} title={label} onClick={() => pickTool(t, fly.g)} className={railCls(tool === t)}><Icon size={18} /></button>
           ))}
           {fly.g === "link" && (
-            <button type="button" role="menuitem" aria-label="Lay out as a tree" title="Lay out what hangs off the selected item as a tree (Tab adds a child, Enter a sibling)" disabled={selN !== 1 || !bindableSel()} onClick={() => { setFly(null); void layoutTree(); }}
+            <button type="button" role="menuitem" aria-label="Lay out as a tree" title="Lay out the selected item as a tree (Tab adds a child, Enter a sibling)" disabled={selN !== 1 || !bindableSel()} onClick={() => { setFly(null); void layoutTree(); }}
               className={`${railCls(false)} disabled:opacity-40`}><Network size={18} /></button>
           )}
           {fly.g === "insert" && (
@@ -3392,7 +3392,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
-          {!inkCtx && !picked.length && !noteCtx && tool !== "eraser" && !(tool === "measure" && measured) && <p className="pr-4 text-[var(--color-text-muted)]">{tool === "select" || tool === "lasso" ? "Pick something to style it. Double-click bare board for text." : tool === "laser" ? "A red dot to point with; nothing is drawn." : tool === "measure" ? ("Drag between two points. To scale a PDF or picture, measure a length you know, then type its real length under Calibrate.") : tool === "mpath" ? "Tap along the path; tap the last point again, or press Enter, to finish." : tool === "marea" ? "Tap round the outline; tap the last point again, or press Enter, to finish." : "Nothing to set for this tool."}</p>}
+          {!inkCtx && !picked.length && !noteCtx && tool !== "eraser" && !(tool === "measure" && measured) && <p className="pr-4 text-[var(--color-text-muted)]">{tool === "select" || tool === "lasso" ? "Pick something to style it. Double-click bare board for text." : tool === "laser" ? "A red dot to point with; nothing is drawn." : tool === "measure" ? ("Drag between two points. To scale a PDF or picture, measure a known length, then type it under Calibrate.") : tool === "mpath" ? "Tap along the path; tap the last point again, or press Enter, to finish." : tool === "marea" ? "Tap round the outline; tap the last point again, or press Enter, to finish." : "Nothing to set for this tool."}</p>}
         </aside>
         </div>
         </div>
@@ -3488,7 +3488,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
           </span>
         )}
-        <button type="button" aria-label="Notebook" title={notebookId ? "The meeting notebook: recording, transcript, speakers, to-dos" : "Record a meeting: transcript, speakers, a write-up with decisions and to-dos on this board"} aria-pressed={notebookOut} onClick={() => (notebookOut ? setApp({ boardNotebookShown: false }) : void openNotebook())}
+        <button type="button" aria-label="Notebook" title={notebookId ? "The meeting notebook: recording, transcript, speakers, to-dos" : "Record a meeting: transcript and write-up on this board"} aria-pressed={notebookOut} onClick={() => (notebookOut ? setApp({ boardNotebookShown: false }) : void openNotebook())}
           className={`rounded ${notebookOut ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><NotebookPen /></button>
         <button type="button" aria-label="History" title="Versions of this board: step back, restore (Ctrl+Shift+H)" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p ? null : "history"))}
           className={`rounded ${panel === "history" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><History /></button>

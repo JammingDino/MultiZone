@@ -21,7 +21,7 @@ function MailSources() {
   return (
     <div data-testid="everything-mail-settings">
       <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Email</div>
-      {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox is connected. Add one under Automations (New email, or Google), then tick it here. Email is never indexed until you do.</p>}
+      {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox connected. Add one under Automations, then tick it here. Email is never indexed until you do.</p>}
       {list?.map((m) => (
         <div key={m.id} className="mb-2 rounded border border-[var(--color-border)] p-2">
           <ToggleRow label={`Search ${m.label}`} description={m.enabled ? `${m.indexed} messages in Everything${m.error ? ` · ${m.error}` : ""}` : "Off: nothing from this mailbox is read."} checked={m.enabled} onChange={(v) => save(m, { enabled: v })} />
@@ -36,7 +36,7 @@ function MailSources() {
                 <input type="date" className="input" defaultValue={dayInput(m.fromDate)} onBlur={(e) => e.target.value !== dayInput(m.fromDate) && save(m, { fromDate: e.target.value ? Date.parse(e.target.value) : null })} />
               </label>
               <div className="col-span-2 narrow:col-span-1">
-                <ToggleRow label="Find decisions and to-dos in this mail" description="Sends each new message to the model chosen above, so email needs one set there. Off by default." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
+                <ToggleRow label="Find decisions in this mail" description="Sends each new message to the model above. Off by default." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
               </div>
             </div>
           )}
@@ -60,12 +60,12 @@ export function EverythingSettings() {
   useEffect(() => { void loadOptouts().then(() => redraw((n) => n + 1)); }, []);
 
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-2" data-search="mailbox|ollama|lm studio|embedding|decisions|people|topics">
       <h3 className="text-sm font-medium">Everything</h3>
       <p className="text-xs text-[var(--color-text-muted)]">
-        One search over your chats, boards, memories and files, with the decisions and to-dos in your chats, the people and topics that keep coming up, and email from each mailbox you tick below. Locked chats are never included.
+        One search over chats, boards, memories, files, decisions, people and the mailboxes you tick below. Locked chats are never included.
       </p>
-      <ToggleRow label="Index chats, boards and memories" description="Off stops indexing; what is indexed stays searchable." checked={b.enabled} onChange={(v) => save({ enabled: v })} />
+      <ToggleRow label="Index chats and boards" description="Off stops indexing; what is indexed stays searchable." checked={b.enabled} onChange={(v) => save({ enabled: v })} />
       <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
         <label className="block">
           <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Local embedding provider</div>
@@ -80,7 +80,7 @@ export function EverythingSettings() {
             onBlur={(e) => e.target.value.trim() !== (b.embedModel ?? "") && save({ embedModel: e.target.value.trim() || null })} />
         </label>
       </div>
-      <p className="text-[11px] text-[var(--color-text-muted)]">Only a model on this computer or your network (Ollama, LM Studio) is used, so your chats are never sent to a cloud embedding service. Changing it rebuilds the index.</p>
+      <p className="text-[11px] text-[var(--color-text-muted)]">Uses only a model on this computer or your network, never a cloud service. Changing it rebuilds the index.</p>
       <ToggleRow label="Find decisions and to-dos" description={`Reads a chat once it has been quiet for ${b.quietMinutes} minutes, at most ${b.perHour} chats an hour.`} checked={b.extract} onChange={(v) => save({ extract: v })} />
       {b.extract && (
         <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
@@ -120,7 +120,7 @@ export function EverythingSettings() {
               </label>
             ))}
           </div>
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">A single chat can be left out from its pane menu (Include in Everything).</p>
+          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Leave one chat out from its pane menu.</p>
         </div>
       )}
     </section>
