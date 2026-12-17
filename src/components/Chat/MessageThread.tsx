@@ -121,10 +121,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     if (!c || !rows || c.clientHeight === 0 || jumpingRef.current) return;
     for (const el of rowEls()) if (el.dataset.key) heightsRef.current.set(el.dataset.key, el.getBoundingClientRect().height);
     const a = anchorRef.current;
-    // A scroll that moved the view while following (focus moving up a turn) is left where it went, as before.
-    if (from === "scroll") { /* the reader's own place */ }
-    else if (pinnedRef.current) c.scrollTop = c.scrollHeight;
-    else if (a) {
+    // A scroll is the reader's (or focus moving up a turn while following, left where it went, as before).
+    if (from !== "scroll" && pinnedRef.current) c.scrollTop = c.scrollHeight;
+    else if (from !== "scroll" && a) {
       const el = rowEls().find((r) => r.dataset.key === a.key);
       const d = el ? el.getBoundingClientRect().top - c.getBoundingClientRect().top - a.top : 0;
       if (Math.abs(d) >= 0.5) c.scrollTop += d;
@@ -149,10 +148,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   useEffect(() => {
     const c = containerRef.current;
     if (!c) return;
-    const onScroll = () => {
-      if (!pinnedRef.current) recordAnchor();
-      layoutPassRef.current("scroll");
-    };
+    const onScroll = () => layoutPassRef.current("scroll");
     // Keyboard focus in a turn keeps that turn drawn while it is near.
     const onFocus = (e: FocusEvent) => {
       const row = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-i]") : null;
@@ -169,7 +165,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       c.removeEventListener("focusin", onFocus);
       c.removeEventListener("focusout", onBlur);
     };
-  }, [recordAnchor]);
+  }, []);
   const pad = useMemo(() => spacers(sizesNow(), { start, end }), [sizesNow, start, end]);
 
   // In side-by-side columns mode, the thread widens so each column can grow up
