@@ -131,7 +131,7 @@ export function ApiTab() {
     <div className="flex flex-col gap-6">
       <section>
         <h3 className="mb-1 text-sm font-medium">Local HTTP API</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">A REST + SSE API for everything the app does. Local only unless remote access is on.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">A REST API for everything the app does. Local unless remote access is on.</p>
         {/* Rebinding is window-only (it could cut off the tab asking), as on Phone & remote. */}
         {inBrowser && (
           <p className="mb-3 rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>
@@ -168,7 +168,7 @@ export function ApiTab() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Network access</h3>
-        <p className="mb-2 text-xs text-[var(--color-text-muted)]">Open MultiZone in a browser on another machine by typing this computer's address, then pair it like a phone.</p>
+        <p className="mb-2 text-xs text-[var(--color-text-muted)]">Open MultiZone in a browser on another machine and pair it like a phone.</p>
         {/* Read per request by the server, so no restart: just the setting. */}
         <ToggleRow
           label="Serve the app to browsers"

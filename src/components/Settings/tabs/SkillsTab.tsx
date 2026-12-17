@@ -111,7 +111,7 @@ export function SkillsTab() {
               : `${pendingReview.length} skills written by zones are waiting for your review`}
           </div>
           <div className="mt-0.5 text-[var(--color-text-muted)]">
-            They are disabled — no agent can load them until you enable them below.
+            Disabled until you enable them below.
           </div>
         </div>
       )}
@@ -321,7 +321,7 @@ function SkillPacksSection() {
 
       {packs.length === 0 ? (
         <div className="mt-3 rounded border border-dashed border-[var(--color-border)] p-4 text-xs text-[var(--color-text-muted)]">
-          No skill folders found. Install one into the skills folder, or add a folder that already has some.
+          No skills found. Install one, or add a folder that has some.
         </div>
       ) : (
         <div className="mt-3 flex flex-col gap-2">

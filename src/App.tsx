@@ -280,7 +280,7 @@ export default function App() {
     return (
       <div className="flex h-full w-full items-center justify-center p-6 text-center text-sm text-[var(--color-text-muted)]">
         {remote.browserEnded
-          ? "This tab's session ended when MultiZone closed or restarted. Open MultiZone again (or use its tray icon → Open in browser) for a new one."
+          ? "This session ended when MultiZone closed. Open it again (tray icon → Open in browser)."
           : "Signing in…"}
       </div>
     );

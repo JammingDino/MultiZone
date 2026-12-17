@@ -93,7 +93,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
           </>
         ) : (
           <p className="text-[10px] leading-relaxed text-[var(--color-text-muted)]">
-            Neither the provider, the models.dev catalogue nor the model's name says how much it can carry.
+            Unknown: neither the provider, models.dev nor the name says.
           </p>
         )}
       </div>
@@ -217,7 +217,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
           </div>
           {u.limitState === "over" && (
             <p className="mt-1 text-[10px] text-[var(--color-danger)]">
-              Reached — nothing further runs in this session until the limit is raised.
+              Reached. Nothing runs until the limit is raised.
             </p>
           )}
         </div>
@@ -270,7 +270,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
  *  not mistaken for something the server promised. */
 const WINDOW_SOURCE: Record<NonNullable<ContextUsage["contextWindow"]>["source"], string> = {
   provider: "Reported by the provider's models endpoint.",
-  ollama: "Reported by Ollama for this model — a Modelfile num_ctx if it has one, else the architecture's limit.",
+  ollama: "Reported by Ollama: the Modelfile's num_ctx, else the model's limit.",
   lmstudio: "Reported by LM Studio for this model.",
   catalog: "From the models.dev catalogue; the provider itself does not say.",
   heuristic: "Guessed from the model's name — the usual figure for its family.",

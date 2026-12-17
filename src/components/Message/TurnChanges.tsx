@@ -314,7 +314,7 @@ function FileRow({
         {checkpoint?.diverged && (
           <span
             className="flex shrink-0 items-center gap-1 text-amber-500"
-            title="This file has been edited since the assistant wrote it — reverting would discard that edit"
+            title="Edited since the assistant wrote it. Reverting would discard that edit."
           >
             <TriangleAlert size={12} />
             edited since

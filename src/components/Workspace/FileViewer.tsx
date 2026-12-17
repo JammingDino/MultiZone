@@ -460,7 +460,7 @@ function ImagePreview({
   if (!url) {
     return (
       <Notice icon={<AlertCircle size={12} />}>
-        Images open on the desktop app only. Use the arrow above to open this one in its own app.
+        Images open on desktop only. Use the arrow above to open it in its own app.
       </Notice>
     );
   }
@@ -578,7 +578,7 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
   if (!url) {
     return (
       <Notice icon={<AlertCircle size={12} />}>
-        PDFs open on the desktop app only. Use the arrow above to open this one in its own app.
+        PDFs open on desktop only. Use the arrow above to open it in its own app.
       </Notice>
     );
   }

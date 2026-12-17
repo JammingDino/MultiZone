@@ -87,8 +87,7 @@ export function UpdateSection() {
           <div className="flex items-start gap-2 text-xs">
             <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-500" />
             <span className="text-[var(--color-text)]">
-              Version {u.version} is installed. Restart to finish — any unsent message or running
-              turn is lost on restart, so finish what you are doing first.
+              Version {u.version} is installed. Restart to finish. Unsent messages and running turns are lost.
             </span>
           </div>
         )}
@@ -144,7 +143,7 @@ export function UpdateSection() {
         />
         <ToggleRow
           label="Show what's new after an update"
-          description="Shows the release notes once, the first time MultiZone starts on a new version."
+          description="Shows the release notes after an update."
           checked={whatsNew}
           onChange={(v) => void setAppSettings({ whatsNew: v })}
         />

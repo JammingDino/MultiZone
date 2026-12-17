@@ -375,8 +375,7 @@ function ComputerList({
           the confusion per-device revocation exists to prevent. */}
       {confirming && (
         <p className="mb-4 text-xs text-[var(--color-text-muted)]">
-          Forgetting only affects this phone. The computer still lists it as paired until you
-          revoke it there, under Settings → Phone &amp; remote.
+          Only this phone forgets. The computer keeps it as paired until you revoke it in Settings → Phone & remote.
         </p>
       )}
 
@@ -502,8 +501,7 @@ function FindComputer({
         ))}
         {scanned && !scanning && found.length === 0 && (
           <div className="rounded-lg border border-[var(--color-border)] px-3.5 py-3 text-sm text-[var(--color-text-muted)]">
-            No computers found. Check that remote access is switched on there, that both devices
-            are on the same Wi-Fi, or type the address below.
+            No computers found. Check remote access is on and both devices share Wi-Fi, or type the address.
           </div>
         )}
       </div>
@@ -725,8 +723,7 @@ function NameDevice({
   return (
     <>
       <p className="mb-5 text-sm leading-relaxed text-[var(--color-text-muted)]">
-        Connected. This is what your computer will call this device in its list — the name you
-        will look for when you want to revoke it.
+        Connected. Your computer lists this device under this name.
       </p>
 
       <input

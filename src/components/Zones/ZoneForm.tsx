@@ -866,7 +866,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               </Field>
             )}
             <p className="text-[11px] text-[var(--color-text-muted)]">
-              Follow the chat runs on the chat's model: the composer's pick, else the base zone's. Pick a provider to pin one.
+              Follow the chat uses the chat's model. Pick a provider to pin one.
             </p>
           </Popover>
         </Group>
@@ -972,7 +972,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           </button>
           {readOnly && (
             <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
-              Read-only: only tools that cannot change anything are offered, whatever is ticked. MCP tools you tick still apply.
+              Read-only: only tools that can't change anything are offered. MCP tools you tick still apply.
             </p>
           )}
           {toolsOpen && (
@@ -1052,7 +1052,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                     className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]"
                                     title={
                                       calls === 0
-                                        ? "This zone has never called this tool. It still costs context on every turn."
+                                        ? "Never called. It still costs context every turn."
                                         : `Called ${calls}×${errors > 0 ? `, ${errors} failed` : ""}`
                                     }
                                   >
@@ -1127,10 +1127,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                     </div>
                                   ))}
                                   <p className="text-[10px] text-[var(--color-text-muted)]">
-                                    Leave a box empty to use the built-in description shown as
-                                    placeholder text. This is what the model reads to decide when and
-                                    how to call the tool — rewriting it is the most direct way to fix a
-                                    model that ignores a tool or uses it wrongly.
+                                    Empty uses the built-in description. This is what the model reads to decide when to call the tool.
                                   </p>
                                 </div>
                               )}
@@ -1216,7 +1213,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {/* The agent's browser has its own switch here so it isn't buried in the tool tree (Web group). */}
           <ToggleRow
             label="Use a browser"
-            description="The agent drives Chrome or Edge in a fresh, signed-out profile. You can watch it, take over and hand back."
+            description="The agent drives Chrome or Edge in a fresh, signed-out profile. You can watch and take over."
             checked={tools.includes("browser")}
             onChange={() => toggleTool("browser")}
           />
@@ -1224,7 +1221,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {tools.includes("ask_user") && (
             <ToggleRow
               label="Ask me questions while it works"
-              description="It pauses to ask when a choice is yours. Off: it decides for itself. Scheduled runs and sub-agents never wait for you."
+              description="It asks when a choice is yours. Off: it decides itself. Scheduled runs and sub-agents never wait."
               checked={askUserOn}
               onChange={(on) => {
                 try {
@@ -1239,7 +1236,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {tools.includes("browser") && (
             <ToggleRow
               label="Keep this zone's browser logged in"
-              description="Cookies and logins stay in a profile for this zone between runs, never yours. Wipe it in Settings → Runs."
+              description="Cookies and logins stay in this zone's own profile, never yours. Wipe it in Settings → Runs."
               checked={browserKept}
               onChange={(on) => {
                 try {
@@ -1255,7 +1252,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             <span>
               Nudge when the agent asks instead of acting
               <span className="block text-[11px] text-[var(--color-text-muted)]">
-                A reply that only asks "Shall I go ahead?" is sent back once to do the work.
+                A reply that only asks “Shall I go ahead?” is sent back once.
               </span>
             </span>
             <select
@@ -1282,7 +1279,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 Sandbox shell commands
                 <span className="block text-[11px] text-[var(--color-text-muted)]">
                   {IS_MAC
-                    ? "Sandboxed commands can write only inside the project, added folders, temp and tool caches."
+                    ? "Commands write only in the project, added folders and temp."
                     : "Not available on this OS yet: commands run with your normal rights."}
                 </span>
               </span>
@@ -1314,7 +1311,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               <span>
                 Load MCP tools on demand
                 <span className="block text-[11px] text-[var(--color-text-muted)]">
-                  Many MCP tools are listed by name and loaded when the agent searches for them, so each request is smaller.
+                  MCP tools load when the agent searches for them. Smaller requests.
                 </span>
               </span>
               <select
@@ -1340,7 +1337,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {/* Leader and worker, option A: `lead` in the tool config gives the zone `consult_lead`. */}
           <ToggleRow
             label="Check in with a lead"
-            description="A stronger model checks its plan and its final answer, and steps in when it loops. A few lines each time."
+            description="A stronger model checks the plan and final answer, and steps in on loops."
             checked={lead !== null}
             onChange={(on) => setLead(on ? {} : null)}
           />
@@ -1363,20 +1360,20 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             <>
               <ToggleRow
                 label="Sub-agents only when I ask"
-                description="When off, it starts helpers and asks other zones on its own if it judges them useful."
+                description="Off: it starts helpers and asks other zones on its own."
                 checked={agentsMode === "on_request"}
                 onChange={(on) => setToolConfig(setAgentsMode(toolConfig, on ? "on_request" : "auto"))}
               />
               {agentsMode === "on_request" && promptUsesAgents(systemPrompt) && (
                 <p className="mb-1 text-[11px] text-amber-500">
-                  This zone's instructions mention sub-agents, but it only gets them on messages that ask.
+                  Its instructions mention sub-agents, but it gets them only when asked.
                 </p>
               )}
             </>
           )}
           <ToggleRow
             label={<span className="flex items-center gap-1.5">Lead a team <Crown size={12} className="text-amber-500" /></span>}
-            description="Hands parts of a question to other zones and merges their answers (a Response Leader)."
+            description="Hands parts to other zones and merges their answers."
             checked={isLeader}
             onChange={(on) => {
               setIsLeader(on);
@@ -1407,7 +1404,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                     value={fallbackZoneId ?? ""}
                     onChange={(e) => setFallbackZoneId(e.target.value || null)}
                     className="input"
-                    title="A zone that answers when this zone's provider fails. Pick one on a different provider."
+                    title="Answers if this zone's provider fails. Pick a different provider."
                   >
                     <option value="">No backup: the turn ends</option>
                     {zones.filter((z) => z.id !== zone?.id).map((z) => (
@@ -1554,7 +1551,7 @@ function CostGroup({ model, local }: { model: string; local: boolean }) {
             </div>
             <p className="text-[var(--color-text-muted)]">
               {!priced && local ? "Runs on your own computer, so it counts as free. " : ""}
-              Shared by every zone on this model. A cost the provider reports is used first.{" "}
+              Shared by every zone on this model. A provider-reported cost wins.{" "}
               <button type="button" onClick={() => setSettingsTab("usage")} className="text-[var(--color-accent)] hover:underline">All prices</button>
             </p>
           </>

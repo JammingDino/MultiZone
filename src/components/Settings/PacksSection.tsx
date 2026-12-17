@@ -114,12 +114,12 @@ export function PacksSection() {
     <section id="packs">
       <h3 className="mb-1 flex items-center gap-1.5 text-sm font-medium"><Package size={14} /> Packs</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        Share zones, skills, MCP servers, saved runs, automations and boards as one file a friend can install. API keys, tokens, passwords and your folder paths are never put in.
+        Share zones, skills, MCP servers, saved runs, automations and boards as one file. API keys, tokens, passwords and folder paths are never included.
       </p>
 
       <div className="mb-3 flex flex-col gap-1">
         <span className="text-xs font-medium">Library</span>
-        <span className="text-[11px] text-[var(--color-text-muted)]">A GitHub repo of packs (yours or a friend’s). Its packs appear in the zone library, with updates. Leave empty for none.</span>
+        <span className="text-[11px] text-[var(--color-text-muted)]">A GitHub repo of packs. They appear in the zone library.</span>
         <LibrarySourceField />
       </div>
 
@@ -136,7 +136,7 @@ export function PacksSection() {
             onChange={(e) => setSel((s) => ({ ...s, name: e.target.value }))}
             className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
           />
-          <p className="text-[11px] text-[var(--color-text-muted)]">A zone brings the MCP servers its tools use; a saved run or an automation brings its zones.</p>
+          <p className="text-[11px] text-[var(--color-text-muted)]">A zone brings its MCP servers; a run or automation brings its zones.</p>
           <PickList title="Zones" rows={zones} selected={picked("zoneIds")} onToggle={(id) => toggle("zoneIds", id)} onAll={(on) => setAll("zoneIds", zones, on)} />
           <PickList title="Skills" rows={lists.skills} selected={picked("skillIds")} onToggle={(id) => toggle("skillIds", id)} onAll={(on) => setAll("skillIds", lists.skills, on)} />
           <PickList title="Skill folders" rows={lists.folders} selected={picked("skillFolders")} onToggle={(id) => toggle("skillFolders", id)} onAll={(on) => setAll("skillFolders", lists.folders, on)} />
@@ -180,7 +180,7 @@ export function PacksSection() {
               </li>
             ))}
           </ul>
-          <div className="text-[var(--color-text-muted)]">Skills arrive switched on, automations paused; zones use the chat's model.</div>
+          <div className="text-[var(--color-text-muted)]">Skills arrive on, automations paused.</div>
           <div className="flex gap-2">
             <button onClick={install} disabled={busy} className={button}>
               {busy ? <Loader2 size={13} className="animate-spin" /> : <Package size={13} />} Install

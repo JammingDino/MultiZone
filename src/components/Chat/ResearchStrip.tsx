@@ -245,8 +245,7 @@ export function ResearchSection({ chatId }: { chatId: string }) {
   if (runs.length === 0) {
     return (
       <p className="text-[11px] text-[var(--color-text-muted)]">
-        No research in this chat yet. Press the telescope in the composer, or type /research and a question: the agent
-        searches and reads pages on a budget, then answers with its sources.
+        No research here yet. Press the telescope or type /research.
       </p>
     );
   }

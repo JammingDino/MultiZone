@@ -108,8 +108,7 @@ export function UpdatePrompt() {
             <span className="flex items-start gap-2">
               <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-500" />
               <span>
-                MultiZone {u.version} is installed. Restart to finish — any unsent message or
-                running turn is lost on restart, so finish what you are doing first.
+                MultiZone {u.version} is installed. Restart to finish. Unsent messages and running turns are lost.
               </span>
             </span>
           ) : u.stage === "error" ? (

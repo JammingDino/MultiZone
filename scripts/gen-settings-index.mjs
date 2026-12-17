@@ -125,6 +125,11 @@ const SKIP_ATTRS = /^(className|style|key|value|type|id|href|src|role|on[A-Z].*|
 function phrasesIn(scope) {
   const out = [];
   const walk = (n, skip) => {
+    // data-search="a|b": words a section no longer shows but people still type.
+    if (ts.isJsxAttribute(n) && n.name.getText() === "data-search" && n.initializer && ts.isStringLiteral(n.initializer)) {
+      for (const k of n.initializer.text.split("|")) if (k.trim()) out.push(k.trim());
+      return;
+    }
     if (ts.isJsxAttribute(n) && SKIP_ATTRS.test(n.name.getText())) return;
     // Inline handlers compare against key names and set values — not words on screen.
     if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) return;

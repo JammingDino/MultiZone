@@ -88,7 +88,7 @@ export function PackLibrary() {
       </div>
       {!view?.source ? (
         <div className="flex flex-col gap-2 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[12.5px] text-[var(--color-text-muted)]">
-          Add a GitHub repo of packs, yours or a friend’s, and they appear here with updates.
+          Add a GitHub repo of packs to list them here.
           <LibrarySourceField onSaved={() => void load()} />
         </div>
       ) : (

@@ -293,7 +293,7 @@ export function MemoryTab() {
         />
         <ToggleRow
           label="Topic map in the system prompt"
-          description="Lists the app's and the project's top-level topics, so the model can open one and file new facts under it. Topics made during a chat join the map from the next chat."
+          description="Lists top-level topics so the model can open one and file facts under it."
           checked={appSettings.memoryMap !== false}
           onChange={(v) => setAppSettings({ memoryMap: v })}
         />
@@ -312,8 +312,7 @@ export function MemoryTab() {
           </label>
         </div>
         <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-          Pinned memories count against the budget first. Past the entry cap, the oldest unpinned facts go; topics
-          never do. Past the topic cap, the model is told to reuse one.
+          Pinned memories count first. Past the cap the oldest unpinned facts go; topics never do.
         </p>
       </section>
 

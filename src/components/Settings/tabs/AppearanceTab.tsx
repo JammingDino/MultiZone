@@ -88,8 +88,8 @@ const TITLE_BARS: [TitleBarMode, string][] = [
 
 const TITLE_BAR_HINTS: Record<TitleBarMode, string> = {
   shown: "Always there, above the panes.",
-  autohide: "Slides in when the pointer reaches the top edge of the window, or when you Tab to its buttons.",
-  hidden: "Point at the top edge for the window buttons, top right. Drag the window by that edge or the grip beside them.",
+  autohide: "Appears when the pointer reaches the top edge.",
+  hidden: "Point at the top edge for window buttons. Drag by the edge.",
 };
 
 /** Effects whose "Density" slider means something. */
@@ -163,8 +163,8 @@ export function AppearanceTab() {
           value={theme.messageStyle ?? "bubble"}
           onChange={(messageStyle) => setTheme({ messageStyle })}
           options={[
-            ["bubble", "Bubble", "A bold bubble on the right, with the skills it ran in a drawer under it"],
-            ["editorial", "Editorial", "Large text with commands as keycaps, and each skill a step into the reply"],
+            ["bubble", "Bubble", "A bold bubble on the right"],
+            ["editorial", "Editorial", "Large text; commands as keycaps"],
           ]}
         />
       </section>
@@ -239,7 +239,7 @@ export function AppearanceTab() {
               )}
               <p className="text-[11px] text-[var(--color-text-muted)]">
                 {nothingBehind
-                  ? "Glass shows what is behind the panes — pick a background above to see it."
+                  ? "Pick a background above to see glass."
                   : GLASS_STYLES.find(([v]) => v === (theme.glassStyle ?? "frosted"))?.[2]}
               </p>
             </div>
@@ -247,7 +247,7 @@ export function AppearanceTab() {
 
           <ToggleRow
             label="See-through window"
-            description="Let your desktop show through MultiZone. Text stays solid."
+            description="Your desktop shows through. Text stays solid."
             checked={!!theme.windowTransparent}
             onChange={(v) => setTheme({ windowTransparent: v })}
           />
@@ -270,8 +270,8 @@ export function AppearanceTab() {
               </div>
               <p className="text-[11px] text-[var(--color-text-muted)]">
                 {IS_MAC
-                  ? `Blurred and Tinted are drawn by macOS. With Clear, opacity stays at ${Math.round(MAC_NO_BLUR_MIN_OPACITY * 100)}% or more, so muted text stays readable over what is behind.`
-                  : "Blurred and Tinted are drawn by Windows; Tinted needs Windows 11 and shows your wallpaper's colour rather than the windows behind."}
+                  ? `With Clear, opacity stays at ${Math.round(MAC_NO_BLUR_MIN_OPACITY * 100)}% or more so text stays readable.`
+                  : "Tinted needs Windows 11 and shows your wallpaper's colour."}
               </p>
             </div>
           )}
@@ -330,7 +330,7 @@ export function AppearanceTab() {
             ]}
           />
           <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">
-            A tab docks beside a chat, splits and floats like any other. While one is open, Settings always opens there.
+            Opens as a tab; docks, splits and floats like any other.
           </p>
         </div>
       </section>
@@ -368,9 +368,9 @@ export function AppearanceTab() {
         />
 
         <label className="flex flex-col gap-1">
-          <span className="text-sm font-medium">Chats listed in the sidebar</span>
+          <span className="text-sm font-medium">Chats in sidebar</span>
           <span className="text-xs text-[var(--color-text-muted)]">
-            The sidebar draws this many chats, then "Show more" (500 at a time); 0 lists them all. A very long history is slow to draw.
+            The sidebar shows this many, then “Show more”. 0 shows all (slow on a long history).
           </span>
           <NumberField value={appSettings.sidebarChatLimit} min={0} max={1_000_000} onCommit={(v) => setAppSettings({ sidebarChatLimit: v })} />
         </label>
@@ -485,7 +485,7 @@ export function AppearanceTab() {
             onChange={(pdfExportDetail) => setAppSettings({ pdfExportDetail })}
             options={[
               ["steps", "Every step",  "One card per tool call and reasoning block."],
-              ["rails", "Condensed",   "Each run of steps on one line, as the chat shows it. Plans, diagrams and files still drawn."],
+              ["rails", "Condensed",   "Each run of steps on one line. Plans, diagrams and files stay."],
               ["text",  "Text only",   "The conversation and its attachments, nothing else."],
             ]}
           />

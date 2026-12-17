@@ -63,7 +63,7 @@ export function EverythingSettings() {
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Everything</h3>
       <p className="text-xs text-[var(--color-text-muted)]">
-        One search over your chats, boards, memories and files, with the decisions and to-dos in your chats, the people and topics that keep coming up, and email from each mailbox you tick below. Locked chats are never included.
+        One search over chats, boards, memories, files, decisions, people and the mailboxes you tick below. Locked chats are never included.
       </p>
       <ToggleRow label="Index chats, boards and memories" description="Off stops indexing; what is indexed stays searchable." checked={b.enabled} onChange={(v) => save({ enabled: v })} />
       <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
@@ -80,7 +80,7 @@ export function EverythingSettings() {
             onBlur={(e) => e.target.value.trim() !== (b.embedModel ?? "") && save({ embedModel: e.target.value.trim() || null })} />
         </label>
       </div>
-      <p className="text-[11px] text-[var(--color-text-muted)]">Only a model on this computer or your network (Ollama, LM Studio) is used, so your chats are never sent to a cloud embedding service. Changing it rebuilds the index.</p>
+      <p className="text-[11px] text-[var(--color-text-muted)]">Uses only a model on this computer or your network, never a cloud service. Changing it rebuilds the index.</p>
       <ToggleRow label="Find decisions and to-dos" description={`Reads a chat once it has been quiet for ${b.quietMinutes} minutes, at most ${b.perHour} chats an hour.`} checked={b.extract} onChange={(v) => save({ extract: v })} />
       {b.extract && (
         <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
@@ -120,7 +120,7 @@ export function EverythingSettings() {
               </label>
             ))}
           </div>
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">A single chat can be left out from its pane menu (Include in Everything).</p>
+          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Leave one chat out from its pane menu.</p>
         </div>
       )}
     </section>

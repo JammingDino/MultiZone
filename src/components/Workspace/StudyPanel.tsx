@@ -313,7 +313,7 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
             type="button"
             disabled={!r.chatId && !activeChatId}
             onClick={() => send(r)}
-            title="A short recap from the sources and a fresh check question: right puts the next review further off"
+            title="A short recap and a new check question: right pushes the next review further off"
             className="flex items-center gap-1.5 rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
           >
             <Play size={12} /> Review: {r.step.topic}

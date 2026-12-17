@@ -531,8 +531,7 @@ function TurnHistory({
                 {paths.size === 1 ? "" : "s"}.
               </p>
               <p className="mt-1 text-[var(--color-text-muted)]">
-                Put them back to how they stood here. The conversation is left alone, and you can
-                walk it forward again from this same spot.
+                Put the files back as they were here. The conversation is untouched.
               </p>
               {diverged > 0 && (
                 <p className="mt-1 flex items-start gap-1 text-amber-500">
@@ -669,7 +668,7 @@ function RewindPrompt({
         {paths.size === 1 ? "" : "s"}.
       </p>
       <p className="mt-1 text-[var(--color-text-muted)]">
-        The branch copies the conversation up to this point. Put those files back to match it?
+        The branch copies the conversation to here. Put the files back to match?
       </p>
       {diverged > 0 && (
         <p className="mt-1 flex items-start gap-1 text-amber-500">

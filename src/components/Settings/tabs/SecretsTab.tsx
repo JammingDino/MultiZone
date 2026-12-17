@@ -8,9 +8,9 @@ const MIN = 8;
 const tooShort = (v: string) => v.length > 0 && v.trim().length < MIN;
 const hint = (v: string) =>
   tooShort(v)
-    ? `Use ${MIN} or more characters. An agent can't see a hidden value, but it could find a short one by trying every possibility. Shorter ones saved earlier keep working.`
+    ? `Use ${MIN} or more characters: an agent could guess a shorter one. Older short ones keep working.`
     : /^\d+$/.test(v.trim())
-      ? "Only digits: easier to find by trying every possibility. Use a longer one if you can."
+      ? "Only digits are easy to guess. Use a longer one."
       : null;
 
 /** Settings → Secrets (docs/designs/secrets.md). Values are write-only: nothing here reads one back. */

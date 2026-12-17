@@ -146,16 +146,11 @@ export function DataTab() {
         <h3 className="mb-3 text-sm font-medium">Privacy</h3>
         <div className="flex flex-col gap-2.5 rounded border border-[var(--color-border)] px-3 py-3 text-xs text-[var(--color-text-muted)]">
           <p>
-            Everything is on this machine. No account, no telemetry, no analytics, no cloud sync
-            — nothing is collected, by anyone. What leaves the machine leaves because you sent a
-            message to a cloud model, ran a web search, or connected a service, and each of those
-            is listed in the statement.
+            Everything stays on this machine: no account, telemetry or cloud sync. Data leaves only when you message a cloud model, search the web or connect a service; the statement lists each.
           </p>
           <p>
             <span className="text-[var(--color-text)]">Provider API keys are stored in plain text</span>{" "}
-            in the database below — not encrypted, not in your OS keychain. Anyone who can read
-            your user profile can read them, so treat that file as being as sensitive as the keys
-            themselves. Moving them to the keychain is scheduled work, not a thing already done.
+            in the database below, not encrypted or in your OS keychain. Anyone who can read your user profile can read them. Moving them to the keychain is planned.
           </p>
           <PrivacyStatementLink className="self-start" />
         </div>
@@ -191,8 +186,7 @@ export function DataTab() {
           </div>
         ) : null}
         <p className="mt-3 text-xs text-[var(--color-text-muted)]">
-          Deleted chats leave free space inside the file. Compacting (SQLite VACUUM) gives it back to the disk. It
-          only runs while no chat is working.
+          Gives deleted chats' space back to the disk. Runs only while no chat is working.
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button
@@ -368,7 +362,7 @@ export function DataTab() {
               <div>
                 <div className="font-medium text-[var(--color-danger)]">This cannot be undone.</div>
                 <div className="mt-0.5 text-[var(--color-text-muted)]">
-                  All chats, messages, zones, projects, tags, providers and attached files will be permanently deleted. The app will exit immediately after.
+                  Permanently deletes all chats, zones, projects, tags, providers and files, then exits.
                 </div>
               </div>
             </div>
@@ -448,7 +442,7 @@ function CheckpointStorageSection() {
   return (
     <section>
       <h3 className="mb-1 text-sm font-medium">File checkpoints</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Files as they were before each turn, so it can be reverted.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Files before each turn, for reverting.</p>
 
       {usage && (
         <div className="mb-3 grid grid-cols-3 gap-2">
@@ -467,7 +461,7 @@ function CheckpointStorageSection() {
 
       <div className="flex flex-wrap items-start gap-6">
         <label className="flex flex-col gap-1">
-          <span className="text-xs text-[var(--color-text-muted)]">Size ceiling (MB) — 0 for no limit</span>
+          <span className="text-xs text-[var(--color-text-muted)]">Size limit (MB, 0 = none)</span>
           <NumberField
             value={appSettings.checkpointMaxMb}
             min={0}
@@ -476,7 +470,7 @@ function CheckpointStorageSection() {
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-xs text-[var(--color-text-muted)]">Keep for (days) — 0 to keep forever</span>
+          <span className="text-xs text-[var(--color-text-muted)]">Keep for (days, 0 = forever)</span>
           <NumberField
             value={appSettings.checkpointRetentionDays}
             min={0}
@@ -595,14 +589,14 @@ function SettingsTransferSection() {
   return (
     <section>
       <h3 className="mb-1 text-sm font-medium">Settings backup & transfer</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Providers, zones, skills, MCP servers, memories and preferences as one file. Chats are not included.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Providers, zones, skills, MCP servers, memories and preferences in one file. No chats.</p>
 
       <ToggleRow
         label="Include API keys and tokens"
         description={
           sel.includeSecrets
-            ? "The exported file will contain your provider keys and MCP tokens in plain text — keep it somewhere safe."
-            : "Provider keys and MCP server values are left out; you'll re-enter them on the other machine."
+            ? "The file holds your keys and MCP tokens in plain text. Keep it safe."
+            : "Provider keys and MCP values are left out."
         }
         checked={sel.includeSecrets}
         onChange={(v) => setSel((s) => ({ ...s, includeSecrets: v }))}
@@ -621,7 +615,7 @@ function SettingsTransferSection() {
           <div className="flex flex-col gap-1.5">
             <CheckLine
               label="Preferences"
-              hint="send key, tool approval, layout and voice (not this machine's API or window settings)"
+              hint="send key, tool approval, layout and voice (not API or window settings)"
               checked={sel.preferences}
               onChange={(v) => setSel((s) => ({ ...s, preferences: v }))}
             />
@@ -668,8 +662,7 @@ function SettingsTransferSection() {
           <span>
             {orphanZones.length} selected zone{orphanZones.length === 1 ? "" : "s"} use a provider
             you haven't included ({orphanZones.slice(0, 3).map((z) => z.name).join(", ")}
-            {orphanZones.length > 3 ? "…" : ""}). They'll import without a provider unless the other
-            install already has one with a matching name.
+            {orphanZones.length > 3 ? "…" : ""}). They import without a provider unless the other install has a matching one.
           </span>
         </div>
       )}
@@ -731,17 +724,13 @@ function ChatLocksSection() {
     <section>
       <h3 className="mb-1 text-sm font-medium">Chat locks</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        Lock a chat from its right-click menu in the sidebar. The app password opens every chat locked
-        with it, and any chat with its own password too — the way back into one whose password is
-        forgotten. While a chat is locked and nobody has it open, its messages, title and files are
-        encrypted on disk, so a forgotten password loses the chat. Agents can lock a chat, never unlock
-        one or set a password.
+        Lock a chat from its right-click menu. The app password opens every locked chat, including ones with their own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.
       </p>
       <label className="mb-3 flex max-w-sm items-center justify-between gap-3 text-xs">
         <span>
           Lock again after
           <span className="block text-[var(--color-text-muted)]">
-            Idle: no keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.
+            Idle means no input on that screen, or the window is in the tray.
           </span>
         </span>
         <select
@@ -759,8 +748,7 @@ function ChatLocksSection() {
       {isRemote() ? (
         // set_app_lock_password is window-only: say so here, not after the user has typed one.
         <p className="max-w-sm text-xs text-[var(--color-text-muted)]">
-          {appPasswordSet ? "An app password is set." : "No app password yet."} Passwords are set and changed only in
-          the app window on this computer (open it from the tray icon), so nothing reaching the app over the network can set one.
+          {appPasswordSet ? "An app password is set." : "No app password yet."} Set only in the app window on this computer, never over the network.
         </p>
       ) : (
       <div className="flex max-w-sm flex-col gap-2">

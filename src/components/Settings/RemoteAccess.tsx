@@ -86,7 +86,7 @@ function ThisConnection() {
             Sign out
           </button>
           <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
-            Signs this browser out; it has to pair again. Other devices are not touched.
+            Signs this browser out; it must pair again.
           </p>
         </>
       )}
@@ -156,7 +156,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
       {readOnly && !isLocalBrowser() && <ThisConnection />}
       <section>
         <h3 className="mb-1 text-sm font-medium">Remote access</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Drive this app from another device on your network. Everything still runs here.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Use this app from another device. Everything still runs here.</p>
 
         {readOnly && (
           <p className="mb-3 rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>
@@ -166,7 +166,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
           label="Reachable from this network"
           description={
             !canGoLan
-              ? "This machine has no network address right now, so nothing could reach it."
+              ? "No network address right now, so nothing can reach it."
               : readOnly
                 ? "Change this on the computer itself."
                 : "The app listens on a network address instead of only this machine."
@@ -346,14 +346,14 @@ function TailnetWeb({
         Web app over Tailscale <HelpLink topic="web-app" openHelp={(t) => useApp.getState().openHelp(t)} />
       </h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        Open MultiZone in a browser on any of your devices on Tailscale, at a secure https address where the microphone, copy buttons and install as an app work.
+        Open MultiZone on any Tailscale device at a secure https address (microphone and install work).
       </p>
       <ToggleRow
         label="Serve the web app over Tailscale HTTPS"
         description={
           readOnly
             ? "Change this on the computer itself."
-            : "Only devices on your Tailscale network can reach it, never the public internet. Each browser still has to be paired, and one unused for 30 days is signed out."
+            : "Only your Tailscale devices can reach it, never the public internet. Each browser must pair; unused for 30 days, it signs out."
         }
         checked={on}
         onChange={(v) => void toggle(v)}
@@ -365,7 +365,7 @@ function TailnetWeb({
       )}
       {!busy && url && (
         <div className="mt-2 text-xs text-[var(--color-text-muted)]">
-          <p className="mb-1">Open this in a browser on a device signed in to your Tailscale, then pair it below:</p>
+          <p className="mb-1">Open on a Tailscale device, then pair below:</p>
           <CopyableAddress value={url} />
         </div>
       )}
@@ -459,7 +459,7 @@ function PairingSection({
   return (
     <section>
       <h3 className="mb-1 text-sm font-medium">Pair a device</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Tap below, then pick this computer on the device. A one-time code appears here.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Tap below, then pick this computer on the device.</p>
 
       {!canPair && (
         <p className="rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Turn on remote access first.</p>
@@ -484,8 +484,7 @@ function PairingSection({
             Waiting for a device…
           </div>
           <p className="mt-2 text-xs text-[var(--color-text-muted)]">
-            Open MultiZone on your phone and choose this computer. A code will appear here when it
-            asks — you do not have to type anything yet.
+            On your phone, choose this computer. A code appears here.
             {remaining > 0 && (
               <> Waiting for another {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}.</>
             )}

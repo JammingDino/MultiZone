@@ -687,14 +687,14 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               label="now"
               icon={<CornerDownRight size={10} />}
               active={queueMode === "steer"}
-              title="Hand it to the model at its next step, inside this turn. Use it to correct course — nothing it has already done is thrown away."
+              title="Give it to the model at its next step, in this turn. Nothing done so far is lost."
               onClick={() => setQueueMode("steer")}
             />
             <QueueModeChip
               label="after"
               icon={<Clock size={10} />}
               active={queueMode === "next"}
-              title="Hold it until this turn finishes, then send it as an ordinary message."
+              title="Hold it until this turn finishes, then send."
               onClick={() => setQueueMode("next")}
             />
           </div>
@@ -730,7 +730,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               <X size={11} />
             </button>
             <span className="text-[11px] text-[var(--color-text-muted)]">
-              The next message is researched on a search budget and answered with sources.
+              The next message is researched and answered with sources.
             </span>
           </div>
         )}
@@ -749,8 +749,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               onClose={tokens.dismiss}
               builtins={[
                 { name: "plan", description: planMode ? "Leave plan mode" : "Enter plan mode" },
-                { name: "research", description: "Research the question on a search budget, with sources (/research team: across sub-agents)" },
-                { name: "agents", description: "Allow sub-agents for this message, in a zone that only uses them when asked (/agents compete: candidates fix it in copies, the tests rank them)" },
+                { name: "research", description: "Research with sources (/research team: sub-agents)" },
+                { name: "agents", description: "Allow sub-agents for this message (/agents)" },
               ]}
             />
           )}
@@ -819,7 +819,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             onClick={() => { setResearchArmed(!researchArmed); taRef.current?.focus(); }}
             aria-pressed={researchArmed}
             className={`rounded p-1.5 ${researchArmed ? CHROME_ACTIVE : CHROME_QUIET}`}
-            title={researchArmed ? "Don't research the next message" : "Deep research: search the web on a budget and answer with sources (/research)"}
+            title={researchArmed ? "Don't research the next message" : "Deep research with sources (/research)"}
           >
             <Telescope size={16} />
           </button>
@@ -905,17 +905,17 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                   </label>
                   {researchArmed && (
                     <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-[11px] text-[var(--color-text-muted)]">
-                      <span title="Split the question into 2-4 parts, each researched by a sub-agent on a share of the same budget, then reconciled into one answer (/research team)">Team</span>
+                      <span title="Sub-agents research parts of the question, then merge (/research team)">Team</span>
                       <Toggle checked={teamOv ?? researchTeamDefault} onChange={setTeamOv} />
                     </label>
                   )}
                   <label className="mt-2 flex items-center justify-between gap-2 text-xs">
-                    <span title="For a zone set to use sub-agents only when asked: this message may start them, as /agents does">Allow sub-agents</span>
+                    <span title="This message may start sub-agents, as /agents does">Allow sub-agents</span>
                     <Toggle checked={ovAgents} onChange={setOvAgents} />
                   </label>
                   {ovAgents && (
                     <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-[11px] text-[var(--color-text-muted)]">
-                      <span title="Several candidates fix it at once, each in its own copy of the project; the tests rank them and the lead picks one (/agents compete). Needs a chat on a project folder and a test command">Compete</span>
+                      <span title="Candidates fix it in separate copies; the tests rank them and the lead picks one. Needs a project folder and a test command">Compete</span>
                       <Toggle checked={ovCompete} onChange={setOvCompete} />
                     </label>
                   )}

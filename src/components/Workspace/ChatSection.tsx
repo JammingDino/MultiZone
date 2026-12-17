@@ -153,7 +153,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 onClick={() => void toggleProjectContext(chatId, !chat.projectContextEnabled)}
                 title={
                   !projectHasSnippet
-                    ? "This project has no context snippet, so enabling does nothing. Add one in Manage Projects."
+                    ? "No context snippet, so this does nothing. Add one in Manage Projects."
                     : chat.projectContextEnabled
                       ? "Project context ON — its snippet is added to the system prompt."
                       : "Project context OFF — click to inject the project's snippet."

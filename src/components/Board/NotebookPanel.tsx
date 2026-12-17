@@ -243,7 +243,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
 
   const recording = !!nb && isRec(nb, recs);
 
-  const replaces = async () => !nb?.segments.length || ask({ name: nb.title, action: "Replace", detail: "Replace this notebook's recording and transcript? The board keeps anything you added." });
+  const replaces = async () => !nb?.segments.length || ask({ name: nb.title, action: "Replace", detail: "Replace this notebook's recording and transcript? Your additions stay." });
   const record = async () => {
     setError(null);
     try { if (!localStorage.getItem(CONSENT_KEY)) { setConsent(true); return; } } catch { /* private window */ }
@@ -298,7 +298,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       </div>
       {consent && (
         <div role="alertdialog" aria-label="Ask first" className="flex flex-col gap-1.5 rounded border border-[var(--color-border)] p-2">
-          <p>Recording people needs their agreement: ask everyone first. A red badge shows while it records.</p>
+          <p>Ask everyone before recording them. A red badge shows while recording.</p>
           <div className="flex gap-1.5">
             <button type="button" onClick={() => { try { localStorage.setItem(CONSENT_KEY, "1"); } catch { /* private window */ } setConsent(false); void record(); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Everyone agreed, record</button>
             <button type="button" onClick={() => setConsent(false)} className="rounded border border-[var(--color-border)] px-2 py-0.5">Not now</button>
@@ -355,7 +355,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       {nb.error && <p className="text-[var(--color-danger,#e5484d)]">{nb.error}</p>}
       {sent && (
         <p role="status" aria-label="On your computer" className="rounded border border-[var(--color-border)] p-1.5">
-          {sent.nb?.status === "ready" ? "Your computer has transcribed and written it up: the notes come to this board when it syncs."
+          {sent.nb?.status === "ready" ? "Transcribed and written up on your computer. Notes arrive here on sync."
             : sent.nb?.status === "failed" ? `Your computer could not finish: ${sent.nb.error ?? "see the notebook there"}`
             : `Sent to your computer. ${sent.nb ? `${STATUS[sent.nb.status]}${sent.nb.progress ? `: ${sent.nb.progress}` : ""}…` : "Starting…"}`}
         </p>

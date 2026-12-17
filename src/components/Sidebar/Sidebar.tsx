@@ -290,7 +290,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         <button
           onClick={() => void newNotebook().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't start the notebook"))}
           className="flex h-8 coarse:h-10 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-          title="New notebook: record a meeting, get the transcript with speakers, a write-up with decisions and to-dos on a board"
+          title="New notebook: record a meeting, get a transcript and write-up on a board"
           aria-label="New notebook"
         >
           <NotebookPen size={15} className="shrink-0" />

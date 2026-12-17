@@ -73,7 +73,7 @@ function SpeechSynthesisSettings() {
         </p>
         {providers.length === 0 ? (
           <p className="text-xs text-amber-600 dark:text-amber-400">
-            No providers configured yet — add one in the Providers tab, then choose it here.
+            No providers yet. Add one in Providers.
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -164,7 +164,7 @@ function SpeechSynthesisSettings() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Auto-speak</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads answers aloud as they arrive. With no speech provider set, the device's own voice reads each finished answer.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads answers aloud as they arrive. No provider: your device's voice reads finished answers.</p>
         <ToggleRow
           label="Speak responses automatically"
           checked={appSettings.ttsAutoSpeak}
@@ -314,7 +314,7 @@ function VoiceCloningSettings() {
               value={refText}
               onChange={(e) => setRefText(e.target.value)}
               rows={2}
-              placeholder="Exact words spoken in the sample. Leave empty to let the server transcribe it."
+              placeholder="Words spoken in the sample. Empty: the server transcribes."
               className="input font-normal"
             />
           </div>
@@ -385,7 +385,7 @@ function ConversationModeSettings() {
   return (
     <section>
       <h3 className="mb-1 text-sm font-medium">Conversation mode (hands-free)</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Hands-free: the mic reopens after each answer. Needs dictation and speech.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">The mic reopens after each answer. Needs dictation and speech.</p>
       <ToggleRow
         label="Enable conversation mode"
         checked={appSettings.voiceConversationEnabled}

@@ -79,7 +79,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
       {result && <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">{result}</p>}
 
       <div className="mt-2 flex items-center gap-2 text-xs">
-        <span className="text-[var(--color-text-muted)]" title="Past the limit the oldest messages are forgotten, except what the model marks important.">
+        <span className="text-[var(--color-text-muted)]" title="Past the limit the oldest messages drop, except what the model marks important.">
           Rolling limit
         </span>
         <select

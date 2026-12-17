@@ -58,8 +58,7 @@ export function ImportChatsSection() {
     <section id="import-chats">
       <h3 className="mb-1 text-sm font-medium">Import chats</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        From ChatGPT (Settings → Data controls → Export), Claude.ai (Settings → Privacy → Export data), or a Claude Code or Codex session file.
-        Pick the zip as it came, or the conversations.json inside it. Importing a file twice adds nothing.
+        From ChatGPT or Claude.ai exports (the zip or conversations.json), or a Claude Code or Codex session file. Importing twice adds nothing.
       </p>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <label className="flex items-center gap-1.5">

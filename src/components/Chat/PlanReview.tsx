@@ -405,10 +405,10 @@ export function PlanReview({
 
         <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
           {edited
-            ? "Approving runs your edited steps — the model is held to these, not to what it proposed."
+            ? "Approving runs your edited steps, not the model's original."
             : thin > 0 && thin * 2 > steps.length
-              ? "Most of these steps carry no detail. Comment — tell the agent in the chat what is missing — and the model fills them in."
-              : "Approving runs these steps in order. Tell the agent in the chat what is wrong, and the model revises."}
+              ? "Most steps have no detail. Say what is missing in the chat and the model fills it in."
+              : "Approving runs these steps in order. Say what is wrong in the chat to revise."}
         </p>
       </div>
     </div>
