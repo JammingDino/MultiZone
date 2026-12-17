@@ -8,6 +8,8 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **Since then (16 December, 0.23.8): changing chat takes a third of the time.** See [Switching chats](#switching-chats-16-december); the tables below it are from before that.
 
+**17 December:** a second try took a new chat from 64 to 57 ms and fixed a search hit that jumped; a seen chat stayed at 14 to 18 ms. See [the second try](#switching-chats-second-try-17-december).
+
 ## Switching chats (16 December)
 
 w3, branch `work/w3-switch` at `cdfff96c` against `efc2ff36`, the 0.23.8 line before this work. 4K, CPU slowed 3 times, two rounds each side in turns, no compiler running. Milliseconds from the click until **the first frame that shows the chat**, before → **after**.
@@ -40,6 +42,29 @@ Trellis is changed as it is built (`scripts/trellis-patch.ts`), never in `node_m
 **Not reached.** The goal was 10 ms for a seen chat and 20 for a new one. A seen chat is at 15 to 18, and only quick switches at full speed fit two frames at 240 Hz: what is left is the browser bringing the tab back and laying it out. A new chat is at 51, most of it React building the messages. The 2,000-message chat now costs about the same as a short one, so a truly virtual list would help scrolling and resizing more than switching.
 
 **Reading the raw output.** "X: first frame" is the number above. The plain "X" ends one frame later, as it always has, so it compares with the older tables. "Open small chat" mixes new chats with tabs restored from the round before, so it is not the time to open a new one; the last row of the table was taken separately (two rounds of 16 chats a side, 117 and 132 before, 52 and 51 after), with each chat checked to be new.
+
+## Switching chats, second try (17 December)
+
+w1, branch `work/w1-chatswitch` against `e0dc4d04`. Same method: `perf.mjs --screen 4k --cpu 3 --steps switch`, one release binary showing each side's page (`--dist`), before and after in turns, two rounds each. **Every round ran beside other workers' compilers (load 4 to 18)**, so read differences under about 10% as noise. Milliseconds from the click to the first frame that shows the chat, medians (p95).
+
+| | small, before | after | heavy, before | after |
+|---|---|---|---|---|
+| A chat not opened yet (new step, 8 a round, each checked to be new) | 63.9 (106) | **56.6** (72) | 36.8 (46) | **35.5** (52) |
+| Back to a chat seen before | 15.1 (22) | 17.6 (22) | 14.9 (18) | **13.8** (18) |
+| Back to the 2,000-message chat | – | – | 19.2 (59) | **18.1** (102) |
+| Ten quick switches, each | 25.6 (50) | **22.8** (29) | 15.3 (20) | **14.6** (22) |
+| Ten quick switches, long chat and short | – | – | 24.8 (31) | **22.4** (28) |
+
+Memory after the steps (the page's JavaScript heap, elements on the page): the same within the spread, 49 to 109 MB before and 49 to 88 after, 11,000 to 41,000 elements both sides. Nothing added runs while the app sits idle (no timer, no listener; the added work happens once, on a press or a jump), so idle use is unchanged by construction; `idle.mjs` was not run again.
+
+**What changed**
+- **A new chat draws only the turns that fill the window.** The first frame guesses from each turn's length how many reach the top, and tops up before the frame if the guess fell short. The rest of the page follows after the frame is out; before, the transition that adds it could run before the first frame and draw all 40 turns in it. This helps chats with long answers; the test chats have short ones, so at 4K they still need about 16 turns.
+- **Answers are parsed while the mouse button goes down.** The sidebar already read a chat's messages on the press; it now also parses its latest 16 answers, one per task, so the click never waits behind it.
+- **A search hit lands in one go.** It scrolls before the frame, with the turns that will share the screen laid out at their real height, and only once its tab is in front. Before, in a chat open behind another, the first frame showed the hit 1,936 px off and the view then jumped (checked twice each side).
+
+**Not reached.** The goals were 10 ms for a seen chat and 20 for a new one. A seen chat is still 14 to 18 ms. In the trace about half of that is style, painting and layers for the tab being shown (4K repaints in about 3.5 ms; one style pass of 80 elements costs about 4 ms, for a reason not found), and the rest is the click's own script (the store's selectors, Trellis, the tab strip). A new chat is still 35 to 57 ms: the turns that fill the screen have to be built, styled and laid out. Getting under 20 would need the chat drawn during the press, before the click (a hidden copy moved into the tab on the click), a larger change that was not started.
+
+**Not fixed.** The reading place moving 230 to 720 px in the 2,000-message chat as earlier turns load was not reproduced: wheeling up through two loads in Chromium showed no backward step and none beyond what three wheel notches in one frame give, before or after. Where it was seen (the Mac's window, a touchpad fling) was not tried.
 
 ## How it is measured
 
