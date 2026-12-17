@@ -163,6 +163,21 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Home screen",
+    "description": "Under the box: what needs you, then your latest chats, boards, notebooks and goals.",
+    "keywords": [
+      "Show your work",
+      "Off: just the box",
+      "Last line of each chat",
+      "Off: names only. Locked chats never show one",
+      "Rows",
+      "0 fits the pane: 3 when short, 8 when tall, else 6."
+    ],
+    "advanced": true
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Colours",
     "description": "",
     "keywords": [

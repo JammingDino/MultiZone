@@ -210,6 +210,8 @@ export const renderSavedRun = (id: string, values: Record<string, string> = {}) 
   invoke<RenderedRun>("render_saved_run", { id, values });
 
 export const listChats = () => invoke<Chat[]>("list_chats");
+/** The home screen's latest chats with words in them, each with its last line (null where it may not show). */
+export const homeChats = (limit?: number) => invoke<{ id: string; line: string | null; at: number }[]>("home_chats", { limit });
 /** Cross-chat message search (0.15.0). Safe to call on every keystroke. */
 export const searchMessages = (query: string) =>
   invoke<SearchHit[]>("search_messages", { query });

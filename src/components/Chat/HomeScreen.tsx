@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, PenLine, Telescope, Flag, Library, NotebookPen } from "lucide-react";
+import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
 import { useApp } from "@/store/app";
-import { phoneStandalone } from "@/lib/remote/phone";
-import { JOIN } from "@/components/Chat/ShareChat";
 import { reportError } from "@/lib/reportError";
 import * as api from "@/lib/tauri";
 import { getZoneIcon, ZONE_COLOR_PRESETS, ZONE_ICONS } from "@/lib/zoneIcons";
@@ -37,10 +35,10 @@ import { resolveVisionCapable } from "@/lib/vision";
 import { useVisionDetected } from "@/lib/useVisionDetected";
 import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
-import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
-import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
-import { openGoals } from "@/components/Goals/openGoals";
-import { openEverything } from "@/lib/everything";
+import { newBoard, newNotebook } from "@/components/Sidebar/BoardList";
+import { DaySoFar, HomeList, useHomeFeed } from "@/components/Home/HomeList";
+import { GoalFields, MakeFields, StartTabs, useStart } from "@/components/Home/StartBox";
+import { pickRows, rowsFor, tryRows, type TryKind } from "@/lib/homeFeed";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { SlashMenu } from "./SlashMenu";
 import { SkillQueue } from "./SkillRuns";
@@ -160,6 +158,14 @@ const NEW_PROJECT_KINDS = [
     hint: "The same, set up for studying: answers from its sources, flashcards, quizzes",
   },
 ] as const;
+
+const PLACEHOLDER = {
+  chat: "Send a message…",
+  research: "Ask a question to research…",
+  goal: "What should be true when it's done?",
+  board: "Name the board, or leave it empty",
+  meeting: "Name the meeting, or leave it empty",
+} as const;
 
 type Mode =
   | { type: "quick" }
@@ -316,8 +322,62 @@ export function HomeScreen() {
   }
   // Commands and folders as words, the same as in a chat's composer (0.20.1).
   const tokens = usePromptTokens(text, setText, taRef, pendingPaths.map((p) => p.ctx.path), ["research"], selectedProjectId);
-  const researchArmed = useApp((s) => s.researchArmed);
-  const setResearchArmed = useApp((s) => s.setResearchArmed);
+  // What the box starts (docs/designs/home-screen.md): a chat, research, a goal, a board or a meeting.
+  const [startKind, setStart] = useStart();
+  const researchArmed = startKind === "research";
+  const setResearchArmed = (on: boolean) => setStart(on ? "research" : "chat");
+  const chatLike = startKind === "chat" || startKind === "research";
+  // The list under the box: what needs you, then your latest work.
+  const showWork = useApp((s) => s.appSettings.homeWork) !== false;
+  const rowSetting = useApp((s) => s.appSettings.homeRows) ?? 0;
+  const providersLoaded = useApp((s) => s.providersLoaded);
+  const noModel = providersLoaded && providers.length === 0;
+  const feed = useHomeFeed(showWork);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [paneHeight, setPaneHeight] = useState(800);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setPaneHeight(e.contentRect.height));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const limit = rowsFor(paneHeight, rowSetting);
+  const rows = useMemo(() => pickRows(feed.all, limit), [feed.all, limit]);
+  const tries = feed.ready ? tryRows(rows, feed.goals.length > 0, limit - rows.length - (noModel ? 1 : 0)) : [];
+  function onTry(k: TryKind) {
+    if (k === "file") fileRef.current?.click();
+    else { setStart(k); taRef.current?.focus(); }
+  }
+  // Down from an empty box goes into the list; a key typed there comes back.
+  function intoList() {
+    rootRef.current?.querySelector<HTMLElement>("[data-home-row]")?.focus();
+  }
+  function backToBox(key: string | null) {
+    if (key) setText((t) => t + key);
+    taRef.current?.focus();
+  }
+  // A goal, a board or a notebook made from the box: the words are spent, back to Chat.
+  function made() {
+    setText("");
+    setHomeScreenDraft("");
+    setStart("chat");
+  }
+  const planRef = useRef<() => void>(() => {});
+  async function make() {
+    if (startKind !== "board" && startKind !== "meeting") return;
+    setSending(true);
+    try {
+      const title = text.trim().split("\n")[0].slice(0, 120);
+      if (startKind === "board") await newBoard(title || "Untitled board", selectedProjectId ?? undefined);
+      else await newNotebook(selectedProjectId ?? undefined, title || undefined);
+      made();
+    } catch (e) {
+      reportError(startKind === "board" ? "Couldn't make the board" : "Couldn't start the notebook")(e);
+    } finally {
+      setSending(false);
+    }
+  }
 
   // Persist draft text across navigations — and the files staged with it, which
   // are as much of the draft as the words are.
@@ -657,7 +717,12 @@ export function HomeScreen() {
         : e.key === "Enter" && !e.shiftKey;
     if (trigger) {
       e.preventDefault();
-      start();
+      if (startKind === "goal") planRef.current();
+      else if (startKind === "board" || startKind === "meeting") void make();
+      else start();
+    } else if (e.key === "ArrowDown" && !text && showWork) {
+      e.preventDefault();
+      intoList();
     }
   }
 
@@ -679,8 +744,14 @@ export function HomeScreen() {
        window: centring plus a nudge has to degrade to scrolling, not clipping.
        Centred with `my-auto` on the column rather than `justify-center`, which
        pushes the top out of reach once a long prompt outgrows the window. */
+    /* Since the home list (docs/designs/home-screen.md) the column hangs from a
+       fixed height instead of centring: the box stays where it is however long
+       the list under it is, and the list arriving moves nothing. One left edge
+       for the greeting, the box and the rows. The column follows the pane, not
+       the window: 768 px, 980 px with larger text in a big pane (4K). */
     <div
-      className="relative flex flex-1 flex-col items-center overflow-y-auto px-4 pb-[9vh] pt-8"
+      ref={rootRef}
+      className="@container relative flex flex-1 flex-col items-center overflow-y-auto px-4 pb-10 pt-[max(2rem,11vh)] short:pt-6"
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -697,7 +768,7 @@ export function HomeScreen() {
           </div>
         </div>
       )}
-      <div className="my-auto w-full max-w-3xl">
+      <div className="w-full max-w-3xl @[87rem]:max-w-[980px]">
         {/* The greeting fades and the composer rises under it, so arriving here —
             on launch, or on coming back from a conversation — is a movement rather
             than a cut. Both are pure decoration and both are dropped under
@@ -706,17 +777,20 @@ export function HomeScreen() {
             zone…") was onboarding text on a screen the user sees every day, and
             everything it pointed at — the composer, the zone chip — is directly
             below it and labelled. */}
-        <div className="mz-fade-in mb-7 text-center">
-          <h1 className="text-2xl font-semibold text-[var(--color-text)]">{greeting}</h1>
+        <div className="mz-fade-in mb-6 px-1 @[87rem]:mb-8">
+          <h1 className="text-[27px] font-semibold leading-tight tracking-tight text-[var(--color-text)] narrow:text-2xl @[87rem]:text-[32px]">
+            {startKind === "goal" ? "What should it get done?" : greeting}
+          </h1>
         </div>
 
         {/* Composer */}
         <div className="mz-view-in mz-delay-60 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-sm focus-within:border-[var(--color-accent)]">
+          <StartTabs value={startKind} onChange={(k) => { setStart(k); taRef.current?.focus(); }} />
           <AttachError tray={tray} />
           <AudioModeRow tray={tray} />
           <AttachmentRow tray={tray} />
           <PendingPaths items={pendingPaths} onChange={setPendingPaths} canChooseProject={canChooseProject} />
-          {pendingPaths.length === 0 && <RecentFolders onPick={(p) => addPendingPaths([p])} />}
+          {chatLike && pendingPaths.length === 0 && <RecentFolders onPick={(p) => addPendingPaths([p])} />}
           <PathOffers
             offers={pasteOffers.offers}
             actions={() => [{
@@ -781,14 +855,16 @@ export function HomeScreen() {
             onPaste={onPaste}
             rows={2}
             autoFocus
-            placeholder="Send a message…"
+            placeholder={PLACEHOLDER[startKind]}
             className={`relative block max-h-[40vh] min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none ${tokens.textClass}`}
             style={{ scrollbarGutter: "stable" }}
           />
           </div>
           {/* Wraps on a phone (0.21): the row is wider than a handset, and
               unwrapped its chips ran under the project and tag buttons. */}
-          <div className="flex items-center gap-2 px-1 pt-1 narrow:flex-wrap">
+          {startKind === "goal" && <GoalFields text={text} onStarted={made} planRef={planRef} />}
+          {(startKind === "board" || startKind === "meeting") && <MakeFields start={startKind} busy={sending} onMake={() => void make()} />}
+          <div className={`flex items-center gap-2 px-1 pt-1 narrow:flex-wrap ${chatLike ? "" : "hidden"}`}>
             {/* Attach */}
             <button
               onClick={() => fileRef.current?.click()}
@@ -1227,26 +1303,7 @@ export function HomeScreen() {
           </div>
         </div>
 
-        {/* The one example the new-chat screen offers (0.23.x): deep research is
-            otherwise a command nobody finds. On, it arms the first message. */}
-        <div className="mt-2 flex justify-center">
-          <button
-            onClick={() => { setResearchArmed(!researchArmed); taRef.current?.focus(); }}
-            aria-pressed={researchArmed}
-            title={researchArmed ? "Send the first message as a plain one" : "Deep research: search the web on a budget and answer with sources (/research)"}
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
-              researchArmed
-                ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]"
-                : `border-[var(--color-border)] ${CHROME_QUIET}`
-            }`}
-          >
-            <Telescope size={11} />
-            {researchArmed ? "Deep research is on" : "Research a question, with sources"}
-            {researchArmed && <X size={11} />}
-          </button>
-        </div>
-        <HomeBoards />
-        {quickSelectedButUnavailable && (
+        {quickSelectedButUnavailable && !noModel && chatLike && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
             {mode.type === "smart" ? "Smart chat" : "Quick chat"} needs a default model.
             <button onClick={openSettings} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
@@ -1285,6 +1342,10 @@ export function HomeScreen() {
               : "sub-agents you choose"}
             , present opposing views to each, and synthesize one answer.
           </p>
+        )}
+        {showWork && startKind === "goal" && <DaySoFar all={feed.all} goals={feed.goals} />}
+        {showWork && startKind !== "goal" && (feed.ready || noModel) && (
+          <HomeList rows={rows} tries={tries} noModel={noModel} typing={chatLike && text.trim().length > 0} onTry={onTry} onLeave={backToBox} />
         )}
       </div>
     </div>
@@ -1547,48 +1608,6 @@ function SubagentPicker({
             </div>
         </div>
       </Popover>
-    </div>
-  );
-}
-
-/** New board and the latest boards, under the composer: boards are not a chat, so the chat screen has to say they exist. */
-function HomeBoards() {
-  const boards = useApp((s) => s.boards);
-  return (
-    <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs text-[var(--color-text-muted)]">
-      <button type="button" onClick={() => void newBoard().catch(reportError("Couldn't make the board"))}
-        title="Draw, sketch flowcharts, mark up PDFs"
-        className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
-        <PenLine size={11} /> New board
-      </button>
-      <button type="button" onClick={() => void newNotebook().catch(reportError("Couldn't start the notebook"))}
-        title="Record a meeting: transcript with speakers, a write-up with decisions and to-dos"
-        className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
-        <NotebookPen size={11} /> New notebook
-      </button>
-      {!phoneStandalone() && (
-        <button type="button" onClick={() => useApp.getState().openShare(JOIN)} title="Paste a share link from someone's MultiZone: draw on their board live"
-          className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
-          <Users size={11} /> Join a board
-        </button>
-      )}
-      <button type="button" onClick={() => openGoals()} title="A goal that takes days, code or research: a lead plans, workers do the items, you review cards"
-        className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
-        <Flag size={11} /> New goal
-      </button>
-      <button type="button" onClick={openEverything}
-        title="Search and ask across your chats, boards, memories and files"
-        className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
-        <Library size={11} /> Everything
-      </button>
-      {boards.length > 0 && <span className="ml-1">Recent boards</span>}
-      {boards.slice(0, 3).map((b) => (
-        <button key={b.id} type="button" onClick={() => openBoard(b.id)} onContextMenu={(e) => openBoardMenu(e, b.id)} title={b.title}
-          className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-text)]">
-          <PenLine size={11} className="shrink-0" />
-          <span className="max-w-[140px] truncate">{b.title}</span>
-        </button>
-      ))}
     </div>
   );
 }

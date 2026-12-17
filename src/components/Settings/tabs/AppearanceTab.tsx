@@ -375,6 +375,20 @@ export function AppearanceTab() {
           <NumberField value={appSettings.sidebarChatLimit} min={0} max={1_000_000} onCommit={(v) => setAppSettings({ sidebarChatLimit: v })} />
         </label>
 
+        <section>
+          <h3 className="mb-1 text-sm font-medium">Home screen</h3>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">Under the box: what needs you, then your latest chats, boards, notebooks and goals.</p>
+          <div className="flex flex-col gap-3">
+            <ToggleRow label="Show your work" description="Off: just the box" checked={appSettings.homeWork !== false} onChange={(v) => setAppSettings({ homeWork: v })} />
+            <ToggleRow label="Last line of each chat" description="Off: names only. Locked chats never show one" checked={appSettings.homeLastLines !== false} onChange={(v) => setAppSettings({ homeLastLines: v })} />
+            <label className="flex flex-col gap-1">
+              <span className="text-sm font-medium">Rows</span>
+              <span className="text-xs text-[var(--color-text-muted)]">0 fits the pane: 3 when short, 8 when tall, else 6.</span>
+              <NumberField value={appSettings.homeRows ?? 0} min={0} max={30} onCommit={(v) => setAppSettings({ homeRows: v })} />
+            </label>
+          </div>
+        </section>
+
         <PaletteSection />
 
         <section>

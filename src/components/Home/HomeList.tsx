@@ -1,0 +1,357 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SquarePlus, Telescope } from "lucide-react";
+import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import { lockRoot } from "@/lib/chatLock";
+import { getZoneIcon } from "@/lib/zoneIcons";
+import { humanizeTool, parseMcpName } from "@/lib/useToolName";
+import { openEverything } from "@/lib/everything";
+import { openConnections } from "@/lib/connections";
+import { openGoals } from "@/components/Goals/openGoals";
+import { openBoard } from "@/components/Sidebar/BoardList";
+import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
+import { ContextMenu } from "@/components/Sidebar/ChatList";
+import { reportError } from "@/lib/reportError";
+import { cardOpen, type GoalSummary } from "@/lib/goals";
+import { dayLog, homeRows, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
+import type { PendingQuestion } from "@/lib/types";
+
+/** Everything the list is made from, kept current by events (never a timer). */
+export function useHomeFeed(on: boolean) {
+  const chats = useApp((s) => s.chats);
+  const boards = useApp((s) => s.boards);
+  const projects = useApp((s) => s.projects);
+  const approvalsBy = useApp((s) => s.pendingApprovalByChat);
+  const questionsBy = useApp((s) => s.questionsByChat);
+  const interrupted = useApp((s) => s.interruptedByChat);
+  const spend = useApp((s) => s.spendLimitByChat);
+  const lastLines = useApp((s) => s.appSettings.homeLastLines) !== false;
+  const [homeChats, setHomeChats] = useState<{ id: string; line: string | null; at: number }[] | null>(null);
+  const [goals, setGoals] = useState<GoalSummary[]>([]);
+  const [asked, setAsked] = useState<PendingQuestion[]>([]);
+  const [ready, setReady] = useState(false);
+
+  // A turn ending, a rename or a new chat replaces the store's list: read the lines again, once it settles.
+  const first = useRef(true);
+  useEffect(() => {
+    if (!on) return;
+    const t = setTimeout(() => {
+      api.homeChats(24).then(setHomeChats, () => setHomeChats(null)).finally(() => setReady(true));
+    }, first.current ? 0 : 300);
+    first.current = false;
+    return () => clearTimeout(t);
+  }, [on, chats, lastLines]);
+  useEffect(() => {
+    if (!on) return;
+    const load = () => { api.listGoals().then(setGoals, () => setGoals([])); };
+    load();
+    const off = api.onGoalsChanged(load);
+    // Questions asked before this window loaded; the store has the ones asked since.
+    api.pendingQuestions().then(setAsked, () => setAsked([]));
+    return () => { void off.then((f) => f()); };
+  }, [on]);
+
+  const all = useMemo(() => {
+    const approvals: Record<string, string[]> = {};
+    for (const [id, list] of Object.entries(approvalsBy)) {
+      if (list?.length) approvals[id] = list.map((a) => toolPhrase(a.name, a.arguments));
+    }
+    const questions: Record<string, string> = {};
+    for (const q of asked) questions[q.chatId] = q.questions[0]?.question ?? "";
+    for (const [id, list] of Object.entries(questionsBy)) {
+      if (list?.length) questions[id] = list[0].questions[0]?.question ?? "";
+      else delete questions[id];
+    }
+    const stopped: Record<string, "closed" | "outage" | "limit"> = {};
+    for (const [id, r] of Object.entries(interrupted)) if (r.reason !== "stopped") stopped[id] = r.reason === "outage" ? "outage" : "closed";
+    for (const id of Object.keys(spend)) stopped[id] = "limit";
+    const names = new Map(projects.map((p) => [p.id, p.name]));
+    return homeRows({
+      chats, homeChats, approvals, questions, stopped, goals, boards, lastLines,
+      locked: (id) => lockRoot(chats, id) !== null,
+      projectName: (id) => (id ? names.get(id) : undefined),
+    });
+  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, spend, goals, boards, projects, lastLines]);
+
+  return { all, goals, ready };
+}
+
+/** "npm test" for a command, the tool's own name otherwise. */
+function toolPhrase(name: string, args: string): string {
+  try {
+    const a = JSON.parse(args);
+    if (typeof a?.command === "string" && a.command.length < 80) return a.command;
+  } catch { /* not JSON: the name will do */ }
+  return humanizeTool(parseMcpName(name)?.tool ?? name).toLowerCase();
+}
+
+export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {
+  const s = useApp.getState();
+  if (r.kind === "chat") {
+    if (r.need?.what === "stopped") void s.resumeRun(r.id).catch(reportError("Couldn't resume the run"));
+    void s.setActiveChat(r.id, where);
+  } else if (r.kind === "goal") openGoals(r.id);
+  else openBoard(r.id);
+}
+
+const TRIES: Record<TryKind, { title: string; detail: string; Icon: typeof Flag }> = {
+  file: { title: "Ask about a file", detail: "Drop a PDF, a photo or a spreadsheet on the box above", Icon: Paperclip },
+  research: { title: "Research a question", detail: "Searches the web and answers with its sources", Icon: Telescope },
+  board: { title: "Sketch on a board", detail: "Draw, plan a layout, or mark up a PDF", Icon: PenLine },
+  meeting: { title: "Record a meeting", detail: "Get the transcript, the decisions and the to-dos", Icon: AudioLines },
+  goal: { title: "Hand over something big", detail: "A goal that takes days: it plans, works, and asks you when it must", Icon: Flag },
+};
+
+const ROW = "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none transition-[background-color,opacity] duration-150 group-hover/row:bg-[var(--color-panel-hover)] focus-visible:bg-[var(--color-panel-hover)] focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] coarse:min-h-[60px]";
+const NEED_BTN = "shrink-0 rounded-full border border-amber-500/60 px-3 py-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 coarse:py-2";
+
+/**
+ * The list under the box: what needs you, then your latest work; a new user's
+ * "Try one of these" in the rows their own work has not filled yet.
+ */
+export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
+  rows: HomeRow[];
+  tries: TryKind[];
+  noModel: boolean;
+  /** Something is typed: rows that don't need you fade back. */
+  typing: boolean;
+  onTry: (k: TryKind) => void;
+  /** A key that is not for the list: give it back to the box. */
+  onLeave: (key: string | null) => void;
+}) {
+  const zones = useApp((s) => s.zones);
+  const [now, setNow] = useState(() => Date.now());
+  // Times are read once per visit and when the rows change, not ticked.
+  useEffect(() => setNow(Date.now()), [rows]);
+  const [menu, setMenu] = useState<{ x: number; y: number; row: HomeRow } | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+
+  const onMenu = (e: React.MouseEvent, r: HomeRow) => {
+    if (r.kind === "board" || r.kind === "notebook") return openBoardMenu(e, r.id);
+    if (r.kind !== "chat") return;
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY, row: r });
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    const items = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-home-row]") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = i + (e.key === "ArrowDown" ? 1 : -1);
+      if (next < 0) onLeave(null);
+      else items[Math.min(next, items.length - 1)]?.focus();
+    } else if (e.key === "Escape") onLeave(null);
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); onLeave(e.key); }
+  };
+
+  const own = rows.length > 0 || noModel;
+  return (
+    <div className="mz-fade-in mt-7 @[87rem]:mt-9" onKeyDown={onKey}>
+      <ul ref={listRef} data-home-list="" aria-label={own ? "Carry on" : "Try one of these"} className="flex flex-col">
+        {own && <Header label="Carry on" />}
+        {noModel && (
+          <li className="group/row">
+            <button type="button" data-home-row="" onClick={() => openConnections("models")} className={ROW}>
+              <Tile><Plug size={18} className="text-amber-500" /></Tile>
+              <Text title="Connect a model" detail="Nothing can answer until one is connected" need />
+              <span className={NEED_BTN}>Connect</span>
+            </button>
+          </li>
+        )}
+        {rows.map((r) => (
+          <li key={r.key} className={typing && !r.need ? "opacity-35 transition-opacity duration-150" : "transition-opacity duration-150"}>
+            <div className="group/row relative">
+              <button type="button" data-home-row="" onClick={() => openRow(r)} onContextMenu={(e) => onMenu(e, r)} className={ROW}
+                aria-label={r.need ? `${r.title}: ${r.need.text}. ${r.need.action}` : undefined}>
+                <RowIcon row={r} zones={zones} />
+                <Text title={r.title} detail={r.need?.text ?? r.detail} need={!!r.need} />
+                {r.need ? (
+                  <span className={NEED_BTN}>{r.need.action}</span>
+                ) : (
+                  <span className="shrink-0 text-xs tabular-nums text-[var(--color-text-muted)] group-hover/row:invisible coarse:!visible">
+                    {relTime(r.at, now)}
+                  </span>
+                )}
+              </button>
+              {/* On hover the time gives way to "open beside" and the row's menu (not on touch: long press is the menu). */}
+              {!r.need && (
+                <span className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 coarse:hidden">
+                  {r.kind === "chat" && (
+                    <button type="button" tabIndex={-1} title="Open beside" aria-label="Open beside" onClick={() => openRow(r, "right")}
+                      className="rounded-md p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-border)] hover:text-[var(--color-text)]">
+                      <Columns2 size={14} />
+                    </button>
+                  )}
+                  {r.kind !== "goal" && (
+                    <button type="button" tabIndex={-1} title="More" aria-label="More" onClick={(e) => onMenu(e, r)}
+                      className="rounded-md p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-border)] hover:text-[var(--color-text)]">
+                      <MoreHorizontal size={14} />
+                    </button>
+                  )}
+                </span>
+              )}
+            </div>
+          </li>
+        ))}
+        {tries.length > 0 && <Header label="Try one of these" everything={false} />}
+        {tries.map((k) => {
+          const t = TRIES[k];
+          return (
+            <li key={k} className={`group/row transition-opacity duration-150 ${typing ? "opacity-35" : ""}`}>
+              <button type="button" data-home-row="" onClick={() => onTry(k)} className={ROW}>
+                <Tile><t.Icon size={18} className="text-[var(--color-accent)]" /></Tile>
+                <Text title={t.title} detail={t.detail} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
+          { label: "Open beside", icon: <Columns2 size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "right"); } },
+          { label: "Open in new tab", icon: <SquarePlus size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "tab"); } },
+        ]} />
+      )}
+    </div>
+  );
+}
+
+function Header({ label, everything = true }: { label: string; everything?: boolean }) {
+  return (
+    <li className="flex items-center justify-between px-2.5 pb-1.5 pt-1 text-xs text-[var(--color-text-muted)] first:pt-0 [&:not(:first-child)]:mt-4">
+      <span>{label}</span>
+      {everything && (
+        <button type="button" onClick={() => openEverything()} title="Search and ask across your chats, boards, memories and files"
+          className="flex items-center gap-1 rounded px-1 py-0.5 hover:text-[var(--color-text)] coarse:min-h-10">
+          Everything <ArrowRight size={12} />
+        </button>
+      )}
+    </li>
+  );
+}
+
+function Tile({ children, color }: { children: React.ReactNode; color?: string | null }) {
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg @[87rem]:h-10 @[87rem]:w-10"
+      style={{ background: color ? `color-mix(in srgb, ${color} 18%, transparent)` : "var(--color-panel-hover)" }}>
+      {children}
+    </span>
+  );
+}
+
+function Text({ title, detail, need }: { title: string; detail: string | null; need?: boolean }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-sm font-medium text-[var(--color-text)] @[87rem]:text-[15px]">{title}</span>
+      {detail && (
+        <span className={`block truncate text-xs @[87rem]:text-[13px] ${need ? "text-amber-600 dark:text-amber-400" : "text-[var(--color-text-muted)]"}`}>{detail}</span>
+      )}
+    </span>
+  );
+}
+
+function RowIcon({ row, zones }: { row: HomeRow; zones: { id: string; icon: string | null; accentColor: string | null }[] }) {
+  if (row.kind === "goal") return <Tile>{row.progress?.[1] ? <Ring done={row.progress[0]} total={row.progress[1]} /> : <Flag size={17} className="text-[var(--color-accent)]" />}</Tile>;
+  if (row.kind === "board") return <Tile><PenLine size={17} className="text-[var(--color-accent)]" /></Tile>;
+  if (row.kind === "notebook") return <Tile><AudioLines size={18} className="text-[var(--color-accent)]" /></Tile>;
+  const z = zones.find((x) => x.id === row.zoneId);
+  if (!z) return <Tile><MessageSquare size={16} className="text-[var(--color-text-muted)]" /></Tile>;
+  const Icon = getZoneIcon(z.icon);
+  return <Tile color={z.accentColor ?? "var(--color-accent)"}><Icon size={17} style={{ color: z.accentColor ?? "var(--color-accent)" }} /></Tile>;
+}
+
+/** A goal's progress ring: items done of all. */
+function Ring({ done, total }: { done: number; total: number }) {
+  const r = 14, c = 2 * Math.PI * r, f = done / total;
+  return (
+    <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden className="text-[var(--color-accent)]">
+      <circle cx="17" cy="17" r={r} fill="none" stroke="var(--color-border)" strokeWidth="2.5" />
+      <circle cx="17" cy="17" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
+        strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 17 17)" />
+      <text x="17" y="17" textAnchor="middle" dominantBaseline="central" fontSize="9" fill="var(--color-text)">{`${done}/${total}`}</text>
+    </svg>
+  );
+}
+
+/**
+ * The day so far, under the box while Goal is picked: what happened today and
+ * lately, goals' questions and cards with them, so a goal is started with the
+ * rest of the day in view.
+ */
+export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRow[] }; goals: GoalSummary[] }) {
+  const [cards, setCards] = useState<Parameters<typeof dayLog>[1]>([]);
+  const now = useMemo(() => Date.now(), [all]);
+  useEffect(() => {
+    let live = true;
+    const recent = goals.filter((g) => g.openCards > 0 || now - g.updatedAt < 3 * 86_400_000).slice(0, 4);
+    Promise.all(recent.map((g) => api.getGoal(g.id).catch(() => null))).then((ds) => {
+      if (!live) return;
+      setCards(ds.flatMap((d) => d ? d.cards.filter((c) => c.kind !== "note").map((c) => ({
+        id: c.id, at: c.createdAt, goalId: d.id, goalTitle: d.title, kind: c.kind, title: c.title, question: c.question, open: cardOpen(c),
+      })) : []));
+    });
+    return () => { live = false; };
+  }, [goals, now]);
+  const rows = useMemo(() => [...all.needs, ...all.rest], [all]);
+  const groups = useMemo(() => dayLog(rows, cards, now), [rows, cards, now]);
+  const waiting = all.needs.length + cards.filter((c) => c.open && !all.needs.some((n) => n.id === c.goalId)).length;
+  const working = goals.filter((g) => g.status === "running" || g.status === "planning").length;
+  const summary = [
+    waiting ? `${waiting} ${waiting === 1 ? "thing needs" : "things need"} you` : "Nothing needs you",
+    working ? `${working} ${working === 1 ? "goal is" : "goals are"} working` : null,
+  ].filter(Boolean).join(" · ");
+  return (
+    <section aria-label="The day so far" className="mz-fade-in mt-7">
+      <div className="flex items-baseline gap-2 px-2.5 pb-2">
+        <h2 className="text-sm font-semibold text-[var(--color-text)]">The day so far</h2>
+        <span className="text-xs text-[var(--color-text-muted)]">{summary}</span>
+      </div>
+      {groups.length === 0 && <p className="px-2.5 text-xs text-[var(--color-text-muted)]">Nothing yet today. A goal you start shows its plan, questions and finished work here.</p>}
+      {groups.map((g) => (
+        <div key={g.label} className="mb-3">
+          {g.label !== "Today" && <div className="px-2.5 pb-1 pt-2 pl-[4.25rem] text-xs font-medium text-[var(--color-text)]">{g.label}</div>}
+          <ol className="relative">
+            <span aria-hidden className="absolute bottom-3 left-[3.6rem] top-3 w-px bg-[var(--color-border)]" />
+            {g.events.map((e) => <DayItem key={e.key} e={e} now={now} />)}
+          </ol>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function DayItem({ e, now }: { e: DayEvent; now: number }) {
+  const time = new Date(e.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const needs = !!e.row?.need || !!e.card?.open;
+  const dot = needs ? "bg-amber-500" : e.at > now - 86_400_000 ? "bg-[var(--color-accent)]" : "border border-[var(--color-text-muted)] bg-[var(--color-panel)]";
+  const open = () => (e.card ? openGoals(e.card.goalId) : e.row && openRow(e.row));
+  let body: React.ReactNode;
+  let action: string | null = null;
+  if (e.card) {
+    const c = e.card;
+    body = c.kind === "question" ? <><b className="font-medium">{c.goalTitle}</b> asks: {c.question ?? c.title}</>
+      : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title}</>
+      : <><b className="font-medium">{c.goalTitle}</b> checked in: {c.title}</>;
+    action = c.open ? (c.kind === "question" ? "Answer" : "Review") : null;
+  } else if (e.row) {
+    const r = e.row;
+    action = r.need?.action ?? null;
+    body = r.need ? <><b className="font-medium">{r.title}</b>: {r.need.text.charAt(0).toLowerCase() + r.need.text.slice(1)}</>
+      : r.kind === "chat" ? <>You worked on <b className="font-medium">{r.title}</b>{r.detail ? <span className="text-[var(--color-text-muted)]">. {r.detail}</span> : null}</>
+      : r.kind === "board" ? <>You drew on <b className="font-medium">{r.title}</b></>
+      : r.kind === "notebook" ? <><b className="font-medium">{r.title}</b>, a meeting notebook</>
+      : <><b className="font-medium">{r.title}</b> <span className="text-[var(--color-text-muted)]">{r.detail}</span></>;
+  }
+  return (
+    <li className="relative flex items-start gap-3 px-2.5 py-1.5">
+      <span className="w-10 shrink-0 pt-px text-right text-xs tabular-nums text-[var(--color-text-muted)]">{time}</span>
+      <span aria-hidden className={`relative z-[1] mt-1.5 h-2 w-2 shrink-0 rounded-full ${dot}`} />
+      <div className="min-w-0 flex-1 text-sm text-[var(--color-text)]">
+        <button type="button" data-home-row="" onClick={open} className="text-left hover:underline focus-visible:underline outline-none">{body}</button>
+        {action && (
+          <div className="mt-1.5"><button type="button" onClick={open} className={NEED_BTN}>{action}</button></div>
+        )}
+      </div>
+    </li>
+  );
+}

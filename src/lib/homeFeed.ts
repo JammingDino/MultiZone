@@ -123,10 +123,10 @@ export function pickRows(all: { needs: HomeRow[]; rest: HomeRow[] }, limit: numb
   return [...top, ...others].slice(0, Math.max(top.length, limit));
 }
 
-/** Rows that fit the pane: the setting, or 3 in a short pane, 8 in a tall one, else 6. */
+/** Rows that fit under the box (about 360 px above the list, 52 a row): the setting, or 3 to 8. */
 export function rowsFor(paneHeight: number, setting: number): number {
   if (setting > 0) return Math.min(setting, 30);
-  return paneHeight < 640 ? 3 : paneHeight >= 1000 ? 8 : 6;
+  return Math.max(3, Math.min(8, Math.floor((paneHeight - 360) / 52)));
 }
 
 export type TryKind = "file" | "research" | "board" | "meeting" | "goal";

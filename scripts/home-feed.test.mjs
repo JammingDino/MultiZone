@@ -64,7 +64,8 @@ test("three that need you go first, then the newest, to the limit", () => {
 
 test("rows fit the pane unless set", () => {
   assert.equal(rowsFor(500, 0), 3);
-  assert.equal(rowsFor(800, 0), 6);
+  assert.equal(rowsFor(630, 0), 5);
+  assert.equal(rowsFor(700, 0), 6);
   assert.equal(rowsFor(1400, 0), 8);
   assert.equal(rowsFor(500, 10), 10);
 });

@@ -1,0 +1,202 @@
+import { useEffect, useRef, useState } from "react";
+import { open as pickDialog } from "@tauri-apps/plugin-dialog";
+import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, Loader2, MessageSquare, PenLine, SlidersHorizontal, Telescope, Users } from "lucide-react";
+import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import { isRemote } from "@/lib/remote/transport";
+import { phoneStandalone } from "@/lib/remote/phone";
+import { plainError } from "@/lib/errors";
+import { usePersistentChoice } from "@/lib/uiState";
+import { Popover } from "@/components/common/Popover";
+import { JOIN } from "@/components/Chat/ShareChat";
+import { openGoals } from "@/components/Goals/openGoals";
+import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
+
+export const STARTS = ["chat", "research", "goal", "board", "meeting"] as const;
+export type Start = (typeof STARTS)[number];
+
+const TABS: { id: Start; label: string; Icon: typeof Flag; hint: string }[] = [
+  { id: "chat", label: "Chat", Icon: MessageSquare, hint: "Start a chat" },
+  { id: "research", label: "Research", Icon: Telescope, hint: "Search the web on a budget and answer with sources (/research)" },
+  { id: "goal", label: "Goal", Icon: Flag, hint: "Hand over work that takes days: it plans, works, and asks you when it must" },
+  { id: "board", label: "Board", Icon: PenLine, hint: "Draw, sketch flowcharts, mark up PDFs" },
+  { id: "meeting", label: "Meeting", Icon: AudioLines, hint: "Record a meeting: transcript with speakers, a write-up with decisions and to-dos" },
+];
+
+/** What the box starts. Research is the store's armed research (the palette and the chat's box share it); the rest is the `ui` row's `home.start`, so the API can pick it. */
+export function useStart(): [Start, (s: Start) => void] {
+  const [stored, setStored] = usePersistentChoice<Start>("home.start", "chat", STARTS);
+  const armed = useApp((s) => s.researchArmed);
+  const setArmed = useApp((s) => s.setResearchArmed);
+  const start: Start = armed || stored === "research" ? "research" : stored;
+  // Research is held as the armed flag, so sending it (which disarms) leaves Chat picked.
+  const set = (s: Start) => {
+    setArmed(s === "research");
+    setStored(s === "research" ? "chat" : s);
+  };
+  return [start, set];
+}
+
+/** The five starts, on top of the box like tabs. Arrow keys move along them. */
+export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Start) => void }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  return (
+    <div role="tablist" aria-label="Start" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
+      {TABS.map((t, i) => {
+        const on = t.id === value;
+        return (
+          <button key={t.id} ref={(el) => { refs.current[i] = el; }} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.hint}
+            onClick={() => onChange(t.id)}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              e.preventDefault();
+              const j = (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
+              onChange(TABS[j].id);
+              refs.current[j]?.focus();
+            }}
+            className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[13px] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-2 ${
+              on ? "font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+            }`}>
+            <t.Icon size={14} className={on ? "text-[var(--color-accent)]" : ""} />
+            {t.label}
+            <span aria-hidden className={`absolute inset-x-2 -bottom-px h-0.5 rounded-full transition-opacity ${on ? "bg-[var(--color-accent)] opacity-100" : "opacity-0"}`} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const CHIP = `flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs coarse:py-2 ${CHROME_OUTLINED}`;
+const FIELD = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]";
+
+/**
+ * Goal picked: the box's own row becomes the goal's few settings — a folder
+ * (with one it is a code goal; without, research or writing), the check that
+ * must pass, and where spending stops — and "Plan it". The rest is on the
+ * Goals page.
+ */
+export function GoalFields({ text, onStarted, planRef }: { text: string; onStarted: () => void; planRef: React.MutableRefObject<() => void> }) {
+  const [folder, setFolder] = useState("");
+  const [check, setCheck] = useState("");
+  const [cap, setCap] = useState("10");
+  const [open, setOpen] = useState<null | "folder" | "check" | "cap">(null);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refs = { folder: useRef<HTMLButtonElement>(null), check: useRef<HTMLButtonElement>(null), cap: useRef<HTMLButtonElement>(null) };
+  useEffect(() => { api.recentFolders(4).then(setRecent, () => setRecent([])); }, []);
+  const capBad = cap.trim() !== "" && !(Number(cap) > 0);
+  const name = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : null;
+
+  const choose = async () => {
+    try {
+      const p = await pickDialog({ directory: true, multiple: false });
+      if (typeof p === "string") { setFolder(p); setOpen(null); }
+    } catch { /* no dialog here (a phone or a browser): the field takes a typed path */ }
+  };
+  const plan = async () => {
+    if (!text.trim() || capBad || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const g = await api.createGoal({
+        kind: folder ? "code" : "general", description: text.trim(), folder,
+        testCommand: (folder && check.trim()) || undefined, capUsd: cap.trim() ? Number(cap) : undefined,
+      });
+      onStarted();
+      openGoals(g.id);
+    } catch (e) {
+      setError(plainError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // The box's send key plans it too.
+  planRef.current = () => void plan();
+  const pop = (k: "folder" | "check" | "cap", body: React.ReactNode) => (
+    <Popover open={open === k} onClose={() => setOpen(null)} anchorRef={refs[k]} side="top" align="start" zIndex={30}
+      className="w-72 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-lg">
+      {body}
+    </Popover>
+  );
+
+  return (
+    <>
+      {error && <p role="alert" className="px-1 pb-1 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+        <button ref={refs.folder} type="button" className={CHIP} onClick={() => setOpen(open === "folder" ? null : "folder")}
+          title={folder || "Without a folder it is research, writing or planning; with a git folder, code"}>
+          <Folder size={12} /> {name ? <b className="font-medium">{name}</b> : "No folder"}
+        </button>
+        {folder && (
+          <button ref={refs.check} type="button" className={CHIP} onClick={() => setOpen(open === "check" ? null : "check")} title="A command that must pass before work is merged">
+            <CircleCheck size={12} /> Check {check ? <b className="font-mono font-medium">{check}</b> : <span className="text-[var(--color-text-muted)]">none</span>}
+          </button>
+        )}
+        <button ref={refs.cap} type="button" className={CHIP} onClick={() => setOpen(open === "cap" ? null : "cap")} title="Where spending stops">
+          <CircleDollarSign size={12} /> Stop at <b className="font-medium">{cap.trim() ? `$${cap.trim()}` : "no cap"}</b>
+        </button>
+        <button type="button" onClick={() => openGoals()} title="Every option: zones, check-ins, workers"
+          className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:py-2">
+          <SlidersHorizontal size={12} /> More
+        </button>
+        <button type="button" onClick={() => void plan()} disabled={!text.trim() || capBad || busy}
+          title={text.trim() ? "The lead writes a plan for you to see first" : "Say what should be true when it's done"}
+          className={`ml-auto flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium ${PRIMARY_ACTION}`}>
+          {busy ? <Loader2 size={14} className="animate-spin" /> : null} Plan it <ArrowRight size={14} />
+        </button>
+      </div>
+      {pop("folder", <>
+        <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">A git folder makes it a code goal: it ends with a branch for you to merge.</div>
+        <div className="flex gap-1.5">
+          <input className={FIELD} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/path/to/repo" aria-label="Git folder" />
+          {!isRemote() && <button type="button" className={CHIP} onClick={() => void choose()}>Choose…</button>}
+        </div>
+        {recent.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {recent.map((f) => (
+              <button key={f} type="button" onClick={() => { setFolder(f); setOpen(null); }} className={`${CHIP} !py-0.5`}>
+                <Folder size={11} /> {f.split(/[\\/]/).pop()}
+              </button>
+            ))}
+          </div>
+        )}
+        {folder && <button type="button" onClick={() => { setFolder(""); setOpen(null); }} className="mt-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">No folder: research, writing or planning</button>}
+      </>)}
+      {pop("check", <>
+        <label className="block text-xs text-[var(--color-text-muted)]">Tests to pass before merging
+          <input className={`${FIELD} mt-1 font-mono`} value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test" autoFocus
+            onKeyDown={(e) => { if (e.key === "Enter") setOpen(null); }} />
+        </label>
+      </>)}
+      {pop("cap", <>
+        <label className="block text-xs text-[var(--color-text-muted)]">Stop spending at, $ (empty: no cap)
+          <input className={`${FIELD} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} autoFocus
+            onKeyDown={(e) => { if (e.key === "Enter") setOpen(null); }} />
+        </label>
+      </>)}
+    </>
+  );
+}
+
+/** Board or Meeting picked: the words name it, one button makes it. */
+export function MakeFields({ start, busy, onMake }: { start: "board" | "meeting"; busy: boolean; onMake: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+      {start === "board" && !phoneStandalone() && (
+        <button type="button" onClick={() => useApp.getState().openShare(JOIN)} title="Paste a share link from someone's MultiZone: draw on their board live" className={CHIP}>
+          <Users size={12} /> Join with a link
+        </button>
+      )}
+      <span className="text-xs text-[var(--color-text-muted)] narrow:hidden">
+        {start === "board" ? "Draw, sketch flowcharts, mark up PDFs" : "Records, then writes up the decisions and to-dos"}
+      </span>
+      <button type="button" onClick={onMake} disabled={busy}
+        className={`ml-auto flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium ${PRIMARY_ACTION}`}>
+        {busy ? <Loader2 size={14} className="animate-spin" /> : start === "board" ? <PenLine size={14} /> : <AudioLines size={14} />}
+        {start === "board" ? "New board" : "New notebook"}
+      </button>
+    </div>
+  );
+}
