@@ -28,7 +28,7 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R22 | The zoom panel and the page bar overlap (maybe only your setup) | To do |
 | R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | To do |
 | R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | To do |
-| R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | To do, first after the 8 am reset |
+| R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | Built for the phone, for the next release (0.23.10): opening the chat, tapping the notice or coming back to the app clears it. On Windows the notice plugin can't remove them yet; they go when clicked or by themselves |
 | R27 | Start the app with or without the graphics card, for battery life on laptops | To do |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | To do: find the 391 ms one first |
 | R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
