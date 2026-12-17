@@ -211,7 +211,8 @@
     clear(); await typing("keys, small chat", 60); clear();
     await resize("resize pane, small chat");
     if (cfg.large && cfg.stream) {
-      (await open(cfg.large.title))(); await until(() => a.msg(cfg.large.last)); await sleep(800);
+      // Left scrolled up by the scroll steps: back to the latest, where an answer is watched (a thread draws only what is near the view).
+      (await open(cfg.large.title))(); await until(() => a.thread()); a.thread().scrollTop = 1e9; await until(() => a.msg(cfg.large.last)); await sleep(800);
       const box = a.composer(); box.focus(); type(cfg.stream);
       if (!box.value.includes(cfg.stream)) throw new Error("stream: the prompt did not reach the composer"); await sleep(200);
       await step("send to first token", () => a.send(), () => a.streaming());
