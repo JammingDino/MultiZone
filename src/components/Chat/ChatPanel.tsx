@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { closeFind, openFind } from "@/lib/chatFind";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
 import { usePoll } from "@/lib/usePoll";
@@ -254,6 +255,12 @@ export function ChatPanel() {
       const [kind, arg] = [tab.split(":")[0], tab.slice(tab.indexOf(":") + 1)];
       const open = show !== "close";
       if (kind === "@replay") return open ? s.openReplay(arg) : s.closeReplay();
+      // `@find:<chat id>[:words]`: the chat's find bar, on those words.
+      if (kind === "@find") {
+        if (!open) return closeFind();
+        const [chat, ...words] = arg.split(":");
+        return openFind(chat, words.length ? words.join(":") : undefined);
+      }
       if (kind === "@projects") return open ? s.openProjectsPanel(tab.includes(":") ? arg : undefined) : s.closeProjectsPanel();
       if (kind === "@settings" && tab.includes(":")) {
         if (!open) return s.closeSettings();

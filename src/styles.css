@@ -2210,3 +2210,11 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 :where(.mz-fields-project) .input { padding: 6px 8px; }
 :where(.mz-fields) .input:focus { border-color: var(--color-accent); }
 :where(.mz-fields-zone, .mz-fields-project) .input:focus { outline: none; }
+/* Find in a chat (MessageThread): every match drawn, and the current one. */
+::highlight(mz-find) {
+  background-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+::highlight(mz-find-now) {
+  background-color: var(--color-accent);
+  color: var(--color-bg);
+}

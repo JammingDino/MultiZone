@@ -1,6 +1,6 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, VolumeX } from "lucide-react";
+import { ArrowDown, ChevronDown, ChevronUp, Search, VolumeX, X } from "lucide-react";
 import { useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
@@ -10,7 +10,8 @@ import { RemotePictures } from "@/components/Renderers/Markdown";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
-import { groupThread, type RenderUnit } from "@/lib/grouping";
+import { groupThread, textOf, type RenderUnit } from "@/lib/grouping";
+import { closeFind, findHits, openFind, rangesIn, stepHit, useFind } from "@/lib/chatFind";
 import { useInFront } from "@/lib/paneChat";
 import { afterPaint } from "@/lib/afterPaint";
 import { watchChat } from "@/lib/streamDrain";
@@ -424,6 +425,76 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     clearPendingJump();
   }, [pendingJumpMessageId, messagesLoaded, clearPendingJump, units, start, end, n, inFront, layoutPass]);
 
+  // Find in this chat (lib/chatFind.ts): every turn's text from the store, so turns not drawn are found too. Each hit is
+  // drawn and its words centred the way a search jump lands; every match drawn is highlighted, the current one stronger.
+  const findOpen = useFind((f) => f.chatId === chatId);
+  const findQuery = useFind((f) => (f.chatId === chatId ? f.query : ""));
+  const findAt = useFind((f) => (f.chatId === chatId ? f.at : 0));
+  const findOpened = useFind((f) => f.opened);
+  const hits = useMemo(() => {
+    if (!findOpen || !findQuery.trim()) return [];
+    const msgs = new Map(messages.map((m) => [m.id, m]));
+    const texts = units.map((u) => (u.type === "user" ? textOf(u.message) : u.messageIds.map((id) => { const m = msgs.get(id); return m ? textOf(m) : ""; }).join("\n")));
+    return findHits(texts, findQuery);
+  }, [findOpen, findQuery, units, messages]);
+  const hitAt = hits.length ? Math.min(findAt, hits.length - 1) : -1;
+  const hit = hitAt >= 0 ? hits[hitAt] : null;
+  const landedRef = useRef("");
+  useLayoutEffect(() => {
+    const c = containerRef.current;
+    if (!hit || !inFront || !c || c.clientHeight === 0) return;
+    const sig = `${findOpened}|${findQuery}|${hitAt}`;
+    if (landedRef.current === sig) return;
+    if (hit.unit < start || hit.unit >= end) {
+      pinnedRef.current = false;
+      jumpingRef.current = true;
+      setRange({ start: Math.max(0, hit.unit - 2), end: Math.min(n, hit.unit + 3), tail: false });
+      return;
+    }
+    jumpingRef.current = false;
+    const row = rowsRef.current?.querySelector<HTMLElement>(`[data-i="${hit.unit}"]`);
+    if (!row) return;
+    landedRef.current = sig;
+    const words = rangesIn(row, findQuery);
+    const box = c.getBoundingClientRect(), at = (words[Math.min(hit.k, words.length - 1)] ?? row).getBoundingClientRect();
+    pinnedRef.current = false;
+    c.scrollTop += at.top + at.height / 2 - (box.top + c.clientHeight / 2);
+    anchorRef.current = { key: row.dataset.key ?? "", top: row.getBoundingClientRect().top - box.top };
+    layoutPass("commit");
+  }, [hit, hitAt, findOpened, findQuery, inFront, start, end, n, layoutPass]);
+  // Highlights with the CSS Custom Highlight API: nothing is added to the turns, so nothing re-renders or moves.
+  useLayoutEffect(() => {
+    const rows = rowsRef.current;
+    if (!findOpen || !findQuery.trim() || !rows || typeof CSS === "undefined" || !("highlights" in CSS)) return;
+    const all = rangesIn(rows, findQuery);
+    const row = hit ? rows.querySelector(`[data-i="${hit.unit}"]`) : null;
+    const mine = row ? all.filter((r) => row.contains(r.startContainer)) : [];
+    const now = mine[Math.min(hit?.k ?? 0, mine.length - 1)];
+    CSS.highlights.set("mz-find", new Highlight(...all.filter((r) => r !== now)));
+    if (now) CSS.highlights.set("mz-find-now", new Highlight(now));
+    return () => {
+      CSS.highlights.delete("mz-find");
+      CSS.highlights.delete("mz-find-now");
+    };
+  }, [findOpen, findQuery, hit, start, end, units]);
+  // Ctrl+F (Cmd+F) while this chat has focus, or nothing has it and this is the chat in use. A board or Settings that
+  // took the key first, or a dialog in front, keeps it.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inFrontRef = useRef(inFront);
+  inFrontRef.current = inFront;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f" || e.defaultPrevented || !inFrontRef.current) return;
+      const pane = rootRef.current?.parentElement, a = document.activeElement;
+      if (!pane || [...document.querySelectorAll('[role="dialog"]')].some((d) => d.getClientRects().length)) return;
+      if (a && a !== document.body ? !pane.contains(a) : useApp.getState().activeChatId !== chatId) return;
+      e.preventDefault();
+      openFind(chatId);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chatId]);
+
   const scrollToBottom = useCallback(() => {
     const c = containerRef.current;
     if (!c) return;
@@ -437,7 +508,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const guests = useMemo(() => messages.some((m) => m.author), [messages]);
 
   return (
-    <div className="relative flex flex-1 flex-col overflow-hidden">
+    <div ref={rootRef} className="relative flex flex-1 flex-col overflow-hidden">
+      {findOpen && <FindBar key={findOpened} query={findQuery} at={hitAt} count={hits.length} />}
       <div
         className="mz-thread flex-1 overflow-y-auto px-3 pt-4 sm:px-6"
         style={{ paddingBottom: bottomInset + 16 }}
@@ -515,6 +587,34 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           {streaming ? "New content below" : "Jump to latest"}
         </button>
       )}
+    </div>
+  );
+}
+
+/** The find bar over a chat (Ctrl+F): the words, "n of m", up and down, close. Looks like a board's. */
+function FindBar({ query, at, count }: { query: string; at: number; count: number }) {
+  const step = (by: number) => useFind.setState((f) => ({ at: stepHit(Math.min(f.at, Math.max(0, count - 1)), by, count) }));
+  return (
+    <div role="search" aria-label="Find in this chat" className="absolute right-3 top-2 z-30 flex w-80 max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs shadow-md">
+      <Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
+      <input
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        aria-label="Find in this chat"
+        placeholder="Find in this chat"
+        value={query}
+        onChange={(e) => useFind.setState({ query: e.target.value, at: 0 })}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+          else if (e.key === "Escape") closeFind();
+        }}
+        className="min-w-0 flex-1 bg-transparent py-1 outline-none"
+      />
+      <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]" aria-live="polite">{query.trim() ? (count ? `${at + 1} of ${count}` : "none") : ""}</span>
+      <button type="button" aria-label="Previous match" title="Previous (Shift+Enter)" disabled={!count} onClick={() => step(-1)} className="rounded p-1 disabled:opacity-40"><ChevronUp size={14} /></button>
+      <button type="button" aria-label="Next match" title="Next (Enter)" disabled={!count} onClick={() => step(1)} className="rounded p-1 disabled:opacity-40"><ChevronDown size={14} /></button>
+      <button type="button" aria-label="Close find" title="Close (Esc)" onClick={closeFind} className="rounded p-1"><X size={14} /></button>
     </div>
   );
 }
