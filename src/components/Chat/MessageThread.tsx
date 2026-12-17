@@ -1,4 +1,5 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ArrowDown, VolumeX } from "lucide-react";
 import { useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
@@ -16,7 +17,7 @@ import { watchChat } from "@/lib/streamDrain";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
-import { firstTurns, mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
+import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE, turnHeight, type Range } from "@/lib/threadWindow";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
   scrollTop: c.scrollTop,
@@ -73,70 +74,103 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     if (u.type === "bot") lastBotIdx = i;
   });
 
-  // Only the latest turns are mounted (lib/threadWindow.ts). The window is
-  // frozen once the messages load, grows a page at a time as the reader nears
-  // the top, and keeps their place while it does.
-  const [frozenStart, setFrozenStart] = useState<number | null>(null);
-  // What is on screen first, the page above it after: parsing 40 answers before drawing any was most of a chat switch.
-  // A transition, so a key or a click goes ahead of it.
+  // Only the turns on screen and a screen around them are drawn (lib/threadWindow.ts); the rest is padding of their
+  // measured height, or a guess from their length until they have been drawn once.
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const heightsRef = useRef(new Map<string, number>());
+  const chars = useMemo(() => new Map(messages.map((m) => [m.id, m.content.length])), [messages]);
+  const keys = useMemo(() => units.map(unitKey), [units]);
+  const lengths = useMemo(
+    () => units.map((u) => (u.type === "user" ? u.message.content.length : u.messageIds.reduce((n, id) => n + (chars.get(id) ?? 0), 0))),
+    [units, chars],
+  );
+  // 20: the gap below each turn (pb-5).
+  const guesses = useMemo(() => lengths.map((l) => turnHeight(l) + 20), [lengths]);
+  const sizesNow = useCallback(() => keys.map((k, i) => heightsRef.current.get(k) ?? guesses[i]), [keys, guesses]);
+  // What is on screen first, the margin around it after: parsing 40 answers before drawing any was most of a chat switch.
+  // After the first frame is out: a transition started from a click's effects was drawn before that frame.
   const [pageMounted, setPageMounted] = useState(false);
-  // After the first frame is out: a transition started from a click's effects was drawn before that frame, all 40 turns of it.
   useEffect(() => (messagesLoaded ? afterPaint(() => startTransition(() => setPageMounted(true))) : undefined), [messagesLoaded]);
-  // Only as many as fill the window: each turn drawn in the first frame was most of what opening a new chat cost.
-  const [firstCount, setFirstCount] = useState<number | null>(null);
-  const guessed = useMemo(() => {
-    if (pageMounted) return THREAD_PAGE;
-    const chars = new Map(messages.map((m) => [m.id, m.content.length]));
-    const fromEnd = units.slice(-THREAD_PAGE).reverse().map((u) => (u.type === "user" ? u.message.content.length : u.messageIds.reduce((n, id) => n + (chars.get(id) ?? 0), 0)));
-    return firstTurns(window.innerHeight, fromEnd);
-  }, [pageMounted, messages, units]);
-  const start = mountStart(units.length, frozenStart, pageMounted ? THREAD_PAGE : Math.max(guessed, firstCount ?? 0));
-  // A guess that left the top of the window empty takes more before the frame is shown.
-  useLayoutEffect(() => {
+  // `tail`: the range runs to the latest turn and grows with it, so a new turn is drawn in the frame it arrives in.
+  const [range, setRange] = useState<(Range & { tail: boolean }) | null>(null);
+  const guessed = useMemo(() => (range ? 0 : firstTurns(window.innerHeight, lengths.slice(-THREAD_PAGE).reverse())), [range, lengths]);
+  const n = units.length;
+  const end = range ? (range.tail ? n : Math.min(range.end, n)) : n;
+  const start = range ? Math.max(0, Math.min(range.start, end - 1)) : Math.max(0, n - guessed);
+  const drawn = useRef<Range>({ start, end });
+  drawn.current = { start, end };
+  // The turn the reader's place hangs on: the first one reaching into the view, and how far its top is from the view's.
+  // Turns drawn or grown above it (a guess replaced by the real height, a picture loading) move it back there.
+  const anchorRef = useRef<{ key: string; top: number } | null>(null);
+  const focusRef = useRef(-1);
+  // A search jump has asked for its turn to be drawn: nothing else moves the range until it has landed.
+  const jumpingRef = useRef(false);
+  const pageRef = useRef(false);
+  pageRef.current = pageMounted;
+  const rowEls = () => Array.from(rowsRef.current?.children ?? []) as HTMLElement[];
+  const recordAnchor = useCallback(() => {
     const c = containerRef.current;
-    if (pageMounted || !messagesLoaded || start === 0 || !c || c.clientHeight === 0 || c.scrollHeight > c.clientHeight) return;
-    setFirstCount(Math.min(THREAD_PAGE, 2 * (units.length - start)));
-  }, [pageMounted, messagesLoaded, start, units.length]);
+    if (!c) return;
+    const top = c.getBoundingClientRect().top;
+    const el = rowEls().find((r) => r.getBoundingClientRect().bottom > top);
+    anchorRef.current = el?.dataset.key ? { key: el.dataset.key, top: el.getBoundingClientRect().top - top } : null;
+  }, []);
+  /** Measure the drawn turns, hold the reader's place, and draw what the view now needs. */
+  const layoutPass = useCallback((from: "commit" | "scroll" | "resize") => {
+    const c = containerRef.current, rows = rowsRef.current;
+    if (!c || !rows || c.clientHeight === 0 || jumpingRef.current) return;
+    for (const el of rowEls()) if (el.dataset.key) heightsRef.current.set(el.dataset.key, el.getBoundingClientRect().height);
+    const a = anchorRef.current;
+    // A scroll that moved the view while following (focus moving up a turn) is left where it went, as before.
+    if (from === "scroll") { /* the reader's own place */ }
+    else if (pinnedRef.current) c.scrollTop = c.scrollHeight;
+    else if (a) {
+      const el = rowEls().find((r) => r.dataset.key === a.key);
+      const d = el ? el.getBoundingClientRect().top - c.getBoundingClientRect().top - a.top : 0;
+      if (Math.abs(d) >= 0.5) c.scrollTop += d;
+    }
+    if (!pinnedRef.current) recordAnchor();
+    const sizes = sizesNow();
+    const rowsTop = rows.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
+    const top = c.scrollTop - rowsTop;
+    const cur = drawn.current;
+    const next = nextRange(cur, sizes, top, c.clientHeight, pageRef.current ? c.clientHeight : 0, focusRef.current);
+    if (next === cur) return;
+    const set = () => setRange({ ...next, tail: next.end >= sizes.length });
+    const view = rangeIn(sizes, top, c.clientHeight, 0);
+    // Only the margin is missing: it can wait behind a key or a click. The view itself is drawn before this frame.
+    if (cur.start <= view.start && cur.end >= view.end) startTransition(set);
+    else if (from === "scroll") flushSync(set);
+    else set();
+  }, [sizesNow, recordAnchor]);
+  const layoutPassRef = useRef(layoutPass);
+  layoutPassRef.current = layoutPass;
+  useLayoutEffect(() => layoutPassRef.current("commit"), [start, end, messagesLoaded, pageMounted]);
   useEffect(() => {
-    if (messagesLoaded && pageMounted && frozenStart === null) setFrozenStart(start);
-  }, [messagesLoaded, pageMounted, frozenStart, start]);
-  const unitsBefore = useRef(units.length);
-  useEffect(() => {
-    const before = unitsBefore.current;
-    unitsBefore.current = units.length;
-    const next = slideWhileFollowing(units.length, before, start, pinnedRef.current);
-    if (next !== start) setFrozenStart(next);
-  }, [units.length, start]);
-  const topRef = useRef<HTMLDivElement>(null);
-  const keepFromBottomRef = useRef<number | null>(null);
-  const showEarlier = useCallback(() => {
     const c = containerRef.current;
-    if (c) keepFromBottomRef.current = c.scrollHeight - c.scrollTop;
-    setFrozenStart(Math.max(0, start - THREAD_PAGE));
-  }, [start]);
-  useLayoutEffect(() => {
-    const c = containerRef.current;
-    if (c && keepFromBottomRef.current !== null) c.scrollTop = c.scrollHeight - keepFromBottomRef.current;
-    keepFromBottomRef.current = null;
-  }, [start]);
-  // The rest of the first page arrives above a reader who may already have scrolled: held in place the same way.
-  useLayoutEffect(() => {
-    const c = containerRef.current, g = lastGeomRef.current;
-    if (pageMounted && c && g && !pinnedRef.current) c.scrollTop = c.scrollHeight - (g.scrollHeight - g.scrollTop);
-  }, [pageMounted]);
-  // A new observer per window size: its first callback reports the current
-  // state, so a page that still leaves the top in view loads the next one.
-  useEffect(() => {
-    const c = containerRef.current;
-    const top = topRef.current;
-    if (!c || !top || start === 0 || !pageMounted) return;
-    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && showEarlier(), {
-      root: c,
-      rootMargin: "800px 0px 0px 0px",
-    });
-    io.observe(top);
-    return () => io.disconnect();
-  }, [start, showEarlier, pageMounted]);
+    if (!c) return;
+    const onScroll = () => {
+      if (!pinnedRef.current) recordAnchor();
+      layoutPassRef.current("scroll");
+    };
+    // Keyboard focus in a turn keeps that turn drawn while it is near.
+    const onFocus = (e: FocusEvent) => {
+      const row = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-i]") : null;
+      focusRef.current = row && rowsRef.current?.contains(row) ? Number(row.dataset.i) : -1;
+    };
+    const onBlur = (e: FocusEvent) => {
+      if (!(e.relatedTarget instanceof Node && c.contains(e.relatedTarget))) focusRef.current = -1;
+    };
+    c.addEventListener("scroll", onScroll, { passive: true });
+    c.addEventListener("focusin", onFocus);
+    c.addEventListener("focusout", onBlur);
+    return () => {
+      c.removeEventListener("scroll", onScroll);
+      c.removeEventListener("focusin", onFocus);
+      c.removeEventListener("focusout", onBlur);
+    };
+  }, [recordAnchor]);
+  const pad = useMemo(() => spacers(sizesNow(), { start, end }), [sizesNow, start, end]);
 
   // In side-by-side columns mode, the thread widens so each column can grow up
   // to the normal single-chat width (max-w-3xl) — on a wide/fullscreen display
@@ -247,6 +281,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     if (!c || !inner) return;
     const ro = new ResizeObserver(() => {
       if (pinnedRef.current && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
+      layoutPassRef.current("resize");
       sync();
     });
     ro.observe(inner);
@@ -364,43 +399,33 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // Before the frame, and only once this tab is in front: a thread behind another has no size to scroll in.
   useLayoutEffect(() => {
     const c = containerRef.current;
+    if (!pendingJumpMessageId) jumpingRef.current = false;
     if (!pendingJumpMessageId || !messagesLoaded || !inFront || !c || c.clientHeight === 0) return;
-    // A hit older than the mounted window: open the window down to it first;
-    // this effect runs again once it is mounted.
     const idx = units.findIndex((u) =>
       u.type === "user" ? u.message.id === pendingJumpMessageId : u.messageIds.includes(pendingJumpMessageId),
     );
-    if (idx >= 0 && idx < start) {
-      setFrozenStart(startToReach(start, idx));
+    // Reading the hit is the point: stop following, or the next token would carry the reader straight back down.
+    // A hit not drawn: draw it and its neighbours first; this effect runs again once they are.
+    if (idx >= 0 && (idx < start || idx >= end)) {
+      pinnedRef.current = false;
+      jumpingRef.current = true;
+      setRange({ start: Math.max(0, idx - 2), end: Math.min(n, idx + 3), tail: false });
       return;
     }
-    const el = innerRef.current?.querySelector<HTMLElement>(`[data-msg~="${CSS.escape(pendingJumpMessageId)}"]`);
-    // The unit wrapper is `display: contents` outside columns mode, which has
-    // no box to scroll to — its first child is the real one.
+    jumpingRef.current = false;
+    const el = rowsRef.current?.querySelector<HTMLElement>(`[data-msg~="${CSS.escape(pendingJumpMessageId)}"]`);
     const target = (el?.firstElementChild ?? el) as HTMLElement | null;
     if (el && target) {
-      // Reading the hit is the point: stop following, or the next token
-      // would carry the reader straight back down.
       pinnedRef.current = false;
-      // Turns off screen are laid out at a placeholder height (`content-visibility`, styles.css). The hit and the turns
-      // that will share the screen with it are laid out for real first, so one scroll lands and nothing moves after it.
-      const near: HTMLElement[] = [el];
-      el.setAttribute("data-near", "");
-      for (const step of ["previousElementSibling", "nextElementSibling"] as const) {
-        for (let s = el[step] as HTMLElement | null, px = 0; s?.hasAttribute("data-msg") && px < c.clientHeight; s = s[step] as HTMLElement | null) {
-          near.push(s);
-          s.setAttribute("data-near", "");
-          px += (s.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0;
-        }
-      }
       target.scrollIntoView({ block: "center" });
-      // Once drawn, `contain-intrinsic-size: auto` keeps their real heights.
-      afterPaint(() => near.forEach((n) => n.removeAttribute("data-near")));
+      // The turns drawn around it, before this frame, hold it where it landed.
+      anchorRef.current = { key: el.dataset.key ?? "", top: el.getBoundingClientRect().top - c.getBoundingClientRect().top };
+      layoutPass("commit");
       target.classList.add("mz-jump-flash");
       window.setTimeout(() => target.classList.remove("mz-jump-flash"), 1600);
     }
     clearPendingJump();
-  }, [pendingJumpMessageId, messagesLoaded, clearPendingJump, units, start, inFront]);
+  }, [pendingJumpMessageId, messagesLoaded, clearPendingJump, units, start, end, n, inFront, layoutPass]);
 
   const scrollToBottom = useCallback(() => {
     const c = containerRef.current;
@@ -426,24 +451,32 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           style={columnsMode ? { maxWidth: columnsMaxWidth } : undefined}
           ref={innerRef}
         >
-          {start > 0 && pageMounted && (
-            <div ref={topRef} className="flex justify-center">
-              <button
-                type="button"
-                onClick={showEarlier}
-                className="rounded-full border border-[var(--color-border)] px-3 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-              >
-                Show earlier messages ({start})
-              </button>
-            </div>
-          )}
           <RemotePictures value={!guests}>
           <ActionsReady value={pageMounted}>
-            {units.slice(start).map((unit, j) => {
-              const i = start + j;
-              const key = unit.type === "user" ? unit.message.id : `bot-${i}`;
-              return <Row key={key} unit={unit} isLatest={i === lastBotIdx} columnsMode={columnsMode} />;
-            })}
+            {n > 0 && (
+              <div ref={rowsRef} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
+                {units.slice(start, end).map((unit, j) => {
+                  const i = start + j;
+                  const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
+                  // Anchor for cross-chat search (0.15.0). A bot turn lists every assistant message it merged, so a hit
+                  // on any of them finds the turn that rendered it.
+                  return (
+                    <div
+                      key={keys[i]}
+                      data-key={keys[i]}
+                      data-i={i}
+                      data-msg={unit.type === "user" ? unit.message.id : unit.messageIds.join(" ")}
+                      role="article"
+                      aria-posinset={i + 1}
+                      aria-setsize={n}
+                      className={`pb-5 ${spansFull ? "" : columnsMode ? "mx-auto w-full max-w-3xl" : "flex flex-col gap-5"}`}
+                    >
+                      <Row unit={unit} isLatest={i === lastBotIdx} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </ActionsReady>
           </RemotePictures>
           {/* Each participant's live status renders inside its own response
@@ -487,22 +520,14 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   );
 }
 
-/** One turn of the thread. Memoized: settled turns are the same objects from one token to the next (groupThread). */
-const Row = memo(function Row({ unit, isLatest, columnsMode }: { unit: RenderUnit; isLatest: boolean; columnsMode: boolean }) {
-  // A bot turn with perspectives spans the full (widened) frame so its
-  // columns can spread; everything else stays at the normal width.
-  const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
+/** What one turn draws. Memoized: settled turns are the same objects from one token to the next (groupThread). */
+const Row = memo(function Row({ unit, isLatest }: { unit: RenderUnit; isLatest: boolean }) {
   const notice = unit.type === "user" ? noticeFor(unit.message) : null;
-  // Anchor for cross-chat search (0.15.0). A bot turn lists every
-  // assistant message it merged, so a hit on any of them finds the
-  // turn that rendered it.
-  const anchor = unit.type === "user" ? unit.message.id : unit.messageIds.join(" ");
-  return (
-    <div data-msg={anchor} className={spansFull ? undefined : columnsMode ? "mx-auto w-full max-w-3xl" : "contents"}>
-      {unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice text={notice} /> : <UserMessage message={unit.message} />}
-    </div>
-  );
+  return unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice text={notice} /> : <UserMessage message={unit.message} />;
 });
+
+/** A turn's key: its message, or its place for a bot turn (turns are only ever added at the end). */
+const unitKey = (u: RenderUnit, i: number) => (u.type === "user" ? u.message.id : `bot-${i}`);
 
 /**
  * The system line a turn the app sent renders as — a plan approval, today.

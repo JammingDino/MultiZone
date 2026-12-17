@@ -526,23 +526,11 @@ input[type="color"]:hover { border-color: var(--color-accent); }
    always did. Everything is in rem, so it holds as the UI font size scales. */
 /* MessageThread says when there is room (`data-wide`), not a container query: WebKit restyles everything in a container at
    each new width, which made a frame of a pane drag beside a long chat 60 ms. Contained all the same, as a container is. */
+/* The thread draws only the turns near the view (MessageThread, lib/threadWindow.ts) and holds the reader's place itself
+   as turns above are drawn or change height; the browser's own scroll anchoring would move it a second time. */
 .mz-thread {
   contain: layout;
-}
-/* Turns off screen skip layout and paint. The thread is not virtualised, and
-   in a 2000-message chat every forced layout (a diagram measuring its text, a
-   scroll-geometry read) re-laid all of it: single frames of six seconds.
-   `auto` keeps each turn's last measured height, so the scrollbar only guesses
-   for turns never yet on screen. Paint containment clips, so the clip margin
-   leaves room for the hanging avatar and the bubble's glow. */
-.mz-thread [data-msg] > * {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
-  overflow-clip-margin: 3rem;
-}
-/* Around a search hit while the view moves to it (MessageThread): real heights, so it lands in one go. */
-.mz-thread [data-msg][data-near] > * {
-  content-visibility: visible;
+  overflow-anchor: none;
 }
 :where(.mz-thread[data-wide]) .mz-turn-row {
   margin-left: -2.5rem;

@@ -1,41 +1,7 @@
-// A long thread mounts only its latest turns, grows upward, and never slides under a reader.
+// A long thread draws only the turns on screen and a margin around them; the rest is padding of their height.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstTurns, mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "../src/lib/threadWindow.ts";
-
-test("a short chat mounts everything; a long one only its last page", () => {
-  assert.equal(mountStart(10, null), 0);
-  assert.equal(mountStart(500, null), 500 - THREAD_PAGE);
-});
-
-test("new turns extend a frozen window instead of sliding it", () => {
-  const first = mountStart(500, null);
-  assert.equal(mountStart(520, first), first);
-});
-
-test("a thread that shrank below the frozen start still mounts a page", () => {
-  assert.equal(mountStart(100, 300), 100 - THREAD_PAGE);
-});
-
-test("a jump to an unmounted turn opens the window down to it, with context", () => {
-  assert.equal(startToReach(460, 100), 95);
-  assert.equal(startToReach(460, 2), 0);
-  assert.equal(startToReach(460, 470), 460);
-});
-
-test("a reader following the latest turn lets go of the oldest, a page at a time", () => {
-  assert.equal(slideWhileFollowing(100, 99, 20, true), 20); // 80 mounted: within two pages
-  assert.equal(slideWhileFollowing(101, 100, 20, true), 101 - THREAD_PAGE);
-  assert.equal(slideWhileFollowing(500, 499, 20, false), 20); // scrolled up: nothing moves under them
-});
-
-test("a window opened down to an old message stays open until a turn arrives", () => {
-  // A search jump from the bottom to the first message: the reader still counts as following.
-  const total = 140;
-  const jumped = startToReach(total - THREAD_PAGE, 0);
-  assert.equal(slideWhileFollowing(total, total, jumped, true), jumped);
-  assert.equal(slideWhileFollowing(total + 1, total, jumped, true), total + 1 - THREAD_PAGE, "then a new turn while following");
-});
+import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE } from "../src/lib/threadWindow.ts";
 
 test("the first frame fills the window it opens in, and never more than a page", () => {
   const long = Array(100).fill(2000); // 560 px each
@@ -44,4 +10,35 @@ test("the first frame fills the window it opens in, and never more than a page",
   assert.equal(firstTurns(300, [40, 40]), 2); // all there is
   assert.equal(firstTurns(2160, Array(100).fill(0)), 37); // 60 px each
   assert.equal(firstTurns(40000, long), THREAD_PAGE);
+});
+
+test("only the turns in view and the margin are drawn", () => {
+  const sizes = Array(2000).fill(100);
+  assert.deepEqual(rangeIn(sizes, 0, 1000, 0), { start: 0, end: 10 });
+  assert.deepEqual(rangeIn(sizes, 50_000, 1000, 1000), { start: 490, end: 520 });
+  assert.deepEqual(rangeIn(sizes, 199_000, 1000, 1000), { start: 1980, end: 2000 }); // the bottom
+  assert.deepEqual(rangeIn(sizes, 250_000, 1000, 0), { start: 1999, end: 2000 }); // past it: the last turn, never nothing
+  assert.deepEqual(rangeIn([], 0, 1000, 0), { start: 0, end: 0 });
+  assert.deepEqual(rangeIn([5000], 0, 1000, 0), { start: 0, end: 1 }); // one turn taller than the view
+});
+
+test("a small scroll keeps the drawn turns; a long one, a long stream or a jump replaces them", () => {
+  const sizes = Array(2000).fill(100);
+  const cur = nextRange(null, sizes, 50_000, 1000, 1000);
+  assert.deepEqual(cur, { start: 490, end: 520 });
+  assert.equal(nextRange(cur, sizes, 50_300, 1000, 1000), cur, "within half the margin: the same object, no render");
+  assert.deepEqual(nextRange(cur, sizes, 51_000, 1000, 1000), { start: 500, end: 530 });
+  const grown = { start: 100, end: 2000 }; // followed a stream for hours
+  assert.deepEqual(nextRange(grown, sizes, 199_000, 1000, 1000), { start: 1980, end: 2000 });
+});
+
+test("a focused turn near the view stays drawn; one far away is let go", () => {
+  const sizes = Array(2000).fill(100);
+  assert.deepEqual(nextRange(null, sizes, 50_000, 1000, 1000, 470), { start: 470, end: 520 });
+  assert.deepEqual(nextRange(null, sizes, 50_000, 1000, 1000, 100), { start: 490, end: 520 });
+});
+
+test("the padding is the height of the turns not drawn", () => {
+  assert.deepEqual(spacers([10, 20, 30, 40], { start: 1, end: 3 }), { above: 10, below: 40 });
+  assert.deepEqual(spacers([10, 20], { start: 0, end: 2 }), { above: 0, below: 0 });
 });
