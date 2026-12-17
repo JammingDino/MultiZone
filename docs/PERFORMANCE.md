@@ -181,13 +181,13 @@ What is still over the goal, and why. "3x" numbers stand for the Surface.
 
 Measured 16 December 2026 (w1), branch `work/w1-boardspeed` against the commit it started from (`efc2ff36`, 0.23.8's line).
 
-**In short.** On a board of 10,000 strokes the saves no longer stop the pen, and dragging everything, undoing many steps and rubbing out are smooth. A board of 1,500 strokes was already inside 4.17 ms at full speed for nearly everything; the gain there is dragging everything. **Still slow:** resizing or turning everything at once, and the moment after an agent changes a very full board.
+**In short.** On a board of 10,000 strokes the saves no longer stop the pen, and dragging everything, undoing many steps and rubbing out are smooth. A board of 1,500 strokes was already inside 4.17 ms at full speed for nearly everything; the gain there is dragging everything. **Still slow:** the moment after an agent changes a very full board. Resizing and turning everything at once was slow too, until 17 December: see the next part.
 
 ### How it is measured
 
 `node scripts/perf/perf.mjs <release binary> --board full,huge --screen 4k --cpu 3` (`scripts/perf/board.mjs`) opens the real app's page in Chromium and sends real pointer, wheel, touch and key events; a pen's come about 240 a second, with pressure. Nothing inside the app is called.
 
-- **Boards:** *empty*; *page* (about 150 strokes, shapes, text); *full* (1,500 strokes); *huge* (10,000, spread out); *mixed* (maths, notes, tied shapes); *pictures*; *book* (40 pages). `--only`, `--prof` and `--soak` pick steps, say where one's time goes, and go on for some minutes.
+- **Boards:** *empty*; *page* (about 150 strokes, shapes, text); *full* (1,500 strokes); *huge* (10,000, spread out); *mixed* (maths, notes, tied shapes); *pictures*; *book* (40 pages); *busy* and *crowded* (1,500 and 10,000 strokes with a bit of everything). `--only`, `--prof` and `--soak` pick steps, say where one's time goes, and go on for some minutes.
 - **A frame** is the time from its start to the next one's, with no cap, counted when the board drew or the frame ran over 4.17 ms. **Ink** is the time from the pen's own report to its ink being handed over.
 - Before and after are taken in turns through a lock, so nothing else heavy ran on the Mac; its load average was 3.5 to 5.2.
 
@@ -240,11 +240,48 @@ Ink behind the pen while dragging everything: median 30 → **0.5**, p95 62 → 
 
 Nothing is drawn in another way: `board-fuzz.mjs` compares every pixel with a fresh painting (1,200 steps, none different). Saves were compared with the app's stored list after each of 1,326 saves, on boards whose items were frozen, with agents, restored versions and lost answers mixed in: none differed. (Both are in the test harness, not in the repository.)
 
+### Resizing, turning and moving everything (17 December)
+
+Measured 17 December 2026 (w3), branch `work/w3-boardspeed` against the commit it started from (`b19dea8f`). Same script and Mac, steps "resize everything", "turn everything" and "move everything in view" (`--only`), the page built twice and shown by one debug binary (`--dist`), two rounds a side, before and after in turn through the lock; load average 3.6 to 5.2. Two new boards hold a bit of everything, as a real page does: *busy* (1,500 strokes, highlighter, notes with ink on them, boxes tied by arrows, type, maths, pictures) and *crowded* (the same round 10,000 strokes). The action bar is off in these runs: an older build's bar covered the turn handle for a pen.
+
+**Grab** is the longest frame in the first 100 ms of a drag, **drop** the longest in the 300 ms after letting go, **sharp** the time from letting go until the last tile is painted again.
+
+| p95 of a frame, then the worst, ms | 4K, full speed | | Surface, slowed 3x | | 4K, slowed 3x | |
+|---|---|---|---|---|---|---|
+| | p95 | worst | p95 | worst | p95 | worst |
+| Resize, 1,500 strokes (*full*) | 11 → **4.6** | 59 → **39** | | | | |
+| Turn, 1,500 (*full*) | 14 → **3.0** | 28 → **17** | | | | |
+| Resize, 1,500 and the rest (*busy*) | 28 → **3.9** | 35 → **17** | 56 → **11** | 64 → **29** | 64 → **11** | 75 → **32** |
+| Turn, *busy* | 18 → **3.7** | 53 → **17** | 117 → **7.5** | 177 → **18** | 123 → **8.7** | 195 → **18** |
+| Move, *busy* | 9.0 → **2.5** | 29 → **12** | 25 → **7.3** | 94 → **36** | 24 → **6.5** | 74 → **15** |
+| Resize, 10,000 and the rest (*crowded*) | 748 → **4.0** | 762 → **29** | 189 → **10.5** | 419 → **43** | | |
+| Turn, *crowded* | 709 → **3.7** | 854 → **26** | 209 → **9.7** | 357 → **29** | | |
+| Move, *crowded* | 89 → **2.0** | 122 → **17** | 727 → **8.3** | 727 → **37** | | |
+| Resize, 10,000 strokes alone (*huge*) | 839 → **5.0** | 891 → **36** | | | | |
+| Turn, *huge* | 76 → **3.1** | 797 → **20** | | | | |
+
+Grab and drop, worst of both rounds: on *crowded* at 4K, full speed, resizing 94 and 762 → **7.9 and 29**, turning 128 and 854 → **4.9 and 26**, moving 54 and 89 → **4.4 and 17**; on the Surface, slowed 3x, resizing 189 and 419 → **24 and 43**, turning 209 and 357 → **11 and 29**, moving 126 and 727 → **13 and 37**. On *busy*, Surface, slowed 3x: turning 41 and 67 → **11 and 17**. Ink behind the pen while dragging (p95): *crowded*, 4K, resizing 748 → **6.2**.
+
+Frames over 8.33 ms (a 120 Hz screen's frame), Surface slowed 3x: resizing *busy* 65% → **18%**, turning 43% → **3%**, moving 95% → **3%**; *crowded* 45, 42 and 47% → **21, 7 and 5%**. Over 4.17 ms at 4K and full speed, resizing and turning *full* and *busy*: 79 to 92% of frames → **2 to 6%**.
+
+**Later:** the last tiles are sharp again 0.1 s after letting go on *crowded* at 4K (81 before), and 0.3 to 0.5 s on the Surface slowed 3x (0.1 to 0.2 before): the work that held one long frame is now cut into small parts, and what was dragged stays on screen as its pictures meanwhile, so nothing flashes or jumps.
+
+**Memory** (*crowded*, 4K, full speed, one round a side): 20 drags each taken back left the page at 40 MB before and **41** after (26 at the start). 20 more kept took it to 330 and **335** MB: undo holds the whole list for each step, as before. While 40 or more lines are chosen their pictures are kept ready for the next drag: 26 to 49 MB at 4K, given back when nothing is chosen.
+
+**The same result:** what is saved after resizing (from a corner, a side, with Shift, from the middle with Alt, bigger and smaller), turning (by mouse, pen and finger, with Shift), moving (with Shift, past the edge of the view, a copy with Alt), part of a page resized and turned, a turn and then a resize, a zoom or a theme change in the middle of a drag, was compared item by item with the old build's (`pw/board-lift.mjs --same`): 19 of 21 identical, and each puts back with one undo. The other two are Esc in the middle of a drag, which the old build ignored for a turn and a move: it now puts everything back. `scripts/board-held.test.mjs` checks the late list against the old sums for every kind of item.
+
+| Change | What it did |
+|---|---|
+| **Ink goes as pictures** | When more than 40 of the chosen are lines, a turn, a resize or a move with ties paints the ink once into a picture of the view and one of the whole (`lift.ts`), and each frame lays those down where the hand has them. What is not ink (notes, boxes, type, maths, arrows tied to them) is drawn fresh each frame, in layers, so what covers what stays as it was. |
+| **The pictures are kept up to date** | In the time each frame has left (about 1.5 ms) the picture is painted again as it should look now, a little at a time, and swapped when whole: lines keep their right width and are sharp a moment later. Prepared in idle time as soon as much is chosen, so the first frame of a drag is light. |
+| **Nothing is worked out until it is asked for** | The new points of 10,000 lines are worked out when the save or the next tool asks for them (`lineBy`), and boxes and tiles after the drop in 2 ms parts, with the pictures shown until it is done. |
+| **The box from a few points** | The box round turned ink comes from the outermost points (a few dozen for 10,000 lines), not from every point at every step. |
+
 ### What is left
 
 | Over the goal | Now | What stops it |
 |---|---|---|
-| Resizing or turning everything at once | 1,500 strokes: 13 to 15 ms a frame at full speed (p95 16). Slowed 3x, 4K, taken again two rounds each: p95 33 → 32 resizing, 82 → 87 turning; single rounds swing from 58 to 190, so there is no gain or loss to claim. 10,000, turning: 0.1 to 0.8 s | Every line gets new points and is painted again at each step. Moving could use the painted picture; turned or resized it would look soft until the drop. |
+| Letting go of 10,000 strokes | one frame of 17 to 36 ms at 4K and full speed, 29 to 43 on the Surface slowed 3x | Partly the save that follows: one request with the whole changed board (about 10 MB), as before. |
 | After an agent changes a board of 10,000 strokes | one stop of about 0.3 s at full speed | The whole board is sent, read and checked again, and everything is painted afresh. Sending what changed, as saves now do, would end it. |
 | A picture of the board, for an agent | 0.2 s (1,500 strokes), 0.9 s (10,000) | Painted in one go on the main thread. |
 | To a chat and back | frames of 20 to 35 ms | The tab flip: see "What stops the rest". |

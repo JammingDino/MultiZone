@@ -65,6 +65,7 @@ export class Scene implements Source {
   private held = false; // and now in the hand, or put down and not yet landed
   private kept: BoardTiles | null = null; // the board as it was, for when the hand lets go of it where it was
   private early = 0;
+  private idle = 0;
   private lastM: Mat | null = null; // where it was last frame, and the view
   private lastV: Mat | null = null;
 
@@ -73,7 +74,8 @@ export class Scene implements Source {
   /** Another page: nothing of the last one may show while it is painted. */
   clear() { this.tiles.clear(); this.down(); this.was = null; this.lifted.clear(); }
   private down() { this.over?.free(); this.land?.free(); this.kept?.free(); this.over = this.land = this.landing = this.kept = null; this.up = []; this.held = false; this.unready(); }
-  private unready() { window.clearTimeout(this.early); this.lift?.free(); this.lift = null; }
+  private unready() { this.quiet(); this.lift?.free(); this.lift = null; }
+  private quiet() { window.clearTimeout(this.early); if (this.idle) window.cancelIdleCallback?.(this.idle); this.idle = 0; }
 
   /** A picture has loaded; whether it is on this board. */
   loaded(src: string) { const on = !!this.was?.items.some((it) => it.t === "image" && it.src === src); if (on) this.came.add(src); return on; }
@@ -297,7 +299,7 @@ export class Scene implements Source {
     if (!same) { this.kept?.free(); this.kept = null; } // what it shows is not how the board would be
     if (this.held) return;
     if (this.landing || this.over || !this.lift?.holds(c.from, c.ids)) { this.down(); this.make(c.from, c.ids); }
-    window.clearTimeout(this.early);
+    this.quiet();
     this.held = true;
     if (same && !this.lifted.size) { this.kept = this.tiles; this.kept.rests(); } else this.tiles.free();
     this.lifted = new Set(this.lift!.ids);
@@ -317,16 +319,17 @@ export class Scene implements Source {
   private stand(v: View, dpr: number, W: number, H: number, c?: Carry): Stand { const r = v.z * dpr; return { view: [r, 0, 0, r, Math.round(v.x * dpr), Math.round(v.y * dpr)], scale: r, W, H, m: c ? matOf(c) : STAY, to: c ? toOf(c) : null }; }
   /** Much ink is chosen and no hand is on it: what taking hold of it will want is painted in the quiet after a frame. */
   private ahead(sel: number[], v: View, dpr: number, W: number, H: number) {
-    window.clearTimeout(this.early);
+    const later = (f: (idle?: IdleDeadline) => void, ms: number) => { this.early = window.setTimeout(() => (window.requestIdleCallback ? (this.idle = window.requestIdleCallback(f, { timeout: 500 })) : f()), ms); }; // in the gaps between frames, where there are such (not WebKit)
+    this.quiet();
     const { items } = this.now;
     if (this.lift && (this.lift.from !== items || this.lift.chosen.size !== sel.length || !sel.every((i) => this.lift!.chosen.has(i)))) this.unready();
     if (!this.lift && !muchInk(items, sel)) return;
-    const st = this.stand(v, dpr, W, H), go = () => {
+    const st = this.stand(v, dpr, W, H), go = (idle?: IdleDeadline) => {
       if (!this.lift) this.make(items, new Set(sel));
-      else if (this.lift.work(st, 3)) return void this.lift.inkBox(STAY);
-      this.early = window.setTimeout(go, 12);
+      else if (this.lift.work(st, idle ? Math.min(3, idle.timeRemaining() - 0.5) : 3)) return void this.lift.inkBox(STAY);
+      later(go, 12);
     };
-    this.early = window.setTimeout(go, 90);
+    later(go, 90);
   }
   /** The box round what is in the hand, or just put down, without going through its every point; null for nothing. */
   heldBox(c = this.was?.carry ?? this.landing): Box | null {
@@ -375,7 +378,7 @@ export class Scene implements Source {
     this.was = look;
     if (this.held) return this.drawHeld(ctx, look, v, dpr, W, H, ch, end);
     this.tiles.draw(ctx, v, dpr, W, H, ch, end);
-    if (look.sel && !this.over) this.ahead(look.sel, v, dpr, W, H); else window.clearTimeout(this.early);
+    if (look.sel && !this.over) this.ahead(look.sel, v, dpr, W, H); else this.quiet();
     const put = look.carry ?? this.landing;
     if (this.over && put) {
       const { dx, dy } = put, to = (w: View): View => ({ x: w.x + dx * w.z, y: w.y + dy * w.z, z: w.z }); this.over.draw(ctx, to(v), dpr, W, H, null, end && to(end));
@@ -383,7 +386,13 @@ export class Scene implements Source {
       this.whole = true;
       const done = this.land.prepare(v, dpr, W, H, 2);
       this.whole = false;
-      if (done) { const t = this.tiles; this.tiles = this.land; this.land = null; t.free(); this.down(); this.lifted.clear(); }
+      if (done) {
+        const t = this.tiles, lift = this.lift?.holds(put.from, put.ids) ? this.lift : null; // its pictures, moved with it, are still ready for the next turn
+        this.tiles = this.land; this.land = null; t.free();
+        if (lift) this.lift = null;
+        this.down(); this.lifted.clear();
+        if (lift) { lift.settled([1, 0, 0, 1, put.dx, put.dy], look.items); this.lift = lift; }
+      }
       this.again();
       return;
     }

@@ -16,7 +16,7 @@
 //   --use     how many times to play the in-use steps (driver.js)
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
 //             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
-//   --board   the steps inside a board instead (board.mjs), on these: full,huge (or empty, page, mixed, pictures, book); --use copies
+//   --board   the steps inside a board instead (board.mjs), on these: full,huge (or empty, page, mixed, pictures, book, busy, crowded); --use copies
 //             of each, --only "a step;another" for some of the steps, --prof "a step" prints where that step's time goes,
 //             --soak <minutes> goes on for that long and says what memory it left
 //             Resizing, turning and moving everything on a board of much ink fails over BOARD_BUDGET (--no-budget to only look)
@@ -232,7 +232,7 @@ const builders = () => { try { return execFileSync("pgrep", ["-f", "bin/rustc |b
 const raw = { label: LABEL, seed: SEED, load: loadavg(), builders: builders(), at: new Date().toISOString(), screen: SCREEN, cpu: CPU, panes: PANES, startup: [], use: [] };
 /** Much ink changed at once (lift.ts), p95 of a frame and the longest stop on letting go, in ms: about twice what was measured after
  *  (docs/PERFORMANCE.md, Boards), and well under what it was before. Full speed is held to the 4K screen, slowed to the Surface's. */
-const BOARD_BUDGET = { fast: { "resize everything": [10, 45], "turn everything": [8, 45], "move everything in view": [6, 35] }, slow: { "resize everything": [20, 100], "turn everything": [18, 160], "move everything in view": [18, 80] } };
+const BOARD_BUDGET = { fast: { "resize everything": [10, 50], "turn everything": [8, 45], "move everything in view": [6, 35] }, slow: { "resize everything": [20, 100], "turn everything": [18, 80], "move everything in view": [18, 80] } };
 const budgetOf = (board, step) => (argv.includes("--no-budget") || !/^(full|huge|busy|crowded)$/.test(board) ? null : BOARD_BUDGET[CPU > 1 ? "slow" : "fast"][step]);
 if (BOARD.length) {
   sql("UPDATE settings SET value=json_set(value,'$.openIn','browser') WHERE key='app_settings';");

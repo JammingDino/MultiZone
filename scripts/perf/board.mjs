@@ -203,6 +203,7 @@ export async function playBoard(b, { id, api, screen, prof, only, soak }) {
     await sleep(2500); await memory("after 20 drags, each taken back");
     for (let i = 0; i < 20; i++) { box = await all(); await drag(i); } // the handles are where the last one left them
     await sleep(2500); await memory("after 20 more, kept (undo holds each)");
+    await key("Escape"); await key("Escape"); await sleep(2500); await memory("then nothing chosen");
   }
   if (soak) {
     const until = Date.now() + soak * 60000;
