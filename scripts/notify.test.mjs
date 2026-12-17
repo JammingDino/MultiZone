@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { competeNotice, finishedNotice, sendTestNotification } from "../src/lib/notify.ts";
+import { chatNoteId, competeNotice, finishedNotice, sendTestNotification } from "../src/lib/notify.ts";
 
 const answer = (text) => ({
   role: "assistant",
@@ -83,4 +83,10 @@ test("a compete run is announced once per status: ranked needs you, failed is fi
   assert.deepEqual(competeNotice(run("ranked")), { kind: "waiting", title: "Compete: pick a winner", body: "fix the parser" });
   assert.equal(competeNotice(run("ranked")), null);
   assert.equal(competeNotice({ id: "r2", status: "failed", task: "t" }).kind, "finished");
+});
+
+test("a chat's notice id is stable, positive and matches phone_notify.rs", () => {
+  assert.equal(chatNoteId("abc"), chatNoteId("abc"));
+  assert.notEqual(chatNoteId("abc"), chatNoteId("abd"));
+  assert.equal(chatNoteId("a"), 0x640c292c);
 });

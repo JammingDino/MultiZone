@@ -1743,7 +1743,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // Without previews a notice says what happened, not where or what the
       // answer was (0.18.3).
       const { notifyPreview: preview, notifyFlashTaskbar: flash } = s.appSettings;
-      const say = (title: string, body: string) => void notifyWaiting(title, preview ? body : "", flash);
+      const say = (title: string, body: string) => void notifyWaiting(title, preview ? body : "", flash, chatId);
       if (s.appSettings.notifyWhenWaiting) {
         if (event.type === "tool_approval_required") {
           say("Waiting for your approval", `${toolLabel(event.name)} in ${where}`);
