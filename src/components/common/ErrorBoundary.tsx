@@ -50,8 +50,8 @@ export class ErrorBoundary extends React.Component<Props, State> {
           This is a bug in MultiZone, not something you did. Try again; if it keeps happening, report the details.
         </p>
         <details className="w-full text-left">
-          <summary className="cursor-pointer text-center text-[11px] text-[var(--color-text-muted)]">Details</summary>
-          <pre className="mt-1.5 max-h-40 w-full overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 font-mono text-[11px] text-[var(--color-text-muted)]">
+          <summary className="cursor-pointer text-center text-2xs text-[var(--color-text-muted)]">Details</summary>
+          <pre className="mt-1.5 max-h-40 w-full overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
             {error.message || String(error)}
           </pre>
         </details>

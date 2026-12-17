@@ -22,7 +22,7 @@ export function ShortcutsHelpModal({ onClose }: { onClose: () => void }) {
                       {item.keys.map((k, j) => (
                         <kbd
                           key={j}
-                          className="rounded border border-[var(--color-border)] bg-[var(--color-panel-hover)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-text-muted)]"
+                          className="rounded border border-[var(--color-border)] bg-[var(--color-panel-hover)] px-1.5 py-0.5 font-mono text-2xs text-[var(--color-text-muted)]"
                         >
                           {k}
                         </kbd>

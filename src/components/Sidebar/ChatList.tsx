@@ -573,7 +573,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         <button
           onClick={(e) => { e.stopPropagation(); on.current.toggleBranches(chat.id); }}
           title={branchesOpen ? "Hide branches and sub-agents" : "Show branches and sub-agents"}
-          className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:h-10 coarse:px-2"
+          className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:h-10 coarse:px-2"
         >
           {kids}
           <Disclosure open={branchesOpen} />

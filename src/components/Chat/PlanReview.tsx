@@ -341,7 +341,7 @@ export function PlanReview({
             >
               <ChevronLeft size={12} /> Back
             </button>
-            <span className="text-[11px] text-[var(--color-text-muted)]">
+            <span className="text-2xs text-[var(--color-text-muted)]">
               {onContext ? "Context" : `Step ${index + 1} of ${steps.length}`}
             </span>
             <button
@@ -403,7 +403,7 @@ export function PlanReview({
         </div>
         </div>
 
-        <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+        <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
           {edited
             ? "Approving runs your edited steps, not the model's original."
             : thin > 0 && thin * 2 > steps.length
@@ -441,7 +441,7 @@ function StepRail({
         <button
           onClick={onPickContext}
           title="Context, assumptions and open questions"
-          className={`flex h-5 shrink-0 items-center rounded px-1.5 text-[10px] transition ${
+          className={`flex h-5 shrink-0 items-center rounded px-1.5 text-2xs transition ${
             onContext
               ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"
               : `border border-[var(--color-border)] ${CHROME_QUIET}`
@@ -458,7 +458,7 @@ function StepRail({
             key={s.id}
             onClick={() => onPick(i)}
             title={s.step || "empty step"}
-            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] transition ${
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-2xs transition ${
               active
                 ? "bg-[var(--color-accent-fill)] font-medium text-[var(--color-on-accent)]"
                 : risky
@@ -498,7 +498,7 @@ function StepPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex shrink-0 items-start gap-2">
-        <span className="mt-[3px] shrink-0 text-[11px] tabular-nums text-[var(--color-text-muted)]">
+        <span className="mt-[3px] shrink-0 text-2xs tabular-nums text-[var(--color-text-muted)]">
           {index + 1}.
         </span>
         <div className="min-w-0 flex-1">
@@ -507,7 +507,7 @@ function StepPage({
             <ChangeTag mark={mark} />
           </div>
           {step.intent && (
-            <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{step.intent}</div>
+            <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{step.intent}</div>
           )}
         </div>
         <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
@@ -539,7 +539,7 @@ function StepPage({
             <Markdown source={detail} className="mz-plan-prose" fontSize="0.78rem" plainTables />
           </div>
         ) : (
-          <div className="rounded border border-dashed border-[var(--color-border)] px-2.5 py-2 text-[11px] italic text-[var(--color-text-muted)]">
+          <div className="rounded border border-dashed border-[var(--color-border)] px-2.5 py-2 text-2xs italic text-[var(--color-text-muted)]">
             No detail — the model gave this step a heading and nothing else.
           </div>
         )}
@@ -547,7 +547,7 @@ function StepPage({
         {step.acceptance && (
           <div className="flex shrink-0 items-start gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-2.5 py-1.5">
             <Target size={11} className="mt-[3px] shrink-0 text-[var(--color-accent)]" />
-            <div className="min-w-0 text-[11px] text-[var(--color-text-muted)]">
+            <div className="min-w-0 text-2xs text-[var(--color-text-muted)]">
               <span className="font-medium text-[var(--color-text)]">Done when </span>
               {step.acceptance}
             </div>
@@ -559,7 +559,7 @@ function StepPage({
             {step.files.map((f) => (
               <span
                 key={f}
-                className="inline-flex items-center gap-1 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]"
+                className="inline-flex items-center gap-1 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]"
               >
                 <FileText size={9} /> {f}
               </span>
@@ -594,7 +594,7 @@ function CompactRow({
   const detailLen = step.detail?.trim().length ?? 0;
   return (
     <div className="group flex items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-2.5 py-1.5">
-      <span className="mt-0.5 w-4 shrink-0 text-right text-[11px] tabular-nums text-[var(--color-text-muted)]">
+      <span className="mt-0.5 w-4 shrink-0 text-right text-2xs tabular-nums text-[var(--color-text-muted)]">
         {index + 1}
       </span>
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
@@ -602,7 +602,7 @@ function CompactRow({
           {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
           <ChangeTag mark={mark} />
         </div>
-        <div className="truncate text-[10px] text-[var(--color-text-muted)]">
+        <div className="truncate text-2xs text-[var(--color-text-muted)]">
           {detailLen > 0 ? `${step.intent ? `${step.intent} · ` : ""}${detailLen} characters of detail` : "no detail"}
         </div>
       </button>
@@ -625,7 +625,7 @@ function CompactRow({
 
 function SectionLabel({ icon, text }: { icon: React.ReactNode; text: string }) {
   return (
-    <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+    <div className="mb-1.5 flex items-center gap-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
       {icon}
       {text}
     </div>
@@ -646,7 +646,7 @@ function StepEditor({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
-        <span className="text-[11px] tabular-nums text-[var(--color-text-muted)]">{index + 1}.</span>
+        <span className="text-2xs tabular-nums text-[var(--color-text-muted)]">{index + 1}.</span>
         <input
           autoFocus
           value={step.step}
@@ -670,20 +670,20 @@ function StepEditor({
         value={step.intent ?? ""}
         placeholder="Why this step exists (one line)"
         onChange={(e) => onChange({ intent: e.target.value })}
-        className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
+        className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
       />
       <textarea
         value={step.detail ?? ""}
         placeholder="The specification — approach, alternatives rejected, concrete parameters. Markdown."
         onChange={(e) => onChange({ detail: e.target.value })}
         rows={8}
-        className="w-full resize-y rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-[11px] leading-relaxed outline-none focus:border-[var(--color-accent)]"
+        className="w-full resize-y rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-2xs leading-relaxed outline-none focus:border-[var(--color-accent)]"
       />
       <input
         value={step.acceptance ?? ""}
         placeholder="Done when… (how anyone tells this step is actually finished)"
         onChange={(e) => onChange({ acceptance: e.target.value })}
-        className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
+        className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
       />
       <div className="flex items-center gap-2">
         <input
@@ -697,12 +697,12 @@ function StepEditor({
                 .filter(Boolean),
             })
           }
-          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
+          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
         />
         <select
           value={step.risk}
           onChange={(e) => onChange({ risk: e.target.value as PlanStep["risk"] })}
-          className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 text-[11px] outline-none"
+          className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 text-2xs outline-none"
         >
           <option value="low">low risk</option>
           <option value="medium">medium risk</option>
@@ -771,7 +771,7 @@ export function ChangeTag({ mark }: { mark?: StepMark }) {
   return (
     <span
       title={mark === "new" ? "Not in the version before this one" : "Different from the version before this one"}
-      className="ml-1.5 inline-block shrink-0 rounded bg-[var(--color-accent)]/15 px-1 align-middle text-[10px] font-normal not-italic text-[var(--color-accent)] no-underline"
+      className="ml-1.5 inline-block shrink-0 rounded bg-[var(--color-accent)]/15 px-1 align-middle text-2xs font-normal not-italic text-[var(--color-accent)] no-underline"
     >
       {mark}
     </span>
@@ -782,7 +782,7 @@ export function ChangeTag({ mark }: { mark?: StepMark }) {
 export function RemovedSteps({ removed, className = "" }: { removed?: string[]; className?: string }) {
   if (!removed?.length) return null;
   return (
-    <div className={`text-[11px] text-[var(--color-text-muted)] ${className}`}>
+    <div className={`text-2xs text-[var(--color-text-muted)] ${className}`}>
       Removed since the last version: {removed.map((t, i) => (
         <span key={i}>{i > 0 && "; "}<CodeSpans text={t} /></span>
       ))}
@@ -797,7 +797,7 @@ export function SkipToggle({ skipped, index, onToggle, className = "" }: { skipp
       onClick={() => onToggle(!skipped)}
       aria-pressed={skipped}
       title={skipped ? `Step ${index + 1} is skipped: click to run it after all` : `Skip step ${index + 1}: it won't be run`}
-      className={`shrink-0 rounded px-1.5 py-px text-[10px] ${
+      className={`shrink-0 rounded px-1.5 py-px text-2xs ${
         skipped ? "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]" : CHROME_QUIET
       } ${className}`}
     >
@@ -812,7 +812,7 @@ export function RiskChip({ risk }: { risk: PlanStep["risk"] }) {
   return (
     <span
       title={high ? "High risk — getting this wrong is expensive" : "Medium risk"}
-      className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${
+      className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs ${
         high
           ? "bg-[var(--color-danger)]/15 text-[var(--color-danger)]"
           : "bg-amber-400/15 text-amber-400"

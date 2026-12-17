@@ -94,18 +94,18 @@ export function FileVisual({
     >
       {shown.length > 0 && (
         <div className="border-t border-[var(--color-border)]">
-          <pre className="max-h-[240px] overflow-auto px-2 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+          <pre className="max-h-[240px] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
             {shown.join("\n")}
           </pre>
           {lines.length > shown.length && (
-            <div className="px-2 pb-1.5 text-[10px] text-[var(--color-text-muted)]">
+            <div className="px-2 pb-1.5 text-2xs text-[var(--color-text-muted)]">
               + {lines.length - shown.length} more lines — full text on the Output tab
             </div>
           )}
         </div>
       )}
       {note && (
-        <div className="border-t border-[var(--color-border)] px-2 py-1.5 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-t border-[var(--color-border)] px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
           {note}
         </div>
       )}
@@ -132,7 +132,7 @@ function Card({
   const shown = facts.filter(Boolean) as string[];
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 px-2 py-1.5 text-2xs">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         {from && (
           <>
@@ -152,7 +152,7 @@ function Card({
           {base(path)}
         </button>
         {shown.length > 0 && (
-          <span className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]">
+          <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">
             {shown.join(" · ")}
           </span>
         )}

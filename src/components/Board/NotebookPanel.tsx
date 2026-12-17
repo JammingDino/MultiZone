@@ -133,7 +133,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
         </div>
       )}
       {opened && (
-        <div hidden={!out} style={{ top, bottom, ...(full ? { left: edge, right: edge } : at), transform: dx ? `translateX(${dx}px)` : undefined }} className={`pointer-events-none absolute ${full ? "z-40" : "z-20"}`}>
+        <div hidden={!out} style={{ top, bottom, ...(full ? { left: edge, right: Math.min(edge, 8) } : at), transform: dx ? `translateX(${dx}px)` : undefined }} className={`pointer-events-none absolute ${full ? "z-40" : "z-20"}`}>
         <div className="relative flex max-h-full">
           {out && !dx && handle(true, () => onOut(false), side === "left" ? "left-full" : "right-full")}
           <aside ref={box} aria-label="Notebook" onKeyDown={(e) => e.stopPropagation()}

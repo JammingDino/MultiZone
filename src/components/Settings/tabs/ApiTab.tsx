@@ -198,7 +198,7 @@ export function ApiTab() {
           placeholder="8765"
         />
         {portInvalid && (
-          <p className="mt-1 text-[11px] text-[var(--color-danger)]">Enter a port between 1 and 65535.</p>
+          <p className="mt-1 text-2xs text-[var(--color-danger)]">Enter a port between 1 and 65535.</p>
         )}
       </section>
 
@@ -233,10 +233,10 @@ export function ApiTab() {
 
       <section>
         <h3 className="mb-2 text-sm font-medium">Example</h3>
-        <pre className="overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 font-mono text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+        <pre className="overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
 {curlExample}
         </pre>
-        <p className="mt-1.5 text-[10px] text-[var(--color-text-muted)]">
+        <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
           Append <span className="font-mono">?wait=true</span> to get the final message as JSON instead of an SSE stream.
         </p>
       </section>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { More } from "@/components/common/ClampText";
 import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import * as api from "@/lib/tauri";
@@ -45,13 +46,13 @@ export function SecretsTab() {
     <div className="flex flex-col gap-6">
       <section data-testid="secrets-settings">
         <h3 className="mb-1 text-sm font-medium">Secrets</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Tokens and passwords an agent can use without seeing them. The model writes <code>&lt;secret:NAME&gt;</code>; the
-          value is filled in when a command, code run, HTTP request, terminal or MCP tool runs, and shows as{" "}
-          <code>&lt;secret:NAME&gt;</code> in every result. A zone uses only the secrets ticked in its settings. Values are
-          kept in the keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed):
-          only tick a secret for zones you trust with it.
-        </p>
+        <p className="text-xs text-[var(--color-text-muted)]">Tokens and passwords agents can use without seeing them. A zone uses only the ones you tick for it.</p>
+        <More className="mb-3 mt-1">
+          The model writes <code>&lt;secret:NAME&gt;</code>; the value is filled in when a command, code run, HTTP request,
+          terminal or MCP tool runs, and shows as <code>&lt;secret:NAME&gt;</code> in every result. Values are kept in the
+          keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick
+          a secret for zones you trust with it.
+        </More>
         <ul className="mb-3 space-y-1">
           {names.length === 0 && <li><EmptyState icon={<KeyRound size={16} />} title="No secrets yet" className="rounded-lg border border-dashed border-[var(--color-border)]">Add one below; zones see only the ones you tick.</EmptyState></li>}
           {names.map((n) =>
@@ -61,7 +62,7 @@ export function SecretsTab() {
                 <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" aria-label="New value" placeholder="New value (leave empty to keep)" value={newValue} onChange={(e) => setNewValue(e.target.value)} />
                 <button type="button" className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]" disabled={tooShort(newValue)} onClick={() => void save(n)}>Save</button>
                 <button type="button" className="px-2 py-0.5 text-[var(--color-text-muted)]" onClick={() => setEditing(null)}>Cancel</button>
-                {hint(newValue) && <div className="w-full text-[11px] text-[var(--color-text-muted)]">{hint(newValue)}</div>}
+                {hint(newValue) && <div className="w-full text-2xs text-[var(--color-text-muted)]">{hint(newValue)}</div>}
               </li>
             ) : (
               <li key={n} className="flex items-center gap-2 text-xs" data-testid={`secret-${n}`}>
@@ -83,8 +84,8 @@ export function SecretsTab() {
             value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !tooShort(value) && void add()} />
           <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="secret-add" disabled={!name.trim() || !value || tooShort(value)} onClick={() => void add()}>Add</button>
         </div>
-        {hint(value) && <div className="mt-1 text-[11px] text-[var(--color-text-muted)]" data-testid="secret-hint">{hint(value)}</div>}
-        {err && <div className="mt-1 text-[11px] text-[var(--color-danger,#c44)]">{err}</div>}
+        {hint(value) && <div className="mt-1 text-2xs text-[var(--color-text-muted)]" data-testid="secret-hint">{hint(value)}</div>}
+        {err && <div className="mt-1 text-2xs text-[var(--color-danger,#c44)]">{err}</div>}
       </section>
     </div>
   );

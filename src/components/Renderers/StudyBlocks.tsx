@@ -162,7 +162,7 @@ export function SheetBody({ source, fontSize, height }: { source: string; fontSi
 export function SourceLine({ source }: { source: string | null }) {
   if (!source) return null;
   return (
-    <div className="mt-2 flex items-center gap-1 text-[10px] text-[var(--color-text-muted)]">
+    <div className="mt-2 flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
       <FileText size={10} className="shrink-0" />
       <span className="truncate" title={source}>{source}</span>
     </div>
@@ -190,7 +190,7 @@ export function PopOutButton({ setId, title, label = "Pop out" }: { setId: strin
       type="button"
       onClick={() => open(studySetTab(setId), title)}
       title="Open in its own tab beside the chat"
-      className="flex items-center gap-1 rounded px-1 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+      className="flex items-center gap-1 rounded px-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
     >
       <SquareArrowOutUpRight size={11} /> {label}
     </button>
@@ -250,7 +250,7 @@ export function Flashcard({
           large ? "min-h-[260px] px-8 py-8" : "min-h-[120px] px-4 py-4"
         }`}
       >
-        <span className="absolute right-2 top-1.5 text-[9px] uppercase tracking-wide text-[var(--color-text-muted)]">
+        <span className="absolute right-2 top-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
           {flipped ? "Answer" : "Question"}
         </span>
         <div className={large ? "text-base" : "text-sm"}>
@@ -266,21 +266,21 @@ export function Flashcard({
               type="button"
               disabled={busy}
               onClick={() => onGrade(g.grade)}
-              className={`rounded border border-[var(--color-border)] px-2 text-[11px] transition-colors disabled:opacity-50 ${large ? "py-2" : "py-1"} ${g.cls}`}
+              className={`rounded border border-[var(--color-border)] px-2 text-2xs transition-colors disabled:opacity-50 ${large ? "py-2" : "py-1"} ${g.cls}`}
             >
               {g.label}
-              {large && <span className="ml-1.5 text-[10px] text-[var(--color-text-muted)] coarse:hidden">{g.key}</span>}
+              {large && <span className="ml-1.5 text-2xs text-[var(--color-text-muted)] coarse:hidden">{g.key}</span>}
             </button>
           ))}
         </div>
       ) : !flipped ? (
-        <div className="text-center text-[10px] text-[var(--color-text-muted)]">
+        <div className="text-center text-2xs text-[var(--color-text-muted)]">
           {/* A touchscreen has no Space key and nothing to click. */}
           <span className="coarse:hidden">{large ? "Click the card or press Space to see the answer" : "Click the card to see the answer"}</span>
           <span className="hidden coarse:inline">Tap the card to see the answer</span>
         </div>
       ) : null}
-      {note && <div className="text-center text-[10px] text-[var(--color-text-muted)]">{note}</div>}
+      {note && <div className="text-center text-2xs text-[var(--color-text-muted)]">{note}</div>}
     </div>
   );
 }
@@ -326,7 +326,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
         {reviewed > 0 && <span>· {reviewed} reviewed</span>}
         <span className="ml-auto flex items-center gap-2">
           <PopOutButton setId={setId} title={title} />
-          <button type="button" onClick={openStudy} className="text-[11px] hover:text-[var(--color-accent)]">
+          <button type="button" onClick={openStudy} className="text-2xs hover:text-[var(--color-accent)]">
             Open in Study
           </button>
         </span>
@@ -341,7 +341,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
         busy={busy}
         note={!flipped ? notes[card.id] : null}
       />
-      <div className="flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">
+      <div className="flex items-center justify-between text-2xs text-[var(--color-text-muted)]">
         <button
           type="button"
           onClick={() => go(idx - 1)}
@@ -362,7 +362,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
           Next <ChevronRight size={12} />
         </button>
       </div>
-      {error && <div className="text-[11px] text-[var(--color-danger)]">{error}</div>}
+      {error && <div className="text-2xs text-[var(--color-danger)]">{error}</div>}
     </div>
   );
 }
@@ -543,7 +543,7 @@ export function QuestionCard({
         </div>
       )}
       {(history || onAsk) && (
-        <div className="mt-2 flex items-center gap-2 text-[10px] text-[var(--color-text-muted)]">
+        <div className="mt-2 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
           {history && <span>{history}</span>}
           {onAsk && (
             <button
@@ -588,7 +588,7 @@ export function QuizBlock({ setId, title, questions }: QuizData) {
             <button
               type="button"
               onClick={() => clear()}
-              className="flex items-center gap-1 text-[11px] hover:text-[var(--color-text)]"
+              className="flex items-center gap-1 text-2xs hover:text-[var(--color-text)]"
               title="Clear answers on screen (the record is kept)"
             >
               <RotateCcw size={11} /> Retry
@@ -598,7 +598,7 @@ export function QuizBlock({ setId, title, questions }: QuizData) {
         </span>
       </div>
       {missing && (
-        <div className="text-[11px] text-[var(--color-text-muted)]">
+        <div className="text-2xs text-[var(--color-text-muted)]">
           This quiz is no longer in the project, so answers aren't recorded.
         </div>
       )}
@@ -651,7 +651,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
     };
   }, [setId]);
 
-  if (missing) return <div className="text-[11px] text-[var(--color-text-muted)]">This level check is no longer in the project.</div>;
+  if (missing) return <div className="text-2xs text-[var(--color-text-muted)]">This level check is no longer in the project.</div>;
   if (!probe) return null;
 
   const answer = async (i: number) => {
@@ -692,7 +692,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
       </div>
       <div className="flex flex-wrap gap-1">
         {probe.topics.map((t) => (
-          <span key={t.name} className={`rounded border px-1.5 py-px text-[10px] ${PROBE_STATUS[t.status][1]}`}>
+          <span key={t.name} className={`rounded border px-1.5 py-px text-2xs ${PROBE_STATUS[t.status][1]}`}>
             {t.name} · {PROBE_STATUS[t.status][0]}
           </span>
         ))}
@@ -700,7 +700,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
       {asking ? (
         <>
           {!shown && probe.next && (
-            <div className="text-[10px] text-[var(--color-text-muted)]">
+            <div className="text-2xs text-[var(--color-text-muted)]">
               {probe.next.topic} · {LEVEL[probe.next.difficulty] ?? ""} question
             </div>
           )}
@@ -734,7 +734,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
               {probe.teach.review ? "Review" : "Teach next"}: {probe.teach.topic}
             </button>
           ) : (
-            <div className="text-[11px] text-[var(--color-text-muted)]">Every topic checked is known.</div>
+            <div className="text-2xs text-[var(--color-text-muted)]">Every topic checked is known.</div>
           )}
         </div>
       )}
@@ -779,7 +779,7 @@ export function CheatsheetBlock({
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="self-center text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        className="self-center text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
         {expanded ? "Show less" : "Show all here"}
       </button>

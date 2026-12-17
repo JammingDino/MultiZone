@@ -273,7 +273,7 @@ function ActionBar({
 
       {rewindNote && (
         <span
-          className="max-w-[420px] truncate text-[11px] text-amber-500"
+          className="max-w-[420px] truncate text-2xs text-amber-500"
           title={rewindNote}
           onClick={() => setRewindNote(null)}
           role="button"
@@ -495,7 +495,7 @@ function TurnHistory({
 
       {note && (
         <span
-          className="max-w-[420px] truncate text-[11px] text-[var(--color-text-muted)]"
+          className="max-w-[420px] truncate text-2xs text-[var(--color-text-muted)]"
           title={note}
           onClick={() => setNote(null)}
           role="button"
@@ -507,7 +507,7 @@ function TurnHistory({
         <button
           onClick={() => void forward(true)}
           title="Restore the assistant's version, discarding later edits"
-          className={`rounded px-1.5 py-0.5 text-[11px] ${CHROME_OUTLINED}`}
+          className={`rounded px-1.5 py-0.5 text-2xs ${CHROME_OUTLINED}`}
         >
           Overwrite anyway
         </button>
@@ -521,7 +521,7 @@ function TurnHistory({
         className="w-[300px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2.5 text-xs shadow-lg"
       >
         <div>
-          <p className="pb-1 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+          <p className="pb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
             Files at this point
           </p>
           {later.length > 0 ? (
@@ -579,7 +579,7 @@ function TurnHistory({
               this is the other question about what this point in the run
               carries. */}
           <div className="my-2 border-t border-[var(--color-border)]" />
-          <p className="pb-1 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+          <p className="pb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
             A branch from here carries
           </p>
           {FORK_SCOPES.map((sc) => (
@@ -596,7 +596,7 @@ function TurnHistory({
                 />
                 {SCOPE_LABELS[sc].title}
               </span>
-              <span className="block pl-3 text-[10px] leading-snug text-[var(--color-text-muted)]">
+              <span className="block pl-3 text-2xs leading-snug text-[var(--color-text-muted)]">
                 {SCOPE_LABELS[sc].detail}
               </span>
             </button>
@@ -610,7 +610,7 @@ function TurnHistory({
             />
             <span>
               <span className="block text-xs">Start as a separate chat</span>
-              <span className="block text-[10px] leading-snug text-[var(--color-text-muted)]">
+              <span className="block text-2xs leading-snug text-[var(--color-text-muted)]">
                 Same copied history, but not nested under this conversation
               </span>
             </span>
@@ -749,7 +749,7 @@ function ReadAloudButton({
         </ActionButton>
         {error && errorMessageId === messageId && (
           <span
-            className="max-w-[420px] truncate text-[11px] text-red-500"
+            className="max-w-[420px] truncate text-2xs text-red-500"
             title={error}
             onClick={clearError}
             role="button"

@@ -189,7 +189,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
                 {shots.slice(0, sheets.length).map((src, i) => (
                   <figure key={i} className={`flex flex-col items-center gap-1.5 ${sheets.length > 2 ? "max-w-[calc(50%-0.625rem)]" : "max-w-full"}`}>
                     <img src={src} alt={`Page ${i + 1}, as it will be saved`} style={sheet} className={`max-h-[340px] max-w-full object-contain narrow:max-h-[26vh] ${PIC}`} />
-                    <figcaption className="text-[11px] text-[var(--color-text-muted)]">{sheets[i]!.name ?? `Page ${i + 1}`}</figcaption>
+                    <figcaption className="text-2xs text-[var(--color-text-muted)]">{sheets[i]!.name ?? `Page ${i + 1}`}</figcaption>
                   </figure>
                 ))}
                 {sheets.length > SHOWN && <p className="w-full text-center text-[var(--color-text-muted)]">and {sheets.length - SHOWN} more</p>}

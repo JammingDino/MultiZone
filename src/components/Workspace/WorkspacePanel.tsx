@@ -196,7 +196,7 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
             onClick={() => setTab(t.id)}
             aria-pressed={tab === t.id}
             title={t.title}
-            className={`relative flex h-9 flex-1 items-center justify-center gap-1.5 border-b-2 text-[11px] ${
+            className={`relative flex h-9 flex-1 items-center justify-center gap-1.5 border-b-2 text-2xs ${
               tab === t.id
                 ? "border-[var(--color-accent)] font-medium text-[var(--color-text)]"
                 : "border-transparent text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
@@ -240,10 +240,10 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
         (studyProjectId ? (
           <StudyPanel projectId={studyProjectId} />
         ) : (
-          <p className="text-[11px] text-[var(--color-text-muted)]">This chat is not in a study project.</p>
+          <p className="text-2xs text-[var(--color-text-muted)]">This chat is not in a study project.</p>
         ))}
       {section === "review" && (
-        <ReviewQueue chatId={chatId} embedded empty={<p className="text-[11px] text-[var(--color-text-muted)]">Nothing to review. Staged edits will appear here for you to apply.</p>} />
+        <ReviewQueue chatId={chatId} embedded empty={<p className="text-2xs text-[var(--color-text-muted)]">Nothing to review. Staged edits will appear here for you to apply.</p>} />
       )}
       {section === "context" && <ContextPanel chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}
@@ -294,7 +294,7 @@ function PlanSection({ chatId }: { chatId: string }) {
       >
         <span className="min-w-0">
           <span className="font-medium text-[var(--color-text)]">Plan mode</span>
-          <span className="ml-1.5 text-[11px] text-[var(--color-text-muted)]">
+          <span className="ml-1.5 text-2xs text-[var(--color-text-muted)]">
             {planMode
               ? "read-only until you approve a plan"
               : livePlans.some((p) => p.status === "approved" || p.status === "executing")
@@ -309,7 +309,7 @@ function PlanSection({ chatId }: { chatId: string }) {
       {/* This chat's own answer to "may the model start planning by itself"
           (0.22.1); Settings → Runs → Plan mode is the default. */}
       <label className="-mx-1 mb-2 flex items-center justify-between gap-2 px-1">
-        <span className="text-[11px] text-[var(--color-text-muted)]">The model may plan</span>
+        <span className="text-2xs text-[var(--color-text-muted)]">The model may plan</span>
         <select
           value={planEntry ?? ""}
           onChange={(e) =>
@@ -317,7 +317,7 @@ function PlanSection({ chatId }: { chatId: string }) {
               reportError("Couldn't change how this chat plans"),
             )
           }
-          className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[11px]"
+          className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs"
         >
           <option value="">As in {inheritedFrom === "Settings" ? "Settings" : `the ${inheritedFrom}`} ({ENTRY_LABEL[inheritedEntry]})</option>
           <option value="auto">{ENTRY_LABEL.auto}</option>
@@ -346,7 +346,7 @@ function PlanSection({ chatId }: { chatId: string }) {
       {(pendingPlan || livePlans.length > 0) && (
         <button
           onClick={() => updateTabLayout((l) => openBeside(l, planTab(chatId)))}
-          className="mt-1 text-[11px] text-[var(--color-accent)] hover:underline"
+          className="mt-1 text-2xs text-[var(--color-accent)] hover:underline"
         >
           Open in a tab
         </button>
@@ -355,7 +355,7 @@ function PlanSection({ chatId }: { chatId: string }) {
         <TaskPanel chatId={chatId} streaming={isStreaming} full />
       </div>
       {!pendingPlan && livePlans.length === 0 && (
-        <p className="text-[11px] text-[var(--color-text-muted)]">
+        <p className="text-2xs text-[var(--color-text-muted)]">
           No plan in progress. Ask for one, or type <span className="font-mono">/plan</span>.
         </p>
       )}
@@ -376,7 +376,7 @@ export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId:
   if (past.length === 0) return null;
   return (
     <section data-past-plans className="mt-3 opacity-60">
-      <h4 className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Past plans</h4>
+      <h4 className="mb-1 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Past plans</h4>
       <ul className="flex flex-col gap-1">
         {past.map((p, i) => {
           const steps = parsePlanSteps(p);
@@ -384,7 +384,7 @@ export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId:
           const skipped = steps.filter((s) => s.status === "skipped").length;
           return (
             <li key={p.id}>
-              <details open={openFirst && i === 0} className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
+              <details open={openFirst && i === 0} className="rounded border border-[var(--color-border)] px-2 py-1 text-2xs">
                 <summary className="cursor-pointer">
                   <span><CodeSpans text={p.title || "Untitled plan"} /></span>
                   <span className="block pl-3 text-[var(--color-text-muted)]">

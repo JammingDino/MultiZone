@@ -41,7 +41,7 @@ export function DiffView({
   const cut = Math.max(diff.displayPath.lastIndexOf("/"), diff.displayPath.lastIndexOf("\\")) + 1;
 
   return (
-    <div className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] text-[11px]">
+    <div className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] text-2xs">
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="flex min-w-0 font-mono text-[var(--color-text)]" title={diff.path}>

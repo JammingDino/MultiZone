@@ -109,7 +109,7 @@ function SpeechSynthesisSettings() {
               {voiceOptions.map((v) => <option key={v} value={v} />)}
             </datalist>
             {serverVoices.length > 0 && (
-              <p className="text-[11px] text-[var(--color-text-muted)]">
+              <p className="text-2xs text-[var(--color-text-muted)]">
                 Voices from this provider: {serverVoices.map((v) => (
                   <button
                     key={v}
@@ -121,7 +121,7 @@ function SpeechSynthesisSettings() {
                 ))}
               </p>
             )}
-            <p className="text-[11px] text-[var(--color-text-muted)]">A zone can set its own voice.</p>
+            <p className="text-2xs text-[var(--color-text-muted)]">A zone can set its own voice.</p>
           </div>
         )}
       </section>
@@ -292,7 +292,7 @@ function VoiceCloningSettings() {
 )}
               {fileName && <span className="truncate text-xs text-[var(--color-text-muted)]">{fileName}</span>}
             </div>
-            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+            <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
               3–10 seconds of clean, single-speaker speech works best.
             </p>
           </div>
@@ -337,7 +337,7 @@ function VoiceCloningSettings() {
 
           {voices.length > 0 && (
             <div className="border-t border-[var(--color-border)] pt-2">
-              <p className="mb-1 text-[11px] text-[var(--color-text-muted)]">Your cloned voices</p>
+              <p className="mb-1 text-2xs text-[var(--color-text-muted)]">Your cloned voices</p>
               <div className="flex flex-col gap-1">
                 {voices.map((v) => (
                   <div key={v.name} className="flex items-center gap-2">
@@ -356,7 +356,7 @@ function VoiceCloningSettings() {
                       onBlur={async (e) => {
                         if (e.target.value.trim() !== v.refText) { await api.setClonedVoiceText(v.name, e.target.value); refreshVoices(); }
                       }}
-                      className="input min-w-0 flex-1 !py-0.5 text-[11px]"
+                      className="input min-w-0 flex-1 !py-0.5 text-2xs"
                       title="The sample's text; edit if wrong"
                     />
                     <button

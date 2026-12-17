@@ -39,12 +39,12 @@ export function MediaInputToggle({ model, kind }: { model: string; kind: keyof t
             type="button"
             onClick={() => save(null)}
             title="Go back to detecting it from the model name"
-            className="text-[10px] hover:text-[var(--color-accent)]"
+            className="text-2xs hover:text-[var(--color-accent)]"
           >
             Set · back to Auto
           </button>
         ) : (
-          <span className="text-[10px] opacity-70" title="Detected from the model name. Click Yes or No to set it yourself.">
+          <span className="text-2xs opacity-70" title="Detected from the model name. Click Yes or No to set it yourself.">
             Auto
           </span>
         )}

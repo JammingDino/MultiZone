@@ -177,7 +177,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
           )}
         </div>
         {project && chat.projectContextEnabled && !projectHasSnippet && (
-          <p className="mt-1 text-[10px] italic text-[var(--color-text-muted)]">no context snippet set</p>
+          <p className="mt-1 text-2xs italic text-[var(--color-text-muted)]">no context snippet set</p>
         )}
       </div>
 
@@ -239,7 +239,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
               </Popover>
             </>
           ) : allTags.length === 0 ? (
-            <span className="text-[10px] italic text-[var(--color-text-muted)]">
+            <span className="text-2xs italic text-[var(--color-text-muted)]">
               no tags yet — create them in Manage Projects
             </span>
           ) : null}
@@ -248,7 +248,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
           <div className="mt-1.5">
             <button
               onClick={() => setShowInjected((v) => !v)}
-              className="flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               title="Show the context added to the system prompt"
             >
               <Eye size={10} />
@@ -258,11 +258,11 @@ export function ChatSection({ chatId }: { chatId: string }) {
               <div className="mt-1.5 flex flex-col gap-1.5">
                 {injected.map((item, i) => (
                   <div key={i} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2">
-                    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium" style={{ color: item.color }}>
+                    <div className="mb-1 flex items-center gap-1.5 text-2xs font-medium" style={{ color: item.color }}>
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: item.color }} />
                       {item.label}
                     </div>
-                    <div className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-[var(--color-text-muted)]">
+                    <div className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
                       {item.text}
                     </div>
                   </div>
@@ -278,7 +278,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
         <Label
           right={
             perspectiveZones.length > 0 && (
-              <div className="flex overflow-hidden rounded border border-[var(--color-border)] text-[10px]">
+              <div className="flex overflow-hidden rounded border border-[var(--color-border)] text-2xs">
                 {(
                   [
                     { value: null, label: `Default (${globalMode})` },
@@ -339,7 +339,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
             </>
           )}
           {perspectiveZones.length === 0 && (
-            <span className="text-[10px] text-[var(--color-text-muted)]">
+            <span className="text-2xs text-[var(--color-text-muted)]">
               Add a zone to get a second answer to every message.
             </span>
           )}
@@ -368,7 +368,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
 function Label({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="mb-1 flex items-center gap-2">
-      <span className="text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">{children}</span>
+      <span className="text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">{children}</span>
       {right && <span className="ml-auto">{right}</span>}
     </div>
   );

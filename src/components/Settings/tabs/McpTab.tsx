@@ -37,7 +37,7 @@ function StatusPill({ status }: { status: McpServerView["status"] }) {
   return (
     <span
       title={status.error || undefined}
-      className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.cls}`}
+      className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-2xs font-medium ${meta.cls}`}
     >
       {meta.icon} {meta.label}
     </span>
@@ -194,22 +194,22 @@ export function McpTab() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 narrow:flex-wrap">
                     <span className="truncate text-sm font-medium">{s.name}</span>
-                    <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+                    <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
                       {whereItRuns(s.transport)}
                     </span>
                     {s.trust.state === "needsComputer"
-                      ? <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">Needs a computer</span>
+                      ? <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-2xs font-medium text-amber-500">Needs a computer</span>
                       : <StatusPill status={s.status} />}
                     {!s.enabled && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">disabled</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
                     )}
                   </div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--color-text-muted)]">
+                  <div className="mt-0.5 truncate font-mono text-2xs text-[var(--color-text-muted)]">
                     {s.transport === "stdio" ? s.command : s.url}
                   </div>
                   {/* Spelled out, not only the pill's tooltip: a touch screen has no hover. */}
                   {s.status.state === "error" && s.status.error && (
-                    <div className="mt-1 text-[11px] text-[var(--color-danger)]">{s.status.error}</div>
+                    <div className="mt-1 text-2xs text-[var(--color-danger)]">{s.status.error}</div>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1 narrow:flex-wrap">
@@ -217,7 +217,7 @@ export function McpTab() {
                   <button
                     onClick={() => connect(s)}
                     disabled={busyId === s.id}
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     {busyId === s.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
                     {s.status.state === "connected" ? "Refresh" : "Connect"}
@@ -226,14 +226,14 @@ export function McpTab() {
                     onClick={() => diagnose(s)}
                     disabled={busyId === s.id}
                     title="Run the checks and report the first failure"
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     <Stethoscope size={11} /> Diagnose
                   </button>
                   {s.status.state === "connected" && (
-                    <button onClick={() => disconnect(s)} className="rounded px-2 py-1 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
+                    <button onClick={() => disconnect(s)} className="rounded px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
                   )}
-                  <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-10 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
+                  <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-10 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   </>}
                   <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:p-3 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
                     <Trash2 size={12} />
@@ -242,7 +242,7 @@ export function McpTab() {
               </div>
 
               {s.trust.state === "needsComputer" && (
-                <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+                <div className="mt-2 text-2xs text-[var(--color-text-muted)]">
                   It starts a program, so it can't run on a phone. Use it from your computer.
                 </div>
               )}
@@ -250,7 +250,7 @@ export function McpTab() {
               {s.trust.state === "pending" && <ApproveCommand server={s} onApprove={() => void approve(s)} />}
 
               {errorById[s.id] && (
-                <ErrorNote error={errorById[s.id]} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />
+                <ErrorNote error={errorById[s.id]} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
               )}
 
               {diagById[s.id] && (
@@ -264,7 +264,7 @@ export function McpTab() {
                 <McpToolList tools={s.tools} onSetDanger={setDanger} />
               )}
               {s.tools.length === 0 && s.status.state === "connected" && (
-                <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">This server advertised no tools.</div>
+                <div className="mt-2 text-2xs text-[var(--color-text-muted)]">This server advertised no tools.</div>
               )}
             </div>
           ))}
@@ -277,7 +277,7 @@ export function McpTab() {
 /** A command waiting for the user's yes: what it runs, in full, and the one button that lets it. */
 export function ApproveCommand({ server: s, onApprove }: { server: McpServerView; onApprove: () => void }) {
   return (
-    <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
+    <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-2xs">
       <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
       <div className="mt-1 text-[var(--color-text-muted)]">
         Runs: <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
@@ -321,7 +321,7 @@ function McpToolList({
     <div className="mt-3 border-t border-[var(--color-border)] pt-2">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1 text-[11px] font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        className="flex w-full items-center gap-1 text-2xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
         <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} />
         Tools ({tools.length})
@@ -341,7 +341,7 @@ function McpToolList({
             <McpToolRow key={t.id} tool={t} onSetDanger={(lvl) => onSetDanger(t.id, lvl)} />
           ))}
           {shown.length === 0 && (
-            <div className="py-2 text-center text-[11px] text-[var(--color-text-muted)]">
+            <div className="py-2 text-center text-2xs text-[var(--color-text-muted)]">
               Nothing matches “{filter}”.
             </div>
           )}
@@ -363,7 +363,7 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
     ? "border-green-600/40 bg-green-600/10"
     : "border-yellow-600/40 bg-yellow-600/10";
   return (
-    <div className={`mt-2 rounded border p-2 text-[11px] ${tone}`}>
+    <div className={`mt-2 rounded border p-2 text-2xs ${tone}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="font-medium">{diagnosis.summary}</div>
         <button onClick={onDismiss} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]" title="Dismiss">
@@ -375,7 +375,7 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
           <li key={c.name} className="flex items-start gap-1.5">
             <span className={c.ok ? "text-green-500" : "text-red-500"}>{c.ok ? "✓" : "✕"}</span>
             <span className="min-w-0">
-              <span className="font-mono text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">{c.name}</span>{" "}
+              <span className="font-mono text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">{c.name}</span>{" "}
               <span className="whitespace-pre-wrap break-words">{c.detail}</span>
             </span>
           </li>
@@ -498,19 +498,19 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
       ) : (
         [...byCategory.entries()].map(([category, entries]) => (
           <section key={category} className="flex flex-col gap-2">
-            <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{category}</div>
+            <div className="text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{category}</div>
             {entries.map((e) => (
               <div key={e.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-medium">{e.name}</span>
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">{whereItRuns(e.transport)}</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">{whereItRuns(e.transport)}</span>
                       {catalog.installed[e.id] && (
-                        <span className="rounded border border-green-600/40 bg-green-600/10 px-1.5 py-0.5 text-[10px] text-green-500">Installed</span>
+                        <span className="rounded border border-green-600/40 bg-green-600/10 px-1.5 py-0.5 text-2xs text-green-500">Installed</span>
                       )}
                       {!e.curated && (
-                        <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">imported</span>
+                        <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">imported</span>
                       )}
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{e.description}</div>
@@ -518,7 +518,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       onClick={() => setChosen(e)}
-                      className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                      className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
                     >
                       {catalog.installed[e.id] ? "Reinstall" : "Install"}
                     </button>
@@ -537,13 +537,13 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
 
       <section className="rounded border border-dashed border-[var(--color-border)] p-3">
         <div className="mb-1 flex items-center gap-1.5 text-xs font-medium"><Download size={12} /> Import entries from a URL</div>
-        <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">One entry, a list, or <span className="font-mono">{"{ entries: [...] }"}</span>.</p>
+        <p className="mb-2 text-2xs text-[var(--color-text-muted)]">One entry, a list, or <span className="font-mono">{"{ entries: [...] }"}</span>.</p>
         <div className="flex items-center gap-2">
           <input
             value={importUrl}
             onChange={(e) => setImportUrl(e.target.value)}
             placeholder="https://example.com/connectors.json"
-            className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 font-mono text-[11px] outline-none focus:border-[var(--color-accent)]"
+            className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 font-mono text-2xs outline-none focus:border-[var(--color-accent)]"
           />
           <button
             onClick={runImport}
@@ -555,8 +555,8 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
         </div>
       </section>
 
-      {note && <div className="rounded border border-green-600/40 bg-green-600/10 p-2 text-[11px] text-green-500">{note}</div>}
-      {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />}
+      {note && <div className="rounded border border-green-600/40 bg-green-600/10 p-2 text-2xs text-green-500">{note}</div>}
+      {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />}
     </div>
   );
 }
@@ -619,15 +619,15 @@ function ConnectorInstallForm({
 
       {(entry.prerequisites?.length ?? 0) > 0 && (
         <div className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2">
-          <div className="mb-1 text-[11px] font-medium">Before this can work</div>
-          <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mb-1 text-2xs font-medium">Before this can work</div>
+          <ul className="flex list-disc flex-col gap-0.5 pl-4 text-2xs text-[var(--color-text-muted)]">
             {entry.prerequisites?.map((p) => <li key={p}>{p}</li>)}
           </ul>
         </div>
       )}
 
       {entry.docsUrl && (
-        <a href={entry.docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] hover:underline">
+        <a href={entry.docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-2xs text-[var(--color-accent)] hover:underline">
           <ExternalLink size={11} /> Setup guide
         </a>
       )}
@@ -637,7 +637,7 @@ function ConnectorInstallForm({
         <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" />
       </label>
 
-      <div className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 font-mono text-[11px] text-[var(--color-text-muted)]">
+      <div className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
         {entry.transport === "stdio" ? entry.command : entry.url}
       </div>
 
@@ -661,9 +661,9 @@ function ConnectorInstallForm({
             onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
             className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]"
           />
-          {f.description && <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">{f.description}</div>}
+          {f.description && <div className="mt-1 text-2xs text-[var(--color-text-muted)]">{f.description}</div>}
           {f.credentialUrl && (
-            <a href={f.credentialUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] hover:underline">
+            <a href={f.credentialUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-2xs text-[var(--color-accent)] hover:underline">
               <ExternalLink size={10} /> Where to get this
             </a>
           )}
@@ -671,13 +671,13 @@ function ConnectorInstallForm({
       ))}
 
       {alreadyInstalled && (
-        <label className="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+        <label className="flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
           <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
           Update the installed server instead of adding another
         </label>
       )}
 
-      {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />}
+      {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />}
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
         <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
@@ -690,7 +690,7 @@ function ConnectorInstallForm({
           {saving ? "Installing…" : "Install"}
         </button>
       </div>
-      <p className="text-[11px] text-[var(--color-text-muted)]">Stored on this device. Sent only to this service.</p>
+      <p className="text-2xs text-[var(--color-text-muted)]">Stored on this device. Sent only to this service.</p>
     </div>
   );
 }
@@ -703,8 +703,8 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
       <div className="flex items-start justify-between gap-2">
         <button onClick={() => setOpen((v) => !v)} className="min-w-0 flex-1 text-left">
           <div className="flex items-center gap-1.5">
-            <span className="truncate font-mono text-[11px] font-medium">{tool.name}</span>
-            <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>{badge.label}</span>
+            <span className="truncate font-mono text-2xs font-medium">{tool.name}</span>
+            <span className={`rounded border px-1.5 py-0.5 text-2xs font-medium ${badge.cls}`}>{badge.label}</span>
           </div>
           {tool.description && (
             <div className="mt-0.5 line-clamp-1 text-[var(--color-text-muted)]">{tool.description}</div>
@@ -713,7 +713,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
         <select
           value={tool.dangerLevel}
           onChange={(e) => onSetDanger(Number(e.target.value))}
-          className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
+          className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
           title="Danger level (sets approval)"
         >
           <option value={0}>Safe</option>
@@ -724,8 +724,8 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
       {open && (
         <div className="mt-2 border-t border-[var(--color-border)] pt-2">
           {tool.description && <div className="mb-2 text-[var(--color-text-muted)]">{tool.description}</div>}
-          <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">Input schema</div>
-          <pre className="max-h-40 overflow-auto rounded bg-[var(--color-bg)] p-2 font-mono text-[10px] text-[var(--color-text-muted)]">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">Input schema</div>
+          <pre className="max-h-40 overflow-auto rounded bg-[var(--color-bg)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
             {tool.inputSchema ? prettyJson(tool.inputSchema) : "(none)"}
           </pre>
         </div>
@@ -925,7 +925,7 @@ export function McpServerEditor({
           <label className="block">
               <div className="mb-1 text-xs text-[var(--color-text-muted)]">Access token <span className="opacity-60">(if the server needs one)</span></div>
               <input type="password" autoComplete="off" value={bearerOf(headers)} onChange={(e) => setHeaders(withBearer(headers, e.target.value))} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="Paste the token, without the word Bearer" />
-              <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+              <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
                 Browser sign-in isn't supported. Paste a token from the service. It is stored on this {ALONE ? "phone" : "computer"}, like your provider keys.
               </div>
             </label>
@@ -939,13 +939,13 @@ export function McpServerEditor({
       </label>
 
       {error && (
-        <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />
+        <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
       )}
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
         {server ? (
           <>
-            <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">
+            <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
               {saving ? "Saving…" : "Changes save as you make them"}
             </span>
             <button onClick={() => onDone()} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Done</button>
@@ -959,7 +959,7 @@ export function McpServerEditor({
           </>
         )}
       </div>
-      <p className="text-[11px] text-[var(--color-text-muted)]">
+      <p className="text-2xs text-[var(--color-text-muted)]">
         A saved, enabled server connects and fetches its tools.
       </p>
     </div>

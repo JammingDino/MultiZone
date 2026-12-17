@@ -11,8 +11,8 @@ import { ToggleRow } from "@/components/common/Toggle";
 import { NumberField } from "../controls";
 
 const selectCls =
-  "min-w-0 max-w-[16rem] truncate rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[10px] font-medium text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]";
-const textBtn = "rounded px-2 py-0.5 text-[11px] hover:bg-[var(--color-panel-hover)]";
+  "min-w-0 max-w-[16rem] truncate rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs font-medium text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]";
+const textBtn = "rounded px-2 py-0.5 text-2xs hover:bg-[var(--color-panel-hover)]";
 
 export function MemoryTab() {
   const [ask, askDialog] = useConfirmDelete();
@@ -156,9 +156,9 @@ export function MemoryTab() {
             ))}
           </select>
           {topicSelect(m)}
-          {m.pinned && <span className="shrink-0 text-[10px] font-medium text-[var(--color-accent)]">Pinned</span>}
+          {m.pinned && <span className="shrink-0 text-2xs font-medium text-[var(--color-accent)]">Pinned</span>}
           {m.source === "user" && (
-            <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]" title="You stated this, so it ranks first">
+            <span className="shrink-0 text-2xs text-[var(--color-text-muted)]" title="You stated this, so it ranks first">
               You said
             </span>
           )}
@@ -177,7 +177,7 @@ export function MemoryTab() {
           {deleteButton(m)}
         </div>
       </div>
-      {crumb && <div className="mb-0.5 text-[10px] text-[var(--color-text-muted)]">{crumb}</div>}
+      {crumb && <div className="mb-0.5 text-2xs text-[var(--color-text-muted)]">{crumb}</div>}
       {editingId === m.id ? (
         <div className="flex flex-col gap-1">
           <input
@@ -254,7 +254,7 @@ export function MemoryTab() {
                     />
                   )}
                 </div>
-                {t.content && <div className="text-[11px] text-[var(--color-text-muted)]">{t.content}</div>}
+                {t.content && <div className="text-2xs text-[var(--color-text-muted)]">{t.content}</div>}
               </>
             )}
           </div>

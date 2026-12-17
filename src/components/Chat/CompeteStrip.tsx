@@ -78,7 +78,7 @@ function DiffView({ runId, k }: { runId: string; k: number }) {
   if (text === null) return <div className="text-[var(--color-text-muted)]">Loading the diff…</div>;
   if (!text.trim()) return <div className="text-[var(--color-text-muted)]">This candidate changed nothing.</div>;
   return (
-    <pre className="max-h-72 overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 text-[10px] leading-snug" data-testid="compete-diff">
+    <pre className="max-h-72 overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 text-2xs leading-snug" data-testid="compete-diff">
       {text.split("\n").map((l, i) => (
         <div
           key={i}
@@ -119,24 +119,24 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
         <span className="min-w-0 flex-1 truncate" title={c.diagnosis ? `${c.diagnosis.title}: ${c.diagnosis.hypothesis}` : "Told to find a cause no other candidate had"}>
           {title}
         </span>
-        {winner && <span className="shrink-0 rounded bg-[var(--color-accent)]/15 px-1.5 text-[10px] text-[var(--color-accent)]">Picked</span>}
+        {winner && <span className="shrink-0 rounded bg-[var(--color-accent)]/15 px-1.5 text-2xs text-[var(--color-accent)]">Picked</span>}
         {!winner && rank === 1 && run.status === "ranked" && (
-          <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 text-[10px] text-[var(--color-text-muted)]">Best ranked</span>
+          <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 text-2xs text-[var(--color-text-muted)]">Best ranked</span>
         )}
-        <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{c.status === "done" || c.status === "failed" || run.status !== "running" ? "" : c.stoppedByLead ? "stopped by the lead" : c.status}</span>
+        <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">{c.status === "done" || c.status === "failed" || run.status !== "running" ? "" : c.stoppedByLead ? "stopped by the lead" : c.status}</span>
         {time && (
-          <span className="shrink-0 tabular-nums text-[10px] text-[var(--color-text-muted)]" title={`${c.steps ?? 0} tool calls`} data-testid="compete-time">
+          <span className="shrink-0 tabular-nums text-2xs text-[var(--color-text-muted)]" title={`${c.steps ?? 0} tool calls`} data-testid="compete-time">
             {time}
           </span>
         )}
       </div>
       {c.status === "working" && (c.activity || c.repeated) && (
-        <div className="mt-0.5 truncate pl-4 font-mono text-[10px] text-[var(--color-text-muted)]" data-testid="compete-activity" title={c.activity}>
+        <div className="mt-0.5 truncate pl-4 font-mono text-2xs text-[var(--color-text-muted)]" data-testid="compete-activity" title={c.activity}>
           {c.steps ?? 0} steps · {c.activity}
           {c.repeated && <span className="text-[var(--color-danger)]"> · repeated ×{c.repeated[1]}: {c.repeated[0]}</span>}
         </div>
       )}
-      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-[10px]">
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-2xs">
         <Tests c={c} />
         {c.tests && (
           <span className="text-[var(--color-text-muted)]" title="Its repro test, and other candidates' repro tests it passes">
@@ -164,7 +164,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
           </button>
         )}
       </div>
-      {winner && run.reason && <div className="mt-0.5 pl-4 text-[10px] text-[var(--color-text-muted)]">Why: {run.reason}</div>}
+      {winner && run.reason && <div className="mt-0.5 pl-4 text-2xs text-[var(--color-text-muted)]">Why: {run.reason}</div>}
       {diff && <div className="mt-1"><DiffView runId={run.id} k={c.k} /></div>}
     </li>
   );
@@ -223,7 +223,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
         <span className="min-w-0 truncate font-medium" title={run.task}>
           {run.task || "Compete"}
         </span>
-        <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]" data-testid="compete-status">
+        <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]" data-testid="compete-status">
           {STATUS[run.status]}
         </span>
         {run.n != null && (
@@ -251,7 +251,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
         </button>
       </div>
       {expanded && (
-        <div className="mt-1.5 space-y-1.5 text-[11px]">
+        <div className="mt-1.5 space-y-1.5 text-2xs">
           {run.status === "armed" && (
             <p className="text-[var(--color-text-muted)]">
               The agent reads the issue, then candidates each fix it in their own copy.
@@ -266,12 +266,12 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
             </ol>
           )}
           {run.testCommand && (
-            <div className="truncate text-[10px] text-[var(--color-text-muted)]" title={run.testCommand}>
+            <div className="truncate text-2xs text-[var(--color-text-muted)]" title={run.testCommand}>
               Tests: <code>{run.testCommand}</code>
             </div>
           )}
           {reviewed && (
-            <div className="text-[10px] text-[var(--color-text-muted)]">
+            <div className="text-2xs text-[var(--color-text-muted)]">
               Review: {reviewed.length === 0 ? "nothing found" : `${reviewed.length} ${reviewed.length === 1 ? "finding" : "findings"}${run.review?.fixed ? ", sent to the winner to fix" : ""}`}
             </div>
           )}

@@ -63,7 +63,7 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
       <button
         onClick={() => onChange(1)}
         title="Reset to 100%"
-        className="w-10 px-1 py-0.5 font-mono text-[10px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+        className="w-10 px-1 py-0.5 font-mono text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
       >
         {Math.round(value * 100)}%
       </button>
@@ -168,7 +168,7 @@ export function FileViewer({ path }: { path: string }) {
           elsewhere is in the pane's ⋯ menu (0.21.0). */}
       <div className="flex shrink-0 items-center justify-end gap-1.5 border-b border-[var(--color-border)] px-3 py-1">
         {file && (
-          <span className="mr-auto shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]" title={path}>{formatBytes(file.size)}</span>
+          <span className="mr-auto shrink-0 font-mono text-2xs text-[var(--color-text-muted)]" title={path}>{formatBytes(file.size)}</span>
         )}
         {previewable && (
           <div className="ml-1 flex shrink-0 overflow-hidden rounded border border-[var(--color-border)]">
@@ -193,7 +193,7 @@ export function FileViewer({ path }: { path: string }) {
 
       {(saveError || savedAt) && (
         <div
-          className={`border-b border-[var(--color-border)] px-2 py-1 text-[10px] ${
+          className={`border-b border-[var(--color-border)] px-2 py-1 text-2xs ${
             saveError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"
           }`}
         >
@@ -229,7 +229,7 @@ export function FileViewer({ path }: { path: string }) {
             </span>
             <button
               onClick={() => setAsText(true)}
-              className="mt-2 flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]"
+              className="mt-2 flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]"
             >
               <FileTextIcon size={11} />
               Open as text anyway
@@ -432,7 +432,7 @@ function ZoomableImage({
       </div>
       {/* Outside the scroller, so it stays put while the picture moves. */}
       {natural && (
-        <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-[var(--color-bg)]/85 px-1.5 py-0.5 font-mono text-[10px] text-[var(--color-text-muted)]">
+        <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-[var(--color-bg)]/85 px-1.5 py-0.5 font-mono text-2xs text-[var(--color-text-muted)]">
           {natural.w}×{natural.h}
         </span>
       )}
@@ -595,7 +595,7 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
     {find !== null && (
-      <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px]">
+      <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs">
         <Search size={12} className="text-[var(--color-text-muted)]" />
         <input
           autoFocus
@@ -637,7 +637,7 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
             marks={hits.flatMap((h, k) => (h.page === i + 1 ? h.rects.map((r) => ({ r, current: k === at })) : []))} />
         ))}
         {shown < doc.numPages && (
-          <p className="pb-2 text-center text-[11px] text-[var(--color-text-muted)]">
+          <p className="pb-2 text-center text-2xs text-[var(--color-text-muted)]">
             Showing the first {MAX_PAGES} of {doc.numPages} pages. Open it in a PDF reader for the rest.
           </p>
         )}
@@ -676,7 +676,7 @@ function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total
         className="block w-full rounded-sm bg-white shadow-md"
         style={{ aspectRatio: "1 / 1.414" }}
       />
-      <span className="pointer-events-none absolute -top-0.5 right-1.5 translate-y-[-100%] font-mono text-[10px] text-[var(--color-text-muted)]">
+      <span className="pointer-events-none absolute -top-0.5 right-1.5 translate-y-[-100%] font-mono text-2xs text-[var(--color-text-muted)]">
         {n}/{total}
       </span>
       {marks.map(({ r, current }, i) => (
@@ -688,7 +688,7 @@ function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total
         />
       ))}
       {failed && (
-        <span className="absolute inset-0 flex items-center justify-center text-[11px] text-[var(--color-danger)]">
+        <span className="absolute inset-0 flex items-center justify-center text-2xs text-[var(--color-danger)]">
           Page {n} could not be drawn.
         </span>
       )}
@@ -949,7 +949,7 @@ function Action({
 
 function Notice({ icon, danger, children }: { icon: React.ReactNode; danger?: boolean; children: React.ReactNode }) {
   return (
-    <div className={`flex items-start gap-2 p-3 text-[11px] ${danger ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}>
+    <div className={`flex items-start gap-2 p-3 text-2xs ${danger ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}>
       <span className="mt-px shrink-0">{icon}</span>
       <div className="flex min-w-0 flex-col items-start">{children}</div>
     </div>

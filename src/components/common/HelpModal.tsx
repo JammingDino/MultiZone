@@ -59,7 +59,7 @@ export function HelpLink({ topic, openHelp }: { topic: string; openHelp: (t: str
       onClick={() => openHelp(topic)}
       aria-label={`Help: ${title}`}
       title={`Help: ${title}`}
-      className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--color-border)] align-middle text-[11px] font-normal text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:h-7 coarse:w-7"
+      className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[var(--color-border)] align-middle text-2xs font-normal text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:h-7 coarse:w-7"
     >
       ?
     </button>

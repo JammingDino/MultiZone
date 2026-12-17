@@ -37,10 +37,10 @@ export function BoardVisual({
     return (
       <Frame icon={StickyNote} title="Posted to the board" count={kind}>
         <div className="px-2 py-1.5">
-          <div className={`text-[11px] leading-relaxed ${KIND_TONE[kind] ?? ""}`}>
+          <div className={`text-2xs leading-relaxed ${KIND_TONE[kind] ?? ""}`}>
             {str(args?.text)}
           </div>
-          <div className="mt-1 text-[10px] text-[var(--color-text-muted)]">
+          <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
             {str(result.note)}
           </div>
         </div>
@@ -69,7 +69,7 @@ export function BoardVisual({
           {agents.map((a, i) => (
             <span
               key={i}
-              className="rounded px-1.5 py-0.5 text-[10px]"
+              className="rounded px-1.5 py-0.5 text-2xs"
               style={tint(str(a.agent))}
               title={str(a.role)}
             >
@@ -84,12 +84,12 @@ export function BoardVisual({
         <div className="border-b border-[var(--color-border)] px-2 py-1.5">
           <Label>Recent edits</Label>
           {edits.map((e, i) => (
-            <div key={i} className="flex items-baseline gap-2 py-0.5 text-[11px]">
+            <div key={i} className="flex items-baseline gap-2 py-0.5 text-2xs">
               <span className="min-w-0 flex-1 truncate font-mono text-[var(--color-text)]" title={str(e.path)}>
                 {str(e.path)}
               </span>
               <Agent name={str(e.agent)} />
-              <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">
+              <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">
                 {typeof e.minutes_ago === "number" ? `${e.minutes_ago}m` : ""}
               </span>
             </div>
@@ -101,8 +101,8 @@ export function BoardVisual({
         <div className="max-h-[220px] overflow-auto px-2 py-1.5">
           <Label>Board</Label>
           {board.map((n, i) => (
-            <div key={i} className="py-0.5 text-[11px]">
-              <span className="mr-1.5 text-[10px] text-[var(--color-text-muted)]">
+            <div key={i} className="py-0.5 text-2xs">
+              <span className="mr-1.5 text-2xs text-[var(--color-text-muted)]">
                 {typeof n.minutes_ago === "number" ? `${n.minutes_ago}m` : ""}
               </span>
               <Agent name={str(n.from)} />{" "}
@@ -128,7 +128,7 @@ export function ConflictRefusal({ record }: { record: Record<string, unknown> })
     <Frame icon={TriangleAlert} title="Edit conflict" count={str(record.changed_by) ? `with ${str(record.changed_by)}` : "teamwork"}>
       <div className="flex items-start gap-1.5 px-2 py-1.5">
         <TriangleAlert size={11} className="mt-0.5 shrink-0 text-amber-400" />
-        <div className="min-w-0 text-[11px] leading-relaxed text-[var(--color-text)]">{str(record.error)}</div>
+        <div className="min-w-0 text-2xs leading-relaxed text-[var(--color-text)]">{str(record.error)}</div>
       </div>
       {theirs && (
         <div className="px-2 pb-1.5">
@@ -137,7 +137,7 @@ export function ConflictRefusal({ record }: { record: Record<string, unknown> })
         </div>
       )}
       {str(record.next) && (
-        <div className="border-t border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {str(record.next)}
         </div>
       )}
@@ -158,10 +158,10 @@ function Frame({
 }) {
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="text-[var(--color-text)]">{title}</span>
-        <span className="ml-auto text-[10px] text-[var(--color-text-muted)]">{count}</span>
+        <span className="ml-auto text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
       <div className="max-h-[320px] overflow-auto">{children}</div>
     </div>
@@ -170,7 +170,7 @@ function Frame({
 
 function Label({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mb-0.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+    <div className="mb-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
       {children}
     </div>
   );
@@ -180,7 +180,7 @@ function Label({ children }: { children: React.ReactNode }) {
 function Agent({ name }: { name: string }) {
   if (!name) return null;
   return (
-    <span className="rounded px-1 py-0.5 text-[10px]" style={tint(name)}>
+    <span className="rounded px-1 py-0.5 text-2xs" style={tint(name)}>
       {name}
     </span>
   );

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ClampText } from "@/components/common/ClampText";
+import { MiddlePath } from "@/components/common/MiddlePath";
 import { onComputer } from "@/lib/remote/transport";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -136,22 +138,22 @@ export function SkillsTab() {
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     {!s.enabled && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">disabled</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
                     )}
                     {s.authoredByZoneId && (
                       <span
-                        className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-[10px] text-[var(--color-accent)]"
+                        className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-accent)]"
                         title={`Written by the ${zoneName(s.authoredByZoneId)} zone on ${new Date(s.createdAt).toLocaleDateString()} — review before enabling`}
                       >
                         written by {zoneName(s.authoredByZoneId)}
                       </span>
                     )}
                   </div>
-                  {s.description && <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{s.description}</div>}
+                  {s.description && <ClampText text={s.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
-                  <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
+                  <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete" aria-label={`Delete ${s.name}`}>
                     <Trash2 size={12} />
                   </button>
@@ -233,14 +235,14 @@ function SkillPacksSection() {
         <div className="flex items-center gap-1">
           <button
             onClick={() => refreshSkillPacks().catch(reportError("Couldn't load skill packs"))}
-            className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
+            className="flex items-center gap-1 rounded px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
             title="Rescan the folders below"
           >
             <RefreshCw size={11} /> Rescan
           </button>
           <button
             onClick={() => setShowHelp((v) => !v)}
-            className="rounded px-2 py-1 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
+            className="rounded px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
           >
             {showHelp ? "Hide setup" : "How to install"}
           </button>
@@ -304,9 +306,9 @@ function SkillPacksSection() {
       {extraDirs.length > 0 && (
         <div className="mt-2 flex flex-col gap-1">
           {extraDirs.map((dir) => (
-            <div key={dir} className="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+            <div key={dir} className="flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
               <Folder size={11} className="shrink-0" />
-              <span className="truncate font-mono">{dir}</span>
+              <MiddlePath path={dir} className="flex-1" />
               <button
                 onClick={() => removeFolder(dir)}
                 className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger)]"
@@ -332,20 +334,18 @@ function SkillPacksSection() {
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-medium">{pack.name}</span>
                     {pack.fileCount !== null && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
                         {pack.fileCount} {pack.fileCount === 1 ? "file" : "files"}
                       </span>
                     )}
                     {!pack.enabled && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">disabled</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
                     )}
                   </div>
                   {pack.description && (
-                    <div className="mt-0.5 line-clamp-3 text-xs text-[var(--color-text-muted)]">{pack.description}</div>
+                    <ClampText text={pack.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />
                   )}
-                  <div className="mt-1 truncate font-mono text-[10px] text-[var(--color-text-muted)]" title={pack.dir}>
-                    {pack.dir}
-                  </div>
+                  <MiddlePath path={pack.dir} className="mt-1 block text-2xs text-[var(--color-text-muted)]" />
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <span title={pack.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} label={`${pack.name} enabled`} /></span>
@@ -370,7 +370,7 @@ function SkillPacksSection() {
 function CopyLine({ text, copied, onCopy }: { text: string; copied: boolean; onCopy: () => void }) {
   return (
     <div className="flex items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2">
-      <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-[11px]">{text}</pre>
+      <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre font-mono text-2xs">{text}</pre>
       <button
         onClick={onCopy}
         className="shrink-0 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
@@ -475,11 +475,11 @@ function SkillEditor({
           <>
             {!name.trim() ? (
               // Autosave skips a blank name, so say so rather than claim it saved.
-              <span className="text-[11px] text-[var(--color-danger)]">Not saved: a skill needs a name</span>
+              <span className="text-2xs text-[var(--color-danger)]">Not saved: a skill needs a name</span>
             ) : saveError ? (
-              <ErrorNote error={saveError} context="Not saved" className="text-[11px] text-[var(--color-danger)]" />
+              <ErrorNote error={saveError} context="Not saved" className="text-2xs text-[var(--color-danger)]" />
             ) : (
-              <span className="text-[11px] text-[var(--color-text-muted)]">
+              <span className="text-2xs text-[var(--color-text-muted)]">
                 {saving ? "Saving…" : "Changes save as you make them"}
               </span>
             )}
@@ -487,7 +487,7 @@ function SkillEditor({
           </>
         ) : (
           <>
-            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-[11px] text-[var(--color-danger)]" /> : null}
+            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-2xs text-[var(--color-danger)]" /> : null}
             <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
             <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
               Create skill

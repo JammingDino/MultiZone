@@ -274,7 +274,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
 
   return (
     <div className="mz-datatable my-2">
-      <div className="mb-1 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
         {matrix.rows.length >= FILTER_THRESHOLD && (
           <div className="relative flex items-center">
             <Search size={11} className="pointer-events-none absolute left-1.5 opacity-70" />
@@ -282,7 +282,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="filter"
-              className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] py-0.5 pl-6 pr-1.5 text-[11px] outline-none focus:border-[var(--color-accent)]"
+              className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] py-0.5 pl-6 pr-1.5 text-2xs outline-none focus:border-[var(--color-accent)]"
             />
             {filter !== "" && (
               <button type="button" aria-label="Clear the filter" title="Clear the filter" onClick={() => setFilter("")} className="absolute right-1 opacity-70 hover:opacity-100">
@@ -363,7 +363,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
       </div>
 
       {order.length === 0 && (
-        <div className="py-2 text-center text-[11px] text-[var(--color-text-muted)]">
+        <div className="py-2 text-center text-2xs text-[var(--color-text-muted)]">
           No rows match “{filter}”.
         </div>
       )}

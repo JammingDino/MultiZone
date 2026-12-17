@@ -195,7 +195,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
         <div id="settings-search-results" role="listbox" aria-label="Matching settings" className="flex max-w-2xl flex-col gap-4">
           {groups.map((g) => (
             <div key={g.tab} role="group" aria-labelledby={`settings-group-${g.tab}`}>
-              <p id={`settings-group-${g.tab}`} className="mb-1 px-2 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+              <p id={`settings-group-${g.tab}`} className="mb-1 px-2 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
                 {g.tabLabel}
               </p>
               {g.hits.map((h) => {
@@ -215,7 +215,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
                   >
                     <span className="block text-sm">
                       <Marked text={h.entry.heading} marks={h.headingMarks} />
-                      {h.entry.advanced && <span className="ml-1.5 text-[11px] text-[var(--color-text-muted)]">in Advanced</span>}
+                      {h.entry.advanced && <span className="ml-1.5 text-2xs text-[var(--color-text-muted)]">in Advanced</span>}
                     </span>
                     {h.detail && (
                       <span className="block truncate text-xs text-[var(--color-text-muted)]">

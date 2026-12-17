@@ -97,9 +97,9 @@ const money = (n: number) => (n === 0 ? "$0" : n >= 100 ? `$${Math.round(n).toLo
 function Headline({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-[11px] text-[var(--color-text-muted)]">{label}</div>
+      <div className="text-2xs text-[var(--color-text-muted)]">{label}</div>
       <div className="text-lg font-semibold tabular-nums">{value}</div>
-      <div className="text-[11px] text-[var(--color-text-muted)]">{hint}</div>
+      <div className="text-2xs text-[var(--color-text-muted)]">{hint}</div>
     </div>
   );
 }
@@ -169,7 +169,7 @@ function ZoneLinks({ zones }: { zones: [string, string][] }) {
   const openZoneEditor = useApp((s) => s.openZoneEditor);
   if (!zones.length) return null;
   return (
-    <div className="text-[11px] text-[var(--color-text-muted)]">
+    <div className="text-2xs text-[var(--color-text-muted)]">
       Zones:{" "}
       {zones.slice(0, 4).map(([id, name], i) => (
         <span key={id}>

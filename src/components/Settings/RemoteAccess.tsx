@@ -76,7 +76,7 @@ function ThisConnection() {
       >
         Switch computer
       </button>
-      <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">This device stays paired.</p>
+      <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">This device stays paired.</p>
       {browserRemoteOrigin() && (
         <>
           <button
@@ -85,7 +85,7 @@ function ThisConnection() {
           >
             Sign out
           </button>
-          <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+          <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
             Signs this browser out; it must pair again.
           </p>
         </>
@@ -258,13 +258,13 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
               }}
             />
             {appSettings.apiDiscovery && status?.discoveryError && (
-              <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+              <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
                 Not being announced ({status.discoveryError}). Devices can still connect using the
                 address below — some networks block this.
               </p>
             )}
             {appSettings.apiDiscovery && status?.discovering && (
-              <p className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
+              <p className="mt-1 flex items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
                 <Radio size={11} className="text-[var(--color-accent)]" /> Announcing as{" "}
                 <span className="font-mono">_multizone._tcp</span>
               </p>
@@ -561,12 +561,12 @@ function PairingSection({
 
       {pairing && pairing.attempts.length > 0 && (
         <div className="mt-3">
-          <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Recent attempts</div>
+          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Recent attempts</div>
           <div className="flex flex-col gap-1">
             {pairing.attempts.slice(0, 5).map((a) => (
               <div
                 key={a.id}
-                className="flex items-baseline justify-between gap-3 text-[11px] text-[var(--color-text-muted)]"
+                className="flex items-baseline justify-between gap-3 text-2xs text-[var(--color-text-muted)]"
               >
                 <span className="truncate">
                   <span className="font-mono">{a.address}</span>
@@ -607,7 +607,7 @@ function PairingQr({ link }: { link: string }) {
   return (
     <div className="flex flex-col items-center gap-1">
       <canvas ref={ref} className="rounded bg-white p-1" />
-      <span className="text-[10px] text-[var(--color-text-muted)]">Scan to pair</span>
+      <span className="text-2xs text-[var(--color-text-muted)]">Scan to pair</span>
     </div>
   );
 }
@@ -677,12 +677,12 @@ function DeviceList({
                     <Smartphone size={13} className="shrink-0 text-[var(--color-text-muted)]" />
                     <span className="truncate">{d.name}</span>
                     {revoked && (
-                      <span className="shrink-0 rounded bg-[var(--color-border)] px-1.5 py-0.5 text-[10px]">
+                      <span className="shrink-0 rounded bg-[var(--color-border)] px-1.5 py-0.5 text-2xs">
                         revoked
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+                  <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">
                     {d.platform}
                     {d.lastSeenAt
                       ? ` · last seen ${new Date(d.lastSeenAt).toLocaleString()}`

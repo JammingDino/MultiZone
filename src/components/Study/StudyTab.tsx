@@ -124,7 +124,7 @@ function ToolButton({
       title={title}
       aria-pressed={active}
       disabled={disabled}
-      className={`flex h-7 items-center gap-1 rounded px-2 text-[11px] transition-colors disabled:opacity-40 ${
+      className={`flex h-7 items-center gap-1 rounded px-2 text-2xs transition-colors disabled:opacity-40 ${
         active
           ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
           : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
@@ -424,7 +424,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
               Next <ChevronRight size={13} />
             </button>
           </div>
-          <div className="text-center text-[10px] text-[var(--color-text-muted)]">
+          <div className="text-center text-2xs text-[var(--color-text-muted)]">
             1–{current.options.length} or A–{String.fromCharCode(64 + current.options.length)} answer · ← → move · Enter next
           </div>
         </div>
@@ -573,7 +573,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
               Next <ChevronRight size={13} />
             </button>
           </div>
-          <div className="flex items-center justify-center gap-3 text-[10px] text-[var(--color-text-muted)]">
+          <div className="flex items-center justify-center gap-3 text-2xs text-[var(--color-text-muted)]">
             <span className="coarse:hidden">Space flips · ← → move · 1 Again · 2 Hard · 3 Good · 4 Easy</span>
             <button
               type="button"
@@ -588,7 +588,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
         <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
           {deck.map((c, i) => (
             <div key={c.id} className="flex flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-sm">
-              <div className="mb-1 flex items-center gap-2 text-[10px] text-[var(--color-text-muted)]">
+              <div className="mb-1 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
                 <span>{i + 1}</span>
                 <span className="ml-auto">
                   {c.dueAt <= now ? (
@@ -613,7 +613,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
                   setPos(i);
                   setFlipped(false);
                 }}
-                className="mt-2 self-start text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+                className="mt-2 self-start text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
               >
                 Study from here
               </button>
@@ -709,7 +709,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               onClick={save}
               disabled={saving || !draft.trim()}
-              className="flex h-7 items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 text-[11px] font-medium text-[var(--color-on-accent)] disabled:opacity-50"
+              className="flex h-7 items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 text-2xs font-medium text-[var(--color-on-accent)] disabled:opacity-50"
             >
               <Check size={12} /> {saving ? "Saving…" : "Save"}
             </button>

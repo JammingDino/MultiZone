@@ -63,10 +63,10 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
               : "Nothing ran for this message."}{" "}
             Nothing further will run in this session — including sub-agents — until you decide.
           </div>
-          <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
             Spend, not context: every request billed this session, added up. Each step re-sends context, so it runs ahead of the header figure.
           </div>
-          <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
             Whatever you choose applies to <strong>this chat and its sub-agents only</strong> — every
             other chat keeps the default from Settings → Runs.
           </div>
@@ -102,7 +102,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
               Set my own
             </button>
           </div>
-          <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+          <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
             Doing nothing keeps the run stopped; nothing more is spent.
           </p>
         </div>

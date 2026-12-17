@@ -34,7 +34,7 @@ export function HttpVisual({
 
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <ArrowLeftRight size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="shrink-0 font-mono font-medium text-[var(--color-text-muted)]">
           {method}
@@ -54,7 +54,7 @@ export function HttpVisual({
       )}
 
       {result.truncated === true && (
-        <div className="border-t border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           Body truncated — full response on the Output tab.
         </div>
       )}
@@ -74,7 +74,7 @@ function StatusPill({ status, text }: { status: number; text: string }) {
         ? "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
         : "bg-amber-500/10 text-amber-400";
   return (
-    <span className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] tabular-nums ${tone}`}>
+    <span className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-2xs tabular-nums ${tone}`}>
       {status}
       {text ? ` ${text}` : ""}
     </span>
@@ -87,12 +87,12 @@ function Fold({ label, value }: { label: string; value: unknown }) {
     <div className="border-b border-[var(--color-border)]">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="w-full px-2 py-1 text-left text-[10px] uppercase tracking-wide text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        className="w-full px-2 py-1 text-left text-2xs uppercase tracking-wide text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
         {open ? "▾" : "▸"} {label}
       </button>
       {open && (
-        <div className="max-h-[160px] overflow-auto px-2 pb-1.5 text-[11px]">
+        <div className="max-h-[160px] overflow-auto px-2 pb-1.5 text-2xs">
           <Shaped value={value} depth={1} />
         </div>
       )}

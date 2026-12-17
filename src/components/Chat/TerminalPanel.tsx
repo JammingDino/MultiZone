@@ -149,7 +149,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
             setCollapsed(false);
           }}
           title="Open a terminal; the agent can see and use it too"
-          className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+          className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
         >
           <Plus size={10} /> New
         </button>
@@ -289,7 +289,7 @@ function TerminalView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--color-border)]">
-      <div className="flex items-center gap-2 px-2.5 py-1 text-[10px] text-[var(--color-text-muted)]">
+      <div className="flex items-center gap-2 px-2.5 py-1 text-2xs text-[var(--color-text-muted)]">
         <span className="truncate font-mono">{term.command ?? `${term.shell} (interactive)`}</span>
         {term.cwd && <span className="truncate opacity-70">in {term.cwd}</span>}
         <span className="ml-auto shrink-0">
@@ -310,7 +310,7 @@ function TerminalView({
           const el = e.currentTarget;
           stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
-        className="min-h-[6rem] flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--color-text)]"
+        className="min-h-[6rem] flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-2xs leading-snug text-[var(--color-text)]"
       >
         {gap && <span className="opacity-60">[earlier output scrolled out of the buffer]{"\n"}</span>}
         {shown || (running ? <span className="opacity-50">(no output yet)</span> : "")}

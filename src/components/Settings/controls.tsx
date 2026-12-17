@@ -41,10 +41,10 @@ export function PickList({
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
+        <span className="text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
           {title} ({count}/{rows.length})
         </span>
-        <div className="flex gap-2 text-[11px]">
+        <div className="flex gap-2 text-2xs">
           <button onClick={() => onAll(true)} className="text-[var(--color-accent)] hover:underline">All</button>
           <button onClick={() => onAll(false)} className="text-[var(--color-accent)] hover:underline">None</button>
         </div>
@@ -231,10 +231,10 @@ export function ApprovalCategoryGrid({
             <div className="min-w-0 flex-1">
               <div className="text-xs font-medium">{label}</div>
               {!compact && (
-                <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{description}</div>
+                <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{description}</div>
               )}
             </div>
-            <div role="radiogroup" aria-label={label} onKeyDown={radioKeys} className="flex shrink-0 overflow-hidden rounded border border-[var(--color-border)] text-[11px]">
+            <div role="radiogroup" aria-label={label} onKeyDown={radioKeys} className="flex shrink-0 overflow-hidden rounded border border-[var(--color-border)] text-2xs">
               {([
                 [undefined, "Inherit"],
                 [false, "Ask"],
@@ -288,7 +288,7 @@ export function PrefixList({
         rows={4}
         spellCheck={false}
         placeholder={placeholder}
-        className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-[11px] outline-none focus:border-[var(--color-accent)]"
+        className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-2xs outline-none focus:border-[var(--color-accent)]"
       />
     </label>
   );
@@ -327,7 +327,7 @@ export function NumberField({
         }`}
       />
       {invalid && (
-        <p className="mt-1 text-[11px] text-[var(--color-danger)]">
+        <p className="mt-1 text-2xs text-[var(--color-danger)]">
           Enter a whole number {max !== undefined ? `between ${min} and ${max}` : `${min} or greater`}.
         </p>
       )}

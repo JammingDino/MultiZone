@@ -201,7 +201,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
       >
         <TagIcon size={14} />
         {filtering && (
-          <span className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--color-accent-fill)] px-0.5 text-[9px] text-[var(--color-on-accent)]">
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-accent-fill)] px-0.5 text-2xs text-[var(--color-on-accent)]">
             {tagFilter.size}
           </span>
         )}
@@ -213,7 +213,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         zIndex={40}
         className="max-h-80 w-56 overflow-y-auto rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
-        <div className="flex items-center justify-between px-3 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+        <div className="flex items-center justify-between px-3 pb-1 pt-0.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
           Filter by tag
           {filtering && (
             <button onClick={() => setUi("sidebarTagFilter", [])} className="normal-case tracking-normal hover:text-[var(--color-text)]">
@@ -500,7 +500,7 @@ function ProjectFolderHeader({
           {project.name}
         </span>
         {chatCount > 0 && (
-          <span className="shrink-0 text-[11px] font-normal text-[var(--color-text-muted)] group-hover:hidden group-focus-within:hidden">{chatCount}</span>
+          <span className="shrink-0 text-2xs font-normal text-[var(--color-text-muted)] group-hover:hidden group-focus-within:hidden">{chatCount}</span>
         )}
       </div>
       <button
@@ -551,7 +551,7 @@ function listKeys(e: React.KeyboardEvent<HTMLElement>) {
 /** A quiet heading over a part of the list, with an optional action on the right. */
 function SectionLabel({ label, action, open, onToggle }: { label: string; action?: React.ReactNode; open?: boolean; onToggle?: () => void }) {
   return (
-    <div className="flex h-7 coarse:h-10 items-center justify-between px-2 pt-1 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+    <div className="flex h-7 coarse:h-10 items-center justify-between px-2 pt-1 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
       {onToggle ? (
         <button type="button" onClick={onToggle} aria-expanded={open} className="flex items-center gap-0.5 uppercase hover:text-[var(--color-text)] coarse:h-10">
           <ChevronRight size={11} className={open ? "rotate-90" : ""} />

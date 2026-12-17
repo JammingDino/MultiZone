@@ -41,6 +41,12 @@
   50% { opacity: 0.5; }
 }
 
+/* The type floor (polish round 3): the smallest label size anywhere in the app.
+   Under 11 px reads as 8-9 px on a 1.5x laptop picture; nothing goes below this. */
+@theme {
+  --text-2xs: 0.6875rem;
+}
+
 @theme {
   --color-bg: #0b0d10;
   --color-panel: #14171c;
@@ -1801,7 +1807,7 @@ html.mz-editorial .mz-prompt-path {
   align-items: center;
   gap: 6px;
   padding: 0 4px 6px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--color-text-muted);
 }
 .mz-queue-chip {
@@ -1845,7 +1851,7 @@ html.mz-editorial .mz-queue-chip {
 .mz-slash-row > svg { flex: none; color: var(--color-text-muted); }
 .mz-slash-row .nm { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12.5px var(--mz-mono); }
 .mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--color-text-muted); }
-.mz-slash-row .src { flex: none; font-size: 10px; color: var(--color-text-muted); }
+.mz-slash-row .src { flex: none; font-size: var(--text-2xs); color: var(--color-text-muted); }
 .mz-slash-row .enter { flex: none; padding: 0 5px; border-radius: 4px; font: 10px var(--mz-mono); background: rgb(255 255 255 / 0.2); }
 .mz-slash-row[data-selected] {
   color: #fff;
@@ -1892,7 +1898,7 @@ html.mz-editorial .mz-queue-chip {
   gap: 14px;
   padding: 6px 12px;
   border-top: 1px solid var(--color-border);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--color-text-muted);
 }
 .mz-palette-foot kbd {
@@ -2017,7 +2023,7 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
   .mz-run-name small { display: none; }
 }
 .mz-run-chev { display: inline-grid; place-items: center; color: var(--color-text-muted); }
-.mz-run-status { display: inline-flex; flex: none; align-items: center; gap: 4px; white-space: nowrap; font-size: 11px; font-weight: 500; color: var(--mz-ok); }
+.mz-run-status { display: inline-flex; flex: none; align-items: center; gap: 4px; white-space: nowrap; font-size: var(--text-2xs); font-weight: 500; color: var(--mz-ok); }
 .mz-run[data-bad] .mz-run-tile { color: var(--mz-bad); background: color-mix(in srgb, var(--mz-bad) 18%, var(--color-panel-hover)); }
 [data-bad] .mz-run-status { color: var(--mz-bad); }
 .mz-run-detail { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 9px 46px; font-size: 11.5px; color: var(--color-text-muted); }
@@ -2029,7 +2035,7 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
    code-style paths, and each skill a step on a rail into the reply. */
 .mz-user-editorial { display: flex; flex-direction: column; gap: 10px; }
 .mz-user-editorial :is(.mz-user-prose, .mz-run-rail) { align-self: stretch; }
-.mz-user-rule { display: flex; align-items: center; gap: 10px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-muted); }
+.mz-user-rule { display: flex; align-items: center; gap: 10px; font-size: var(--text-2xs); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-text-muted); }
 .mz-user-rule .you { color: var(--mz-ink); }
 .mz-user-rule .ln { flex: 1; height: 1px; background: linear-gradient(90deg, var(--color-border-strong), var(--color-border) 60%, transparent); }
 .mz-user-prose { white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; font-size: 1.125rem; font-weight: 450; line-height: 1.55; letter-spacing: -0.012em; }
@@ -2118,6 +2124,8 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
    scrolling strip along the top and its group headings go. Unlayered, so it
    wins over the rail's own utility classes. */
 .mz-settings-tab { container: mz-settings / inline-size; }
+/* Phone & remote: one bordered card per subject, as Knowledge and Speech group theirs. */
+.mz-set-cards section { border: 1px solid var(--color-border); border-radius: 0.5rem; padding: 0.75rem; }
 .mz-settings-tab-head > div { margin-left: 0; width: min(18rem, 100%); }
 @container mz-settings (max-width: 40rem) {
   /* A class, not :has(> nav): see "Boot splash" on what a loose :has() costs. */

@@ -30,7 +30,7 @@ export function NavRail({ children }: { children: ReactNode }) {
 /** A heading in the rail. Hidden in the narrow strip, where it would read as another tab. */
 export function NavGroup({ label }: { label: string }) {
   return (
-    <div className="mt-3 px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
+    <div className="mt-3 px-2 pb-1 pt-1 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
       {label}
     </div>
   );

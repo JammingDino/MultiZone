@@ -236,11 +236,11 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
         {st.msgs.length === 0 && <p className="text-[var(--color-text-muted)]">The host's chat for the board. Your question goes to their agent, on their models; everyone sees it. Yours is “Ask my agent”.</p>}
         {st.msgs.filter((m) => m.text || m.tool).map((m) => (
           <div key={m.id} data-host-msg={m.role}>
-            <div className="text-[11px] text-[var(--color-text-muted)]">{m.who}</div>
+            <div className="text-2xs text-[var(--color-text-muted)]">{m.who}</div>
             <div className="whitespace-pre-wrap">{m.text}{m.tool && <span className="text-[var(--color-text-muted)]"> Using {m.tool}…</span>}</div>
           </div>
         ))}
-        {st.busy && <div className="text-[11px] text-[var(--color-text-muted)]" data-host-busy>The host's agent is answering…</div>}
+        {st.busy && <div className="text-2xs text-[var(--color-text-muted)]" data-host-busy>The host's agent is answering…</div>}
       </div>
       {st.notice && <p role="alert" data-host-notice className="px-3 pb-1 text-xs text-[var(--color-danger,#e5484d)]">{st.notice}</p>}
       {!st.canEdit && !st.notice && <p className="px-3 pb-1 text-xs text-[var(--color-text-muted)]">The host made you view-only: you can read along but not ask.</p>}

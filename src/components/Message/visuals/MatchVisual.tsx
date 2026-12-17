@@ -30,18 +30,18 @@ export function MatchVisual({
       <Frame query={query} count={`${results.length} passage${results.length === 1 ? "" : "s"}`} note={str(result.note)}>
         {results.map((hit, i) => (
           <div key={i} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 last:border-0">
-            <div className="flex items-center gap-2 text-[11px]">
+            <div className="flex items-center gap-2 text-2xs">
               <FileText size={11} className="shrink-0 text-[var(--color-text-muted)]" />
               <span className="min-w-0 truncate text-[var(--color-text)]" title={str(hit.source)}>
                 {str(hit.title) || str(hit.source)}
               </span>
               {typeof hit.score === "number" && (
-                <span className="ml-auto shrink-0 tabular-nums text-[10px] text-[var(--color-text-muted)]">
+                <span className="ml-auto shrink-0 tabular-nums text-2xs text-[var(--color-text-muted)]">
                   {hit.score.toFixed(3)}
                 </span>
               )}
             </div>
-            <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+            <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-2xs leading-relaxed text-[var(--color-text-muted)]">
               {str(hit.text)}
             </div>
           </div>
@@ -77,21 +77,21 @@ export function MatchVisual({
       note={result.truncated === true ? "Truncated — more matched than are listed here." : ""}
     >
       {matches.length === 0 && (
-        <div className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">No matches.</div>
+        <div className="px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">No matches.</div>
       )}
       {shownFiles.map(([file, hits]) => (
         <div key={file} className="border-b border-[var(--color-border)]/40 last:border-0">
-          <div className="flex items-center gap-2 px-2 py-1 text-[11px]">
+          <div className="flex items-center gap-2 px-2 py-1 text-2xs">
             <FileText size={11} className="shrink-0 text-[var(--color-text-muted)]" />
             <span className="min-w-0 truncate font-mono text-[var(--color-text)]" title={file}>
               {file}
             </span>
-            <span className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]">
+            <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">
               {hits.length}
             </span>
           </div>
           {hits.slice(0, MAX_HITS_PER_FILE).map((hit, i) => (
-            <div key={i} className="flex gap-2 px-2 py-0.5 font-mono text-[11px]">
+            <div key={i} className="flex gap-2 px-2 py-0.5 font-mono text-2xs">
               <span className="w-10 shrink-0 select-none text-right tabular-nums text-[var(--color-text-muted)]/70">
                 {hit.line}
               </span>
@@ -101,14 +101,14 @@ export function MatchVisual({
             </div>
           ))}
           {hits.length > MAX_HITS_PER_FILE && (
-            <div className="px-2 pb-1 pl-14 text-[10px] text-[var(--color-text-muted)]">
+            <div className="px-2 pb-1 pl-14 text-2xs text-[var(--color-text-muted)]">
               + {hits.length - MAX_HITS_PER_FILE} more in this file
             </div>
           )}
         </div>
       ))}
       {hiddenFiles > 0 && (
-        <div className="px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           + {hiddenFiles} more file{hiddenFiles === 1 ? "" : "s"} — full list on the Output tab
         </div>
       )}
@@ -129,16 +129,16 @@ function Frame({
 }) {
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <Search size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="min-w-0 truncate font-mono text-[var(--color-text)]" title={query}>
           {query || "search"}
         </span>
-        <span className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]">{count}</span>
+        <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
       <div className="max-h-[320px] overflow-auto">{children}</div>
       {note && (
-        <div className="border-t border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {note}
         </div>
       )}

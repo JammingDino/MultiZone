@@ -56,13 +56,13 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
       className={`pointer-events-auto absolute z-40 flex ${big ? "w-[18rem] [&_button]:min-h-11" : "w-[15.5rem]"} outline-none max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-lg`}>
       {sub && <button type="button" onClick={() => setSub(null)} className={`${itemCls} font-medium`}>← {model.title}</button>}
       {sections.map((s, n) => {
-        if (s.k === "title") return <p key={n} className="px-2 pt-1 text-[11px] uppercase tracking-wide text-[var(--color-text-muted)]">{s.text}</p>;
+        if (s.k === "title") return <p key={n} className="px-2 pt-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">{s.text}</p>;
         if (s.k === "tiles") return (
           <div key={n} className="grid grid-cols-4 gap-1">
             {s.items.map((it) => (
               <button key={it.label} type="button" role="menuitem" disabled={it.off} title={it.hint} onClick={() => go(it)}
                 className={`flex flex-col items-center gap-0.5 rounded px-1 py-1.5 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : ""}`}>
-                {it.Icon && <it.Icon size={16} />}<span className="text-[11px] leading-tight">{it.label}</span>
+                {it.Icon && <it.Icon size={16} />}<span className="text-2xs leading-tight">{it.label}</span>
               </button>
             ))}
           </div>
@@ -74,7 +74,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
                 className={`${itemCls} ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "text-[var(--color-accent)]" : ""}`}>
                 {it.pic ? <Pic make={it.pic} /> : it.Icon ? <it.Icon size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
                 <span className="min-w-0 flex-1 truncate">{it.label}</span>
-                {it.hint && <span className="text-[11px] text-[var(--color-text-muted)]">{it.hint}</span>}
+                {it.hint && <span className="text-2xs text-[var(--color-text-muted)]">{it.hint}</span>}
                 {it.sub && <ChevronRight size={13} className="text-[var(--color-text-muted)]" />}
               </button>
             ))}

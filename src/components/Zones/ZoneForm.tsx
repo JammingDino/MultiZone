@@ -62,7 +62,7 @@ function GroupToggle({
   }, [mixed]);
   return (
     <label
-      className={`flex cursor-pointer select-none items-center gap-2 rounded px-0.5 py-1 text-[10px] font-medium uppercase tracking-wide hover:text-[var(--color-text)] ${
+      className={`flex cursor-pointer select-none items-center gap-2 rounded px-0.5 py-1 text-2xs font-medium uppercase tracking-wide hover:text-[var(--color-text)] ${
         emphasis ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"
       }`}
     >
@@ -97,15 +97,15 @@ function McpGapRow({ id, name, gap }: { id: string; name: string; gap: McpGap })
   return (
     <div className="flex items-center gap-2 rounded border border-dashed border-[var(--color-border)] px-2 py-1.5" data-testid="zone-mcp-gap">
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[11px] font-semibold uppercase tracking-wide">MCP · {name}</div>
-        <div className="break-words text-[11px] text-[var(--color-text-muted)]">{busy ? "Connecting…" : gap.text}</div>
+        <div className="truncate text-2xs font-semibold uppercase tracking-wide">MCP · {name}</div>
+        <div className="break-words text-2xs text-[var(--color-text-muted)]">{busy ? "Connecting…" : gap.text}</div>
       </div>
       {gap.fix && (
         <button
           type="button"
           disabled={busy}
           onClick={() => (gap.fix === "retry" ? void retry() : openConnections(`server:${id}`))}
-          className="shrink-0 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+          className="shrink-0 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
         >
           {gap.fix === "retry" ? "Try again" : "Review"}
         </button>
@@ -173,8 +173,8 @@ function ToolGroup({
             size={12}
             className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? "" : "-rotate-90"}`}
           />
-          <span className="truncate text-[11px] font-semibold uppercase tracking-wide">{label}</span>
-          <span className="ml-auto shrink-0 text-[10px] font-normal text-[var(--color-text-muted)]">
+          <span className="truncate text-2xs font-semibold uppercase tracking-wide">{label}</span>
+          <span className="ml-auto shrink-0 text-2xs font-normal text-[var(--color-text-muted)]">
             {count} of {total} on
           </span>
         </button>
@@ -879,7 +879,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 />
               </Field>
             )}
-            <p className="text-[11px] text-[var(--color-text-muted)]">
+            <p className="text-2xs text-[var(--color-text-muted)]">
               Follow the chat uses the chat's model. Pick a provider to pin one.
             </p>
           </Popover>
@@ -896,7 +896,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 type="button"
                 ref={templateBtnRef}
                 onClick={() => setTemplatePickerOpen((v) => !v)}
-                className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 text-[11px] normal-case tracking-normal text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+                className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 text-2xs normal-case tracking-normal text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
               >
                 <BookOpen size={10} />
                 Start from a template
@@ -919,9 +919,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                       className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-[var(--color-panel-hover)]"
                     >
                       <span className="text-xs font-medium text-[var(--color-text)]">{tpl.label}</span>
-                      <span className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{tpl.description}</span>
+                      <span className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{tpl.description}</span>
                       {tpl.suggestedTools && (
-                        <span className="mt-1 text-[10px] text-[var(--color-text-muted)] opacity-70">
+                        <span className="mt-1 text-2xs text-[var(--color-text-muted)] opacity-70">
                           Enables: {tpl.suggestedTools.join(", ")}
                         </span>
                       )}
@@ -985,7 +985,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             </span>
           </button>
           {readOnly && (
-            <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+            <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
               Read-only: only tools that can't change anything are offered. MCP tools you tick still apply.
             </p>
           )}
@@ -1050,11 +1050,11 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                             <div className="flex-1">
                               <div className="flex items-center gap-1.5">
                                 <span className="font-medium">{t.label}</span>
-                                <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>
+                                <span className={`rounded border px-1.5 py-0.5 text-2xs font-medium ${badge.cls}`}>
                                   {badge.label}
                                 </span>
                                 {customized > 0 && (
-                                  <span className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-[10px] text-[var(--color-accent)]">
+                                  <span className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-accent)]">
                                     {customized} custom
                                   </span>
                                 )}
@@ -1063,7 +1063,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                     for nothing — say so plainly. */}
                                 {enabled && zone?.id && (
                                   <span
-                                    className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]"
+                                    className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]"
                                     title={
                                       calls === 0
                                         ? "Never called. It still costs context every turn."
@@ -1098,7 +1098,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                               <button
                                 type="button"
                                 onClick={() => setEditingDesc(editingDesc === t.id ? null : t.id)}
-                                className="flex w-full items-center gap-1 px-2 py-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+                                className="flex w-full items-center gap-1 px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
                               >
                                 <ChevronDown
                                   size={10}
@@ -1112,7 +1112,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                   {fns.map((f) => (
                                     <div key={f.name}>
                                       <div className="mb-0.5 flex items-center gap-1.5">
-                                        <span className="font-mono text-[10px]">{f.name}</span>
+                                        <span className="font-mono text-2xs">{f.name}</span>
                                         {descOverrides[f.name]?.trim() && (
                                           <button
                                             type="button"
@@ -1123,7 +1123,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                                 return next;
                                               })
                                             }
-                                            className="text-[10px] text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
+                                            className="text-2xs text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
                                           >
                                             reset
                                           </button>
@@ -1136,11 +1136,11 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                         }
                                         placeholder={f.description}
                                         rows={3}
-                                        className="input w-full resize-y font-mono text-[10px] leading-relaxed"
+                                        className="input w-full resize-y font-mono text-2xs leading-relaxed"
                                       />
                                     </div>
                                   ))}
-                                  <p className="text-[10px] text-[var(--color-text-muted)]">
+                                  <p className="text-2xs text-[var(--color-text-muted)]">
                                     Empty uses the built-in description. This is what the model reads to decide when to call the tool.
                                   </p>
                                 </div>
@@ -1192,7 +1192,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                             <div className="flex-1">
                               <div className="flex items-center gap-1.5">
                                 <span className="font-mono font-medium">{t.name}</span>
-                                <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>
+                                <span className={`rounded border px-1.5 py-0.5 text-2xs font-medium ${badge.cls}`}>
                                   {badge.label}
                                 </span>
                               </div>
@@ -1286,7 +1286,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           <label className="mb-2 flex items-center justify-between gap-3 text-sm">
             <span>
               Nudge it to act
-              <span className="block text-[11px] text-[var(--color-text-muted)]">
+              <span className="block text-2xs text-[var(--color-text-muted)]">
                 A reply that only asks “Shall I go ahead?” is sent back once.
               </span>
             </span>
@@ -1312,7 +1312,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             <label className="mb-2 flex items-center justify-between gap-3 text-sm">
               <span>
                 Sandbox shell commands
-                <span className="block text-[11px] text-[var(--color-text-muted)]">
+                <span className="block text-2xs text-[var(--color-text-muted)]">
                   {IS_MAC
                     ? "Commands write only in the project, added folders, temp and tool caches."
                     : "Not available on this OS yet: commands run with your normal rights."}
@@ -1345,7 +1345,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             <label className="mb-2 flex items-center justify-between gap-3 text-sm">
               <span>
                 Load MCP tools on demand
-                <span className="block text-[11px] text-[var(--color-text-muted)]">
+                <span className="block text-2xs text-[var(--color-text-muted)]">
                   MCP tools load when the agent searches for them. Smaller requests.
                 </span>
               </span>
@@ -1379,7 +1379,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {lead && (
             <div className="mb-2 space-y-2">
               <ReviewerModel who="Lead" none="This zone's" value={lead} onChange={setLead} />
-              <label className="flex items-center gap-2 text-[11px]">
+              <label className="flex items-center gap-2 text-2xs">
                 Consults per turn
                 <input
                   type="number" min={1} max={20} className="input w-16 text-xs" data-testid="lead-max"
@@ -1400,7 +1400,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 onChange={(on) => setToolConfig(setAgentsMode(toolConfig, on ? "on_request" : "auto"))}
               />
               {agentsMode === "on_request" && promptUsesAgents(systemPrompt) && (
-                <p className="mb-1 text-[11px] text-amber-500">
+                <p className="mb-1 text-2xs text-amber-500">
                   Its instructions mention sub-agents, but it gets them only when asked.
                 </p>
               )}
@@ -1479,7 +1479,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 </div>
                 {approvalsOpen && (
                   <div className="mt-2">
-                    <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
+                    <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
                     <ApprovalsEditor value={approvals} onChange={setApprovals} />
                   </div>
                 )}
@@ -1502,7 +1502,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                   >
                     <ChevronRight size={12} className={`transition-transform ${rawOpen ? "rotate-90" : ""}`} />
                     Raw tool config (JSON)
-                    <span className="text-[10px] opacity-70">· for power users</span>
+                    <span className="text-2xs opacity-70">· for power users</span>
                   </button>
                   {zone?.id && usage.length > 0 && (
                     <button
@@ -1511,7 +1511,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                         await api.resetToolUsage(zone.id);
                         setUsage([]);
                       }}
-                      className="ml-auto text-[11px] text-[var(--color-accent)] hover:underline"
+                      className="ml-auto text-2xs text-[var(--color-accent)] hover:underline"
                     >
                       Reset usage stats
                     </button>
@@ -1535,9 +1535,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
         {zone && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-[11px] text-[var(--color-danger)]" />
+          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />
         ) : (
-          <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">
+          <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
             {saving ? "Saving…" : "Changes save as you make them"}
           </span>
         ))}
@@ -1611,7 +1611,7 @@ function Group({
 }) {
   return (
     <section className="mb-7">
-      <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+      <div className="mb-2.5 flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
         <label htmlFor={labelFor}>{label}</label>
         {action}
       </div>

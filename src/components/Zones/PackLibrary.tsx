@@ -34,7 +34,7 @@ export function LibrarySourceField({ onSaved }: { onSaved?: (url: string) => voi
           onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); }} />
         <button onClick={save} disabled={url.trim() === saved} className={button}>Save</button>
       </div>
-      {msg && <span className="text-[11px] text-[var(--color-text-muted)]">{msg}</span>}
+      {msg && <span className="text-2xs text-[var(--color-text-muted)]">{msg}</span>}
     </div>
   );
 }
@@ -83,7 +83,7 @@ export function PackLibrary() {
 
   return (
     <section aria-label="Your library" className="mt-6">
-      <div className="mb-3 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+      <div className="mb-3 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
         From your library{view?.name ? ` · ${view.name}` : ""}
       </div>
       {!view?.source ? (
@@ -97,9 +97,9 @@ export function PackLibrary() {
           {view.packs.map((p) => (
             <div key={p.id} className="flex items-start justify-between gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2">
               <div className="min-w-0">
-                <div className="text-[13px] font-medium">{p.name} <span className="text-[11px] font-normal text-[var(--color-text-muted)]">{p.version}</span></div>
+                <div className="text-[13px] font-medium">{p.name} <span className="text-2xs font-normal text-[var(--color-text-muted)]">{p.version}</span></div>
                 {p.description && <div className="text-xs text-[var(--color-text-muted)]">{p.description}</div>}
-                {p.installedVersion && !p.updateAvailable && <div className="text-[11px] text-[var(--color-text-muted)]">Installed {p.installedVersion}</div>}
+                {p.installedVersion && !p.updateAvailable && <div className="text-2xs text-[var(--color-text-muted)]">Installed {p.installedVersion}</div>}
               </div>
               {p.updateAvailable ? (
                 <button onClick={() => showUpdate(p.id)} disabled={busy === p.id} className={`${button} shrink-0 border-[var(--color-accent)] text-[var(--color-accent)]`}>
@@ -189,7 +189,7 @@ export function PackLibrary() {
 }
 
 function Tag({ children }: { children: React.ReactNode }) {
-  return <span className="mr-1 rounded bg-[var(--color-panel)] px-1.5 py-px text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">{children}</span>;
+  return <span className="mr-1 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">{children}</span>;
 }
 
 function Warn({ lines }: { lines: string[] }) {

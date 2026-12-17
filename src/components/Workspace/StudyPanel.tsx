@@ -142,8 +142,8 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     };
   }, [load]);
 
-  if (error) return <p className="text-[11px] text-[var(--color-danger)]">{error}</p>;
-  if (!overview) return <p className="text-[11px] text-[var(--color-text-muted)]">Loading…</p>;
+  if (error) return <p className="text-2xs text-[var(--color-danger)]">{error}</p>;
+  if (!overview) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
 
   if (reviewing) {
     return (
@@ -166,7 +166,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
   return (
     <div className="flex flex-col gap-3">
       {!overview.indexed && (
-        <div className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/5 p-2.5 text-[11px]">
+        <div className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/5 p-2.5 text-2xs">
           <AlertTriangle size={13} className="mt-px shrink-0 text-amber-500" />
           <div>
             <div className="font-medium text-[var(--color-text)]">The sources aren't indexed yet</div>
@@ -216,7 +216,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
           </button>
         </div>
         {overview.dueCount === 0 && (
-          <div className="mt-1.5 text-center text-[10px] text-[var(--color-text-muted)]">
+          <div className="mt-1.5 text-center text-2xs text-[var(--color-text-muted)]">
             {overview.nextDueAt
               ? `Nothing due. Next card in ${formatInterval(overview.nextDueAt - Date.now())}.`
               : "No cards yet. Ask for flashcards on a topic in the chat."}
@@ -233,7 +233,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             disabled={adding}
             onClick={addSources}
             title="Copy files into the project and index them"
-            className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-60"
           >
             {adding ? <Loader2 size={12} className="animate-spin" /> : <FilePlus size={12} />}
             {adding ? "Copying and indexing…" : "Add sources"}
@@ -246,17 +246,17 @@ export function StudyPanel({ projectId }: { projectId: string }) {
           onChange={(e) => setLink(e.target.value)}
           placeholder="Or paste a link to a page"
           aria-label="Add a web page as a source"
-          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
+          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
         />
         <button
           type="submit"
           disabled={adding || !/^https?:\/\/\S+$/i.test(link.trim())}
-          className="shrink-0 rounded border border-[var(--color-border)] px-2 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
+          className="shrink-0 rounded border border-[var(--color-border)] px-2 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
         >
           Add
         </button>
       </form>
-      {addNote && <p className="-mt-2 text-[10px] text-[var(--color-text-muted)]">{addNote}</p>}
+      {addNote && <p className="-mt-2 text-2xs text-[var(--color-text-muted)]">{addNote}</p>}
 
       <StudyTools />
 
@@ -321,7 +321,7 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
         ))}
       </div>
       {reviews.length > SHOWN_REVIEWS && (
-        <div className="mt-1.5 text-[10px] text-[var(--color-text-muted)]">
+        <div className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
           {reviews.length - SHOWN_REVIEWS} more level check{reviews.length - SHOWN_REVIEWS === 1 ? "" : "s"} have topics due.
         </div>
       )}
@@ -352,7 +352,7 @@ function StudyTools() {
       .catch(console.error);
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
         <Sparkles size={12} /> From the sources
       </div>
       <div className="flex flex-wrap gap-1">
@@ -362,7 +362,7 @@ function StudyTools() {
             type="button"
             onClick={() => run(t)}
             title={`${t.ask.replace("{topic}", "these sources")} Answers only from the sources, cited.`}
-            className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="rounded border border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             {t.label}
           </button>
@@ -405,7 +405,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="mb-1 flex w-full items-center gap-1.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+        className="mb-1 flex w-full items-center gap-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
         <FileText size={12} /> Sources
         <span className="ml-auto normal-case tracking-normal">{studied} of {sources.length} studied</span>
       </button>
@@ -416,13 +416,13 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
         <ul className="mt-1 flex flex-col">
           {sorted.map((s) => (
             <Fragment key={s.path}>
-            <li className="flex items-center gap-1.5 py-0.5 text-[11px]" title={s.path}>
+            <li className="flex items-center gap-1.5 py-0.5 text-2xs" title={s.path}>
               {s.studied
                 ? <CheckCircle2 size={11} className="shrink-0 text-[var(--color-accent)]" aria-label="studied" />
                 : <Circle size={11} className="shrink-0 text-[var(--color-text-muted)]" aria-label="not studied yet" />}
               <span className={`min-w-0 flex-1 truncate font-mono ${s.studied ? "" : "text-[var(--color-text-muted)]"}`}>{s.path}</span>
               {s.studied && (
-                <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">
+                <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">
                   {[s.items && `${s.items} card${s.items === 1 ? "" : "s"}`, s.cited && `cited ${s.cited}×`].filter(Boolean).join(" · ")}
                 </span>
               )}
@@ -440,7 +440,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
               )}
             </li>
             {placing?.path === s.path && (
-              <li className="flex items-center gap-1.5 pb-1 pl-4 text-[11px]">
+              <li className="flex items-center gap-1.5 pb-1 pl-4 text-2xs">
                 <label className="text-[var(--color-text-muted)]" htmlFor="desk-pages">Pages</label>
                 <input id="desk-pages" value={placing.pages} onChange={(e) => setPlacing({ ...placing, pages: e.target.value })}
                   placeholder="1, 2-4 or all" className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
@@ -452,7 +452,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
           ))}
         </ul>
       )}
-      {error && <p role="alert" className="mt-1 text-[11px] text-[var(--color-danger)]">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-2xs text-[var(--color-danger)]">{error}</p>}
     </div>
   );
 }
@@ -470,11 +470,11 @@ function SetList({
 }) {
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
         {icon} {title}
       </div>
       {sets.length === 0 ? (
-        <p className="text-[11px] text-[var(--color-text-muted)]">{empty}</p>
+        <p className="text-2xs text-[var(--color-text-muted)]">{empty}</p>
       ) : (
         <ul className="flex flex-col gap-1">
           {sets.map((s) => (
@@ -522,7 +522,7 @@ function SetRow({ set }: { set: StudySet }) {
           <span className="truncate text-[var(--color-text)]">{set.title}</span>
         </button>
         <span
-          className={`shrink-0 rounded px-1.5 py-px text-[10px] tabular-nums ${
+          className={`shrink-0 rounded px-1.5 py-px text-2xs tabular-nums ${
             set.kind === "flashcards" && set.dueCount > 0
               ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
               : "text-[var(--color-text-muted)]"
@@ -539,7 +539,7 @@ function SetRow({ set }: { set: StudySet }) {
           <SquareArrowOutUpRight size={11} />
         </button>
         {confirming ? (
-          <span className="flex shrink-0 items-center gap-1 text-[10px]">
+          <span className="flex shrink-0 items-center gap-1 text-2xs">
             <button
               type="button"
               onClick={() => api.deleteStudySet(set.id)}
@@ -657,7 +657,7 @@ export function ReviewSession({
     return () => target.removeEventListener("keydown", onKey as EventListener);
   }, [flipped, grade, onDone, keyScope]);
 
-  if (!queue) return <p className="text-[11px] text-[var(--color-text-muted)]">Loading…</p>;
+  if (!queue) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
 
   const pct = total > 0 ? Math.min(100, Math.round(((total - queue.length) / total) * 100)) : 100;
 
@@ -672,7 +672,7 @@ export function ReviewSession({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <button type="button" onClick={onDone} className="text-[11px] hover:text-[var(--color-text)]">
+        <button type="button" onClick={onDone} className="text-2xs hover:text-[var(--color-text)]">
           {card ? "Stop" : "Back"}
         </button>
       </div>
@@ -688,14 +688,14 @@ export function ReviewSession({
             busy={busy}
             large={large}
           />
-          <div className="text-center text-[10px] text-[var(--color-text-muted)] coarse:hidden">
+          <div className="text-center text-2xs text-[var(--color-text-muted)] coarse:hidden">
             Space flips · 1 Again · 2 Hard · 3 Good · 4 Easy · Esc stops
           </div>
         </>
       ) : (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4 text-center">
           <div className="text-sm font-medium text-[var(--color-text)]">Done for now</div>
-          <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
             {reviewed} review{reviewed === 1 ? "" : "s"} this session.
           </div>
         </div>

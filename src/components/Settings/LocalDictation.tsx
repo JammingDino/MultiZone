@@ -106,7 +106,7 @@ export function LocalDictation() {
             onChange={(v) => setAppSettings({ sttLocalGpu: v })}
           />
           {status.gpuEngineInstalled && !installing && (
-            <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+            <div className="mt-1.5 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
               GPU engine downloaded ({formatBytes(status.gpuEngineSize)}).
               <button
                 onClick={removeGpuEngine}
@@ -123,7 +123,7 @@ export function LocalDictation() {
         </div>
       )}
       {status.runningModel && (
-        <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">
+        <p className="mb-2 text-2xs text-[var(--color-text-muted)]">
           Running now on the {status.runningOnGpu ? "GPU" : "CPU"}.
         </p>
       )}
@@ -153,13 +153,13 @@ export function LocalDictation() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 text-sm">
                     {m.label}
-                    <span className="text-[11px] text-[var(--color-text-muted)]">{formatBytes(m.sizeBytes)}</span>
-                    {active === m.id && <span className="text-[11px] text-[var(--color-accent)]">in use</span>}
+                    <span className="text-2xs text-[var(--color-text-muted)]">{formatBytes(m.sizeBytes)}</span>
+                    {active === m.id && <span className="text-2xs text-[var(--color-accent)]">in use</span>}
                     {m.installed && active !== m.id && (
-                      <span className="text-[11px] text-[var(--color-text-muted)]">downloaded</span>
+                      <span className="text-2xs text-[var(--color-text-muted)]">downloaded</span>
                     )}
                   </div>
-                  <div className="text-[11px] text-[var(--color-text-muted)]">{m.note}</div>
+                  <div className="text-2xs text-[var(--color-text-muted)]">{m.note}</div>
                 </div>
                 {m.installed && (
                   <button

@@ -197,7 +197,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
           <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-none"><CodeSpans text={plan.title || "Plan"} /></span>
           <span
-            className={`min-w-0 max-w-[60%] shrink-0 truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] sm:max-w-none sm:shrink ${
+            className={`min-w-0 max-w-[60%] shrink-0 truncate whitespace-nowrap rounded px-1.5 py-0.5 text-2xs sm:max-w-none sm:shrink ${
               draft ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"
             }`}
           >
@@ -366,7 +366,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
               </button>
             )}
             {draft && <DiscardPlan plan={plan} />}
-            <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">
+            <span className="ml-auto text-2xs text-[var(--color-text-muted)]">
               {draft
                 ? byMessage
                   ? "Or reply: “go ahead” approves, anything else is feedback."
@@ -386,7 +386,7 @@ function StepIcon({ status, index }: { status: PlanStep["status"]; index: number
   if (status === "in_progress") return <CircleDot className={`${cls} animate-pulse text-[var(--color-accent)]`} />;
   if (status === "skipped") return <Minus className={`${cls} text-[var(--color-text-muted)]`} />;
   if (status === "failed") return <X className={`${cls} text-[var(--color-danger)]`} />;
-  return <span className="w-3.5 shrink-0 text-right text-[10px] tabular-nums text-[var(--color-text-muted)]">{index + 1}</span>;
+  return <span className="w-4 shrink-0 text-right text-2xs tabular-nums text-[var(--color-text-muted)]">{index + 1}</span>;
 }
 
 function Icon({

@@ -221,7 +221,7 @@ export function SlashMenu({
         <div className="flex items-center gap-2 text-sm font-medium">
           {e.kind === "prompt" ? <Terminal size={13} className="text-[var(--color-text-muted)]" /> : <Play size={13} className="text-[var(--color-text-muted)]" />}
           <span className="min-w-0 flex-1 truncate">{title}</span>
-          <span className="text-[11px] font-normal text-[var(--color-text-muted)]">{e.kind === "prompt" ? e.serverName : "saved run"}</span>
+          <span className="text-2xs font-normal text-[var(--color-text-muted)]">{e.kind === "prompt" ? e.serverName : "saved run"}</span>
         </div>
         {args.map((a, i) => (
           <label key={a.name} className="block">
@@ -237,7 +237,7 @@ export function SlashMenu({
           </label>
         ))}
         <div className="flex items-center gap-2">
-          <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">{blank.length ? `Needs ${blank.join(", ")}` : "Expands into the prompt, not sent."}</span>
+          <span className="mr-auto text-2xs text-[var(--color-text-muted)]">{blank.length ? `Needs ${blank.join(", ")}` : "Expands into the prompt, not sent."}</span>
           <button type="button" onClick={() => setForm(null)} className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs">Back</button>
           <button type="submit" disabled={blank.length > 0} className={`rounded px-2.5 py-1 text-xs ${PRIMARY_ACTION}`}>Insert</button>
         </div>

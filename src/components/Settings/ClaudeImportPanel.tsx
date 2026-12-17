@@ -208,10 +208,10 @@ function Row(props: { checked: boolean; taken: string | null; onToggle: () => vo
         <span className="flex flex-wrap items-baseline gap-1.5">
           <span className="text-sm">{props.title}</span>
           {[props.taken, ...props.tags].filter(Boolean).map((t) => (
-            <span key={t} className="rounded bg-[var(--color-panel-hover)] px-1.5 text-[10px] text-[var(--color-text-muted)]">{t}</span>
+            <span key={t} className="rounded bg-[var(--color-panel-hover)] px-1.5 text-2xs text-[var(--color-text-muted)]">{t}</span>
           ))}
         </span>
-        {props.detail && <span className="block truncate text-[11px] text-[var(--color-text-muted)]">{props.detail}</span>}
+        {props.detail && <span className="block truncate text-2xs text-[var(--color-text-muted)]">{props.detail}</span>}
       </span>
     </label>
   );

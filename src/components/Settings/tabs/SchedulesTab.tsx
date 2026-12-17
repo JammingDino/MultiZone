@@ -223,7 +223,7 @@ export function SchedulesTab() {
                   {chats.filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                 </SettingSelect>
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Each run sees that chat's latest messages.</p>
+              <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Each run sees that chat's latest messages.</p>
             </>
           )}
           <ToggleRow label="Enabled" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
@@ -256,7 +256,7 @@ export function SchedulesTab() {
                     <div className="text-sm font-medium">
                       {r.name}
                     </div>
-                    <div className="text-[11px] text-[var(--color-text-muted)]">
+                    <div className="text-2xs text-[var(--color-text-muted)]">
                       {describe(r)} · {r.enabled ? `next ${when(r.nextRunAt)}` : "Off"} ·{" "}
                       {r.target === "chat" ? `adds to “${chatTitle(r.chatId)}”` : "new chat"}
                       {r.watchChatId && ` · reports on “${chatTitle(r.watchChatId)}”`}
@@ -264,13 +264,13 @@ export function SchedulesTab() {
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{r.prompt}</div>
                     {r.lastRunAt && (
                       <div
-                        className={`mt-1 text-[11px] ${r.lastError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}
+                        className={`mt-1 text-2xs ${r.lastError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}
                         title={r.lastError ?? undefined}
                       >
                         Last ran {when(r.lastRunAt)}{r.lastError ? ` — failed: ${friendlyError(r.lastError).headline}` : ""}
                       </div>
                     )}
-                    {r.notice && <div className="mt-1 text-[11px] text-amber-500">{r.notice}</div>}
+                    {r.notice && <div className="mt-1 text-2xs text-amber-500">{r.notice}</div>}
                   </div>
                   <button title="Run now" onClick={() => api.runScheduledNow(r.id).catch(reportError("Couldn't start the run"))} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Play size={14} />

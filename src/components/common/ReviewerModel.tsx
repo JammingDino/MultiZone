@@ -25,7 +25,7 @@ export function ReviewerModel<T extends Pick>({ value, onChange, who = "Reviewer
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       <label className="block">
-        <span className="mb-1 block text-[11px] font-medium">{who} provider</span>
+        <span className="mb-1 block text-2xs font-medium">{who} provider</span>
         <select
           value={providerId}
           onChange={(e) => { const { providerId: _p, model: _m, ...rest } = value; onChange({ ...rest, ...(e.target.value ? { providerId: e.target.value } : {}) } as T); }}
@@ -37,7 +37,7 @@ export function ReviewerModel<T extends Pick>({ value, onChange, who = "Reviewer
         </select>
       </label>
       <label className="block">
-        <span className="mb-1 block text-[11px] font-medium">{who} model</span>
+        <span className="mb-1 block text-2xs font-medium">{who} model</span>
         <ModelCombobox
           value={value.model ?? ""}
           onChange={(m) => onChange({ ...value, model: m.trim() || undefined })}

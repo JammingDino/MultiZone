@@ -1340,7 +1340,7 @@ function PerspectivePicker({
         className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
-            <div className="px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
               Answer alongside the primary
             </div>
             {addable.length === 0 && (
@@ -1372,7 +1372,7 @@ function PerspectivePicker({
               );
             })}
             <div className="my-1 border-t border-[var(--color-border)]" />
-            <div className="px-3 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs text-[var(--color-text-muted)]">
               Runs {globalMode} (set in Settings → Runs). The mode picker is the primary.
             </div>
         </div>
@@ -1422,7 +1422,7 @@ function LeaderPicker({
         className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
-            <div className="px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
               Response Leader for this session
             </div>
             {leaderZones.map((z) => {
@@ -1507,7 +1507,7 @@ function SubagentPicker({
         className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
-            <div className="px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
               Specialists the leader can delegate to
             </div>
             {addable.length === 0 && (
@@ -1542,7 +1542,7 @@ function SubagentPicker({
               );
             })}
             <div className="my-1 border-t border-[var(--color-border)]" />
-            <div className="px-3 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs text-[var(--color-text-muted)]">
               The leader spawns these as sub-agents and synthesizes their answers.
             </div>
         </div>
@@ -1603,7 +1603,7 @@ function RecentFolders({ onPick }: { onPick: (path: string) => void }) {
   useEffect(() => { api.recentFolders(4).then(setFolders).catch(() => setFolders([])); }, []);
   if (folders.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1 px-1 pb-1 text-[11px] text-[var(--color-text-muted)]">
+    <div className="flex flex-wrap items-center gap-1 px-1 pb-1 text-2xs text-[var(--color-text-muted)]">
       <span className="mr-0.5">Recent folders</span>
       {folders.map((f) => (
         <button key={f} type="button" title={`Give this chat ${f}`} onClick={() => onPick(f)}

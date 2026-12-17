@@ -35,7 +35,7 @@ export function SavedFileChip({ output }: { output: SavedOutput }) {
         <Icon size={14} className="flex-shrink-0" style={{ color }} />
         <span className="truncate text-[var(--color-text)]" title={output.path}>{name}</span>
         {output.format && (
-          <span className="flex-shrink-0 rounded bg-[var(--color-bg)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+          <span className="flex-shrink-0 rounded bg-[var(--color-bg)] px-1.5 py-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
             {output.format}
           </span>
         )}

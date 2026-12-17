@@ -76,7 +76,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
           onClick={() => run("summary")}
         />
       </div>
-      {result && <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">{result}</p>}
+      {result && <p className="mt-1 text-2xs text-[var(--color-text-muted)]">{result}</p>}
 
       <div className="mt-2 flex items-center gap-2 text-xs">
         <span className="text-[var(--color-text-muted)]" title="Past the limit the oldest messages drop, except what the model marks important.">
@@ -110,10 +110,10 @@ export function CompactControls({ chatId }: { chatId: string }) {
       </div>
       {pins.length > 0 && (
         <div className="mt-2">
-          <div className="mb-0.5 text-[10px] text-[var(--color-text-muted)]">Marked important</div>
+          <div className="mb-0.5 text-2xs text-[var(--color-text-muted)]">Marked important</div>
           <ul className="max-h-40 overflow-auto">
             {pins.map((p) => (
-              <li key={p.id} className="group flex items-start gap-1 py-0.5 text-[11px]">
+              <li key={p.id} className="group flex items-start gap-1 py-0.5 text-2xs">
                 <span className="flex-1">{p.note}{p.messageId ? " (with a tool result)" : ""}</span>
                 <button onClick={() => unpin(p.id)} title="Remove this note" className="opacity-50 hover:opacity-100">
                   <X size={11} />
@@ -140,7 +140,7 @@ function Option({ title, body, busy, disabled, onClick }: {
         {busy && <Loader2 size={11} className="animate-spin" />}
         {title}
       </div>
-      <div className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">{body}</div>
+      <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{body}</div>
     </button>
   );
 }

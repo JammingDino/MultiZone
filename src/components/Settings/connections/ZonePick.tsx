@@ -68,7 +68,7 @@ export function ZonePick({ toolIds, provider }: { toolIds?: string[]; provider?:
                 <Icon size={15} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{z.name}</span>
                 {s === "all" && <Check size={14} className="shrink-0 text-[var(--color-accent)]" />}
-                {s === "some" && <span className="shrink-0 text-[11px] text-[var(--color-text-muted)]">some</span>}
+                {s === "some" && <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">some</span>}
               </button>
             );
           })}

@@ -369,11 +369,11 @@ function Palette() {
                 onChange={(e) => setForm({ ...form, values: { ...form.values, [p.name]: e.target.value } })}
                 className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
               />
-              {p.description && <span className="mt-0.5 block text-[11px] text-[var(--color-text-muted)]">{p.description}</span>}
+              {p.description && <span className="mt-0.5 block text-2xs text-[var(--color-text-muted)]">{p.description}</span>}
             </label>
           ))}
           <div className="flex items-center gap-2">
-            <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">
+            <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
               {blank.length ? `Needs ${blank.join(", ")}` : "Opens a new chat with the prompt filled in, not sent."}
             </span>
             <button type="button" onClick={() => setForm(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
@@ -447,7 +447,7 @@ function Palette() {
               return (
                 <li key={it.id} role="presentation">
                   {header && (
-                    <p aria-hidden="true" className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+                    <p aria-hidden="true" className="px-3 pb-1 pt-2 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
                       {header}
                     </p>
                   )}
@@ -468,7 +468,7 @@ function Palette() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm">{it.label}</span>
                       {it.detail && (
-                        <span className="block truncate text-[11px] text-[var(--color-text-muted)]">
+                        <span className="block truncate text-2xs text-[var(--color-text-muted)]">
                           {it.detail}
                         </span>
                       )}
