@@ -55,6 +55,29 @@ export function deltaOf(was: BoardItem[], now: BoardItem[]): ([number, number] |
   return out;
 }
 
+/**
+ * The list `was` (as the app had it at the revision asked about) after each of `steps` in turn, the app's `itemsSince`:
+ * the same runs and new items a save sends. What stayed is the very object it was, so nothing that did not change is
+ * painted or compared again. Null when a step does not fit the list: read the board whole.
+ */
+export function applySteps(was: BoardItem[], steps: ([number, number] | BoardItem)[][]): BoardItem[] | null {
+  let l = was;
+  for (const d of steps) {
+    const out: BoardItem[] = [];
+    for (const x of d) {
+      if (!Array.isArray(x)) { out.push(x); continue; }
+      const [s, n] = x;
+      if (!Number.isInteger(s) || !Number.isInteger(n) || s < 0 || n < 0 || s + n > l.length) return null;
+      for (let i = s; i < s + n; i++) out.push(l[i]);
+    }
+    l = out;
+  }
+  return l;
+}
+
+/** The boards open in a tab, each with the list it has from the app and that list's revision (none while shared). */
+export const openLists = new Map<string, () => { rev: number; wire: BoardItem[] } | null>();
+
 const MANY = 100, SLICE_MS = 2;
 /** A delta ready to send. Many items written out in one go would hold a frame (30 ms for 10,000 strokes): that is done as text, a little at a time, with `rest` between. */
 export async function packDelta(d: ReturnType<typeof deltaOf>, rest: () => Promise<void>): Promise<([number, number] | BoardItem | string)[]> {
@@ -69,6 +92,20 @@ export async function packDelta(d: ReturnType<typeof deltaOf>, rest: () => Promi
   }
   close();
   return out;
+}
+
+/** A delta as the JSON text a save sends, written out a little at a time with `rest` between: what `packDelta` makes, in a form sent as it is. */
+export async function packBlob(d: ReturnType<typeof deltaOf>, rest: () => Promise<void>): Promise<Blob> {
+  const parts: (string | Blob)[] = ["["];
+  let t0 = performance.now(), text: string[] = [];
+  const close = () => { if (text.length) parts.push(new Blob([(parts.length > 1 ? "," : "") + text.join(",")])); text = []; };
+  for (const x of d) {
+    text.push(JSON.stringify(x));
+    if (performance.now() - t0 > SLICE_MS) { close(); await rest(); t0 = performance.now(); }
+  }
+  close();
+  parts.push("]");
+  return new Blob(parts);
 }
 
 /** What the sound has reached at `ms`: items made later are not there yet, and a stroke in progress is drawn as far as it had got. */

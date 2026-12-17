@@ -55,6 +55,10 @@ pub struct Board {
     /// A board joined from another app's share (live sharing phase 4): `{host, name, chatId, ended}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joined: Option<Value>,
+    /// Asked for `since` a revision: in place of `items`, how the list went from that revision's to this one's, one
+    /// `itemsDelta` (runs of the list before and new items) for each write in between, to be applied in turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items_since: Option<Vec<Box<serde_json::value::RawValue>>>,
 }
 
 type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>);
@@ -90,6 +94,7 @@ fn board(r: Row, with_items: bool) -> Board {
         strokes: if with_items { strokes.map(Value::Array) } else { None },
         items: with_items.then_some(items),
         joined: None,
+        items_since: None,
     }
 }
 
@@ -116,6 +121,21 @@ pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Board> {
         }
     }
     local(db, id, joined.as_ref()).await
+}
+
+/// `get`, or, for a tab that has the list as it was at `since` (`of` items long), only what changed since then
+/// (`itemsSince`), when every write in between is still known. A joined board is always read whole.
+pub async fn get_since(db: &SqlitePool, id: &str, since: Option<i64>, of: Option<u64>) -> AppResult<Board> {
+    let (Some(since), Some(of)) = (since, of.and_then(|n| usize::try_from(n).ok())) else { return get(db, id).await };
+    if crate::remote::joined::get(db, id).await.is_some() { return get(db, id).await; }
+    let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
+    let mut r = row.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    let Some(steps) = steps_since(id, since, of, r.4, &r.5) else { return Ok(board(r, true)) };
+    r.5 = "[]".into();
+    let mut b = board(r, false);
+    b.items_since = steps.iter().map(|d| serde_json::value::RawValue::from_string(d.to_string()).ok()).collect();
+    if b.items_since.is_none() { return get(db, id).await; }
+    Ok(b)
 }
 
 /// The board as this app holds it (for a joined board, the copy, at the host's revision).
@@ -162,7 +182,8 @@ pub(crate) fn fits_shared(len: usize) -> AppResult<()> {
 /// `itemsDelta`: the new list in order, `[start, count]` for a run of the items as they are and an object for one as it is
 /// now (or a text: several of them as JSON, with commas between, written out beforehand). A full board is many MB and a pen stroke one item, so this is what an open tab sends; only with the `baseRev` it counts from.
 /// `of`: how many items the sender thinks there are, so a list that isn't the one it counts from is refused and all of it sent.
-fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<String> {
+/// With the list it makes, the delta as text, ready to be handed on (`steps_since`), and how many items it counts from.
+fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<(String, String, usize)> {
     use serde_json::value::RawValue;
     let bad = || AppError::Invalid("itemsDelta must be an array of [start, count] (a run of the board's items at baseRev) and {t, ...} items".into());
     let had: Vec<&RawValue> = serde_json::from_str(current).map_err(|_| bad())?; // each as it was written: nothing is read and written again
@@ -172,6 +193,7 @@ fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<String> {
     #[derive(serde::Deserialize)]
     struct Typed { #[allow(dead_code)] t: String }
     let mut out: Vec<std::borrow::Cow<str>> = Vec::with_capacity(had.len() + 1);
+    let mut step: Vec<std::borrow::Cow<str>> = vec![];
     for d in delta.as_array().ok_or_else(bad)? {
         match d {
             Value::Array(run) => {
@@ -179,16 +201,131 @@ fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<String> {
                 let (from, n) = (at(0)?, at(1)?);
                 let run = had.get(from..from.checked_add(n).ok_or_else(bad)?).ok_or_else(bad)?;
                 out.extend(run.iter().map(|i| i.get().into()));
+                step.push(format!("[{from},{n}]").into());
             }
             Value::String(text) => {
                 serde_json::from_str::<Vec<Typed>>(&format!("[{text}]")).map_err(|_| bad())?;
-                if !text.trim().is_empty() { out.push(text.as_str().into()); }
+                if !text.trim().is_empty() { out.push(text.as_str().into()); step.push(text.as_str().into()); }
             }
-            it if it.get("t").is_some_and(Value::is_string) => out.push(it.to_string().into()),
+            it if it.get("t").is_some_and(Value::is_string) => { let t: std::borrow::Cow<str> = it.to_string().into(); out.push(t.clone()); step.push(t); }
             _ => return Err(bad()),
         }
     }
-    full(format!("[{}]", out.join(",")))
+    Ok((full(format!("[{}]", out.join(",")))?, format!("[{}]", step.join(",")), had.len()))
+}
+
+// ── Steps: what each recent write changed, so an open tab takes in an agent's change as that change ──
+// A board of 10,000 strokes is 10 MB: read again whole, sent to the window and taken apart there, it held the page for 0.3 s.
+
+/// One write: the list at `from` (of `of` items) became the one at `to` by `delta`, in the form of `itemsDelta`.
+/// `len` and `mark` tell the list at `to` from another written with the same `updatedAt` by a path that keeps no steps.
+struct Step { from: i64, to: i64, of: usize, len: usize, mark: u64, delta: std::sync::Arc<str> }
+const STEPS_KEPT: usize = 12;
+const STEPS_BYTES: usize = 2 << 20; // a step bigger than this is not kept: the whole board is as quick to send
+const STEP_BOARDS: usize = 24;
+static STEPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<Step>>>> = std::sync::LazyLock::new(Default::default);
+
+/// A list's text told apart cheaply: its length, its two ends and every 61st byte (a full hash of 10 MB takes longer than the
+/// rest of a save). Only ever compared with lists of the same board and the same `updatedAt`, so this is plenty.
+fn mark(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let b = text.as_bytes();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    b.len().hash(&mut h);
+    b[..b.len().min(4096)].hash(&mut h);
+    b[b.len().saturating_sub(4096)..].hash(&mut h);
+    b.iter().step_by(61).for_each(|x| x.hash(&mut h));
+    h.finish()
+}
+
+fn keep_step(id: &str, from: i64, to: i64, of: usize, after: &str, delta: String) {
+    let Ok(mut all) = STEPS.lock() else { return };
+    if delta.len() > STEPS_BYTES {
+        all.remove(id); // a gap: a tab behind it reads the board whole
+        return;
+    }
+    if !all.contains_key(id) && all.len() >= STEP_BOARDS {
+        if let Some(k) = all.keys().next().cloned() { all.remove(&k); }
+    }
+    let q = all.entry(id.to_string()).or_default();
+    q.push_back(Step { from, to, of, len: after.len(), mark: mark(after), delta: delta.into() });
+    while q.len() > STEPS_KEPT || q.iter().map(|s| s.delta.len()).sum::<usize>() > STEPS_BYTES { q.pop_front(); }
+}
+
+/// The deltas from the list at `since` (of `of` items) to `now`, the list as it is at `rev`; none when they are not all kept.
+fn steps_since(id: &str, since: i64, of: usize, rev: i64, now: &str) -> Option<Vec<std::sync::Arc<str>>> {
+    let all = STEPS.lock().ok()?;
+    let q = all.get(id)?;
+    let start = q.iter().position(|s| s.from == since && s.of == of)?;
+    let mut out = vec![];
+    let mut at = since;
+    for s in q.iter().skip(start) {
+        if s.from != at { return None; }
+        out.push(s.delta.clone());
+        at = s.to;
+        if at == rev { return (s.len == now.len() && s.mark == mark(now)).then_some(out); }
+    }
+    None
+}
+
+/// An item's contents for matching, whatever order its fields were written in and however a number was spelled (1 or 1.0).
+fn item_hash(v: &Value, h: &mut std::collections::hash_map::DefaultHasher) {
+    use std::hash::Hash;
+    match v {
+        Value::Null => 0u8.hash(h),
+        Value::Bool(b) => b.hash(h),
+        Value::Number(n) => n.as_f64().map(f64::to_bits).hash(h),
+        Value::String(s) => s.hash(h),
+        Value::Array(a) => { a.len().hash(h); a.iter().for_each(|x| item_hash(x, h)); }
+        Value::Object(m) => {
+            let mut kv: Vec<_> = m.iter().collect();
+            kv.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            for (k, x) in kv { k.hash(h); item_hash(x, h); }
+        }
+    }
+}
+fn same_item(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same_item(p, q)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, p)| y.get(k).is_some_and(|q| same_item(p, q))),
+        _ => a == b,
+    }
+}
+
+/// `itemsDelta` from the list `was` to `now`, matching item by item: what an agent's whole list (or any other write of the
+/// whole list) changed. With how many items `was` has.
+fn delta_between(was: &str, now: &str) -> Option<(String, usize)> {
+    use serde_json::value::RawValue;
+    use std::hash::Hasher;
+    let hash = |v: &Value| { let mut h = std::collections::hash_map::DefaultHasher::new(); item_hash(v, &mut h); h.finish() };
+    let old: Vec<Value> = serde_json::from_str(was).ok()?;
+    let new: Vec<&RawValue> = serde_json::from_str(now).ok()?;
+    let old_hash: Vec<u64> = old.iter().map(hash).collect();
+    let mut by: std::collections::HashMap<u64, std::collections::VecDeque<usize>> = std::collections::HashMap::new();
+    for (i, h) in old_hash.iter().enumerate() { by.entry(*h).or_default().push_back(i); }
+    let mut used = vec![false; old.len()];
+    let (mut out, mut run): (Vec<String>, Option<(usize, usize)>) = (vec![], None);
+    let close = |out: &mut Vec<String>, run: &mut Option<(usize, usize)>| if let Some((s, n)) = run.take() { out.push(format!("[{s},{n}]")); };
+    for raw in new {
+        let v: Value = serde_json::from_str(raw.get()).ok()?;
+        let h = hash(&v);
+        let next = run.map(|(s, n)| s + n).filter(|&i| i < old.len() && !used[i] && old_hash[i] == h && same_item(&old[i], &v));
+        let hit = next.or_else(|| {
+            let q = by.get_mut(&h)?;
+            while q.front().is_some_and(|&i| used[i]) { q.pop_front(); }
+            q.iter().copied().find(|&i| !used[i] && same_item(&old[i], &v))
+        });
+        match hit {
+            Some(i) => {
+                used[i] = true;
+                match &mut run { Some((s, n)) if *s + *n == i => *n += 1, _ => { close(&mut out, &mut run); run = Some((i, 1)); } }
+            }
+            None => { close(&mut out, &mut run); out.push(raw.get().to_string()); }
+        }
+    }
+    close(&mut out, &mut run);
+    Some((format!("[{}]", out.join(",")), old.len()))
 }
 
 /// What a write means for the item list: `items` replaces it; an old client's
@@ -287,6 +424,15 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
 
 /// Any of `{title, items, strokes, paper, paperColor, touch, pressure, unit, scale}`; what is left out stays.
 pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board> {
+    // Each write lands on the list it was worked out from, so what it changed can be handed on (`steps_since`); one that
+    // gives no baseRev and meets another write in between is worked out again on top of that one, as it would have been.
+    for _ in 0..8 {
+        if let Some(b) = update_once(db, id, body).await? { return Ok(b); }
+    }
+    Err(AppError::Conflict(STALE.into()))
+}
+
+async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Option<Board>> {
     let delta = body.get("itemsDelta").filter(|d| !d.is_null());
     if let Some(j) = crate::remote::joined::get(db, id).await {
         if delta.is_some() {
@@ -295,7 +441,7 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
         // Saved on the host (409 when stale, as here); read-only once the share has ended.
         // What was saved, at the revision the host gave it: a fresh read here could hand back others' edits as if they were the base.
         crate::remote::joined::save(db, &j, body).await?;
-        return local(db, id, Some(&j)).await;
+        return local(db, id, Some(&j)).await.map(Some);
     }
     let title = body.get("title").and_then(Value::as_str).map(clean_title).transpose()?;
     let paper = one_of(body, "paper", PAPERS)?;
@@ -313,13 +459,14 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     if base_rev.is_some_and(|b| b != rev) {
         return Err(AppError::Conflict(STALE.into()));
     }
-    let mut items = match delta {
+    let (mut items, mut sent) = match delta {
         Some(_) if base_rev.is_none() => return Err(AppError::Invalid("itemsDelta needs the baseRev it counts from".into())),
-        Some(d) => Some(spliced(&current, d, body.get("itemsOf").and_then(Value::as_u64))?),
-        None => merged_items(&current, body)?,
+        Some(d) => { let (t, step, of) = spliced(&current, d, body.get("itemsOf").and_then(Value::as_u64))?; (Some(t), Some((step, of))) }
+        None => (merged_items(&current, body)?, None),
     };
     if items.is_some() && crate::remote::share::board_shared(db, id).await {
         // Shared: every item keeps a `u` of its own, which the merge goes by.
+        sent = None; // what was sent may have been given ids: worked out from the list as written
         items = items.map(|t| {
             let mut v: Vec<Value> = serde_json::from_str(&t).unwrap_or_default();
             if crate::remote::share::with_ids(&mut v) { Value::Array(v).to_string() } else { t }
@@ -337,14 +484,14 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     if items.as_deref().is_some_and(|n| n != current) {
         snapshot(db, id, "", &current, &current_pages, false).await?;
     }
-    let done = sqlx::query(
+    let done: Option<(i64,)> = sqlx::query_as(
         "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
          paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), \
          unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), pages = COALESCE(?, pages), updated_at = MAX(?, updated_at + 1) \
-         WHERE id = ? AND (? IS NULL OR updated_at = ?)",
+         WHERE id = ? AND updated_at = ? RETURNING updated_at",
     )
     .bind(title)
-    .bind(items)
+    .bind(items.as_deref())
     .bind(paper)
     .bind(colour)
     .bind(touch)
@@ -354,21 +501,30 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     .bind(pages)
     .bind(super::now_ts())
     .bind(id)
-    .bind(base_rev)
-    .bind(base_rev)
-    .execute(db)
-    .await?
-    .rows_affected();
-    if done == 0 && base_rev.is_some() {
-        return Err(AppError::Conflict(STALE.into()));
+    .bind(rev)
+    .fetch_optional(db)
+    .await?;
+    let Some((to,)) = done else {
+        if base_rev.is_some() { return Err(AppError::Conflict(STALE.into())); }
+        return Ok(None); // another write came between: again, on top of it
+    };
+    let after = items.as_deref().unwrap_or(&current);
+    let step = match (&items, sent) {
+        (None, _) => serde_json::from_str::<Vec<&serde_json::value::RawValue>>(&current).ok().map(|l| (format!("[[0,{}]]", l.len()), l.len())),
+        (Some(_), Some(sent)) => Some(sent),
+        (Some(t), _) => { let (w, n) = (current.clone(), t.clone()); tokio::task::spawn_blocking(move || delta_between(&w, &n)).await.ok().flatten() } // 0.1 s for 10,000 strokes: off the threads that answer requests
+    };
+    match step {
+        Some((d, of)) => keep_step(id, rev, to, of, after, d),
+        None => { if let Ok(mut all) = STEPS.lock() { all.remove(id); } }
     }
     if delta.is_some() {
         // Without the items: they are what the sender has. One that gets them was not understood (an app from before 0.23.8) and sends them whole.
         let cols = COLS.replacen(" items,", " '[]',", 1);
         let row: Option<Row> = sqlx::query_as(&format!("SELECT {cols} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
-        return row.map(|r| board(r, false)).ok_or_else(|| AppError::NotFound(format!("board {id}")));
+        return row.map(|r| board(r, false)).map(Some).ok_or_else(|| AppError::NotFound(format!("board {id}")));
     }
-    get(db, id).await
+    get(db, id).await.map(Some)
 }
 
 /// History: a version is kept before the first save that follows `HISTORY_GAP_MS` of quiet, so a long
@@ -595,8 +751,8 @@ pub async fn list_boards(state: State<'_, AppState>, project_id: Option<String>)
 }
 
 #[tauri::command]
-pub async fn get_board(state: State<'_, AppState>, board_id: String) -> AppResult<Board> {
-    get(&state.db, &board_id).await
+pub async fn get_board(state: State<'_, AppState>, board_id: String, since: Option<i64>, of: Option<u64>) -> AppResult<Board> {
+    get_since(&state.db, &board_id, since, of).await
 }
 
 #[tauri::command]
@@ -634,6 +790,20 @@ pub async fn update_board(
     let patch = json!({ "title": title, "items": items, "itemsDelta": items_delta, "itemsOf": items_of, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
+    announce(&app, &b.id, false, source.as_deref());
+    Ok(b)
+}
+
+/// `update_board` with its arguments as one JSON body, written out by the window beforehand (src/lib/tauri.ts
+/// updateBoardWritten): a save of many changed items, which the window would otherwise write out again in one go.
+#[tauri::command]
+pub async fn update_board_json(app: AppHandle, state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> AppResult<Board> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err(AppError::Invalid("send the save as JSON bytes".into())) };
+    let mut body: Value = serde_json::from_slice(bytes).map_err(|e| AppError::Invalid(format!("the save is not JSON: {e}")))?;
+    let o = body.as_object_mut().ok_or_else(|| AppError::Invalid("the save is a JSON object".into()))?;
+    let id = o.remove("boardId").and_then(|v| v.as_str().map(str::to_string)).ok_or_else(|| AppError::Invalid("the save names its boardId".into()))?;
+    let source = o.remove("source").and_then(|v| v.as_str().map(str::to_string));
+    let b = update(&state.db, &id, &body).await?;
     announce(&app, &b.id, false, source.as_deref());
     Ok(b)
 }
@@ -912,6 +1082,59 @@ mod tests {
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap(), json!([n("c"), n("x, ]"), n("y"), b.items.as_ref().unwrap()[1]]));
         update(&pool, &b.id, &json!({ "itemsDelta": [], "itemsOf": 4, "baseRev": rev })).await.unwrap();
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap(), json!([]));
+    }
+
+    /// A tab's side of `itemsSince`: each delta applied to the list it counts from.
+    fn apply(mut list: Vec<Value>, b: &Board) -> Vec<Value> {
+        for d in b.items_since.as_ref().expect("only what changed") {
+            let d: Vec<Value> = serde_json::from_str(d.get()).unwrap();
+            list = d.iter().flat_map(|x| match x.as_array() { Some(r) => list[r[0].as_u64().unwrap() as usize..][..r[1].as_u64().unwrap() as usize].to_vec(), None => vec![x.clone()] }).collect();
+        }
+        list
+    }
+
+    #[tokio::test]
+    async fn a_tab_reads_only_what_changed_since_its_revision() {
+        let pool = pool().await;
+        let n = |s: &str| json!({ "t": "note", "x": 1, "s": s });
+        let b = create(&pool, &json!({ "title": "B", "items": [n("a"), n("b"), n("c")] })).await.unwrap();
+        let at0 = b.items.clone().unwrap().as_array().unwrap().clone();
+        assert!(get_since(&pool, &b.id, Some(b.updated_at), Some(3)).await.unwrap().items.is_some(), "nothing kept yet: the whole list");
+        // An agent writes the whole list, its fields in another order: only the new note goes.
+        let r1 = update(&pool, &b.id, &json!({ "items": [{ "s": "a", "x": 1, "t": "note" }, n("b"), n("c"), n("d")] })).await.unwrap();
+        let got = get_since(&pool, &b.id, Some(b.updated_at), Some(3)).await.unwrap();
+        assert!(got.items.is_none() && got.strokes.is_none());
+        assert_eq!(got.items_since.as_ref().unwrap()[0].get(), r#"[[0,3],{"s":"d","t":"note","x":1}]"#);
+        let at1 = apply(at0.clone(), &got);
+        assert_eq!(Value::Array(at1.clone()), r1.items.clone().unwrap());
+        // A tab's own save, then a change of title: each a step, applied in turn.
+        let r2 = update(&pool, &b.id, &json!({ "itemsDelta": [[1, 3], "{\"t\":\"note\",\"s\":\"e\"},{\"t\":\"note\",\"s\":\"f\"}"], "itemsOf": 4, "baseRev": r1.updated_at })).await.unwrap();
+        let r3 = update(&pool, &b.id, &json!({ "title": "C" })).await.unwrap();
+        let now = r3.items.clone().unwrap();
+        assert_eq!(Value::Array(apply(at0.clone(), &get_since(&pool, &b.id, Some(b.updated_at), Some(3)).await.unwrap())), now);
+        assert_eq!(Value::Array(apply(at1.clone(), &get_since(&pool, &b.id, Some(r1.updated_at), Some(4)).await.unwrap())), now);
+        assert_eq!(get_since(&pool, &b.id, Some(r2.updated_at), Some(5)).await.unwrap().items_since.unwrap()[0].get(), "[[0,5]]");
+        assert_eq!(get_since(&pool, &b.id, Some(r3.updated_at), Some(5)).await.unwrap().items, Some(now.clone()), "none since: the whole list, not an empty answer");
+        // Whatever doesn't add up is read whole: another count, a revision never seen, a list written another way at the same revision.
+        assert_eq!(get_since(&pool, &b.id, Some(r1.updated_at), Some(3)).await.unwrap().items, Some(now.clone()));
+        assert_eq!(get_since(&pool, &b.id, Some(12345), Some(4)).await.unwrap().items, Some(now.clone()));
+        sqlx::query("UPDATE boards SET items = '[{\"t\":\"note\",\"s\":\"z\"}]'").execute(&pool).await.unwrap();
+        assert_eq!(get_since(&pool, &b.id, Some(r1.updated_at), Some(4)).await.unwrap().items, Some(json!([{ "t": "note", "s": "z" }])));
+        // Pages dropped without items, a stroke list from an old client: steps all the same.
+        let r4 = update(&pool, &b.id, &json!({ "items": [n("a"), { "t": "stroke", "c": "ink", "w": 2, "p": [0, 0, 0.5] }] })).await.unwrap();
+        let r5 = update(&pool, &b.id, &json!({ "strokes": [{ "c": "ink", "w": 3, "p": [1, 1, 0.5] }] })).await.unwrap();
+        let got = get_since(&pool, &b.id, Some(r4.updated_at), Some(2)).await.unwrap();
+        assert_eq!(got.items_since.as_ref().unwrap()[0].get(), r#"[[0,1],{"c":"ink","p":[1,1,0.5],"t":"stroke","w":3}]"#);
+        assert_eq!(Value::Array(apply(r4.items.unwrap().as_array().unwrap().clone(), &got)), r5.items.unwrap());
+    }
+
+    #[test]
+    fn a_delta_between_two_lists_keeps_runs_and_twins() {
+        let (d, of) = delta_between(r#"[{"t":"a"},{"t":"b"},{"t":"a"},{"t":"c"}]"#, r#"[{"t":"c"},{"t":"a"},{"t":"a"},{"t":"new"},{"t":"b"}]"#).unwrap();
+        assert_eq!((d.as_str(), of), (r#"[[3,1],[0,1],[2,1],{"t":"new"},[1,1]]"#, 4));
+        assert_eq!(delta_between("[]", "[]").unwrap().0, "[]");
+        assert_eq!(delta_between(r#"[{"t":"a","x":1,"p":[2,0.5]}]"#, r#"[{"p":[2.0,0.5],"x":1.0,"t":"a"}]"#).unwrap().0, "[[0,1]]", "1 and 1.0, fields in another order");
+        assert!(delta_between("x", "[]").is_none());
     }
 
     async fn pool() -> SqlitePool {

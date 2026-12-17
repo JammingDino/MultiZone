@@ -103,6 +103,23 @@ export function mergePlain(base: BoardItem[], mine: BoardItem[], theirs: BoardIt
   return out;
 }
 
+/**
+ * `mergePlain`, for when most of `theirs` is the very objects of `base` (read as what changed: lib/boardPages.ts applySteps):
+ * what stayed is told by identity, and only what differs is written out to be compared. On a board of 10,000 strokes that
+ * is a handful of items, not 30,000. An item they wrote again just as it was (another spelling of the same) counts as kept.
+ */
+export function mergeKnown(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]): BoardItem[] {
+  const B = new Set(base), T = new Set(theirs), M = new Set(mine);
+  const gone = base.filter((it) => !T.has(it)), fresh = theirs.filter((it) => !B.has(it));
+  const left = tally(fresh.map(keyOf)), lost = tally(gone.map(keyOf).filter((k) => !take(left, k))); // what they took away, or changed
+  const out = mine.filter((it) => (B.has(it) && T.has(it)) || !take(lost, keyOf(it)));
+  const both = tally(mine.filter((it) => !B.has(it)).map(keyOf)); // what I added
+  for (const it of base) if (!M.has(it)) take(both, keyOf(it));
+  const known = tally(gone.map(keyOf));
+  for (const it of fresh) { const k = keyOf(it); if (!take(known, k) && !take(both, k)) out.push(it); }
+  return out;
+}
+
 /** The common ids' slots filled in `order`'s sequence: a change of order I made carries over; other items keep their places. */
 function reorder<T>(out: T[], key: (t: T) => string | undefined, order: string[]): T[] {
   const want = order.filter((k) => out.some((t) => key(t) === k));

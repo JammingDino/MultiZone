@@ -2,7 +2,7 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveSync, isStale, isUnreachable, merge3, mergePages, mergePlain, withIds } from "../src/lib/boardLive.ts";
+import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, mergePages, mergePlain, withIds } from "../src/lib/boardLive.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
 const ink = (u, x) => ({ t: "stroke", u, c: "ink", w: 2, p: [x, 0, 0.5, x + 10, 10, 0.5] });
@@ -250,4 +250,15 @@ test("a drag begun while the host is being asked ends before the two boards are 
   sync.pull();
   await new Promise((ok) => setTimeout(ok, 350));
   assert.deepEqual(server.items.map((i) => [i.s, i.x]), [["mine", 50], ["theirs", 0]]);
+});
+
+test("a merge told by identity gives what the merge by contents gives", () => {
+  let seed = 3; const rnd = (n) => (seed = (seed * 16807) % 2147483647) % n;
+  const item = (k) => ({ t: "stroke", c: "ink", w: 2, p: [k, k % 7, 0.5, k + 3, 2, 0.4] });
+  for (let round = 0; round < 2000; round++) {
+    const base = Array.from({ length: 5 + rnd(30) }, (_, i) => item(round * 1000 + i));
+    const edit = (l, ids) => { let out = l.slice(); for (let k = rnd(5); k >= 0; k--) { const i = rnd(out.length || 1), what = rnd(5); out = what === 0 ? [...out, item(ids + k)] : what === 1 ? out.filter((_, j) => j !== i) : what === 2 ? out.map((it, j) => (j === i ? { ...it, p: it.p.map((v) => v + 1) } : it)) : what === 3 ? out.map((it, j) => (j === i ? JSON.parse(JSON.stringify(it)) : it)) : out; } return out; };
+    const mine = edit(base, round * 1000 + 500), theirs = edit(base, round * 1000 + 700);
+    assert.deepEqual(JSON.parse(JSON.stringify(mergeKnown(base, mine, theirs))), JSON.parse(JSON.stringify(mergePlain(base, mine, theirs))), `round ${round}`);
+  }
 });

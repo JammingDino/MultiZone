@@ -3538,6 +3538,8 @@ export interface Board {
   strokes?: BoardStroke[];
   /** Joined from another app's share (live sharing phase 4): saves go to that host; read-only once `ended`. */
   joined?: { host: string; name: string; chatId: string | null; ended: boolean };
+  /** Read `since` a revision: in place of `items`, how the list went from that revision's to this one's, one delta per write (lib/boardPages.ts applySteps). */
+  itemsSince?: ([number, number] | BoardItem)[][];
 }
 
 /** One stretch of a notebook's transcript: ms into the audio, the speaker (0 is "Speaker 1"). */

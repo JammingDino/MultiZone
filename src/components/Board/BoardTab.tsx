@@ -37,10 +37,10 @@ import { boardTime } from "@/lib/speed";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
-import { deltaOf, joinPages, newPageId, normPages, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
+import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, isStale, merge3, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, isStale, merge3, mergeKnown, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -101,8 +101,8 @@ const COLOURS = PEN_COLOURS;
 /** The original's palette on a dark board: the same hues, lighter. */
 const COLOURS_DARK = PEN_COLOURS_DARK;
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
-const SAVE_MS = 40; // a change is saved this soon, however fast the next follows; a board slow to save waits 20 times as long as that took
-const SAVE_MAX = 2000;
+const SAVE_MS = 40; // a change is saved this soon, however fast the next follows; a board slow to save waits 20 times as long as its saves take
+const SAVE_MAX = 800; // and never longer: what a kill of the app can take is this and the save under way, about a second at most
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
@@ -678,7 +678,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const closed = useRef(false), deleted = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
   const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: [], rev: 0 });
-  const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef(0), wanted = useRef(0);
+  const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef<number[]>([]), wanted = useRef(0);
   const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
   const handsOff = async () => { while (!idle()) await new Promise((ok) => window.setTimeout(ok, 100)); };
@@ -731,7 +731,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const { wire, rev } = agreed.current;
     let had: Board | null = null;
     if (wire) try {
-      had = await api.updateBoard(boardId, { itemsDelta: await packDelta(deltaOf(wire, items), breather), itemsOf: wire.length, pages, baseRev: rev }, SOURCE);
+      const d = deltaOf(wire, items), many = d.length - d.filter(Array.isArray).length >= 100; // a few go as they are; many as text, written out a bit at a time and sent as it is
+      had = many ? await api.updateBoardWritten(boardId, await packBlob(d, breather), { itemsOf: wire.length, pages, baseRev: rev }, SOURCE)
+        : await api.updateBoard(boardId, { itemsDelta: await packDelta(d, breather), itemsOf: wire.length, pages, baseRev: rev }, SOURCE);
       if (!had.items) return had;
     } catch (e) { if (isStale(e)) throw e; }
     return api.updateBoard(boardId, { items, pages, baseRev: had?.updatedAt ?? rev }, SOURCE);
@@ -745,7 +747,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       try {
         const b = await put(items, pages);
         agreed.current = { items, pages, rev: b.updatedAt, wire: items };
-        saveMs.current = performance.now() - t0;
+        saveMs.current = [...saveMs.current.slice(-4), performance.now() - t0]; // the last five: one slow save doesn't hold up the next
         landed();
         setState((s) => (s === "loading" ? s : "ready"));
       } catch (e0) {
@@ -763,7 +765,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (saveTimer.current) return;
     wanted.current = performance.now();
     const go = () => { if (gesture.current && performance.now() - wanted.current < SAVE_MAX) saveTimer.current = window.setTimeout(go, 60); else void save(); };
-    saveTimer.current = window.setTimeout(go, Math.min(SAVE_MAX, Math.max(SAVE_MS, saveMs.current * 20)));
+    const took = [...saveMs.current].sort((a, b) => a - b)[saveMs.current.length >> 1] ?? 0;
+    saveTimer.current = window.setTimeout(go, Math.min(SAVE_MAX, Math.max(SAVE_MS, took * 20)));
   }, [save]);
   /** Take a whole board's items and pages (a load, or a server change): the page in front stays in front when it still exists. */
   const setAll = (items: BoardItem[], pgs?: BoardPage[]) => {
@@ -800,14 +803,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const theirs = cleanItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
-    show(l ? merge3(was.items, withIds(mine), theirs) : mergePlain(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
+    show(l ? merge3(was.items, withIds(mine), theirs) : mergeKnown(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
     saveSoon();
   };
-  /** Read the board again and take it in, once the hand is off it. */
+  /** Read the board again and take it in, once the hand is off it: only what changed since the list this tab has, when the app still knows. */
   const takeNow = async () => {
     for (;;) {
       await handsOff();
-      const b = await api.getBoard(boardId);
+      const { wire, rev } = agreed.current;
+      let b = await api.getBoard(boardId, wire && { rev, of: wire.length });
+      if (b.itemsSince) { const items = wire && applySteps(wire, b.itemsSince); b = items ? { ...b, items } : await api.getBoard(boardId); }
       if (!idle()) continue; // picked up the pen meanwhile: read again when it lifts
       take(b);
       noteMeta(b);
@@ -817,6 +822,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const takeRef = useRef(takeNow);
   takeRef.current = takeNow;
+  // A picture of this board for an agent starts from the list here (lib/useBoardSnapshotBridge.ts): read and painted already.
+  useEffect(() => {
+    const mine = () => { const { wire, rev } = agreed.current; return wire && !live.current ? { rev, wire } : null; };
+    openLists.set(boardId, mine);
+    return () => { if (openLists.get(boardId) === mine) openLists.delete(boardId); };
+  }, [boardId]);
   const noteMeta = (b: Board) => {
     sound.setMs(b.recordingMs ?? null);
     setNotebookId(b.notebookId ?? null);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { Held, carries } = await import("../src/lib/boardHeld.ts");
-const { deltaOf, joinPages, packDelta, splitPages } = await import("../src/lib/boardPages.ts");
+const { applySteps, deltaOf, joinPages, packDelta, splitPages } = await import("../src/lib/boardPages.ts");
 const { bounds, hits, inLasso, moveItem, strokeBox } = await import("../src/lib/board.ts");
 
 const line = (k, more = {}) => ({ t: "stroke", c: "ink", w: 2.2, p: [k * 10, 5, 0.5, k * 10 + 4.5, 9.25, 0.4, k * 10 + 7, 3, 0.6], ...more });
@@ -29,6 +29,16 @@ test("a save says only what changed, and says all of it", () => {
     server = here;
   }
   assert.ok(JSON.stringify(deltaOf(was, was.map((it) => (it === was[7] ? moved : it)))).length < 200);
+});
+
+test("a tab takes in the app's steps since its revision, keeping what stayed as it was", () => {
+  const was = many, add = line(99), moved = moveItem(was[7], 3, 4), a = [...was, add], b = a.map((it) => (it === was[7] ? moved : it)).filter((it) => it !== was[3]);
+  const steps = [deltaOf(was, a), deltaOf(a, b)].map((d) => JSON.parse(JSON.stringify(d))); // as the app sends them
+  const got = applySteps(was, steps);
+  assert.deepEqual(JSON.parse(JSON.stringify(got)), JSON.parse(JSON.stringify(b)));
+  assert.ok(got.filter((it) => was.includes(it)).length === 58, "every item that stayed is the very same object");
+  assert.equal(applySteps(was, []), was);
+  for (const bad of [[[0, 61]], [[-1, 2]], [[59, 2]], [[0.5, 1]]]) assert.equal(applySteps(was, [bad]), null, JSON.stringify(bad));
 });
 
 test("many changes are written out a little at a time, and all of them", async () => {

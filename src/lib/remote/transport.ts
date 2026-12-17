@@ -588,6 +588,27 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
 }
 
 
+/**
+ * A command whose arguments are JSON written out already, a little at a time (a save of a full board's 10 MB): sent as it is.
+ * Written out again in one go, as `invoke` must, it held the page for a frame or two. `raw` is the app's command that takes
+ * such a body; on a remote, `command`'s route does, with the path filled from `path`.
+ */
+export async function invokeJson<T>(command: string, raw: string, path: Record<string, unknown>, json: Blob): Promise<T> {
+  asked.set(command, (asked.get(command) ?? 0) + 1);
+  if (localReady) await localReady;
+  if (!session) {
+    if (localBrowser || browserRemote) throw new Error("This browser tab is no longer signed in to MultiZone.");
+    return tauriInvoke<T>(raw, new Uint8Array(await json.arrayBuffer())); // read off the page's thread
+  }
+  const binding = ROUTE_MAP[command];
+  if (!binding) throw new Error(`"${command}" has no route, so it cannot be used from here.`);
+  const { method, url } = buildRequest(binding, command, path, session.baseUrl);
+  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" }, body: json });
+  const parsed = await readBody(res);
+  if (!res.ok) throw new Error(errorMessage(parsed, res.status));
+  return unwrapValue(binding, parsed) as T;
+}
+
 async function readBody(res: Response): Promise<unknown> {
   if (res.status === 204) return undefined;
   const text = await res.text();

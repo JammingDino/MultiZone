@@ -375,6 +375,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   turn_change_diff: { method: "GET", path: "/api/chats/:id/turn-changes/diff" },
   unlock_chat: { method: "POST", path: "/api/chats/:id/unlock" },
   update_board: { method: "PATCH", path: "/api/boards/:id" },
+  update_board_json: { method: "PATCH", path: "/api/boards/:id" },
   update_chat_share: { method: "PATCH", path: "/api/chats/:id/share" },
   update_message: { method: "PATCH", path: "/api/chats/:id/messages/:messageId" },
   update_notebook: { method: "PATCH", path: "/api/notebooks/:id" },

@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import * as api from "@/lib/tauri";
 import { cleanItems } from "@/lib/board";
 import { isLight } from "@/lib/ink";
-import { normPages, splitPages } from "@/lib/boardPages";
+import { applySteps, normPages, openLists, splitPages } from "@/lib/boardPages";
+import type { BoardItem } from "@/lib/types";
 import { boardPng } from "@/components/Board/exportPng";
 
 /**
@@ -10,15 +11,24 @@ import { boardPng } from "@/components/Board/exportPng";
  * saved board with the same export as "Send to chat", so it looks as the board does, maths typeset.
  * Mounted once, app-wide; see `board_snapshot.rs` for the other half.
  */
+let last: { id: string; rev: number; wire: BoardItem[] } | null = null; // the board drawn last, as the app had it
+
 export function useBoardSnapshotBridge(): void {
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let disposed = false;
     api.onBoardSnapshotRequest(async (req) => {
       try {
-        const b = await api.getBoard(req.boardId);
+        // From the list a tab has open, or the one drawn last time, and only what changed since: the same objects, whose
+        // outlines are made already. A full board read whole and made afresh took most of a second.
+        const base = openLists.get(req.boardId)?.() ?? (last?.id === req.boardId ? last : null);
+        let b = await api.getBoard(req.boardId, base ? { rev: base.rev, of: base.wire.length } : undefined);
+        const since = b.itemsSince && base && applySteps(base.wire, b.itemsSince);
+        if (b.itemsSince && !since) b = await api.getBoard(req.boardId);
+        const wire = since || b.items || [];
+        last = { id: req.boardId, rev: b.updatedAt, wire };
         const pages = normPages(b.pages);
-        const items = splitPages(cleanItems(b.items), pages)[req.page] ?? [];
+        const items = splitPages(cleanItems(wire), pages)[req.page] ?? [];
         const light = isLight(b.paperColor);
         const css = getComputedStyle(document.documentElement);
         const ink = light === null ? css.getPropertyValue("--color-text").trim() || "#000" : light ? "#111827" : "#e5e7eb";

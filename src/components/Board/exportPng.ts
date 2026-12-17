@@ -1,6 +1,7 @@
 import { PX, inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
-import { paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels } from "./paint";
+import { inkBox, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels } from "./paint";
+import { itemBox } from "./scene";
 import { mathImage } from "./mathImage";
 
 const MAX_SIDE = 1600;
@@ -20,6 +21,10 @@ export const pngZoom = (w: number, h: number, maxSide: number, scale?: number) =
 export async function boardPng(items: BoardItem[], paper: BoardPaper, background: string, ink: string, units: Units = PX, frame?: { box?: [number, number, number, number]; maxSide: number; scale?: number }): Promise<Blob | null> {
   const b = frame?.box ?? printBox(items);
   if (!b) return null;
+  if (frame?.box) { // a part of a full board: what is nowhere near it has nothing to paint there (dimensions nudge each other's labels, so all of those stay)
+    const m = 24 + 12 / pngZoom(b[2] - b[0], b[3] - b[1], frame.maxSide, frame.scale);
+    items = items.filter((it) => { if (it.t === "dim" || it.t === "ruler") return true; const r = inkBox(it, itemBox(it)); return r[0] <= b[2] + m && r[2] >= b[0] - m && r[1] <= b[3] + m && r[3] >= b[1] - m; });
+  }
   await picturesIn(items);
   const maths = new Map<BoardItem, { img: HTMLImageElement; w: number; h: number }>();
   await Promise.all(items.map(async (it) => { const tex = it.t === "math" ? it : inlineTex(it); if (tex) { const m = await mathImage(tex, ink); if (m) maths.set(it, m); } }));
