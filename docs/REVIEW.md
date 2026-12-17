@@ -145,6 +145,7 @@ All in 0.23.8 unless it says otherwise.
 - T56: An agent must give a spending cap to start a goal, and can't loosen any spending limit or make a model count as free (0.23.10)
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
+- T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
 
 ## 4. You okayed these
 
