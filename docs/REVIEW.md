@@ -25,12 +25,12 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R15 | Board export lacks Workings' settings | Built, for the next release (0.23.10). Yours to judge once you have it. There is a live preview of every page. |
 | R20 | **Touch:** hold, slide to a tool and let go selects text and brings up a copy menu instead (T1) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
 | R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
-| R22 | The zoom panel and the page bar overlap (maybe only your setup) | To do |
+| R22 | The zoom panel and the page bar overlap (maybe only your setup) | Not seen on the Mac at any width from 700 to 1,700, with 1 to 12 pages, touch on or off. A photo or screenshot of it would let us fix it |
 | R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | To do |
 | R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | To do |
 | R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | Built for the phone, for the next release (0.23.10): opening the chat, tapping the notice or coming back to the app clears it. On Windows the notice plugin can't remove them yet; they go when clicked or by themselves |
 | R27 | Start the app with or without the graphics card, for battery life on laptops | To do |
-| R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | To do: find the 391 ms one first |
+| R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Traced: the 391 ms is React drawing a large part of the page at once (probably at start or on opening a board), 77 ms is opening a board or chat from a click, 73 ms is reading the main code at start. Next: virtual lists (Q15) and splitting the start-up drawing |
 | R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
 | R30 | Boards need generous limits that you can raise, not limits you hit | Part of Q6: 24 MB now, then look at real board sizes |
 
