@@ -10,6 +10,7 @@ import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
+import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
@@ -117,12 +118,7 @@ function NewGoal() {
   return (
     <section aria-labelledby="new-goal" className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
       <h2 id="new-goal" className="text-sm font-semibold">New goal</h2>
-      <div role="radiogroup" aria-label="Kind of goal" className="flex flex-wrap gap-1.5">
-        {([["code", "Code (a git folder)"], ["general", "Research, writing or planning"]] as const).map(([k, label]) => (
-          <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)}
-            className={`${BTN} ${kind === k ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}>{label}</button>
-        ))}
-      </div>
+      <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code (a git folder)"], ["general", "Research, writing or planning"]]} /></div>
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
         <textarea className={`${INPUT} mt-1 min-h-[90px]`} value={description} onChange={(e) => setDescription(e.target.value)}
           placeholder={code ? "Get the phone app to parity with the desktop's settings screens" : "Find the best mirrorless camera under $1500 for travel"} />
