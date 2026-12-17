@@ -2211,10 +2211,11 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 :where(.mz-fields) .input:focus { border-color: var(--color-accent); }
 :where(.mz-fields-zone, .mz-fields-project) .input:focus { outline: none; }
 /* Find in a chat (MessageThread): every match drawn, and the current one. */
+/* The notice colour, not the accent: a match inside the user's own bubble (accent) still shows. */
 ::highlight(mz-find) {
-  background-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  background-color: color-mix(in srgb, var(--color-notice) 40%, transparent);
 }
 ::highlight(mz-find-now) {
-  background-color: var(--color-accent);
-  color: var(--color-bg);
+  background-color: var(--color-notice);
+  color: #000;
 }
