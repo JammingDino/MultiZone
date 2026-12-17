@@ -148,7 +148,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
 
   const btn = "grid h-7 w-7 place-items-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg)] hover:text-[var(--color-text)]";
   return (
-    <div role="region" aria-label="Zoom pad" className="absolute inset-x-2 bottom-2 z-20 flex h-[min(34%,220px)] flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-lg">
+    <div role="region" aria-label="Zoom pad" className="absolute inset-x-2 bottom-2 z-20 flex h-[min(34%,220px)] flex-col overflow-hidden mz-ink rounded-2xl bg-[var(--color-panel)]">
       <div className="flex items-center gap-0.5 px-1.5 py-1 text-xs">
         <button type="button" aria-label="Back along the line" title="Back along the line" onClick={back} className={btn}><ChevronLeft size={15} /></button>
         <button type="button" aria-label="On along the line" title="On along the line" onClick={advance} className={btn}><ChevronRight size={15} /></button>
