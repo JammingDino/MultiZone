@@ -45,10 +45,7 @@ function GoalsHome() {
       <div>
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> Goals</h1>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-          Give MultiZone a goal that takes days. A lead plans it and workers do each item. For code, each item is built on its own git
-          branch and merged into a goal branch when your tests pass; for research, writing or planning, each result goes on the goal's
-          board with its sources, and the lead judges the whole against your finish line. You rate and comment on the cards here; the
-          lead reads them at each check-in.
+          Hand over work that takes days. A lead plans it, workers do it, and you comment on the cards as they go.
         </p>
       </div>
       {goals && goals.length > 0 && (
@@ -155,11 +152,11 @@ function NewGoal() {
       </>}
       <div className="grid gap-3 sm:grid-cols-2">
         {code && (
-          <label className="block text-xs text-[var(--color-text-muted)]">Test command (the gate for merging)
+          <label className="block text-xs text-[var(--color-text-muted)]">Tests to pass before merging
             <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
           </label>
         )}
-        <label className="block text-xs text-[var(--color-text-muted)]">Spending cap, $ (suggested; empty = no cap)
+        <label className="block text-xs text-[var(--color-text-muted)]">Spending cap, $ (empty: no cap)
           <input className={`${INPUT} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} />
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Lead zone

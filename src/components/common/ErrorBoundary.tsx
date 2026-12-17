@@ -47,8 +47,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
           {this.props.label ? `${this.props.label} failed to open` : "Something failed to render"}
         </div>
         <p className="text-xs text-[var(--color-text-muted)]">
-          This is a bug in MultiZone, not something you did. The rest of the app is unaffected,
-          and trying again usually works. If it keeps happening, the details are what to report.
+          This is a bug in MultiZone, not something you did. Try again; if it keeps happening, report the details.
         </p>
         <details className="w-full text-left">
           <summary className="cursor-pointer text-center text-[11px] text-[var(--color-text-muted)]">Details</summary>

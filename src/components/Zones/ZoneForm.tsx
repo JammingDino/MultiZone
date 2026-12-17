@@ -1250,7 +1250,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {/* "Asked instead of acted": `nudge_ask` in the tool config; no key means unattended runs only. */}
           <label className="mb-2 flex items-center justify-between gap-3 text-sm">
             <span>
-              Nudge when the agent asks instead of acting
+              Nudge it to act
               <span className="block text-[11px] text-[var(--color-text-muted)]">
                 A reply that only asks “Shall I go ahead?” is sent back once.
               </span>
@@ -1551,7 +1551,7 @@ function CostGroup({ model, local }: { model: string; local: boolean }) {
             </div>
             <p className="text-[var(--color-text-muted)]">
               {!priced && local ? "Runs on your own computer, so it counts as free. " : ""}
-              Shared by every zone on this model. A provider-reported cost wins.{" "}
+              Shared by every zone on this model. A cost the provider reports is used first.{" "}
               <button type="button" onClick={() => setSettingsTab("usage")} className="text-[var(--color-accent)] hover:underline">All prices</button>
             </p>
           </>

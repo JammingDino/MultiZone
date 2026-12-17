@@ -1727,7 +1727,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Speed report",
-    "description": "How fast MultiZone starts and draws on this computer, and how much processor, graphics and memory it has used while open, with the computer's processor, graphics card and screens, as text to copy. It scrolls the open chat for two seconds to time it. It holds no chats, names or file paths, and nothing is sent anywhere.",
+    "description": "Startup, drawing, processor, graphics and memory figures for this computer, as text to copy. It scrolls the open chat for two seconds. It holds no chats, names or file paths, and nothing is sent anywhere.",
     "keywords": [
       "Measuring…",
       "Make a speed report",
