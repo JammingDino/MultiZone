@@ -618,7 +618,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "write folders",
       "network",
       "read files",
-      "Commands write only in the project, added folders and temp. They can still read files and use the network.",
+      "Commands write only in the project, added folders, temp and tool caches. They can still read files and use the network.",
       "Not on this OS yet: commands run with your normal rights.",
       "Unattended runs",
       "On for scheduled runs, compete and their sub-agents; off in ordinary chats.",
@@ -642,7 +642,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Agent browser",
-    "description": "Used by zones with browser tools, in a throwaway profile with none of your logins. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.",
+    "description": "Used by zones with browser tools, in a throwaway profile with none of your logins, deleted when it closes. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.",
     "keywords": [
       "chrome",
       "brave",
@@ -961,7 +961,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Google (Gmail and Calendar)",
-    "description": "Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent unless you turn on drafts below.",
+    "description": "Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent, even with drafts on below.",
     "keywords": [
       "oauth",
       "compose",
@@ -1704,7 +1704,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Chat locks",
-    "description": "Lock a chat from its right-click menu. The app password opens every locked chat, including ones with their own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.",
+    "description": "Lock a chat from its right-click menu. The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.",
     "keywords": [
       "idle",
       "tray",
@@ -1892,7 +1892,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "attached files",
       "This cannot be undone.",
-      "Permanently deletes all chats, zones, projects, tags, providers and files, then exits.",
+      "Permanently deletes all chats, zones, projects, tags, providers and attached files, then exits.",
       "Cancel",
       "Yes, delete everything and exit",
       "Deleting… the app will exit shortly."

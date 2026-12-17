@@ -443,7 +443,7 @@ export function AgentsTab() {
         <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           {IS_MAC
-            ? "Commands write only in the project, added folders and temp. They can still read files and use the network."
+            ? "Commands write only in the project, added folders, temp and tool caches. They can still read files and use the network."
             : "Not on this OS yet: commands run with your normal rights."}
         </p>
         <OptionCards
@@ -476,7 +476,7 @@ export function AgentsTab() {
       <section data-search="chrome|brave|edge|logins">
         <h3 className="mb-1 text-sm font-medium">Agent browser</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Used by zones with browser tools, in a throwaway profile with none of your logins. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.
+          Used by zones with browser tools, in a throwaway profile with none of your logins, deleted when it closes. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.
         </p>
         <input
           type="text"

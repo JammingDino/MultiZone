@@ -1279,7 +1279,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 Sandbox shell commands
                 <span className="block text-[11px] text-[var(--color-text-muted)]">
                   {IS_MAC
-                    ? "Commands write only in the project, added folders and temp."
+                    ? "Commands write only in the project, added folders, temp and tool caches."
                     : "Not available on this OS yet: commands run with your normal rights."}
                 </span>
               </span>

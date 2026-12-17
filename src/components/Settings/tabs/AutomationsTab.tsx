@@ -287,7 +287,7 @@ export function AutomationsTab() {
               <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password.</p>
+              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
               <Field label="Folder">
                 <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
               </Field>
@@ -382,7 +382,7 @@ export function AutomationsTab() {
           <Field label="Daily spend cap ($)">
             <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no cap" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
           </Field>
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">At the cap it pauses and tells you. Counts only models with a known price.</p>
+          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">At the cap it pauses and tells you. Counts only models whose price is set or reported by the provider.</p>
           <Field label="Max runs per hour">
             <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
           </Field>
@@ -580,7 +580,7 @@ function GoogleSection() {
     <section data-search="oauth|compose|send|draft|read-only">
       <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent unless you turn on drafts below.
+        Fires automations on new Gmail or events, and gives zones read-only Gmail and Calendar tools. Nothing is ever sent, even with drafts on below.
       </p>
       <Field label="Google OAuth client (JSON or client ID)">
         <textarea className={`${INPUT} min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}

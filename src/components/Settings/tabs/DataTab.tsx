@@ -362,7 +362,7 @@ export function DataTab() {
               <div>
                 <div className="font-medium text-[var(--color-danger)]">This cannot be undone.</div>
                 <div className="mt-0.5 text-[var(--color-text-muted)]">
-                  Permanently deletes all chats, zones, projects, tags, providers and files, then exits.
+                  Permanently deletes all chats, zones, projects, tags, providers and attached files, then exits.
                 </div>
               </div>
             </div>
@@ -724,7 +724,7 @@ function ChatLocksSection() {
     <section data-search="password|encrypted|idle|tray">
       <h3 className="mb-1 text-sm font-medium">Chat locks</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        Lock a chat from its right-click menu. The app password opens every locked chat, including ones with their own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.
+        Lock a chat from its right-click menu. The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.
       </p>
       <label className="mb-3 flex max-w-sm items-center justify-between gap-3 text-xs">
         <span>

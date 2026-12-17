@@ -148,7 +148,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
             setStarting((v) => !v);
             setCollapsed(false);
           }}
-          title="Open a terminal; the agent can use it too"
+          title="Open a terminal; the agent can see and use it too"
           className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
         >
           <Plus size={10} /> New
