@@ -74,7 +74,7 @@ export function installLongPress(): () => void {
   const onStart = (e: TouchEvent) => {
     swallowUntil = 0; // a fresh press is meant: only the held one's own click is dropped
     const t = e.target instanceof Element ? e.target : null;
-    if (e.touches.length !== 1 || !t || t.closest(NATIVE)) {
+    if (e.touches.length !== 1 || !t || t.closest(`canvas, ${NATIVE}`)) { // a board times its own hold, and slides from it
       press.cancel();
       press.fired = false;
       return;
@@ -95,7 +95,7 @@ export function installLongPress(): () => void {
     press.fired = false;
   };
   const cancel = () => press.cancel();
-  // A canvas (a board) times a held pen itself: there a still pen is also writing.
+  // A canvas (a board) times a held pen or finger itself: there a still pen is also writing.
   const onPenDown = (e: PointerEvent) => {
     if (e.pointerType === "pen") swallowUntil = 0;
     const t = e.target instanceof Element ? e.target : null;

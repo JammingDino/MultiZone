@@ -1,5 +1,6 @@
 import {
   isPermissionGranted,
+  removeActive,
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
@@ -62,7 +63,7 @@ async function ensurePermission(): Promise<boolean> {
  * notification is the louder half and is reserved for a window that is not
  * being looked at.
  */
-export async function notifyWaiting(title: string, body: string, flash = true): Promise<void> {
+export async function notifyWaiting(title: string, body: string, flash = true, chatId?: string): Promise<void> {
   if (await windowIsFocused()) return;
 
   if (flash) {
@@ -73,8 +74,30 @@ export async function notifyWaiting(title: string, body: string, flash = true): 
 
   if (!(await ensurePermission())) return;
   try {
-    sendNotification(body ? { title, body } : { title });
+    // The id is per chat, so opening the chat can take its notices away again.
+    sendNotification({ title, ...(body ? { body } : {}), ...(chatId ? { id: chatNoteId(chatId) } : {}) });
   } catch { /* a failed notification must never break the turn */ }
+}
+
+/**
+ * The system id every notice of one chat carries (FNV-1a, 31 bits). The phone's
+ * backend (`phone_notify.rs::chat_note_id`) computes the same number.
+ */
+export function chatNoteId(chatId: string): number {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(chatId)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h & 0x7fffffff;
+}
+
+/**
+ * Take a chat's notices out of the shade. Android removes them; the desktop
+ * notification plugin has no remove (Windows and macOS toasts go by themselves
+ * or when clicked), so there this quietly does nothing.
+ */
+export async function clearChatNotices(chatId: string): Promise<void> {
+  try {
+    await removeActive([{ id: chatNoteId(chatId) }]);
+  } catch { /* desktop plugin: not supported */ }
 }
 
 /**

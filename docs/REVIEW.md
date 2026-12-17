@@ -6,14 +6,12 @@ Claude keeps this list. You don't need to work through it: say what you think in
 
 ## 1. You said it isn't right yet
 
-From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has started.
+From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9 (17 Dec). "To do" means no work has started.
 
 | # | What you said | Where it is |
 |---|---|---|
-| R1 | **Urgent:** the board goes black once the pen is detected | Likely fix in 0.23.9. Only your laptop can confirm it |
-| R2 | Bottom bars don't line up with no keyboard attached | Built, for the next release (0.23.10). Yours to judge once you have it. |
 | R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | Built, for the next release (0.23.10). Yours to judge once you have it. Opacity is there too. |
-| R4 | The main page is overloaded and needs a redesign | Three designs ready, with pictures: see Q8. Nothing is built until you say yes |
+| R4 | The main page is overloaded and needs a redesign | You chose a mix of A and B, without the + button (Q8). To be built |
 | R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | Built, for the next release (0.23.10): **Open window** in the Browser pane, or the agent opens it, and you use the same page with mouse, keyboard, pen or touch. Not yet tried on Windows: the list is in BROWSER.md |
 | R6 | An agent must be able to set up all of automations, and of goals | Built, for the next release (0.23.10): an agent can find and set up every part of both. You still approve each one |
 | R7 | Labels and descriptions are too wordy | Built, for the next release (0.23.10): about 3,000 words cut, a quarter of the text in Settings. The home screen waits for Q8 |
@@ -23,8 +21,18 @@ From your handwritten review of 0.23.8 (16 Dec). "To do" means no work has start
 | R11 | Guest and user messages should look better | Built, for the next release (0.23.10): name, icon and colour on guests' messages |
 | R12 | Nowhere to set token cost for zones | Built, for the next release (0.23.10): a Cost section in the zone editor, under the model |
 | R13 | The notebook panel on a board can't be hidden or selected: "no good" | Built, for the next release (0.23.10). Yours to judge once you have it. It hides completely, moves to either side, and Stop stays in reach. |
-| R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | Read, and a design is ready with pictures: see Q11. Nothing is built until you say yes |
+| R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | Yes (Q11), with more: see R29. Speed trial first, then built |
 | R15 | Board export lacks Workings' settings | Built, for the next release (0.23.10). Yours to judge once you have it. There is a live preview of every page. |
+| R20 | **Touch:** hold, slide to a tool and let go selects text and brings up a copy menu instead (T1) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
+| R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
+| R22 | The zoom panel and the page bar overlap (maybe only your setup) | Not seen on the Mac at any width from 700 to 1,700, with 1 to 12 pages, touch on or off. A photo or screenshot of it would let us fix it |
+| R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | To do |
+| R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | To do |
+| R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | Built for the phone, for the next release (0.23.10): opening the chat, tapping the notice or coming back to the app clears it. On Windows the notice plugin can't remove them yet; they go when clicked or by themselves |
+| R27 | Start the app with or without the graphics card, for battery life on laptops | To do |
+| R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Traced: the 391 ms is React drawing a large part of the page at once (probably at start or on opening a board), 77 ms is opening a board or chat from a click, 73 ms is reading the main code at start. Next: virtual lists (Q15) and splitting the start-up drawing |
+| R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
+| R30 | Boards need generous limits that you can raise, not limits you hit | Part of Q6: 24 MB now, then look at real board sizes |
 
 Said earlier, still open:
 
@@ -33,7 +41,7 @@ Said earlier, still open:
 | R16 | The app uses too much processor and memory while open (16 Dec) | Both cut, for the next release (0.23.10). Processor: streaming while covered 34% to 7% of a core, moving backdrop 16% to 6%. Memory after an hour's use: 12% less in the Mac window, 38% less in the engine Windows uses; hidden for six minutes, 35 to 40% less. Our Mac tests; your laptop's Speed report (Settings > Data) after about an hour will show the real Windows result |
 | R17 | Switching chats didn't improve much (16 Dec) | Faster in 0.23.8 (55 to 15 ms in our test). A second try for 0.23.10: new chats draw what fills the window first (about 10% quicker), and a search hit lands without a jump. The 10 ms goal is not reached; showing only what's on screen in long lists is the next step (Q15) |
 | R18 | The whole app 100x faster, at startup and in use (15 Dec) | Part done in 0.23.8. Other native frameworks still to be tried |
-| R19 | Smart search barely ever works (16 Dec) | Better in 0.23.8, but it needs a search service to be dependable: see Q3 |
+| R19 | Smart search barely ever works (16 Dec) | Better in 0.23.8. You chose (Q3): keep the free engines, paid search only as a switch or your own key through MCP |
 
 ## 2. Waiting for your answer
 
@@ -41,47 +49,21 @@ Nothing here changes until you say.
 
 | # | Question | Claude suggests |
 |---|---|---|
-| Q1 | How should boards look: A Drafting, B Ink or C Named? (Pictures at the end of the web page) | B, Ink |
-| Q2 | Stay on React, and draw only what's on screen? | Yes |
-| Q3 | Which search service should web search use? And may Claude run five test searches on it? | Exa, and yes |
-| Q4 | Should new automations carry on by themselves after a restart? | Yes: it asks before repeating anything risky |
-| Q5 | Stop Android backing up the app's saved keys? Your chats would no longer come back that way on a new phone | No suggestion: your call |
-| Q6 | Keep the new board limit of 24 MB, up from 8? | Yes |
-| Q7 | Leave the app's own API token out of settings-backup.json? | Yes |
-| Q8 | Which home screen: A your own work under a calmer box, B one box with five starts, or C a log of your day? (Pictures at the end of the web page) | A |
-| Q9 | Move attach and folder behind a + button, in every chat too? One more click; drop and paste stay instant | Yes |
-| Q10 | Show the last line of each chat on the home screen? Others could read it over your shoulder; locked chats never show it | Yes, with a switch to show names only |
-| Q11 | Put live chats on boards as cards: ones you place by hand, and frames that fill themselves, with The Grid ready-made? (Pictures at the end of the web page) | Yes, by hand first, after a speed trial |
-| Q12 | An arrow into a chat hands that thing over with your next message, and never starts anything or spends money by itself? | Yes |
-| Q13 | Fold chats started on a board under the board's name in the sidebar? | Yes |
-| Q14 | On your 4K screen at 100%, everything in MultiZone looks small. Make it larger by default on big screens (you could still change it in Appearance)? | Yes, a little larger above about 2500 px wide, only until you set a size yourself |
-| Q15 | Speed: rewrite the interface in a native Rust toolkit? We tried ten (see docs/designs/native-renderer-trials.md). All are fast enough; none keeps everything (pen pressure, Android, the agent's browser) | No rewrite now. First, show only what's on screen in long lists (2 to 4 weeks), then read your laptop's Speed report. A board-only graphics-card surface could follow |
 
-**Only you can do these:** make the Google sign-in for Gmail and Calendar (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
+**Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
 ## 3. Built, but you haven't okayed it
 
 All in 0.23.8 unless it says otherwise.
 
-**Boards** (T1 to T8 are your 15 Dec review; the black screen stopped you checking them)
+**Boards**
 
-- T1: Hold, slide to a tool, let go
-- T2: Side, top and bottom panels fold away
 - T3: Style panel centred on the right edge
-- T4: One finger pans once you've used a pen
-- T5: Zoom glides and stays sharp
-- T6: A new board opens without the stutter
-- T7: Paste here takes a screenshot; the import button sits beside +
-- T8: Right-click or hold a board in a list for its options
 - T9: Controls feel as good as Workings or better
-- T10: Full boards keep up with your hand
 - T11: Drawings are kept when a save fails
-- T12: Workings' tools: symbols, calculator, stencils, dimensions, bending lines, importing its files
-- T13: Agents draw on boards and change what's there
 
 **Speed**
 
-- T14: Faster start
 - T15: Settings, the palette and sidebar search open faster
 
 **Working unattended**
@@ -100,28 +82,21 @@ All in 0.23.8 unless it says otherwise.
 
 **Sharing**
 
-- T24: Live shared chats, apart from the guest page (R9 to R11)
 - T25: Live shared boards, and joining one from your own app
-- T26: Public link for friends without Tailscale
 - T27: Packs, and a pack library from your GitHub repo
 - T28: The web app over Tailscale
 
 **Agents and safety**
 
 - T29: Secrets the model never sees
-- T30: You approve each MCP server's command
 - T31: Shell sandbox on the Mac
-- T32: Tools loaded only when needed
 - T33: Help for smaller models that get stuck
 - T34: Agents can't read your saved keys (commands outside the sandbox still can)
 
 **Phone**
 
 - T35: Exports save the whole file, and chats export as PDF
-- T36: Give a hosted MCP server's tools to a zone
 - T37: The phone on its own, synced with your computer
-- T38: Zones scroll, menus fit, the new icon (0.23.6)
-- T39: Keeps working with the screen off; a notice when a run finishes (0.23.6)
 - T40: Sharing to MultiZone, reading answers aloud, the offline card (0.23.7)
 - T41: Keys in the phone's secure store: built, but held back until tried on your phone
 
@@ -159,6 +134,36 @@ All in 0.23.8 unless it says otherwise.
 
 | When | What | Your words |
 |---|---|---|
+| 17 Dec | R26: the hold menu on a board already has Paste | "paste is there and works well!" |
+| 17 Dec | Q5: leave the app out of Android's Google backup (done for 0.23.10) | "q5 yes keep it out" |
+| 17 Dec | Q9: chats keep attach and folder where they are | "Q9 yes" |
+| 17 Dec | R1: the board no longer goes black on your laptop, with no settings changed, and works once the pen is used | "fixed on my laptop without having to change any settings" |
+| 17 Dec | R2: bottom bars line up with no keyboard attached (overlap now R22) | "That is now fixed" |
+| 17 Dec | Q1: boards look B, Ink. Clear the other looks out of the review | "Go with B, the ink one" |
+| 17 Dec | Q2: stay on React and draw only what's on screen; nothing else for now | "that's the test for now" |
+| 17 Dec | Q3: keep the free search engines; paid ones an optional switch, or your own key through MCP | "what we've got at the moment lines up the best with the design philosophy" |
+| 17 Dec | Q4: automations restart themselves or carry on after a restart | "yes" |
+| 17 Dec | Q6: 24 MB board limit, then look at real board sizes and make files smaller; limits you can raise | "24 seems reasonable" |
+| 17 Dec | Q7: leave the app's own API token out of settings-backup.json | "yes" |
+| 17 Dec | Q8: home screen a mix of A and B (A for someone new; C's "day so far" after picking up the goal), no + button; Claude may improve on it | "a mix of A and B the best" |
+| 17 Dec | Q10: last line of each chat on the home screen, with a switch for names only | "The answer you've got there is already good" |
+| 17 Dec | Q11: live chats on boards, The Grid included (more in R29) | "previews you've made for it look super good" |
+| 17 Dec | Q12: an arrow into a chat hands that thing over; the start of a visual, n8n-style workflow | "definitely I like that" |
+| 17 Dec | Q13: chats started on a board fold under its name, and more: widgets and windows on boards | "yes" |
+| 17 Dec | T2: panels fold away (apart from the notebook, R13), and full screen hides them all | "nice" |
+| 17 Dec | T5: zoom glides and stays sharp (fingers aside, R21) | "looks very good" |
+| 17 Dec | T6: a new board opens much faster | "feels like the app's just working" |
+| 17 Dec | T7: paste a screenshot | "major improvement" |
+| 17 Dec | T8: right-click and hold both show options | yes |
+| 17 Dec | T10: full boards keep up, drawing sharp (panning aside, R21) | "nice and sharp" |
+| 17 Dec | T13: agents draw on boards | yes |
+| 17 Dec | T14: faster start | "an improvement" |
+| 17 Dec | T24, T26: live shared chats; public link | "good" |
+| 17 Dec | T32: tools loaded only when needed | "heaps good" |
+| 17 Dec | T36, T38, T39: hosted MCP on the phone; zones, menus, icon; works with the screen off | "works", "good" |
+| 17 Dec | Q15: build only what's on screen in long lists now (about 4 to 8 hours of one worker); a native rewrite only if your laptop still feels slow afterwards | "A now, B later if needed" |
+| 17 Dec | Q14: keep MultiZone's size on big screens as it is | "Q14: no" |
+| 17 Dec | Polish rounds 1 and 2; more rounds wanted | "The polish rounds look good, but we will need more of them" |
 | 16 Dec | "Try it" list in What's New. Keep it as it is | "Love this section of the app" |
 | 16 Dec | Smart fetch | "works reliably" |
 | 15 Dec | Web app plan: phase 1, full power on Tailscale only, sign out after 30 days | Your four answers |

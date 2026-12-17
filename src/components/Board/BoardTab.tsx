@@ -257,7 +257,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const stencilSnap = useRef<{ h: Extract<StencilHit, { what: "edge" }>; off: number } | null>(null);
   const [dropper, setDropper] = useState(false); // the eyedropper is in hand: the next press takes the colour under it
   const touchIds = useRef(new Set<number>()); // the pointers that are fingers
-  const penAt = useRef(-1e9), palms = useRef(new Set<number>()); // when the pen was last seen; touches taken for a resting palm
+  const penAt = useRef(-1e9), penOnAt = useRef(-1e9), palms = useRef(new Set<number>()); // when the pen was last seen, and last on the board; touches taken for a resting palm
   const ptrKind = useRef("mouse"); // the last press's pointer type: how near counts as on an item
   const oneTap = useRef<(Tap & { id: number; moved: boolean }) | null>(null), lastTap = useRef<Tap | null>(null), dblAt = useRef(-1e9); // a pen or finger's own double tap
   const coarseNow = () => ptrKind.current !== "mouse"; // a pen or finger last: bigger handles, as the original's
@@ -1837,6 +1837,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     e.preventDefault();
     const n = e.nativeEvent as MouseEvent & { pointerType?: string };
     if (n.isTrusted && n.pointerType !== "touch") return; // a real right click is handled on press
+    if (n.isTrusted && !pointers.current.size) return; // the browser's long press on a touch the board set aside (a palm): no menu
     if (prefs.current.boardHoldMenu === false || slide.current || (n.isTrusted && (holdMenu.current || rightAt.current || ctxOpen.current))) return; // our own hold timer has it
     const now = [...pointers.current.values()][0], d = downAt.current;
     if (now && d && Math.hypot(now.x - d.x, now.y - d.y) > 4) return; // drew, then held: that is the snap to a shape, not the menu
@@ -2226,10 +2227,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   /** Whether one finger moves the board now: the setting, live; on "auto" once a pen has been used here, or the board was set to. */
   const fingerPans = () => { const t = prefs.current.boardTouch; return t === "pan" || (t !== "draw" && (metaRef.current.touch === "pan" || penSeen())); };
-  const isPalm = (e: { width: number; height: number }) => Math.max(e.width, e.height) > 70; // css px
+  const isPalm = (e: { width: number; height: number }) => Math.max(e.width, e.height) > 120; // css px: a palm is 30 mm and more; a pressed fingertip or thumb on a Surface at 150% is 70 to 100 px
+  /** The fingers down have moved the board: a hand panning or zooming, not one resting. */
+  const handMoved = () => { const g = gesture.current, v = view.current, f = touchFrom.current; return (g === "pan" || g === "pinch") && (Math.hypot(v.x - f.x, v.y - f.y) > 6 || Math.abs(Math.log(v.z / f.z)) > 0.02); };
   const touchFrom = useRef<View>({ x: 0, y: 0, z: 1 }); // the view before the fingers now down moved it
   /** A pen has come, or a contact has spread: the touches down are the hand that holds it. What they had begun is undone. */
-  const palmDown = () => {
+  const palmDown = (hover = false) => {
+    if (hover && (gesture.current === "pan" || gesture.current === "pinch")) { clearHoldMenu(); return; } // pen in hand, a finger pans: a resting palm is taken when the pen touches down
     const ids = [...pointers.current.keys()].filter((id) => touchIds.current.has(id));
     if (!ids.length) return;
     for (const id of ids) { pointers.current.delete(id); touchIds.current.delete(id); palms.current.add(id); }
@@ -2308,8 +2312,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     view.current = view.current; // a press catches a board still gliding
     panWay.current = [];
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
-    if (e.pointerType === "pen") { penAt.current = performance.now(); palmDown(); penSeen(true); }
-    if (e.pointerType === "touch" && (performance.now() - penAt.current < 1000 || isPalm(e))) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
+    if (e.pointerType === "pen") { penAt.current = penOnAt.current = performance.now(); palmDown(); penSeen(true); }
+    if (e.pointerType === "touch" && (performance.now() - (fingerPans() ? penOnAt : penAt).current < 1000 || isPalm(e))) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
     if (e.pointerType === "touch") { if (!pointers.current.size) touchFrom.current = view.current; touchIds.current.add(e.pointerId); if (touchIds.current.size > 12) touchIds.current = new Set([e.pointerId]); }
     tapDown(e);
     oneTap.current = pointers.current.size === 0 && e.button === 0 ? { id: e.pointerId, kind: e.pointerType, ...at(e), t0: performance.now(), t1: 0, moved: false } : null;
@@ -2559,7 +2563,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === "pen") { penAt.current = performance.now(); palmDown(); } // hovering counts: the hand is down with it
+    if (e.pointerType === "pen") { penAt.current = performance.now(); if (e.buttons) penOnAt.current = penAt.current; palmDown(e.buttons === 0); } // hovering counts: the hand is down with it
     if (palms.current.has(e.pointerId)) return;
     const sl = slide.current;
     if (sl) {
@@ -2569,7 +2573,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (sl.moved && !sl.raf) slideTo();
       return;
     }
-    if (e.pointerType === "touch" && pointers.current.has(e.pointerId) && isPalm(e)) { palmDown(); return; } // it landed as a fingertip and spread: the hand
+    if (e.pointerType === "touch" && pointers.current.has(e.pointerId) && isPalm(e) && !handMoved()) { palmDown(); return; } // it landed as a fingertip and spread: the hand (a finger that pans may spread as it presses)
     const sg = stencilDrag.current, stc = stencil.current;
     if (sg && sg.id === e.pointerId && stc) {
       const p = at(e), v = view.current;
