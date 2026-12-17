@@ -14,6 +14,16 @@ pub fn set_app_visible(visible: bool) {
     VISIBLE.store(visible, Ordering::Relaxed);
 }
 
+/// The system id of a chat's notices (FNV-1a, 31 bits), the same as `chatNoteId` in
+/// `src/lib/notify.ts`, so the page can remove what the backend posted.
+pub fn chat_note_id(chat_id: &str) -> i32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in chat_id.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    (h & 0x7fff_ffff) as i32
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     /// Needs the user: an approval or a question.
@@ -73,7 +83,7 @@ pub async fn notify(app: &tauri::AppHandle, db: &sqlx::SqlitePool, chat_id: &str
         } else {
             title.to_string()
         };
-        let mut n = app.notification().builder().title(title_text);
+        let mut n = app.notification().builder().id(chat_note_id(chat_id)).title(title_text);
         if preview && !body.is_empty() {
             n = n.body(body);
         }
@@ -86,6 +96,15 @@ pub async fn notify(app: &tauri::AppHandle, db: &sqlx::SqlitePool, chat_id: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_has_one_stable_id_matching_the_page() {
+        assert_eq!(chat_note_id("abc"), chat_note_id("abc"));
+        assert_ne!(chat_note_id("abc"), chat_note_id("abd"));
+        // Same vectors as scripts/notify.test.mjs.
+        assert_eq!(chat_note_id("a"), 0x640c_292c);
+        assert!(chat_note_id("x") >= 0);
+    }
 
     #[test]
     fn both_kinds_default_on_and_follow_the_settings() {

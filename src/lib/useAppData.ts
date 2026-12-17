@@ -8,7 +8,7 @@ import { planIntake, type ShareIntake } from "@/lib/shareIntake";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
-import { notifyWaiting } from "@/lib/notify";
+import { clearChatNotices, notifyWaiting } from "@/lib/notify";
 
 let primed = false;
 
@@ -134,6 +134,16 @@ export function useAppData() {
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
     });
     return () => { unlisten.then((fn) => fn()); };
+  }, []);
+
+  // Opening a chat (or coming back to the app showing it) takes its notices out of the shade.
+  useEffect(() => {
+    const clear = () => { const id = useApp.getState().activeChatId; if (id && !document.hidden) void clearChatNotices(id); };
+    const off = useApp.subscribe((s, p) => { if (s.activeChatId !== p.activeChatId) clear(); });
+    document.addEventListener("visibilitychange", clear);
+    window.addEventListener("focus", clear);
+    clear();
+    return () => { off(); document.removeEventListener("visibilitychange", clear); window.removeEventListener("focus", clear); };
   }, []);
 
   // A goal that needs the user, or checked in, says so (docs/GOALS.md): on the desktop and on a paired phone.
