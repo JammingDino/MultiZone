@@ -6,7 +6,8 @@ surface, a rubric to mark each one, what good apps do better, and the marks roun
 Pictures live outside the repo (they show test data): `scratchpad/polish/roundN/<surface>--<variant>.png`, with the
 same names every round, so a second marker can compare them blind. Variants: `laptop` (1600×1067 at 1.5×), `4k`
 (3840×2160 at 1×) and `phone` (390 px, touch), each `dark` and `light`. The harness scripts are `w4p-sweep.mjs`
-(every surface) and `w4p-firstrun.sh` (first run, on a fresh profile).
+(every surface) and `w4p-firstrun.sh` (first run, on a fresh profile). The test profile has ten chats (one shared with two guests,
+one failed), two boards, a paused goal, and no projects or automations, so those two show their empty states.
 
 ## Surfaces
 
@@ -70,4 +71,73 @@ answered with a "just a moment" check and was skipped, as was Raycast's manual (
 
 ## Marks
 
-(Filled in below, round by round.)
+Marked by the worker who made the changes (w4, 17 Dec), from the laptop pictures first and the 4K and phone ones for
+fit. Each mark is the mean of the eight criteria. A second, blind marking of the same pictures is still to come; trust
+it over these where they differ.
+
+| Surface | Round 0 | Round 1 | Round 2 |
+|---|---|---|---|
+| 01 Home | 6.6 | 6.8 | 6.8 |
+| 02 Sidebar | 7.0 | 7.0 | 7.0 |
+| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 |
+| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 |
+| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 |
+| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 |
+| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 |
+| 08 Tabs and panes | 6.3 | 7.1 | 7.1 |
+| 09 First run | 6.6 | 6.7 | 7.3 |
+| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 |
+| 11 Zone editor | 6.4 | 7.1 | 7.1 |
+| 12 Goals | 6.9 | 7.0 | 7.0 |
+| 13 Automations | 6.1 | 7.0 | 7.0 |
+| 14 Everything | 6.8 | 6.9 | 6.9 |
+| 15 Command palette | 7.5 | 7.6 | 7.6 |
+| 16 Projects | 6.0 | 6.7 | 7.1 |
+| 17 Board | 6.4 | 6.5 | 6.5 |
+| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 |
+| 19 Board: notebook | 6.4 | 6.5 | 6.5 |
+| 20 Board: export | 6.9 | 6.9 | 6.9 |
+| 21 Browser pane | 6.0 | 7.0 | 7.0 |
+| 22 Help | 6.8 | 6.8 | 7.3 |
+| 23 Notices | 7.1 | 7.3 | 7.3 |
+| 30 Guest page | 7.4 | 7.4 | 7.4 |
+| **Mean** | **6.71** | **7.01** | **7.08** |
+## What each round changed
+
+**Round 0 (the app as it was, 0.23.10 work branch).** Lowest: Projects and the browser pane (6.0: a grey sentence for
+an empty state, cut tab names), Automations (6.1: no list and no word when there are none; Settings' fixed 980×700 box
+cut its rail on a laptop and was tiny on a 4K screen), tabs and panes (6.3: "Thi…", "Ter…" and "»1" in every
+sections pane at laptop size). Boards 6.4: two bar sets plus floating panels; on the phone the notebook covers the
+tools. Best: the palette (7.5) and the guest page (7.4).
+
+**Round 1 (shared pieces first).**
+- Sections behind the selected one show their icon, not a cut name, in any pane under 560 px (was 360): no more
+  "Thi…", "Ter…" or "»1" on a laptop.
+- Settings, the zone editor, Projects and the other workspace panels grow with the window (clamp 700–1100 px tall,
+  980–1440 px wide) instead of a fixed 980×700.
+- 35 buttons and badges painted white on the raw accent (2.8:1) now use the shared AA fill.
+- The zone library's Install buttons drop their per-zone bright colours: the outlined button Configure uses, and the
+  shared filled one for Install team.
+- One `EmptyState` (icon, short title, one line) for sections with no chat, the browser pane, an empty folder,
+  Projects, MCP and Automations.
+- Phone: Quick and Add zones get a row of their own under the composer's buttons, instead of breaking onto two
+  lines or lying under the folder button.
+
+**Round 2.**
+- First run lists four free services and "4 more free" instead of eight two-line rows; the whole form is on the
+  first laptop screen.
+- Help is one grouped list with turning chevrons instead of a stack of boxes with + and –, and says so when nothing
+  matches.
+- Projects with none has a New project button in the middle; "New Project" is "New project", as the sidebar says.
+- Secrets and Memory use the same empty state.
+
+## Not done, and why
+
+- **Boards (6.5)** gain least: their look waits for Q1. On the phone the notebook panel covers the tool rail; it
+  should become a bottom sheet once the direction is chosen. The sweep cannot reach Paper and pen, Notebook or Export
+  on the phone (they sit behind the board's ⋯ menu), so those phone pictures show the plain board.
+- **Home (6.8)** waits for Q8–Q10; only the phone composer row changed.
+- **The slash menu (6.7)** keeps its gradient on the selected row: it follows the message bubble style on purpose.
+- **4K at 100%**: everything is small, not only the panels. A larger default scale on big screens is a behaviour
+  change, left for a decision.
+- **Motion** was marked from code and stills only (Chromium at 60 Hz); not measured at 120 or 240 Hz here.
