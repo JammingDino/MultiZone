@@ -10,7 +10,7 @@ import { useInFront } from "@/lib/paneChat";
 
 const BTN = "flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-[11px] disabled:opacity-60";
 const PLAIN = `${BTN} border-[var(--color-border)] hover:bg-[var(--color-panel-hover)]`;
-const MAIN = `${BTN} border-[var(--color-accent)] text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]`;
+const MAIN = `${BTN} border-transparent bg-[var(--color-accent)] font-medium text-[var(--color-accent-text,#fff)] hover:brightness-110`;
 
 /**
  * The one thing to press about the browser's window: open it, or, while you
@@ -115,7 +115,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
         </button>
       </div>
       <div className={`flex flex-wrap items-center gap-1.5 rounded border px-2 py-1.5 ${view.takenOver ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} data-testid="browser-who">
-        <p className="min-w-[11rem] flex-1 text-xs" aria-live="polite">
+        <p className="w-full text-xs" aria-live="polite">
           <span className="font-medium">{view.takenOver ? "You have the browser" : "The agent has the browser"}</span>
           <span className="text-[var(--color-text-muted)]">
             {view.takenOver ? `${view.shown ? `, ${where}` : ""}. The agent waits.` : view.shown ? `, ${where}. Click or type there to take it.` : ". Use it yourself:"}

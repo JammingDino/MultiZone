@@ -104,6 +104,9 @@ fn candidates() -> Vec<PathBuf> {
 
 // ── The DevTools connection ──────────────────────────────────────────────────
 
+/// The steps that do something to the page they were aimed at.
+const ACTS: [&str; 5] = ["browser_click", "browser_type", "browser_key", "browser_upload", "browser_back"];
+
 /// Who has the browser. Shared with its DevTools connections, which notice the
 /// person's own clicks and keys in the visible window.
 #[derive(Default)]
@@ -113,6 +116,8 @@ pub struct Hands {
     pub taken: AtomicBool,
     /// The user has had the browser since the agent's last step, so it must look again before acting.
     touched: AtomicBool,
+    /// Steps let past the submit approval because the user had the browser: they never run ([`Hands::may_act`]).
+    unasked: std::sync::Mutex<Vec<String>>,
     /// It is a window on this computer's screen, not headless.
     shown: AtomicBool,
     /// An unattended run waits for the user's yes to show it: not idle.
@@ -136,6 +141,24 @@ impl Hands {
     fn take(&self) {
         self.taken.store(true, Ordering::SeqCst);
         self.touched.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the step about to act would land on a page the user has had since, and so will not
+    /// run. Nobody is asked to approve it then: it is noted here, and skipped whatever happens next.
+    fn skips(&self, tool: &str) -> bool {
+        let skip = Self::on(&self.taken) || Self::on(&self.touched);
+        if skip {
+            self.unasked.lock().unwrap().push(tool.to_string());
+        }
+        skip
+    }
+
+    /// `false` when this step was aimed (or approved) at the page as it was before the user had it. Asked once a step.
+    fn may_act(&self, tool: &str) -> bool {
+        let mut u = self.unasked.lock().unwrap();
+        let noted = u.iter().position(|t| t == tool).map(|i| u.remove(i)).is_some();
+        let touched = self.touched.swap(false, Ordering::SeqCst);
+        !(noted || touched && ACTS.contains(&tool))
     }
 
     /// A click, tap or key reached the page in the visible window. Not ours, then it is the
@@ -199,6 +222,13 @@ impl Cdp {
                     if hd.felt() {
                         changed(&hd.chat);
                     }
+                } else if v["method"] == "Runtime.executionContextCreated" && v["params"]["context"]["name"] == window::WORLD {
+                    // A page of a new process has the listener but not the binding: put it in each world as it is made.
+                    let mut msg = json!({ "id": 0, "method": "Runtime.addBinding", "params": { "name": window::BINDING, "executionContextId": v["params"]["context"]["id"] } });
+                    if let Some(sid) = v["sessionId"].as_str() {
+                        msg["sessionId"] = json!(sid);
+                    }
+                    let _ = t.send(Message::text(msg.to_string()));
                 } else if v["method"] == "Page.javascriptDialogOpening" {
                     // In the window, with the user driving, the dialog is theirs to answer.
                     if Hands::on(&hd.shown) && Hands::on(&hd.taken) {
@@ -246,7 +276,7 @@ impl Cdp {
     async fn input(&self, method: &str, params: Value) -> Result<(), String> {
         self.hands.own.fetch_add(1, Ordering::SeqCst);
         let r = self.call(method, params).await;
-        self.hands.own_until.store(now_ms() + 300, Ordering::SeqCst);
+        self.hands.own_until.store(now_ms() + 150, Ordering::SeqCst);
         self.hands.own.fetch_sub(1, Ordering::SeqCst);
         r.map(|_| ())
     }
@@ -495,11 +525,14 @@ struct Tab {
 }
 
 async fn page_targets(port: u16) -> Vec<Tab> {
-    // No proxy: a system proxy must never see the browser's control socket.
-    let Ok(http) = reqwest::Client::builder().no_proxy().build() else { return vec![] };
-    let Ok(list) = http.get(format!("http://127.0.0.1:{port}/json/list")).send().await else { return vec![] };
-    let Ok(v) = list.json::<Value>().await else { return vec![] };
-    v.as_array()
+    targets(port).await.unwrap_or_default()
+}
+
+/// The open tabs; `None` when the browser did not answer, which is not the same as having none.
+async fn targets(port: u16) -> Option<Vec<Tab>> {
+    let v = devtools(port, "list").await?;
+    let tabs = v
+        .as_array()
         .into_iter()
         .flatten()
         .filter(|t| t["type"] == "page")
@@ -511,7 +544,15 @@ async fn page_targets(port: u16) -> Vec<Tab> {
                 ws: t["webSocketDebuggerUrl"].as_str()?.to_string(),
             })
         })
-        .collect()
+        .collect();
+    Some(tabs)
+}
+
+/// `GET /json/<what>` of the browser's DevTools port.
+async fn devtools(port: u16, what: &str) -> Option<Value> {
+    // No proxy: a system proxy must never see the browser's control socket.
+    let http = reqwest::Client::builder().no_proxy().build().ok()?;
+    http.get(format!("http://127.0.0.1:{port}/json/{what}")).send().await.ok()?.json().await.ok()
 }
 
 /// Close the chat's browser and delete its profile. `Some(deleted)` when there
@@ -777,7 +818,7 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     if tool == "browser_upload" {
         let names: Vec<&str> = args["files"].as_array()?.iter().filter_map(Value::as_str).collect();
-        let h = get(chat_id).await?;
+        let h = get(chat_id).await.filter(|h| !h.hands.skips(tool))?;
         let url = h.inner.lock().await.where_().await.0;
         let on = url.split('?').next().unwrap_or("").trim_start_matches("https://").trim_start_matches("http://").to_string();
         return Some(format!("Uploads {} on {on}", names.join(", ")));
@@ -788,7 +829,7 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
         "browser_type" if args["enter"] == true => Act::Enter,
         _ => return None,
     };
-    let h = get(chat_id).await?;
+    let h = get(chat_id).await.filter(|h| !h.hands.skips(tool))?;
     let s = h.inner.lock().await;
     let frames = s.frames().await;
     let active = matches!(tool, "browser_key") || (tool == "browser_type" && args.get("ref").is_none() && args.get("field").is_none());
@@ -1164,10 +1205,8 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         }
         _ => {}
     }
-    let touched = h.hands.touched.swap(false, Ordering::SeqCst);
-    // What this step was aimed at (and any approval it has) belongs to the page as it was before
-    // the user had it, so it does not run on the page as it is now.
-    if touched && matches!(tool, "browser_click" | "browser_type" | "browser_key" | "browser_upload" | "browser_back") {
+    let touched = Hands::on(&h.hands.touched);
+    if !h.hands.may_act(tool) {
         let (url, title) = s.where_().await;
         return Ok((json!({ "skipped": true, "url": url, "title": title, "note": "The user had the browser and has handed it back, so this step was NOT done: the page may have changed. Call browser_look, then decide the next step." }), None));
     }

@@ -4,6 +4,7 @@ import { browserShot } from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useBrowserState } from "@/lib/browserState";
 import { usePaneChatId } from "@/lib/paneChat";
+import { onComputer } from "@/lib/remote/transport";
 import { BrowserWindowButton } from "@/components/Workspace/BrowserPanel";
 
 /**
@@ -31,7 +32,7 @@ export function BrowserVisual({ name, args, result }: { name: string; args: any;
   const elements = Array.isArray(result.elements) ? result.elements.length : null;
   const what =
     result.skipped ? "Not done: you had the browser" :
-    name === "browser_show" ? "Opened the browser in its own window" :
+    name === "browser_show" ? (onComputer() ? "Opened the browser in its own window" : "Opened the browser window on the computer running MultiZone") :
     name === "browser_hide" ? "Hid the browser window" :
     name === "browser_click" ? `Clicked ${quote(result.clicked ?? args?.text ?? (args?.ref != null ? `[${args.ref}]` : ""))}` :
     name === "browser_type" ? `Typed ${quote(result.typed)}${args?.enter ? " and pressed Enter" : ""}` :
@@ -48,10 +49,10 @@ export function BrowserVisual({ name, args, result }: { name: string; args: any;
 
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] text-xs" data-testid="browser-step">
-      <div className="flex items-center gap-1.5 border-b border-[var(--color-border)] px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--color-border)] px-2 py-1.5">
         <Globe size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-        <span className="shrink-0 font-medium">{what}</span>
-        {url && <span className="min-w-0 truncate text-[var(--color-text-muted)]" title={url}>{title || url}</span>}
+        <span className="max-w-[calc(100%-1.25rem)] truncate font-medium" title={what}>{what}</span>
+        {url && <span className="min-w-0 flex-[1_1_6rem] truncate text-[var(--color-text-muted)]" title={url}>{title || url}</span>}
         {name !== "browser_close" && (
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {chatId && browser?.open && <BrowserWindowButton chatId={chatId} view={browser} />}

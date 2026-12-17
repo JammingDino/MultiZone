@@ -15,18 +15,18 @@ use super::*;
 
 /// What the page's world calls to say the user clicked or typed (never what).
 pub(super) const BINDING: &str = "mzHand";
-const WORLD: &str = "mz-hand";
+pub(super) const WORLD: &str = "mz-hand";
 
 pub(super) const IS_HIDDEN: &str = "None. The browser is hidden: the user has no window to look for, only a live picture in this chat's Browser pane. To give them a window, call browser_show.";
 pub(super) const IS_SHOWN: &str = "On the user's screen, on the computer running MultiZone.";
 
 /// How a visible page tells us of the user's own click, tap or key: a listener in a world of its
-/// own, which the page cannot see, calling a binding without a word about the event.
-pub(super) fn feel() -> [(&'static str, Value); 3] {
+/// own, which the page cannot see, calling a binding (put there as each such world is made)
+/// without a word about the event.
+pub(super) fn feel() -> [(&'static str, Value); 2] {
     let source = format!("for (const t of ['pointerdown', 'keydown']) addEventListener(t, (e) => {{ if (e.isTrusted) {BINDING}(''); }}, true);");
     [
-        ("Runtime.enable", json!({})), // without it no binding is ever heard
-        ("Runtime.addBinding", json!({ "name": BINDING, "executionContextName": WORLD })),
+        ("Runtime.enable", json!({})), // without it we hear of neither the worlds nor the binding
         ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source, "worldName": WORLD, "runImmediately": true })),
     ]
 }
@@ -116,7 +116,7 @@ fn settable(mut c: Value) -> Value {
 impl Session {
     /// The window is gone: its last tab closed, or the whole browser with it.
     pub(super) async fn gone(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None)) || page_targets(self.port).await.is_empty()
+        !matches!(self.child.try_wait(), Ok(None)) || targets(self.port).await.is_some_and(|t| t.is_empty())
     }
 
     /// Ask one tab something on a connection of its own, which nothing on the page can hold up for long.
@@ -213,13 +213,13 @@ impl Session {
         let asked = tokio::time::timeout(Duration::from_secs(2), self.cdp.call("Browser.close", json!({}))).await;
         if !matches!(asked, Ok(Ok(_))) {
             // Its page is gone (the user closed the window) but on macOS the browser is not: ask the browser itself.
-            if let Some(ws) = browser_socket(self.port).await {
-                if let Ok(c) = Cdp::connect(&ws, Default::default(), self.cdp.hands.clone()).await {
+            if let Some(v) = devtools(self.port, "version").await {
+                if let Ok(c) = Cdp::connect(v["webSocketDebuggerUrl"].as_str().unwrap_or(""), Default::default(), self.cdp.hands.clone()).await {
                     let _ = tokio::time::timeout(Duration::from_secs(2), c.call("Browser.close", json!({}))).await;
                 }
             }
         }
-        if tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await.is_err() {
+        if tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await.is_err() {
             let _ = self.child.kill().await;
         }
     }
@@ -248,12 +248,6 @@ impl Session {
         }
         self.snap = snap;
     }
-}
-
-async fn browser_socket(port: u16) -> Option<String> {
-    let http = reqwest::Client::builder().no_proxy().build().ok()?;
-    let v: Value = http.get(format!("http://127.0.0.1:{port}/json/version")).send().await.ok()?.json().await.ok()?;
-    v["webSocketDebuggerUrl"].as_str().map(String::from)
 }
 
 // ── Show and hide ────────────────────────────────────────────────────────────
@@ -416,8 +410,22 @@ mod tests {
     }
 
     #[test]
+    fn a_step_aimed_before_the_user_had_it_never_runs_after() {
+        let h = Hands::default();
+        assert!(!h.skips("browser_click") && h.may_act("browser_click"), "nobody touched it: asked and run as ever");
+        h.take();
+        assert!(h.skips("browser_click"), "nobody is asked to approve a click that won't run");
+        h.taken.store(false, Ordering::SeqCst);
+        assert!(h.may_act("browser_look"), "looking is how the agent finds out");
+        assert!(!h.may_act("browser_click"), "the click nobody approved is skipped even after another step looked");
+        assert!(h.may_act("browser_click"), "the next one is new, and was asked about");
+        h.take();
+        assert!(!h.may_act("browser_key"), "one approved before they took it doesn't run either");
+    }
+
+    #[test]
     fn what_tells_us_of_a_click_never_says_what_was_typed() {
-        let js = feel()[2].1["source"].as_str().unwrap().to_string();
+        let js = feel()[1].1["source"].as_str().unwrap().to_string();
         assert!(js.contains("mzHand('')") && !js.contains(".key") && !js.contains("value"), "{js}");
         assert!(FIELDS.contains("password|hidden|file") && FIELDS.contains("one-time-code"), "nor does the snapshot hold a password or code");
     }
