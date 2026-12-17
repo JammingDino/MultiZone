@@ -113,6 +113,7 @@ All in 0.23.8 unless it says otherwise.
 - T63: Polish, round 1: icons for the tabs beside a chat, bigger Settings and editor windows, readable blue buttons, one look for empty places, a shorter first run. Marked blind 6.2 to 6.9 out of 10 (0.23.10)
 - T64: Polish, round 2: no text under 11 px, Knowledge in cards with readable paths, shorter Skills and help text, and on a phone the board's notebook no longer covers the tools (0.23.10)
 - T65: On a huge board, an agent's change no longer stops the page for most of a second, its pictures for an agent come twice as fast, and if the app is killed you lose at most about a second of drawing (0.23.10)
+- T66: Polish, round 3: the Settings list fits a laptop, whole page names on the phone board, a goal's kind as one clear choice, a shorter Gmail drafts line, the empty browser centred, and Everything lists each chat once (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
