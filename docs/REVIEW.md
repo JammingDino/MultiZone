@@ -23,8 +23,8 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R13 | The notebook panel on a board can't be hidden or selected: "no good" | Built, for the next release (0.23.10). Yours to judge once you have it. It hides completely, moves to either side, and Stop stays in reach. |
 | R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | Yes (Q11), with more: see R29. Speed trial first, then built |
 | R15 | Board export lacks Workings' settings | Built, for the next release (0.23.10). Yours to judge once you have it. There is a live preview of every page. |
-| R20 | **Touch:** hold, slide to a tool and let go selects text and brings up a copy menu instead (T1) | To do, first after the 8 am reset |
-| R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | To do, first after the 8 am reset |
+| R20 | **Touch:** hold, slide to a tool and let go selects text and brings up a copy menu instead (T1) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
+| R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
 | R22 | The zoom panel and the page bar overlap (maybe only your setup) | To do |
 | R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | To do |
 | R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | To do |
