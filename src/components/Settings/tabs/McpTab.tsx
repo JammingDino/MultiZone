@@ -250,7 +250,7 @@ export function McpTab() {
                     Runs: <span className="font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
                     {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
                   </div>
-                  <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command asks again.</div>
+                  <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
                   <button onClick={() => approve(s)} className="mt-1.5 rounded border border-amber-500/60 px-2 py-1 coarse:min-h-10 hover:bg-amber-500/20">Approve this command</button>
                 </div>
               )}
