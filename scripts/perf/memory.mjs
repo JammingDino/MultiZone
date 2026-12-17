@@ -2,7 +2,7 @@
 // What MultiZone holds in memory while it is open, state by state (docs/PERFORMANCE_IDLE.md, "Memory, state by state"): the
 // Rust process and the page, on a heavy profile (3,000 chats, 300 boards, a 2,000-message chat, a 10,000-stroke board).
 //
-//   node scripts/perf/memory.mjs <app-binary> [--profile memperf] [--dist <folder>] [--window] [--chats 120] [--hidden 180] [--out f.json]
+//   node scripts/perf/memory.mjs <app-binary> [--profile memperf] [--dist <folder>] [--window] [--chats 120] [--hidden 360] [--out f.json]
 //
 // Runs the binary on a profile of its own (seeded once, straight into its database; never the user's), API on 127.0.0.1:8797,
 // mock provider (scripts/mock-provider.mjs) on 8798 for the few answers it streams. The page is shown in Chromium, the engine
@@ -18,7 +18,7 @@ import { browser, SCREENS } from "./chromium.mjs";
 import { mixedAnswer, userTurn } from "../seed-content.mjs";
 
 const argv = process.argv.slice(2), opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
-const BIN = argv[0], PROF = opt("profile", "memperf"), DIST = opt("dist"), WINDOW = argv.includes("--window"), CHATS = +opt("chats", 120), HIDDEN = +opt("hidden", 180);
+const BIN = argv[0], PROF = opt("profile", "memperf"), DIST = opt("dist"), WINDOW = argv.includes("--window"), CHATS = +opt("chats", 120), HIDDEN = +opt("hidden", 360);
 if (!BIN || !existsSync(BIN)) throw new Error("usage: memory.mjs <app-binary> [options]");
 const DATA = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROF), DB = join(DATA, "multizone.db");
 const W = join(tmpdir(), `perf-memory-${PROF}`), PORT = 8797, MOCK = 8798, TOKEN = "permem";

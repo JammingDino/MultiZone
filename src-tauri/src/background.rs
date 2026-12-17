@@ -108,6 +108,24 @@ pub fn set_hidden<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
         return;
     }
     apply(&webview, hidden);
+    if hidden {
+        give_back();
+    }
+}
+
+/// Hand memory the app has freed back to the system. Opening a big board or a long chat leaves the allocator holding tens
+/// of MB it no longer uses; macOS takes it back only under pressure, so it showed as the app's own for good.
+/// shortcut: macOS only; Windows' process heap (`HeapCompact`) was not tried, because it could not be measured here.
+fn give_back() {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: libSystem's own call; a null zone means every zone, and a goal of 0 means as much as it can.
+        let freed = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+        tracing::debug!("gave back {} KB on hiding", freed / 1024);
+    }
 }
 
 #[cfg(windows)]
