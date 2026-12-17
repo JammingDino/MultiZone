@@ -1507,6 +1507,8 @@ export interface AppSettings {
   /** A board's panels, each folded away by its own handle: the tools on the left, the style panel on the right, the actions along the top, the zoom bar and pages along the bottom. */
   boardToolsShown: boolean;
   boardStyleShown: boolean;
+  /** Beside the style panel's colours and sizes, the rest of it: opacity, pressure, fill, text, arrange and so on. */
+  boardStyleMore: boolean;
   boardTopShown: boolean;
   boardBottomShown: boolean;
   /** The notebook's panel: out or put away, and the side of the board it is on. */
@@ -2212,6 +2214,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardControlSize: 0,
   boardToolsShown: true,
   boardStyleShown: true,
+  boardStyleMore: false,
   boardTopShown: true,
   boardBottomShown: true,
   boardNotebookShown: false,
