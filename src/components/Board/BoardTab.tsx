@@ -1634,7 +1634,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Fitted into what the panels leave open, so nothing ends up under one. */
   const fitClear = (these: BoardItem[], w: number, h: number): View => {
     const at = wrapRef.current?.getBoundingClientRect(), edge = (q: string, f: (b: DOMRect) => number) => { const b = wrapRef.current?.querySelector(q)?.getBoundingClientRect(); return at && b?.width ? Math.max(0, f(b)) + 30 : 0; };
-    const l = Math.max(40, edge('[aria-label="Board tools"]', (b) => b.right - at!.left)), r = Math.max(40, edge('aside[aria-label="Style"]', (b) => at!.right - b.left)), m = Math.min(90, h / 6);
+    const l = 40, r = Math.max(40, edge('aside[aria-label="Style"]', (b) => at!.right - b.left)), m = Math.min(90, h / 6); // the tools are along the bottom, inside the 90 px kept clear there
     if (w - l - r < 160) return fitView(these, w, h, 40, 2);
     const v = fitView(these, w - l - r + 2 * m, h, m, 2);
     return { ...v, x: v.x + l - m };
@@ -3090,7 +3090,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const railGap = <span aria-hidden className="mx-1 h-6 w-px shrink-0 bg-[var(--color-border)]" />;
   const railEl = ( // one pill along the bottom; on a phone it scrolls, its ends fading
     <div role="toolbar" aria-label="Board tools" aria-orientation="horizontal" className="mz-ink pointer-events-auto flex min-w-0 max-w-full items-center rounded-full bg-[var(--color-panel)] p-1.5">
-      <div ref={railRef} className="mz-ink-scroll flex min-w-0 items-center gap-1 overflow-x-auto">
+      <div ref={railRef} onScroll={(e) => ends(e.currentTarget)} className="mz-ink-scroll flex min-w-0 items-center gap-1 overflow-x-auto">
         {railGroup("select", "Select")}
         {railTool("pen", "Pen (P)", Pen)}
         {railTool("highlighter", "Highlighter (H)", Highlighter)}
@@ -3132,6 +3132,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const toolH = 56, rowNow = toolsOn && bottomOn && inRow && !compact;
   const barsH = bottomOn ? (compact && !narrow ? barH * 2 + 6 : barH) : 0;
   const under = EDGE + (rowNow ? Math.max(barsH, toolH) : barsH + (toolsOn ? toolH + (barsH ? 6 : 0) : 0)), over = EDGE + barH + (narrow && bottomOn ? barH + 4 : 0);
+  /** Which ends of the scrolling tool strip have more past them. */
+  const ends = (el: HTMLElement) => { el.toggleAttribute("data-l", el.scrollLeft > 1); el.toggleAttribute("data-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
+  useEffect(() => { // the tool in hand is in sight on a strip that scrolls (a key or the ring may pick one that is not)
+    const r = railRef.current, b = r?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!r || !b || r.scrollWidth <= r.clientWidth) return;
+    const R = r.getBoundingClientRect(), B = b.getBoundingClientRect(), by = B.left < R.left + 20 ? B.left - R.left - 24 : B.right > R.right - 20 ? B.right - R.right + 24 : 0;
+    if (by) r.scrollBy({ left: by / uiK, behavior: "smooth" });
+  }, [tool, uiK]);
   useEffect(() => { // whether the tool strip, the zoom bar and the pages fit on one line, measured as they change size
     const w = wrapRef.current;
     if (!w) return;
@@ -3139,7 +3147,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const check = () => {
       const [rail, zoom, pg] = bars(), W = w.clientWidth / ui.current - 16, t = rail?.scrollWidth ?? 0, side = Math.max(zoom?.scrollWidth ?? 0, pg?.scrollWidth ?? 0);
       setInRow(t + 12 + 2 * (side + 12) <= W);
-      rail?.toggleAttribute("data-whole", rail.scrollWidth <= rail.clientWidth + 1);
+      if (rail) ends(rail);
     };
     const ro = new ResizeObserver(check);
     for (const e of [w, ...bars()]) if (e) ro.observe(e);

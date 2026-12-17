@@ -2229,9 +2229,11 @@ html.light [data-board-tab] {
 .mz-ink-bare { background-color: color-mix(in srgb, var(--ink-paper, var(--color-bg)) 88%, transparent); border-radius: 9999px; }
 /* The tool in hand: filled with the colour it draws in. */
 .mz-ink-on { background-color: var(--ink-now); color: var(--on-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 14%, transparent); }
-/* The tool strip scrolls sideways on a phone: its ends fade to say there is more. */
-.mz-ink-scroll { scrollbar-width: none; mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent); }
-.mz-ink-scroll[data-whole] { mask-image: none; }
+/* The tool strip scrolls sideways on a phone: an end with more past it fades (BoardTab sets data-l and data-r). */
+.mz-ink-scroll { scrollbar-width: none; }
+.mz-ink-scroll[data-l] { mask-image: linear-gradient(90deg, transparent, #000 18px); }
+.mz-ink-scroll[data-r] { mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
+.mz-ink-scroll[data-l][data-r] { mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); }
 }
 /* Its buttons round, whatever their own corners (outside the layer, so over the utilities). */
 .mz-ink-bare button { border-radius: 9999px; }
