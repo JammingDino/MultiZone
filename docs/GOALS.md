@@ -28,7 +28,7 @@ Research, writing, planning, a trip, a purchase decision (`kind: "general"`). Th
 
 ## How to use it
 
-- **Open Goals** from the sidebar (above Zones), the command palette ("New goal…"), the home screen ("New goal") or a pane's menu ("Goals").
+- **Open Goals** from the sidebar (above Zones), the command palette ("New goal…"), the home screen (the **Goal** start: describe it in the box, set a folder, check and spending cap, **Plan it**) or a pane's menu ("Goals").
 - **Start one:** pick "Code (a git folder)" or "Research, writing or planning". For code: what should be true when it's done, the git folder, a test command (the merge gate; strongly suggested), a cap in dollars (suggested at $10; empty means no cap), the lead and worker zones, the check-in interval and one or two workers. It starts from the folder's current branch. For the other kind: the goal, an optional finish line, the cap, the zones (the worker zone's tools are what the workers use), the interval and up to three workers.
 - **Watch it:** the goal page shows the status, spend against the cap, the goal branch (or the finish line and a "Results board" button), the plan with each item's state and a link to its worker's chat, and the cards. "Lead's chat" opens the lead's conversation.
 - **Steer it:** answer cards; press "Check in now" to have the lead read them at once; Pause (workers finish the item in hand; nothing new starts; check-ins stop), Resume (a goal stopped at its cap asks for a new cap), Cancel (workers stop, worktrees are removed, branches kept), Delete (the record only; a general goal's results board is kept unless you say to delete it too).

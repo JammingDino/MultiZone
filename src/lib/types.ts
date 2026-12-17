@@ -1669,7 +1669,7 @@ export interface AppSettings {
   homeWork: boolean;
   /** Under each chat on the home screen, the opening line of its latest message. Off: names only. Locked chats never show one. */
   homeLastLines: boolean;
-  /** Rows in the home screen's list; 0 fits the pane (3 short, 6, 8 tall). */
+  /** Rows in the home screen's list; 0 fits the pane (3 to 8). */
   homeRows: number;
   /** The share of the weekly plan, in percent, projected unused before the nudge shows (0.23.3). */
   usageNudgeUnusedPct: number;

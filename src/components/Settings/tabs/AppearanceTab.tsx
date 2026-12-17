@@ -383,7 +383,7 @@ export function AppearanceTab() {
             <ToggleRow label="Last line of each chat" description="Off: names only. Locked chats never show one" checked={appSettings.homeLastLines !== false} onChange={(v) => setAppSettings({ homeLastLines: v })} />
             <label className="flex flex-col gap-1">
               <span className="text-sm font-medium">Rows</span>
-              <span className="text-xs text-[var(--color-text-muted)]">0 fits the pane: 3 when short, 8 when tall, else 6.</span>
+              <span className="text-xs text-[var(--color-text-muted)]">0 fits the pane: 3 to 8.</span>
               <NumberField value={appSettings.homeRows ?? 0} min={0} max={30} onCommit={(v) => setAppSettings({ homeRows: v })} />
             </label>
           </div>

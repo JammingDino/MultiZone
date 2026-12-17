@@ -1604,18 +1604,21 @@ async fn last_line(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> 
 /// The first line of prose: headings, fences, rules and list marks dropped, at most 160 characters.
 fn opening_line(text: &str) -> Option<String> {
     let mut in_fence = false;
+    let mut heading = None; // a bare heading ("Summary") says little: only used when nothing else
     for l in text.lines() {
         let t = l.trim();
         if t.starts_with("```") { in_fence = !in_fence; continue; }
         if in_fence || t.is_empty() || t.starts_with('|') || t.chars().all(|c| matches!(c, '-' | '*' | '_' | '=')) { continue; }
+        let is_heading = t.starts_with('#');
         let t = t.trim_start_matches(['#', '>', '-', '*', '+', ' ']).replace("**", "").replace('`', "");
         let t = t.trim();
         if t.is_empty() { continue; }
         let mut s: String = t.chars().take(160).collect();
         if t.chars().count() > 160 { s.push('…'); }
+        if is_heading { heading.get_or_insert(s); continue; }
         return Some(s);
     }
-    None
+    heading
 }
 
 fn extract_text_from_content_json(content_json: &str) -> String {
@@ -2236,6 +2239,8 @@ mod home_tests {
     fn the_opening_line_skips_code_and_marks() {
         assert_eq!(opening_line("```\ncode\n```\n---\n> - Done: `x`").as_deref(), Some("Done: x"));
         assert_eq!(opening_line("\n\n"), None);
+        assert_eq!(opening_line("# Summary\n\nAll good").as_deref(), Some("All good"));
+        assert_eq!(opening_line("## Only a title").as_deref(), Some("Only a title"));
         assert_eq!(opening_line(&"a".repeat(200)).map(|s| s.chars().count()), Some(161));
     }
 }

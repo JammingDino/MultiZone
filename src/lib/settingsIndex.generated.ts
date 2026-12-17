@@ -171,7 +171,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Last line of each chat",
       "Off: names only. Locked chats never show one",
       "Rows",
-      "0 fits the pane: 3 when short, 8 when tall, else 6."
+      "0 fits the pane: 3 to 8."
     ],
     "advanced": true
   },
