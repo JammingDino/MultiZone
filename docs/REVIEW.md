@@ -30,7 +30,7 @@ Said earlier, still open:
 
 | # | What you said | Where it is |
 |---|---|---|
-| R16 | The app uses too much processor and memory while open (16 Dec) | Processor use cut, for the next release (0.23.10): streaming while covered by other windows 34% to 7% of a core, moving backdrop 16% to 6%, in our Mac test. Memory not cut yet. Your laptop's Speed report (Settings > Data), after about an hour's use, will show the Windows result |
+| R16 | The app uses too much processor and memory while open (16 Dec) | Both cut, for the next release (0.23.10). Processor: streaming while covered 34% to 7% of a core, moving backdrop 16% to 6%. Memory after an hour's use: 12% less in the Mac window, 38% less in the engine Windows uses; hidden for six minutes, 35 to 40% less. Our Mac tests; your laptop's Speed report (Settings > Data) after about an hour will show the real Windows result |
 | R17 | Switching chats didn't improve much (16 Dec) | Faster in 0.23.8 (55 to 15 ms in our test). A second try for 0.23.10: new chats draw what fills the window first (about 10% quicker), and a search hit lands without a jump. The 10 ms goal is not reached; showing only what's on screen in long lists is the next step (Q15) |
 | R18 | The whole app 100x faster, at startup and in use (15 Dec) | Part done in 0.23.8. Other native frameworks still to be tried |
 | R19 | Smart search barely ever works (16 Dec) | Better in 0.23.8, but it needs a search service to be dependable: see Q3 |
