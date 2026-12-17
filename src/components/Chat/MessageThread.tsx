@@ -440,9 +440,18 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const hitAt = hits.length ? Math.min(findAt, hits.length - 1) : -1;
   const hit = hitAt >= 0 ? hits[hitAt] : null;
   const landedRef = useRef("");
+  const askedRef = useRef("");
   useLayoutEffect(() => {
     const c = containerRef.current;
     if (!hit || !inFront || !c || c.clientHeight === 0) return;
+    // New words start from the view, as a browser's find does: the first hit at or below the top of the screen.
+    const asked = `${findOpened}|${findQuery}`;
+    if (askedRef.current !== asked) {
+      askedRef.current = asked;
+      const top = rowEls().find((r) => r.getBoundingClientRect().bottom > c.getBoundingClientRect().top);
+      const from = top ? hits.findIndex((h) => h.unit >= Number(top.dataset.i)) : -1;
+      if (from > 0 && from !== hitAt) return void useFind.setState({ at: from });
+    }
     const sig = `${findOpened}|${findQuery}|${hitAt}`;
     if (landedRef.current === sig) return;
     if (hit.unit < start || hit.unit >= end) {
@@ -461,7 +470,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     c.scrollTop += at.top + at.height / 2 - (box.top + c.clientHeight / 2);
     anchorRef.current = { key: row.dataset.key ?? "", top: row.getBoundingClientRect().top - box.top };
     layoutPass("commit");
-  }, [hit, hitAt, findOpened, findQuery, inFront, start, end, n, layoutPass]);
+  }, [hit, hits, hitAt, findOpened, findQuery, inFront, start, end, n, layoutPass]);
   // Highlights with the CSS Custom Highlight API: nothing is added to the turns, so nothing re-renders or moves.
   useLayoutEffect(() => {
     const rows = rowsRef.current;
@@ -477,7 +486,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       CSS.highlights.delete("mz-find-now");
     };
   }, [findOpen, findQuery, hit, start, end, units]);
-  // Ctrl+F (Cmd+F) while this chat has focus, or nothing has it and this is the chat in use. A board or Settings that
+  // Ctrl+F (Cmd+F) while this chat has focus, or nothing in a pane has it and this is the chat in use. A board or Settings that
   // took the key first, or a dialog in front, keeps it.
   const rootRef = useRef<HTMLDivElement>(null);
   const inFrontRef = useRef(inFront);
@@ -487,7 +496,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f" || e.defaultPrevented || !inFrontRef.current) return;
       const pane = rootRef.current?.parentElement, a = document.activeElement;
       if (!pane || [...document.querySelectorAll('[role="dialog"]')].some((d) => d.getClientRects().length)) return;
-      if (a && a !== document.body ? !pane.contains(a) : useApp.getState().activeChatId !== chatId) return;
+      // Focus on something holding the pane (the tiles take it on a click in the thread) counts as nothing having it.
+      if (a && !a.contains(pane) ? !pane.contains(a) : useApp.getState().activeChatId !== chatId) return;
       e.preventDefault();
       openFind(chatId);
     };
