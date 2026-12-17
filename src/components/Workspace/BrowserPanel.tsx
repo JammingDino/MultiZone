@@ -85,7 +85,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   if (!view) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
   if (!view.open)
     return (
-      <EmptyState icon={<Globe size={16} />} title="No browser open">
+      <EmptyState icon={<Globe size={16} />} title="No browser open" className="h-full" /* centred, as the other sections' empty states are */>
         {closed ?? "A zone with browser tools opens one when it needs it. Watch it here, take over, or open its window."}
       </EmptyState>
     );
