@@ -22,6 +22,7 @@
 //             Resizing, turning and moving everything on a board of much ink fails over BOARD_BUDGET (--no-budget to only look)
 //   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
 //   --as      the test profile's name, and --port its port: runs by two people at once each need their own
+//   --steps   switch: only the steps that open and switch chats (quicker, for trying changes)
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
 // Run it on an otherwise idle Mac; without --screen the window must stay visible, as a covered one gets no frames.
@@ -114,6 +115,9 @@ const CFG = {
   rep: 5, panes: PANES,
   wantChat: true,
   small: [1, 2, 3, 4].map((n) => ({ title: recent(n), last: `pm-${CHATS - n}-${PER}` })),
+  // Shuffled, so each round finds chats it has not opened yet (heavy's full chats are its latest 50).
+  fresh: Array.from({ length: SEED === "heavy" ? 40 : 150 }, (_, k) => k + 10).sort(() => Math.random() - 0.5).map((n) => ({ title: recent(n), last: `pm-${CHATS - n}-${PER}` })),
+  steps: opt("steps", ""),
   large: BIG ? { title: "Perf large chat", last: `pm-big-${BIG}` } : null,
   boards: ["Perf board 20", "Perf board 19", "Perf board 18"],
   queries: ["quick", "lazy", "panel"],

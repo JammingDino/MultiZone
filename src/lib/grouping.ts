@@ -85,7 +85,7 @@ function perMessage<V>(read: (m: Message) => V): (m: Message) => V {
     return hit.v;
   };
 }
-const textOf = perMessage((m) => extractText(m.content));
+export const textOf = perMessage((m) => extractText(m.content));
 const draftOf = perMessage((m) => researchDraft(m.content));
 const callsOf = perMessage((m) => parseToolCalls(m.toolCalls));
 

@@ -13,6 +13,7 @@ import { dragIntoTiles } from "@/components/Chat/Tiles";
 import { chatTab } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
+import { warmMarkdown } from "@/components/Renderers/Markdown";
 import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
 
 interface Props {
@@ -488,7 +489,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         dragIntoTiles(e, chatTab(chat.id), dragged);
         // Read while the button is still going down, so the click has the messages to draw. Not under a finger: that may be a scroll.
         const s = useApp.getState();
-        if (e.pointerType !== "touch" && !s.messagesByChat[chat.id]) void s.loadMessages(chat.id).catch(() => {});
+        if (e.pointerType !== "touch" && !s.messagesByChat[chat.id]) void s.loadMessages(chat.id).then(() => warmMarkdown(useApp.getState().messagesByChat[chat.id] ?? []), () => {});
       }}
       onClick={(e) => {
         if (dragged.current) { dragged.current = false; return; }
