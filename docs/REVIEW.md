@@ -29,7 +29,6 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | To do |
 | R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | To do |
 | R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | To do, first after the 8 am reset |
-| R26 | The hold menu on a board needs a Paste button | To do, first after the 8 am reset |
 | R27 | Start the app with or without the graphics card, for battery life on laptops | To do |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | To do: find the 391 ms one first |
 | R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
@@ -50,8 +49,6 @@ Nothing here changes until you say.
 
 | # | Question | Claude suggests |
 |---|---|---|
-| Q5 | Android copies the app's data to your Google backup, saved keys included. Leave the app out of that backup? Safer, but on a new phone your chats wouldn't come back from the backup | No suggestion: your call |
-| Q9 | You said no + button on the home screen (Q8). In chats, keep attach and folder as they are too? | Yes, keep them as they are |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
@@ -137,6 +134,9 @@ All in 0.23.8 unless it says otherwise.
 
 | When | What | Your words |
 |---|---|---|
+| 17 Dec | R26: the hold menu on a board already has Paste | "paste is there and works well!" |
+| 17 Dec | Q5: leave the app out of Android's Google backup (done for 0.23.10) | "q5 yes keep it out" |
+| 17 Dec | Q9: chats keep attach and folder where they are | "Q9 yes" |
 | 17 Dec | R1: the board no longer goes black on your laptop, with no settings changed, and works once the pen is used | "fixed on my laptop without having to change any settings" |
 | 17 Dec | R2: bottom bars line up with no keyboard attached (overlap now R22) | "That is now fixed" |
 | 17 Dec | Q1: boards look B, Ink. Clear the other looks out of the review | "Go with B, the ink one" |
