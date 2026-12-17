@@ -268,6 +268,8 @@ Frames over 8.33 ms (a 120 Hz screen's frame), Surface slowed 3x: resizing *busy
 
 **Memory** (*crowded*, 4K, full speed, one round a side): 20 drags each taken back left the page at 40 MB before and **41** after (26 at the start). 20 more kept took it to 330 and **335** MB: undo holds the whole list for each step, as before. While 40 or more lines are chosen their pictures are kept ready for the next drag: 26 to 49 MB at 4K, given back when nothing is chosen.
 
+**Everything else is as fast as it was** (*full* and *huge*, every other step, 4K, full speed, one round a side): drawing, highlighter, rubbing out, lasso, dragging a few or everything, panning, pinching, zooming, undo and redo stay at a p95 of 0.3 to 2.8 ms on both sides; single worst frames move both ways between runs. Dragging or moving all of *huge*, which is ink only and still goes as the painted tiles, is the exception: p95 0.5 to 1.1 → **1.2 to 1.6** (still a third of a 240 Hz frame), letting go 11 → **17** ms, measured twice each. Part of it is the pictures kept ready for a turn, which hold graphics memory meanwhile: without them it read 1.3 and 10, but the first frame of a resize was 32 ms instead of 7.
+
 **The same result:** what is saved after resizing (from a corner, a side, with Shift, from the middle with Alt, bigger and smaller), turning (by mouse, pen and finger, with Shift), moving (with Shift, past the edge of the view, a copy with Alt), part of a page resized and turned, a turn and then a resize, a zoom or a theme change in the middle of a drag, was compared item by item with the old build's (`pw/board-lift.mjs --same`): 19 of 21 identical, and each puts back with one undo. The other two are Esc in the middle of a drag, which the old build ignored for a turn and a move: it now puts everything back. `scripts/board-held.test.mjs` checks the late list against the old sums for every kind of item.
 
 | Change | What it did |
@@ -281,6 +283,7 @@ Frames over 8.33 ms (a 120 Hz screen's frame), Surface slowed 3x: resizing *busy
 
 | Over the goal | Now | What stops it |
 |---|---|---|
+| Moving all of 10,000 strokes of ink only | letting go 17 ms at full speed, was 11; p95 1.2 to 1.6, was 0.5 to 1.1 | The pictures kept ready for a turn are in graphics memory while the board is painted again; freeing them costs the next turn's first frame. |
 | Letting go of 10,000 strokes | one frame of 17 to 36 ms at 4K and full speed, 29 to 43 on the Surface slowed 3x | Partly the save that follows: one request with the whole changed board (about 10 MB), as before. |
 | After an agent changes a board of 10,000 strokes | one stop of about 0.3 s at full speed | The whole board is sent, read and checked again, and everything is painted afresh. Sending what changed, as saves now do, would end it. |
 | A picture of the board, for an agent | 0.2 s (1,500 strokes), 0.9 s (10,000) | Painted in one go on the main thread. |
