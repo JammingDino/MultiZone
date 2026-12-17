@@ -54,6 +54,7 @@ Nothing here changes until you say.
 | Q11 | Put live chats on boards as cards: ones you place by hand, and frames that fill themselves, with The Grid ready-made? (Pictures at the end of the web page) | Yes, by hand first, after a speed trial |
 | Q12 | An arrow into a chat hands that thing over with your next message, and never starts anything or spends money by itself? | Yes |
 | Q13 | Fold chats started on a board under the board's name in the sidebar? | Yes |
+| Q14 | On your 4K screen at 100%, everything in MultiZone looks small. Make it larger by default on big screens (you could still change it in Appearance)? | Yes, a little larger above about 2500 px wide, only until you set a size yourself |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
@@ -133,6 +134,7 @@ All in 0.23.8 unless it says otherwise.
 - T60: Turning, resizing or moving everything on a full board keeps up with the pen: 0.7 s a frame to 4 ms on 10,000 strokes at 4K (0.23.10)
 - T61: Updates keep working without the built-in GitHub token (0.23.10)
 - T62: The run drawer fits narrow panes, the phone's message box is solid, and a mistyped automation setting is named with a suggestion (0.23.10)
+- T63: Polish, round 1: icons for the tabs beside a chat, bigger Settings and editor windows, readable blue buttons, one look for empty places, a shorter first run. Marked blind 6.2 to 6.9 out of 10 (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
