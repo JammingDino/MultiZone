@@ -15,6 +15,7 @@ pub mod skills;
 pub mod memory;
 pub mod mcp;
 pub mod connectors;
+pub mod connections;
 pub mod knowledge;
 pub mod mirror;
 pub mod chat_import;

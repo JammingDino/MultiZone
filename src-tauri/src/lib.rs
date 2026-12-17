@@ -586,6 +586,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::triggers::google_status,
         commands::triggers::google_connect,
         commands::triggers::google_disconnect,
+        commands::connections::find_local_services,
+        commands::connections::check_connection,
         commands::secrets::list_secrets,
         commands::secrets::add_secret,
         commands::secrets::update_secret,

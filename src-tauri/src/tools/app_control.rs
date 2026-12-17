@@ -126,6 +126,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p == "/api/google/connect" || p == "/api/google/disconnect" {
         return Some("signing in to or out of Google is the user's, in Settings → Automations → Google");
     }
+    if p.starts_with("/api/connections/") {
+        return Some("looking for servers on this computer and trying a sign-in are the user's buttons, in Settings → Connections; tell them what to connect there");
+    }
     if p.starts_with("/api/goal-cards/") && !method.eq_ignore_ascii_case("GET") {
         return Some("a goal's cards are the user's review: only they rate, tick and answer them");
     }
@@ -334,6 +337,9 @@ mod tests {
         assert!(refusal("POST", "/api/google/disconnect").is_some());
         assert!(refusal("POST", "/api/goal-cards/c1").unwrap().contains("cards"));
         assert!(refusal("GET", "/api/google").is_none());
+        for p in ["/api/connections/find", "/api/connections/check", "/api/connections/check?x=1#y"] {
+            assert!(refusal("POST", p).unwrap().contains("Settings → Connections"), "{p}");
+        }
         assert!(refusal("POST", "/api/triggers").is_none() && refusal("POST", "/api/goals/g1/resume").is_none());
         // A file is written by the edit tools, under the user's edit rules; reading one is fine.
         assert!(refusal("PUT", "/api/fs/file").is_some());

@@ -98,6 +98,15 @@ async fn searxng_url(db: &sqlx::SqlitePool) -> Option<String> {
     v.get("searxngUrl")?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
 
+/// Ask this SearXNG one question, for the user's Check button: how many results, or why not.
+pub(crate) async fn try_searxng(address: &str) -> Result<usize, String> {
+    match Engines::default().fetch(SEARXNG, "weather", Some(address.trim())).await {
+        Ok(hits) => Ok(hits.len()),
+        Err(Miss::Empty) => Ok(0),
+        Err(Miss::Refused(why, _) | Miss::Unreached(why)) => Err(why),
+    }
+}
+
 // ── Asking the engines ────────────────────────────────────────────────────────
 
 /// The web engines, best first. Wikipedia is asked only when none of them answers.
