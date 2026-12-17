@@ -3287,7 +3287,7 @@ pub async fn create_board(State(st): State<ApiState>, Json(body): Json<Value>) -
 }
 
 pub async fn get_board(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(commands::boards::get(&st.db, &id).await?).into_response())
+    Ok(Json(commands::boards::view(&st.db, &id, true).await?).into_response())
 }
 
 pub async fn update_board(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {

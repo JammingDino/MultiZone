@@ -19,6 +19,15 @@ test("a deleted chat leaves every *ByChat map, and only those maps change", () =
   assert.deepEqual(state.messagesByChat, { a: [1], gone: [2, 3] }, "the input is not mutated");
 });
 
+test("chats read long ago and shown nowhere let go of what opening them reads again", async () => {
+  const { chatsToForget, REREAD_ON_OPEN } = await import("../src/lib/chatMaps.ts");
+  const s = { messagesByChat: { open: [], plan: [], recent: [], live: [], asking: [], old: [] }, checkpointsByChat: { old: [] }, tagsByChat: { old: [] },
+    streamingByChat: { live: {} }, perspectiveStreamsByChat: {}, pendingApprovalByChat: {}, questionsByChat: { asking: [{}] } };
+  const gone = chatsToForget(s, ["chat:open", "plan:plan", "@home"], ["recent"]);
+  assert.deepEqual([...gone], ["old"]);
+  assert.deepEqual(pruneChatMaps(s, gone, REREAD_ON_OPEN), { messagesByChat: { open: [], plan: [], recent: [], live: [], asking: [] }, checkpointsByChat: {} }, "its tags stay");
+});
+
 test("a chat that is merely missing from a stale list is left alone", () => {
   assert.deepEqual(pruneChatMaps(state, new Set()), {});
   assert.deepEqual(pruneChatMaps(state, new Set(["never-cached"])), {});

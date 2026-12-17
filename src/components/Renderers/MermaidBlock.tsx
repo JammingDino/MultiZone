@@ -13,6 +13,7 @@ import { useDialogFocus } from "@/lib/useDialogFocus";
 import * as api from "@/lib/tauri";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { edgeStroke, edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
+import { whenAway } from "@/lib/appActivity";
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
@@ -45,6 +46,7 @@ const svgCache = new Map<string, string>();
  * and a remount of one of those simply renders again.
  */
 const SVG_CACHE_MAX = 64;
+whenAway(() => svgCache.clear());
 function cacheSvg(source: string, svg: string) {
   svgCache.delete(source);
   svgCache.set(source, svg);

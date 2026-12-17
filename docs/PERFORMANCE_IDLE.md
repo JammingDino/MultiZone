@@ -105,3 +105,53 @@ Memory was not worked on: 320 to 690 MB for both processes, depending on the sta
 - **An answer in view still costs about the same at 60 Hz.** A colour fade runs on the page's main thread at every refresh, step or not. With the fade, the spinner and the dots all switched off the page drew 40 frames and used about a sixth less.
 - Windows: the numbers, the covered check and the processor lines of the report were never run there, only compiled. Windows that were moved out of the main one aren't checked for cover, and the check looks at 64 points, so it can miss a strip that still shows until the window is used again.
 - The app's own macOS window (WebKit) was not measured for this.
+
+# Memory, state by state
+
+Asked for after the user's review (R16): Task Manager showed MultiZone using more than you would think. Measured 2026-12-17 on this Mac (M4 Pro, macOS 15), release builds of `feat/0.21` before and after, both sides within two hours.
+
+## How
+
+`node scripts/perf/memory.mjs <release binary> [--dist <built page>] [--window]` runs the binary on a profile of its own, seeded once straight into its database with **3,000 chats** (20 messages each), **300 boards**, a **2,000-message chat** (prose, code, tables, diagrams, maths) and a **10,000-stroke board**, with the mock provider for the few answers it streams. It then goes through the states below and prints footprint (what Activity Monitor and Task Manager call memory) of the Rust process, the page and the process that draws:
+
+- **Chromium** (default): the page as WebView2 would run it. Also prints the page's JS heap before and after a forced collection, and its DOM nodes, which is how the leak below was found. Chromium's drawing process is about 400 MB here for any page of the app, data or none (a blank page: 84 MB), so its column says little about Windows; its changes do.
+- **`--window`**: the app's own macOS window (WebKit). The drawing column is WebKit's GPU process.
+- "After use" is an hour compressed into two minutes: 120 chats opened, read and closed, 8 answers streamed with maths and diagrams, 30 boards opened and closed, the full and the 10,000-stroke board twice. "Hidden" is the window put away to the tray (in Chromium, another tab in front) for six minutes.
+
+## Before → after
+
+Total MB, and in brackets Rust / page / drawing.
+
+| State | Window (WebKit) before | after | Chromium before | after |
+|---|---|---|---|---|
+| Fresh, nothing open | 162 (42 / 97 / 23) | 157 (39 / 95 / 23) | 574 (57 / 106 / 411) | 566 (48 / 104 / 414) |
+| Long chat open (2,000 messages) | 211 (48 / 134 / 29) | 207 (47 / 132 / 28) | 650 (58 / 135 / 457) | 651 (58 / 126 / 467) |
+| 10,000-stroke board open | 359 (113 / 217 / 29) * | 663 (72 / 315 / 276) * | 633 (147 / 234 / 252) | 611 (96 / 259 / 256) |
+| Both closed again | 333 (113 / 189 / 31) | 532 (72 / 268 / 192) | 663 (146 / 147 / 370) | 588 (96 / 132 / 360) |
+| **After use, all closed** | **715** (133 / 459 / 123) | **631** (79 / 425 / 127) | **1,177** (136 / 394 / 647) | **726** (125 / 228 / 373) |
+| After use, long chat open | 718 (133 / 463 / 122) | 659 (81 / 450 / 128) | 813 (135 / 228 / 450) | 489 (126 / 187 / 176) |
+| After use, long chat + board open | 773 (128 / 523 / 122) | 617 (81 / 411 / 125) | 1,001 (143 / 349 / 509) | 653 (127 / 290 / 236) |
+| **Hidden 6 min** | **742** (128 / 558 / 56) | **481** (83 / 343 / 55) | **887** (158 / 250 / 479) | **524** (127 / 195 / 202) |
+| Shown again | 737 (128 / 557 / 52) | 485 (84 / 344 / 57) | 858 (158 / 225 / 475) | 493 (127 / 168 / 198) |
+
+In Chromium the page held **13,198 DOM nodes and 43 MB of JS heap after use with everything closed; now 1,777 and 30 MB** (fresh: 1,642 and 9 MB). Run to run a number moves by about 5 to 10 MB.
+
+\* The board rows in the window are taken 8 s after asking: the old build was still reading the board then (its drawing column had not grown), the new one had drawn it. Read the board's cost from the rows after them.
+
+The window's "after" column is without item 4's give-back in Rust. With it (a later run, whose page column caught a stray WebKit process and is left out): **Rust hidden 6 min 84 → 47 MB**, against 83 without.
+
+## What held on, and what was done
+
+1. **Every board ever opened stayed in memory** (page and drawing). The board listened for the pointer kind changing (touch or mouse) and never stopped, and that listener held the whole board: its canvases, items and controls. 10 boards opened and closed left 3,215 detached elements. Fixed in `BoardTab.tsx`: the listener goes with the board.
+2. **Opening a board parsed its items twice in Rust.** A 10,000-stroke board is 13 MB of text; it became about 100 MB of values (the items and the old `strokes` copy for clients from before 0.23.3), then 26 MB of text again, and the allocator kept the high-water mark for good. Now the stored text is passed on as it is (`boards::view`); the window's own read leaves `strokes` out (it never reads them), the HTTP route still gives them, built one item at a time. Rust after a 10,000-stroke board opens: 113 → 72 MB in the window, 147 → 96 MB over HTTP.
+3. **Every chat opened stayed in memory**, messages, tool output, checkpoints and reviews, until the window closed. Now only the 12 chats read last, those open in a tab and those with something live (an answer, a question, an approval) keep them; the rest are read again when opened, as they are on first open (`chatsToForget`).
+4. **Out of sight for 5 minutes** (hidden, minimised, or on Windows covered by other windows), the page lets go of the parsed answers kept to make switching quick (up to 1.5 million characters of them), the diagram cache and every chat no tab shows (`whenAway`). On macOS the Rust process then hands freed memory back to the system (`background.rs`); on Windows the page was already told to use little (WebView2's memory target "low") when hidden.
+
+Switching between chats read lately is unchanged: they keep their messages and their parsed answers while the window is in view. Going back to a chat not among the last 12 reads it again, which is what its first opening did.
+
+## What is left
+
+- **Windows was not measured.** WebView2 cannot run here. On the laptop, open Settings > Data > Speed report after an hour's use (it gives the app, page and drawing memory on Windows), then hide the window for six minutes and look again. The Rust give-back on hiding is macOS only: Windows' process heap was not tried, since it could not be measured.
+- **WebKit keeps more than Chromium after use** (page 425 MB against 228): its own caches, which it only lets go under pressure or when hidden.
+- Chromium's drawing process is ~400 MB for the app with nothing open, data or none, against 84 MB for a blank page; the panes are each a composited layer (`will-change: transform` in Trellis) at full size. Not changed: it is how panes move smoothly, and WebView2's own number for it is unknown.
+- Pictures on boards are kept decoded for the life of the page (`paint.ts`, a `shortcut:`); boards of many photos would want that bounded.

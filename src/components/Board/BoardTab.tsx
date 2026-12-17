@@ -1247,6 +1247,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ro.disconnect();
       moved.disconnect();
       if (pane) pane.style.translate = ""; // what opens here next starts from the layout's own place
+      finger.removeEventListener("change", fit); // left on, it held every board ever opened: its canvases, items and controls
       mq?.removeEventListener("change", onDpr);
       window.removeEventListener("resize", checkDpr);
       wrap.removeEventListener("pointermove", checkDpr);
