@@ -63,7 +63,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
       return (
         <Frame icon={FileText} title={label(name)} subtitle={path}>
           {content && (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
               {content.slice(0, 2000)}
               {content.length > 2000 && "\n…"}
             </pre>
@@ -104,7 +104,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
       return (
         <Frame icon={Send} title={label(name)} subtitle={`${method} ${url}`}>
           {str("body") && (
-            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-[11px] text-[var(--color-text-muted)]">
+            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-2xs text-[var(--color-text-muted)]">
               {str("body").slice(0, 1000)}
             </pre>
           )}
@@ -161,7 +161,7 @@ function Frame({
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="text-xs font-medium">{title}</span>
         {subtitle && (
-          <span className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-[var(--color-text-muted)]">
+          <span className="min-w-0 flex-1 truncate text-right font-mono text-2xs text-[var(--color-text-muted)]">
             {subtitle}
           </span>
         )}

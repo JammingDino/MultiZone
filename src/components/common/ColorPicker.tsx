@@ -83,7 +83,7 @@ export function HexColorField({
         spellCheck={false}
         placeholder="#rrggbb"
         title="Hex colour — # optional, three-digit shorthand accepted"
-        className={`${width} shrink-0 rounded border bg-[var(--color-bg)] px-1.5 py-1 font-mono text-[11px] outline-none ${
+        className={`${width} shrink-0 rounded border bg-[var(--color-bg)] px-1.5 py-1 font-mono text-2xs outline-none ${
           invalid
             ? "border-red-500/60 text-red-500"
             : "border-[var(--color-border)] focus:border-[var(--color-accent)]"

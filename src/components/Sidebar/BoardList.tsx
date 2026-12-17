@@ -138,7 +138,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
           Show {all.length - boards.length} more
         </button>
       )}
-      {error && <p role="alert" className="px-2 text-[11px] text-[var(--color-danger)]">{error}</p>}
+      {error && <p role="alert" className="px-2 text-2xs text-[var(--color-danger)]">{error}</p>}
       {dialog}
     </>
   );

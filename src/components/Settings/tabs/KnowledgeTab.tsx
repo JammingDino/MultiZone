@@ -129,14 +129,14 @@ export function KnowledgeTab() {
         <div className="mb-1.5 text-xs font-medium">Default embedding model</div>
         <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
           <label className="block">
-            <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Provider</div>
+            <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Provider</div>
             <select value={providerId ?? ""} onChange={(e) => setProviderId(e.target.value || null)} className="input">
               <option value="">— none —</option>
               {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
           <label className="block">
-            <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Model</div>
+            <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Model</div>
             <ModelCombobox
               value={model}
               onChange={setModel}
@@ -148,7 +148,7 @@ export function KnowledgeTab() {
           </label>
         </div>
         {dirty && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
             {/* Not a save button: applying this *discards* the existing index,
                 because the vectors belong to the old model's space. It stays an
                 explicit press for the same reason a delete does. */}
@@ -203,7 +203,7 @@ export function KnowledgeTab() {
         </div>
 
         {kb && (
-          <div className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-2 text-2xs text-[var(--color-text-muted)]">
             {kb.documentCount > 0
               ? <>{kb.documentCount} document{kb.documentCount === 1 ? "" : "s"} · {kb.chunkCount} chunk{kb.chunkCount === 1 ? "" : "s"}{kb.dimensions ? ` · ${kb.dimensions}-dim` : ""}{kb.indexedAt ? ` · indexed ${new Date(kb.indexedAt).toLocaleString()}` : ""}</>
               : "Not indexed yet."}
@@ -221,7 +221,7 @@ export function KnowledgeTab() {
         </label>
 
         {summary && (
-          <div className="mt-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs text-[var(--color-text-muted)]">
             Indexed {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}, failed {summary.failed}
             {summary.totalChunks ? ` · ${summary.totalChunks} new chunks` : ""}.
             {summary.errors.length > 0 && (
@@ -233,18 +233,18 @@ export function KnowledgeTab() {
         )}
 
         {error && (
-          <ErrorNote error={error} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />
+          <ErrorNote error={error} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
         )}
 
         {docs.length > 0 && (
           <div className="mt-2">
-            <button onClick={() => setShowDocs((v) => !v)} className="text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+            <button onClick={() => setShowDocs((v) => !v)} className="text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
               {showDocs ? "Hide" : "Show"} indexed documents ({docs.length})
             </button>
             {showDocs && (
               <div className="mt-1.5 flex max-h-48 flex-col gap-1 overflow-y-auto">
                 {docs.map((d) => (
-                  <div key={d.id} className="flex items-center justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-[11px]">
+                  <div key={d.id} className="flex items-center justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-2xs">
                     <span className="truncate font-mono" title={d.path}>{d.path}</span>
                     <span className="shrink-0 text-[var(--color-text-muted)]">{d.chunkCount} chunk{d.chunkCount === 1 ? "" : "s"}</span>
                   </div>

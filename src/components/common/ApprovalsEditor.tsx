@@ -35,7 +35,7 @@ export function ApprovalsEditor({
           return (
             <div key={cat} className="flex items-center gap-3 px-2 py-1.5">
               <span className="min-w-0 flex-1 text-xs">{label}</span>
-              <div className="flex shrink-0 overflow-hidden rounded border border-[var(--color-border)] text-[11px]">
+              <div className="flex shrink-0 overflow-hidden rounded border border-[var(--color-border)] text-2xs">
                 {([
                   [undefined, "Inherit"],
                   [false, "Ask"],
@@ -74,7 +74,7 @@ export function ApprovalsEditor({
                 const planEntry = (e.target.value || undefined) as PlanEntry | undefined;
                 onChange((p) => ({ ...p, planEntry }));
               }}
-              className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[11px]"
+              className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs"
             >
               <option value="">Inherit</option>
               <option value="auto">By itself</option>
@@ -92,7 +92,7 @@ export function ApprovalsEditor({
                 const competeAutoPick = e.target.value === "" ? undefined : e.target.value === "true";
                 onChange((p) => ({ ...p, competeAutoPick }));
               }}
-              className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[11px]"
+              className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs"
             >
               <option value="">Inherit</option>
               <option value="true">Without asking</option>
@@ -109,7 +109,7 @@ export function ApprovalsEditor({
           ["editDeny", "Never edit", "{project}/.git"],
         ] as ["shellAllow" | "shellDeny" | "editAllow" | "editDeny", string, string][]).map(([key, label, placeholder]) => (
           <label key={key} className="block">
-            <span className="mb-1 block text-[11px] font-medium">{label}</span>
+            <span className="mb-1 block text-2xs font-medium">{label}</span>
             <textarea
               value={value[key].join("\n")}
               onChange={(e) =>
@@ -121,12 +121,12 @@ export function ApprovalsEditor({
               rows={3}
               spellCheck={false}
               placeholder={placeholder}
-              className="w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-[11px] outline-none focus:border-[var(--color-accent)]"
+              className="w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-2xs outline-none focus:border-[var(--color-accent)]"
             />
           </label>
         ))}
       </div>
-      <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Added to the global lists. One per line; <code>{"{project}"}</code> is the chat's project, <code>{"{granted}"}</code> each folder or file handed to it.</p>
+      <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Added to the global lists. One per line; <code>{"{project}"}</code> is the chat's project, <code>{"{granted}"}</code> each folder or file handed to it.</p>
     </>
   );
 }

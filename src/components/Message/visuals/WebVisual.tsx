@@ -39,7 +39,7 @@ function SearchResults({ args, result }: { args: any; result: Record<string, unk
           {used.map((e) => (
             <span
               key={e}
-              className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400"
+              className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-2xs text-emerald-400"
             >
               {e}
             </span>
@@ -47,7 +47,7 @@ function SearchResults({ args, result }: { args: any; result: Record<string, unk
           {failed.map((f: any, i) => (
             <span
               key={i}
-              className="rounded bg-[var(--color-danger)]/10 px-1.5 py-0.5 text-[10px] text-[var(--color-danger)]"
+              className="rounded bg-[var(--color-danger)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-danger)]"
               title={typeof f === "string" ? f : JSON.stringify(f)}
             >
               {engineName(f)} failed
@@ -57,23 +57,23 @@ function SearchResults({ args, result }: { args: any; result: Record<string, unk
       )}
 
       {results.length === 0 && (
-        <div className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">No results.</div>
+        <div className="px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">No results.</div>
       )}
 
       {results.map((r: any, i) => (
         <div key={i} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 last:border-0">
           <div className="flex items-baseline gap-1.5">
-            <span className="shrink-0 tabular-nums text-[10px] text-[var(--color-text-muted)]/70">
+            <span className="shrink-0 tabular-nums text-2xs text-[var(--color-text-muted)]/70">
               {typeof r.ref === "number" ? r.ref : i + 1}
             </span>
             <Link url={str(r.url)} label={str(r.title) || str(r.url)} />
           </div>
-          <div className="mt-0.5 pl-5 text-[10px] text-[var(--color-text-muted)]">
+          <div className="mt-0.5 pl-5 text-2xs text-[var(--color-text-muted)]">
             {domain(str(r.url))}
             {arr(r.found_by).length > 0 && ` · ${arr(r.found_by).map(String).join(", ")}`}
           </div>
           {str(r.snippet) && (
-            <div className="mt-0.5 line-clamp-2 pl-5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+            <div className="mt-0.5 line-clamp-2 pl-5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
               {str(r.snippet)}
             </div>
           )}
@@ -113,7 +113,7 @@ function Pages({
         <Page key={i} page={p} />
       ))}
       {str(result.note) && (
-        <div className="border-t border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {str(result.note)}
         </div>
       )}
@@ -138,16 +138,16 @@ function Page({ page }: { page: any }) {
         )}
         <Link url={str(page.url)} label={str(page.title) || domain(str(page.url))} />
         {words > 0 && (
-          <span className="ml-auto shrink-0 tabular-nums text-[10px] text-[var(--color-text-muted)]">
+          <span className="ml-auto shrink-0 tabular-nums text-2xs text-[var(--color-text-muted)]">
             {words.toLocaleString()} words
           </span>
         )}
       </div>
       {error ? (
-        <div className="mt-0.5 pl-4 text-[11px] text-[var(--color-danger)]">{error}</div>
+        <div className="mt-0.5 pl-4 text-2xs text-[var(--color-danger)]">{error}</div>
       ) : (
         content && (
-          <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap pl-4 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+          <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap pl-4 text-2xs leading-relaxed text-[var(--color-text-muted)]">
             {content.slice(0, PREVIEW_CHARS)}
           </div>
         )
@@ -167,12 +167,12 @@ function Frame({
 }) {
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <Globe size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="min-w-0 truncate text-[var(--color-text)]" title={title}>
           {title}
         </span>
-        <span className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]">{count}</span>
+        <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
       <div className="max-h-[320px] overflow-auto">{children}</div>
     </div>
@@ -184,13 +184,13 @@ function Frame({
  * place to navigate the web from, and the app has no back button.
  */
 function Link({ url, label }: { url: string; label: string }) {
-  if (!url) return <span className="min-w-0 truncate text-[11px]">{label}</span>;
+  if (!url) return <span className="min-w-0 truncate text-2xs">{label}</span>;
   return (
     <a
       href={url}
       target="_blank"
       rel="noreferrer noopener"
-      className="group flex min-w-0 items-center gap-1 text-[11px] text-[var(--color-text)] hover:underline"
+      className="group flex min-w-0 items-center gap-1 text-2xs text-[var(--color-text)] hover:underline"
       title={url}
     >
       <span className="min-w-0 truncate">{label}</span>

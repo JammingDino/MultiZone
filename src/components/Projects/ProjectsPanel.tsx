@@ -440,13 +440,13 @@ function ProjectForm({
                   }
                 }}
                 title="Have the model draw an icon. It's kept under Generated."
-                className="mt-1 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] disabled:opacity-60"
+                className="mt-1 flex items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] disabled:opacity-60"
               >
                 {drawing ? <Loader2 size={11} className="animate-spin" /> : <PenTool size={11} />}
                 {drawing ? "Drawing…" : "Draw an icon with AI"}
               </button>
             )}
-            {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-[11px] text-[var(--color-danger)]" /> : null}
+            {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-2xs text-[var(--color-danger)]" /> : null}
           </div>
           <ColorPicker value={accentColor} onChange={setAccentColor} />
         </div>
@@ -504,7 +504,7 @@ function ProjectForm({
                 placeholder="C:\\Users\\you\\code\\thing"
                 className="input font-mono text-xs"
               />
-              <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+              <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
                 A path on the computer, not on this device — the file tools run at the other end.
               </p>
             </>
@@ -579,7 +579,7 @@ function ProjectForm({
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1 block text-[11px] font-medium">Lint / typecheck</span>
+              <span className="mb-1 block text-2xs font-medium">Lint / typecheck</span>
               <input
                 value={lintCommand}
                 onChange={(e) => setLintCommand(e.target.value)}
@@ -589,7 +589,7 @@ function ProjectForm({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-[11px] font-medium">Tests</span>
+              <span className="mb-1 block text-2xs font-medium">Tests</span>
               <input
                 value={testCommand}
                 onChange={(e) => setTestCommand(e.target.value)}
@@ -599,7 +599,7 @@ function ProjectForm({
               />
             </label>
           </div>
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">One command per line, run after each turn's edits. Failures go back to the model.</p>
+          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">One command per line, run after each turn's edits. Failures go back to the model.</p>
         </div>
         </>)}
 
@@ -607,7 +607,7 @@ function ProjectForm({
             Shown so whatever an agent set through app_control is visible. */}
         <div className="mt-3">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Approvals for chats in this project</div>
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Inherit follows Settings → Approvals; a zone's own overrides still win.</p>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Inherit follows Settings → Approvals; a zone's own overrides still win.</p>
           <ApprovalsEditor value={approvals} onChange={setApprovals} withPlanEntry />
           <label className="mt-2 flex items-center justify-between gap-2 text-xs">
             <span className="text-[var(--color-text-muted)]">Session token limit</span>
@@ -619,7 +619,7 @@ function ProjectForm({
               className="input w-36"
             />
           </label>
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">For chats with no limit of their own. 0 = unmetered.</p>
+          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">For chats with no limit of their own. 0 = unmetered.</p>
         </div>
 
         {!ALONE && (<>
@@ -644,7 +644,7 @@ function ProjectForm({
               <ReviewerModel value={review} onChange={setReview} />
             </div>
           )}
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">A read-only agent checks file changes and flags problems.</p>
+          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">A read-only agent checks file changes and flags problems.</p>
         </div>
         </>)}
 
@@ -663,9 +663,9 @@ function ProjectForm({
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
         {project && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-[11px] text-[var(--color-danger)]" />
+          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />
         ) : (
-          <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">
+          <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
             {saving ? "Saving…" : "Changes save as you make them"}
           </span>
         ))}
@@ -816,7 +816,7 @@ function KnowledgeSection({ project }: { project: Project }) {
       {/* Embedding provider + model */}
       <div className="mb-2 grid grid-cols-2 gap-2">
         <label className="block">
-          <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Embedding provider</div>
+          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Embedding provider</div>
           <select
             value={providerId ?? ""}
             onChange={(e) => setProviderId(e.target.value || null)}
@@ -827,7 +827,7 @@ function KnowledgeSection({ project }: { project: Project }) {
           </select>
         </label>
         <label className="block">
-          <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Embedding model</div>
+          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Embedding model</div>
           <input
             value={model}
             onChange={(e) => setModel(e.target.value)}
@@ -843,7 +843,7 @@ function KnowledgeSection({ project }: { project: Project }) {
       </div>
 
       {dirty && (
-        <div className="mb-2 flex items-start gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+        <div className="mb-2 flex items-start gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
           <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-500" />
           <span>
             {indexed
@@ -888,7 +888,7 @@ function KnowledgeSection({ project }: { project: Project }) {
       </div>
 
       {!hasDir && (
-        <div className="mb-2 text-[11px] italic text-[var(--color-text-muted)]">
+        <div className="mb-2 text-2xs italic text-[var(--color-text-muted)]">
           This project has no directory set — choose one above and save the project first.
         </div>
       )}
@@ -911,7 +911,7 @@ function KnowledgeSection({ project }: { project: Project }) {
 
       {/* Last run summary */}
       {summary && (
-        <div className="mb-2 text-[11px] text-[var(--color-text-muted)]">
+        <div className="mb-2 text-2xs text-[var(--color-text-muted)]">
           Indexed {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}
           {summary.failed > 0 ? `, failed ${summary.failed}` : ""} · {summary.totalChunks} new chunks.
           {summary.errors.length > 0 && (
@@ -922,14 +922,14 @@ function KnowledgeSection({ project }: { project: Project }) {
         </div>
       )}
 
-      <ErrorNote error={error} className="mb-2 text-[11px] text-[var(--color-danger)]" />
+      <ErrorNote error={error} className="mb-2 text-2xs text-[var(--color-danger)]" />
 
       {/* Document viewer */}
       {docs.length > 0 && (
         <div>
           <button
             onClick={() => setShowDocs((v) => !v)}
-            className="text-[11px] text-[var(--color-accent)] hover:underline"
+            className="text-2xs text-[var(--color-accent)] hover:underline"
           >
             {showDocs ? "Hide" : "Show"} indexed documents ({docs.length})
           </button>
@@ -941,11 +941,11 @@ function KnowledgeSection({ project }: { project: Project }) {
                   className="group flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 last:border-b-0"
                 >
                   <FileText size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={d.path}>{d.path}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-2xs" title={d.path}>{d.path}</span>
                   {d.status === "error" ? (
-                    <span className="shrink-0 text-[10px] text-[var(--color-danger)]" title={d.error ?? ""}>error</span>
+                    <span className="shrink-0 text-2xs text-[var(--color-danger)]" title={d.error ?? ""}>error</span>
                   ) : (
-                    <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{d.chunkCount} ch.</span>
+                    <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">{d.chunkCount} ch.</span>
                   )}
                   <button
                     onClick={() => void removeDoc(d.id, d.path)}
@@ -979,7 +979,7 @@ function KnowledgeSection({ project }: { project: Project }) {
             <option value="off">Off</option>
           </select>
         </label>
-        <div className="mt-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
           Whether chats in this project start with the <code className="rounded bg-[var(--color-bg)] px-1">search_local_files</code> tool available from the first message.
         </div>
       </div>
@@ -1141,9 +1141,9 @@ function TagForm({
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
         {tag && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-[11px] text-[var(--color-danger)]" />
+          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />
         ) : (
-          <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">
+          <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
             {saving ? "Saving…" : "Changes save as you make them"}
           </span>
         ))}

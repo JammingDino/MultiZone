@@ -199,7 +199,7 @@ function ToolStepView({
     status === "running" || status === "pending" ? (
       <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />
     ) : status === "error" && redone ? (
-      <span className="flex items-center gap-1 text-[10px] text-amber-500" title="Refused, then redone in a later step">
+      <span className="flex items-center gap-1 text-2xs text-amber-500" title="Refused, then redone in a later step">
         <Redo2 size={12} /> redone
       </span>
     ) : status === "error" ? (
@@ -227,19 +227,19 @@ function ToolStepView({
           <span className="shrink-0">Step {index} ·</span>
           <span className="truncate text-[var(--color-text)]">{shown.label}</span>
           {shown.server && (
-            <span className="shrink-0 rounded-full border border-[var(--color-border)] px-1.5 text-[10px] leading-4">
+            <span className="shrink-0 rounded-full border border-[var(--color-border)] px-1.5 text-2xs leading-4">
               {shown.server}
             </span>
           )}
           {pending && (
-            <span className="ml-1 text-[10px] uppercase tracking-wide text-[var(--color-accent)]">
+            <span className="ml-1 text-2xs uppercase tracking-wide text-[var(--color-accent)]">
               streaming
             </span>
           )}
         </span>
         <span className="ml-auto flex items-center gap-1">
           {changedCount > 0 && (
-            <span className="text-[10px] text-[var(--color-text-muted)]">
+            <span className="text-2xs text-[var(--color-text-muted)]">
               {changedCount} file{changedCount === 1 ? "" : "s"} changed
             </span>
           )}
@@ -252,7 +252,7 @@ function ToolStepView({
       {/* Live streaming args — visible while the model is still generating them */}
       {pending && open && (
         <div className="border-t border-[var(--color-border)] p-2 text-xs">
-          <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
             Building arguments…
           </div>
           <pre className="max-h-[150px] overflow-y-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
@@ -403,7 +403,7 @@ function Tab({
   return (
     <button
       onClick={() => onPick(id)}
-      className={`rounded px-2 py-1 text-[11px] transition-colors ${
+      className={`rounded px-2 py-1 text-2xs transition-colors ${
         on
           ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]"
           : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
@@ -457,7 +457,7 @@ function capitalize(s: string): string {
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+      <div className="mb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
         {label}
       </div>
       {children}
@@ -748,12 +748,12 @@ export function AskUserCard({
             >
               {multi && <span className="mr-1">{picks[idx]?.includes(opt) ? "☑" : "☐"}</span>}
               {opt}
-              {q.recommended === opt && <span className="ml-1.5 text-[10px] uppercase tracking-wide text-[var(--color-accent)]">recommended</span>}
+              {q.recommended === opt && <span className="ml-1.5 text-2xs uppercase tracking-wide text-[var(--color-accent)]">recommended</span>}
             </button>
           ))}
         </div>
       )}
-      {multi && <div className="mb-2 text-[11px] text-[var(--color-text-muted)]">Pick as many as you like.</div>}
+      {multi && <div className="mb-2 text-2xs text-[var(--color-text-muted)]">Pick as many as you like.</div>}
 
       {/* Free text input — type it or say it */}
       {allowFreeText && (

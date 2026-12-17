@@ -159,7 +159,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
             {edits.length} change{edits.length === 1 ? "" : "s"} waiting for review
           </span>
           {diverged > 0 && (
-            <span className="flex items-center gap-1 text-[11px] text-amber-500">
+            <span className="flex items-center gap-1 text-2xs text-amber-500">
               <TriangleAlert size={12} />
               {diverged} edited on disk since
             </span>
@@ -201,7 +201,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
                   }
                   maxHeight="max-h-[240px]"
                 />
-                <div className="mt-1 flex items-center gap-2 text-[11px]">
+                <div className="mt-1 flex items-center gap-2 text-2xs">
                   {edit.diverged && (
                     <span className="flex items-center gap-1 text-amber-500">
                       <TriangleAlert size={12} />
@@ -241,7 +241,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
           })}
         </div>
 
-        {note && <p className="text-[11px] text-[var(--color-text-muted)]">{note}</p>}
+        {note && <p className="text-2xs text-[var(--color-text-muted)]">{note}</p>}
       </div>
     </div>
   );

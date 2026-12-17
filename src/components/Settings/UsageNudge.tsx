@@ -68,7 +68,7 @@ export function UsageNudgeCard({ nudge, onChange }: { nudge: Nudge; onChange: ()
           Set up daily at {nudge.timeOfDay}
         </button>
       </div>
-      <div className="mt-1.5 pl-6 text-[11px] text-[var(--color-text-muted)]">“{nudge.templates[pick]?.prompt}”</div>
+      <div className="mt-1.5 pl-6 text-2xs text-[var(--color-text-muted)]">“{nudge.templates[pick]?.prompt}”</div>
     </div>
   );
 }

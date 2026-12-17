@@ -43,7 +43,7 @@ export function TreeVisual({
   if (entries.length === 0) {
     return (
       <Frame title={str(args?.path) || "."} count="empty" truncated={false} note="">
-        <div className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+        <div className="px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
           Nothing in this folder.
         </div>
       </Frame>
@@ -77,16 +77,16 @@ function Frame({
 }) {
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="min-w-0 truncate font-mono text-[var(--color-text)]" title={title}>
           {title}
         </span>
-        <span className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]">{count}</span>
+        <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
       <div className="max-h-[320px] overflow-auto py-1">{children}</div>
       {(truncated || note) && (
-        <div className="border-t border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {truncated ? "Truncated — more matched than are listed here. " : ""}
           {note}
         </div>
@@ -147,7 +147,7 @@ function Row({
 }) {
   return (
     <div
-      className={`flex items-center gap-1.5 px-2 py-0.5 font-mono text-[11px] ${
+      className={`flex items-center gap-1.5 px-2 py-0.5 font-mono text-2xs ${
         muted ? "text-[var(--color-text-muted)]" : bold ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"
       }`}
       style={{ paddingLeft: `${8 + depth * 14}px` }}
@@ -161,7 +161,7 @@ function Row({
 /** Flat match lists read better grouped by the folder they sit in. */
 function Grouped({ paths }: { paths: string[] }) {
   if (paths.length === 0) {
-    return <div className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">No matches.</div>;
+    return <div className="px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">No matches.</div>;
   }
   const groups = new Map<string, string[]>();
   for (const p of paths.slice(0, MAX_ROWS)) {

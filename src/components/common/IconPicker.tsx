@@ -142,7 +142,7 @@ export function IconPicker({
             ? generated.find((g) => g.id === value)?.label ?? "Generated"
             : value ?? "Default"}
         </span>
-        <span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">Change</span>
+        <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">Change</span>
       </button>
       </>
       )}
@@ -182,7 +182,7 @@ export function IconPicker({
                 <div className="flex flex-col gap-3">
                   {groups.map((group) => (
                     <div key={group.label}>
-                      <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+                      <div className="mb-1 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
                         {group.label}
                       </div>
                       {grid(group.icons)}

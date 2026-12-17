@@ -31,7 +31,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
   if (u.empty) {
     return (
       <div className="flex flex-col items-start gap-1">
-        <p className="text-[11px] text-[var(--color-text-muted)]">Nothing sent yet.</p>
+        <p className="text-2xs text-[var(--color-text-muted)]">Nothing sent yet.</p>
         <FirstRequestButton chatId={chatId} />
         <PlanUseSection chatId={chatId} />
       </div>
@@ -83,16 +83,16 @@ export function ContextPanel({ chatId }: { chatId: string }) {
                   />
                 ))}
             </div>
-            <div className="mt-1 flex items-baseline justify-between font-mono text-[10px] text-[var(--color-text-muted)]">
+            <div className="mt-1 flex items-baseline justify-between font-mono text-2xs text-[var(--color-text-muted)]">
               <span>{formatTokens(u.chatTotal)} in use</span>
               <span>{formatTokens(win.tokens)} window</span>
             </div>
-            <p className="mt-1 text-[10px] leading-relaxed text-[var(--color-text-muted)]" title={WINDOW_SOURCE[win.source]}>
+            <p className="mt-1 text-2xs leading-relaxed text-[var(--color-text-muted)]" title={WINDOW_SOURCE[win.source]}>
               {winPct >= 0.8 ? "Nearly full — compact below, or start a fresh chat." : WINDOW_SOURCE_SHORT[win.source]}
             </p>
           </>
         ) : (
-          <p className="text-[10px] leading-relaxed text-[var(--color-text-muted)]">
+          <p className="text-2xs leading-relaxed text-[var(--color-text-muted)]">
             Unknown: neither the provider, models.dev nor the name says.
           </p>
         )}
@@ -135,7 +135,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
           </div>
         )}
         {u.est.compacted && (
-          <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--color-text-muted)]">
+          <p className="mt-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
             {u.est.compacted.messages} earlier message{u.est.compacted.messages === 1 ? "" : "s"} condensed into a{" "}
             {formatTokens(u.est.compacted.summaryTokens)} summary
             {u.est.compacted.savedTokens >= 0
@@ -145,7 +145,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
           </p>
         )}
         {u.measuredLast > 0 && (
-          <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
+          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
             Last request measured by the provider: <span className="font-mono">{formatTokens(u.measuredLast)}</span>
           </p>
         )}
@@ -174,7 +174,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
             <MiniBar label="Output" value={u.chatSpent.outputTokens} max={u.chatSpent.totalTokens} color="var(--viz-4)" />
           </div>
           {!u.spendIsMeasured && (
-            <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">Estimated — this provider reports no counts.</p>
+            <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Estimated — this provider reports no counts.</p>
           )}
         </div>
       )}
@@ -211,12 +211,12 @@ export function ContextPanel({ chatId }: { chatId: string }) {
               style={{ width: `${Math.max(2, u.limitPct * 100)}%` }}
             />
           </div>
-          <div className="mt-1 flex items-baseline justify-between font-mono text-[10px] text-[var(--color-text-muted)]">
+          <div className="mt-1 flex items-baseline justify-between font-mono text-2xs text-[var(--color-text-muted)]">
             <span>{formatTokens(u.limitSpent)} spent</span>
             <span>{formatTokens(u.spendLimit)} limit</span>
           </div>
           {u.limitState === "over" && (
-            <p className="mt-1 text-[10px] text-[var(--color-danger)]">
+            <p className="mt-1 text-2xs text-[var(--color-danger)]">
               Reached. Nothing runs until the limit is raised.
             </p>
           )}
@@ -254,7 +254,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
             })}
           </div>
           {u.sessionSpent && u.sessionSpent.requests > 0 && (
-            <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
+            <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
               Session spend <span className="font-mono">{formatTokens(u.sessionSpent.totalTokens)}</span> over{" "}
               {u.sessionSpent.requests} requests{hitRate(u.sessionSpent) && `, ${hitRate(u.sessionSpent).trim()} cached`}.
             </p>
@@ -341,7 +341,7 @@ function PlanUseSection({ chatId }: { chatId: string }) {
           const tone = w.pct >= 90 ? "#f59e0b" : "var(--color-accent)";
           return (
             <div key={w.label}>
-              <div className="flex items-baseline justify-between text-[10px] text-[var(--color-text-muted)]">
+              <div className="flex items-baseline justify-between text-2xs text-[var(--color-text-muted)]">
                 <span>{w.label}</span>
                 <span className="font-mono" style={w.pct >= 90 ? { color: tone } : undefined}>
                   {w.pct}% · resets {resetAt(w.resetsAt)}
@@ -362,7 +362,7 @@ function Heading({ title, right, sub }: { title: string; right?: React.ReactNode
   return (
     <div className="mb-1 flex items-baseline gap-2">
       <span className="font-medium text-[var(--color-text)]">{title}</span>
-      {sub && <span className="text-[10px] text-[var(--color-text-muted)]">{sub}</span>}
+      {sub && <span className="text-2xs text-[var(--color-text-muted)]">{sub}</span>}
       <span className="ml-auto">{right}</span>
     </div>
   );
@@ -392,7 +392,7 @@ function StackedBar({ segments, total }: { segments: Segment[]; total: number })
 function Legend({ items, total }: { items: Segment[]; total: number }) {
   const t = Math.max(total, 1);
   return (
-    <div className="mt-1 grid grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-2 gap-y-0.5 text-[10px]">
+    <div className="mt-1 grid grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-2 gap-y-0.5 text-2xs">
       {items.map((s) => (
         <div key={s.key} className="contents">
           <span className="inline-block h-2 w-2 self-center rounded-[2px]" style={{ background: s.color }} />
@@ -425,7 +425,7 @@ function MiniBar({
   const pct = Math.max(0, Math.min(100, (value / Math.max(max, 1)) * 100));
   return (
     <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-2 text-[10px]">
+      <div className="flex items-baseline justify-between gap-2 text-2xs">
         <span className="truncate text-[var(--color-text-muted)]">{label}</span>
         <span className="shrink-0 font-mono text-[var(--color-text)]">{formatTokens(value)}</span>
       </div>

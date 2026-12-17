@@ -105,7 +105,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
     <div className="flex min-h-0 flex-1 flex-col text-xs">
       {granted.length > 0 && (
         <div className="shrink-0 border-b border-[var(--color-border)] py-1">
-          <div className="px-2.5 pb-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="px-2.5 pb-0.5 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
             Granted
           </div>
           <ul>
@@ -122,10 +122,10 @@ export function FilesPanel({ chatId }: { chatId: string }) {
                   ) : (
                     <FileIcon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
                   )}
-                  <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--color-text-muted)]">
+                  <span className="min-w-0 flex-1 truncate font-mono text-2xs text-[var(--color-text-muted)]">
                     <RootLabel path={g.path} />
                   </span>
-                  {!g.exists && <span className="shrink-0 text-[9px] uppercase text-[var(--color-danger)]">stale</span>}
+                  {!g.exists && <span className="shrink-0 text-2xs uppercase text-[var(--color-danger)]">stale</span>}
                 </button>
                 {g.exists && (
                   <IconButton title="Show in the file manager" onClick={() => api.revealPath(g.path).catch(reportError("Couldn't show it"))}>
@@ -150,7 +150,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         <>
           <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] px-2.5 py-1.5">
             <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-            <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--color-text-muted)]" title={treeRoot}>
+            <span className="min-w-0 flex-1 truncate font-mono text-2xs text-[var(--color-text-muted)]" title={treeRoot}>
               <RootLabel path={treeRoot} />
             </span>
             <IconButton title="Re-read the tree" onClick={() => refresh("all")}>
@@ -169,7 +169,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
           </div>
         </>
       ) : (
-        <p className="px-2.5 py-2.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+        <p className="px-2.5 py-2.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
           No working directory. Give this chat a project folder, or set a default in Settings.
         </p>
       )}
@@ -187,7 +187,7 @@ function FolderGone() {
   const projectId = useApp((s) => byId(s.chats, chatId)?.projectId ?? null);
   const own = useApp((s) => !!byId(s.chats, chatId)?.parentChatId);
   return (
-    <div className="px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+    <div className="px-2.5 py-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
       <p>This chat's folder no longer exists.</p>
       {projectId ? (
         <button onClick={() => useApp.getState().openProjectsPanel(projectId)} className="mt-1 underline hover:text-[var(--color-text)]">
@@ -265,12 +265,12 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
 
   if (!open) return null;
   const pad = { paddingLeft: `${depth * 14 + 26}px` };
-  if (waiting) return <div style={pad} className="py-0.5 text-[10px] text-[var(--color-text-muted)]">Waiting for macOS permission…</div>;
+  if (waiting) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">Waiting for macOS permission…</div>;
   if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone />;
-  if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-[10px] text-[var(--color-danger)]" /></div>;
-  if (entries === null) return <div style={pad} className="py-0.5 text-[10px] text-[var(--color-text-muted)]">…</div>;
+  if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-2xs text-[var(--color-danger)]" /></div>;
+  if (entries === null) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">…</div>;
   if (entries.length === 0 && depth === 0) return <EmptyState icon={<FolderOpen size={16} />} title="No files yet">Files you or the agent add to this folder show up here.</EmptyState>;
-  if (entries.length === 0) return <div style={pad} className="py-0.5 text-[10px] italic text-[var(--color-text-muted)]">empty</div>;
+  if (entries.length === 0) return <div style={pad} className="py-0.5 text-2xs italic text-[var(--color-text-muted)]">empty</div>;
 
   return (
     <ul>
@@ -359,7 +359,7 @@ Middle-click to open in a background tab`}
         <Icon size={13} className="shrink-0" style={{ color }} />
         <span className="min-w-0 flex-1 truncate">{entry.name}</span>
         {entry.size !== null && (
-          <span className="shrink-0 font-mono text-[10px] text-[var(--color-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">
+          <span className="shrink-0 font-mono text-2xs text-[var(--color-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">
             {formatBytes(entry.size)}
           </span>
         )}

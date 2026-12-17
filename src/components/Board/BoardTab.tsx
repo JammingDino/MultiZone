@@ -3093,7 +3093,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const dockTab = <EdgeTab side="bottom" what="zoom bar and pages" open onToggle={() => setApp({ boardBottomShown: false })} className="bottom-full left-1/2 -ml-6" />;
   const fewActions = narrow || (coarse && compact); // the top bar's less used buttons sit behind More
   const fingerWords = !narrow && (compact || !tight || !coarse);
-  const head = (t: string) => <h4 className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
+  const head = (t: string) => <h4 className="mb-1.5 mt-3 text-2xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
   /** A slider as the original's: its name, its value, the track. One that changes what is chosen (`held`) is a single undo step, taken as it is let go. */
   const slider = (label: string, shows: string, r: { min: number; max: number; step: number; value: number }, set: (v: number) => void, held = false) => (
     <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
@@ -3389,7 +3389,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               {head("Size and place")}
               <div className="grid grid-cols-4 gap-1">
                 {(Object.keys(cur) as (keyof typeof cur)[]).map((k) => (
-                  <label key={k} className="flex flex-col text-[10px] text-[var(--color-text-muted)]">{k}
+                  <label key={k} className="flex flex-col text-2xs text-[var(--color-text-muted)]">{k}
                     <input key={Math.round(cur[k])} type="number" aria-label={{ W: "Width", H: "Height", X: "Left", Y: "Top" }[k]} defaultValue={Math.round(cur[k])}
                       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); }} onBlur={(e) => set(k, Number(e.currentTarget.value))}
                       className="w-full rounded bg-[var(--color-bg)] px-1 py-0.5 text-xs text-[var(--color-text)] outline-none" />

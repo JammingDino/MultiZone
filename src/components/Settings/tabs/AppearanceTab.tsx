@@ -237,7 +237,7 @@ export function AppearanceTab() {
                   onChange={(v) => setTheme({ glassBlur: v })}
                 />
               )}
-              <p className="text-[11px] text-[var(--color-text-muted)]">
+              <p className="text-2xs text-[var(--color-text-muted)]">
                 {nothingBehind
                   ? "Pick a background above to see glass."
                   : GLASS_STYLES.find(([v]) => v === (theme.glassStyle ?? "frosted"))?.[2]}
@@ -268,7 +268,7 @@ export function AppearanceTab() {
                   options={WINDOW_BLURS}
                 />
               </div>
-              <p className="text-[11px] text-[var(--color-text-muted)]">
+              <p className="text-2xs text-[var(--color-text-muted)]">
                 {IS_MAC
                   ? `With Clear, opacity stays at ${Math.round(MAC_NO_BLUR_MIN_OPACITY * 100)}% or more so text stays readable.`
                   : "Tinted needs Windows 11 and shows your wallpaper's colour."}
@@ -284,7 +284,7 @@ export function AppearanceTab() {
             onChange={(titleBar) => setTheme({ titleBar })}
             options={TITLE_BARS}
           />
-          <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+          <p className="mt-2 text-2xs text-[var(--color-text-muted)]">
             {TITLE_BAR_HINTS[theme.titleBar ?? "shown"]}
           </p>
         </div>
@@ -329,7 +329,7 @@ export function AppearanceTab() {
               ["tab", "As a tab"],
             ]}
           />
-          <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+          <p className="mt-2 text-2xs text-[var(--color-text-muted)]">
             Opens as a tab; docks, splits and floats like any other.
           </p>
         </div>
@@ -600,7 +600,7 @@ function BackdropPicker() {
             role="radio"
             aria-checked={current === b.id}
             tabIndex={rovingTab(current === b.id, i, BACKDROPS.some((x) => x.id === current))}
-            className={`flex flex-col gap-1 rounded-md p-1 text-left text-[11px] ${
+            className={`flex flex-col gap-1 rounded-md p-1 text-left text-2xs ${
               current === b.id ? "ring-2 ring-[var(--color-accent)]" : "ring-1 ring-[var(--color-border)] hover:ring-[var(--color-text-muted)]"
             }`}
           >
@@ -791,7 +791,7 @@ function PaletteSection() {
         <div className="mt-1.5 flex justify-end">
           <button
             onClick={() => setTheme({ [paletteKey]: {} })}
-            className="text-[10px] text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
+            className="text-2xs text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
           >
             Reset all
           </button>
@@ -870,7 +870,7 @@ function CustomCssSection() {
               tooLong ? "border-red-500/60" : "border-[var(--color-border)]"
             } ${enabled ? "" : "opacity-60"}`}
           />
-          <div className="flex items-center justify-between gap-3 text-[11px] text-[var(--color-text-muted)]">
+          <div className="flex items-center justify-between gap-3 text-2xs text-[var(--color-text-muted)]">
             <span>
               Use the theme variables so the rules survive a mode switch:{" "}
               <code className="font-mono">
@@ -882,12 +882,12 @@ function CustomCssSection() {
             </span>
           </div>
           {tooLong && (
-            <p className="text-[11px] text-red-500">
+            <p className="text-2xs text-red-500">
               Only the first {formatCount(MAX_CUSTOM_CSS)} characters are applied.
             </p>
           )}
           {!enabled && draft.trim() !== "" && (
-            <p className="text-[11px] text-[var(--color-text-muted)]">
+            <p className="text-2xs text-[var(--color-text-muted)]">
               Saved, but not applied — turn “Apply custom CSS” on to see it.
             </p>
           )}

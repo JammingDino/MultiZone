@@ -629,12 +629,12 @@ function LibraryView(props: {
                     }`}
                   >
                     <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><Upload size={17} /></span>
-                    <span className="text-[12.5px] font-medium">Drop a zone <span className="font-mono text-[11px] text-[var(--color-text-muted)]">.json</span> here</span>
+                    <span className="text-[12.5px] font-medium">Drop a zone <span className="font-mono text-2xs text-[var(--color-text-muted)]">.json</span> here</span>
                     <span className="text-[11.5px] text-[var(--color-text-muted)]">or <span className="font-medium text-[var(--color-accent)]">browse files</span></span>
                   </div>
                   <div className="my-3 flex items-center gap-2.5">
                     <div className="h-px flex-1 bg-[var(--color-border)]" />
-                    <span className="text-[10px] font-semibold tracking-wider text-[var(--color-text-muted)]">OR PASTE A LINK</span>
+                    <span className="text-2xs font-semibold tracking-wider text-[var(--color-text-muted)]">OR PASTE A LINK</span>
                     <div className="h-px flex-1 bg-[var(--color-border)]" />
                   </div>
                   <div className="flex gap-2">
@@ -752,7 +752,7 @@ function PageBtn({ disabled, onClick, children, label }: { disabled: boolean; on
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-3 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{children}</div>;
+  return <div className="mb-3 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{children}</div>;
 }
 
 /**
@@ -787,7 +787,7 @@ function TeamCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="mz-zone-ink truncate text-[14px] font-semibold tracking-tight" style={nameInk(accent)}>{team.name}</span>
-            <span className="flex-shrink-0 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)]">
+            <span className="flex-shrink-0 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text-muted)]">
               {total} zones · {installedCount} installed
             </span>
           </div>
@@ -820,7 +820,7 @@ function TeamCard({
               key={m.id}
               onClick={() => onOpenMember(m)}
               title={m.description ?? m.name}
-              className={`flex items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] transition hover:border-[var(--color-accent)] ${
+              className={`flex items-center gap-1.5 rounded-full border px-2 py-1 text-2xs transition hover:border-[var(--color-accent)] ${
                 on ? "border-green-600/40 bg-green-600/5" : "border-[var(--color-border)]"
               }`}
             >
@@ -829,7 +829,7 @@ function TeamCard({
               </span>
               {m.isLeader && <Crown size={10} className="text-amber-500" />}
               <span className="max-w-[190px] truncate">{m.name}</span>
-              <span className="font-mono text-[10px] text-[var(--color-text-muted)]">{m.temperature === null ? "—" : m.temperature.toFixed(1)}</span>
+              <span className="font-mono text-2xs text-[var(--color-text-muted)]">{m.temperature === null ? "—" : m.temperature.toFixed(1)}</span>
               {on && <Check size={10} className="text-green-500" />}
             </button>
           );
@@ -869,18 +869,18 @@ function ZoneCard({
         updateAvailable ? (
           <span
             title="This preset has an update"
-            className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-500"
+            className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-2xs font-semibold text-amber-500"
           >
             <Download size={11} /> Update
           </span>
         ) : (
-          <span className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-green-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-green-500">
+          <span className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-green-500/15 px-2 py-0.5 text-2xs font-semibold text-green-500">
             <Check size={11} /> Installed
           </span>
         )
       )}
       {!installed && !entry.curated && (
-        <span className="absolute right-3 top-3 rounded-full bg-[var(--color-accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-accent)]">Imported</span>
+        <span className="absolute right-3 top-3 rounded-full bg-[var(--color-accent)]/15 px-2 py-0.5 text-2xs font-semibold text-[var(--color-accent)]">Imported</span>
       )}
 
       <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl shadow-sm" style={{ background: accent }}>
@@ -895,9 +895,9 @@ function ZoneCard({
       {!compact && shown.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {shown.map((t) => (
-            <span key={t} className="whitespace-nowrap rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)]">{toolLabel(t)}</span>
+            <span key={t} className="whitespace-nowrap rounded-full border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text-muted)]">{toolLabel(t)}</span>
           ))}
-          {tools.length > 3 && <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)]">+{tools.length - 3}</span>}
+          {tools.length > 3 && <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text-muted)]">+{tools.length - 3}</span>}
         </div>
       )}
 
@@ -1080,13 +1080,13 @@ function DetailView({
 }
 
 function DetailLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2.5 mt-6 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{children}</div>;
+  return <div className="mb-2.5 mt-6 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{children}</div>;
 }
 
 function MetaCell({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div>
-      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{label}</div>
+      <div className="text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{label}</div>
       <div className={`mt-1 text-[12.5px] ${mono ? "font-mono" : ""}`}>{value}</div>
     </div>
   );

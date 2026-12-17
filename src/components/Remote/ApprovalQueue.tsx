@@ -139,7 +139,7 @@ export function ApprovalQueue() {
             >
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-medium">{toolName(item.tool)}</div>
-                <div className="truncate text-[11px] text-[var(--color-text-muted)]">
+                <div className="truncate text-2xs text-[var(--color-text-muted)]">
                   {summarize(item)}{where(item)} · {formatRemaining(item.expiresInSecs)}
                 </div>
               </div>

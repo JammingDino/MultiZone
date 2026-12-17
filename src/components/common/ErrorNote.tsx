@@ -40,7 +40,7 @@ export function ErrorNote({
         </button>
       )}
       {open && (
-        <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] opacity-80">
+        <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-2xs opacity-80">
           {f.raw}
         </pre>
       )}

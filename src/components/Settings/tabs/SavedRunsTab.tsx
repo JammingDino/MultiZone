@@ -137,7 +137,7 @@ export function SavedRunsTab() {
                   <input className={`${SMALL} font-mono`} aria-label="Parameter name" placeholder="name" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} />
                   <input className={SMALL} aria-label="Label" placeholder="Label" value={p.label ?? ""} onChange={(e) => setParam(i, { label: e.target.value || undefined })} />
                   <input className={SMALL} aria-label="Default" placeholder="Default" value={p.default ?? ""} onChange={(e) => setParam(i, { default: e.target.value || undefined })} />
-                  <label className="flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
+                  <label className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
                     <input type="checkbox" checked={!!p.required} onChange={(e) => setParam(i, { required: e.target.checked || undefined })} /> required
                   </label>
                   <button
@@ -151,7 +151,7 @@ export function SavedRunsTab() {
               ))}
             </div>
           )}
-          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-2xs">
             <button
               onClick={() => set({ params: [...draft.params, { name: "" }] })}
               className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)]"
@@ -205,12 +205,12 @@ export function SavedRunsTab() {
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">{r.name}</div>
-                      <div className="text-[11px] text-[var(--color-text-muted)]">
+                      <div className="text-2xs text-[var(--color-text-muted)]">
                         {params.length ? params.map((p) => p.name).join(", ") : "no parameters"}
                         {zone && ` · ${zone}`}
                         {r.description && ` · ${r.description}`}
                       </div>
-                      <div className="mt-1 line-clamp-2 font-mono text-[11px] text-[var(--color-text-muted)]">{r.template}</div>
+                      <div className="mt-1 line-clamp-2 font-mono text-2xs text-[var(--color-text-muted)]">{r.template}</div>
                     </div>
                     <button title="Export as a file" aria-label={`Export ${r.name}`} onClick={() => void exportRun(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                       <Download size={14} />

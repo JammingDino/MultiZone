@@ -259,7 +259,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                     return next;
                   });
                 }}
-                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] ${cats.has(c) ? CHROME_ACTIVE : CHROME_OUTLINED}`}
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs ${cats.has(c) ? CHROME_ACTIVE : CHROME_OUTLINED}`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${CATEGORY_COLOR[c]}`} />
                 {CATEGORY_LABEL[c]}
@@ -289,7 +289,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                       <button
                         onClick={() => toggleTurn(p.turn)}
                         aria-expanded={!folded.has(p.turn)}
-                        className="mt-1 flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                        className="mt-1 flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                         data-replay-turn={p.turn}
                       >
                         <ChevronDown size={11} className={folded.has(p.turn) ? "-rotate-90" : ""} />
@@ -312,7 +312,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                         } ${i > at ? "opacity-45" : ""}`}
                       >
                         <span
-                          className="w-9 shrink-0 pt-0.5 text-right text-[10px] tabular-nums text-[var(--color-text-muted)]"
+                          className="w-9 shrink-0 pt-0.5 text-right text-2xs tabular-nums text-[var(--color-text-muted)]"
                           /* Elapsed is the axis you read a run by; the wall clock is what
                              you cross-reference against anything outside the app. */
                           title={new Date(p.entry.at).toLocaleString()}
@@ -340,12 +340,12 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                     <KindIcon kind={e.kind} />
                     <span className="min-w-0 break-words font-medium">{e.label}</span>
                   </div>
-                  <div className="mb-2 text-[11px] text-[var(--color-text-muted)]">
+                  <div className="mb-2 text-2xs text-[var(--color-text-muted)]">
                     {current.turn > 0 ? `Turn ${current.turn}` : "Before the first message"}
                     {current.step !== null ? ` · step ${current.step}` : ""} · {kindLabel(e.kind)}
                     {e.meta ? ` · ${e.meta}` : ""}
                   </div>
-                  <div className="flex gap-3 text-[11px]" role="tablist">
+                  <div className="flex gap-3 text-2xs" role="tablist">
                     {tabs.map((t) => (
                       <button
                         key={t.id}
@@ -369,14 +369,14 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                       ) : e.detail ? (
                         <Block text={pretty(e.detail)} />
                       ) : (
-                        <div className="text-[11px] text-[var(--color-text-muted)]">Nothing further recorded for this event.</div>
+                        <div className="text-2xs text-[var(--color-text-muted)]">Nothing further recorded for this event.</div>
                       )}
                     </>
                   )}
                   {activeTab === "args" && <Block text={e.tool ? JSON.stringify(e.tool.args ?? {}, null, 2) : pretty(e.detail ?? "")} />}
                   {activeTab === "output" && <Block text={e.body ?? pretty(e.detail ?? "")} prose={!!e.body} />}
                   {activeTab === "timing" && (
-                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11px]">
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-2xs">
                       <dt className="text-[var(--color-text-muted)]">Started</dt>
                       <dd className="tabular-nums">{precise(e.at - (e.durationMs ?? 0))}</dd>
                       {e.durationMs != null && (
@@ -428,7 +428,7 @@ function Block({ text, prose }: { text: string; prose?: boolean }) {
   return (
     <pre
       className={`whitespace-pre-wrap break-words rounded border border-[var(--color-border)] bg-[var(--color-bg)]/50 p-2 ${
-        prose ? "font-sans text-[12px] leading-relaxed text-[var(--color-text)]" : "text-[11px] text-[var(--color-text-muted)]"
+        prose ? "font-sans text-[12px] leading-relaxed text-[var(--color-text)]" : "text-2xs text-[var(--color-text-muted)]"
       }`}
     >
       {clamp(text)}

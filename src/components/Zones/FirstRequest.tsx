@@ -66,7 +66,7 @@ export function FirstRequestViewer({ target, onClose }: { target: Target; onClos
                 </span>
               </span>
             </div>
-            <p className="text-[11px] text-[var(--color-text-muted)]">
+            <p className="text-2xs text-[var(--color-text-muted)]">
               Built the way a send builds it, and not sent. Your next message goes after {data.messageCount === 1 ? "the system message" : `these ${data.messageCount} messages`}. No API key is in the body; keys travel in a header.
             </p>
 
@@ -83,17 +83,17 @@ export function FirstRequestViewer({ target, onClose }: { target: Target; onClos
                     >
                       <ChevronRight size={12} className={`transition-transform ${open[k] ? "rotate-90" : ""}`} />
                       <span>{s.title}</span>
-                      <span className="font-mono text-[10px] text-[var(--color-text-muted)]">{s.id}</span>
+                      <span className="font-mono text-2xs text-[var(--color-text-muted)]">{s.id}</span>
                       <span className="ml-auto font-mono">{formatTokens(s.tokens)}</span>
                     </button>
                     {open[k] && (
-                      <pre className="mb-2 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-[var(--color-panel-hover)] p-2 font-mono text-[11px]">{s.text}</pre>
+                      <pre className="mb-2 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-[var(--color-panel-hover)] p-2 font-mono text-2xs">{s.text}</pre>
                     )}
                   </div>
                 );
               })}
               {data.off.length > 0 && (
-                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
                   Switched off: {data.off.map((id) => SECTION_SWITCHES.find((s) => s.id === id)?.label ?? id).join(", ")}
                 </p>
               )}
@@ -106,7 +106,7 @@ export function FirstRequestViewer({ target, onClose }: { target: Target; onClos
                 {data.tools.map((t) => (
                   <div key={t.name} className="flex items-center gap-2 py-0.5">
                     <span className="truncate font-mono">{t.name}</span>
-                    <span className="truncate text-[10px] text-[var(--color-text-muted)]">{t.group}</span>
+                    <span className="truncate text-2xs text-[var(--color-text-muted)]">{t.group}</span>
                     <span className="ml-auto font-mono">{formatTokens(t.tokens)}</span>
                   </div>
                 ))}
@@ -120,10 +120,10 @@ export function FirstRequestViewer({ target, onClose }: { target: Target; onClos
               <button type="button" onClick={() => setShowJson((v) => !v)} className="flex items-center gap-1.5 px-2 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
                 <FileJson size={12} /> {showJson ? "Hide JSON" : "Show JSON"}
               </button>
-              <span className="ml-auto text-[10px] text-[var(--color-text-muted)]">{formatTokens(data.body.length)} characters</span>
+              <span className="ml-auto text-2xs text-[var(--color-text-muted)]">{formatTokens(data.body.length)} characters</span>
             </div>
             {showJson && (
-              <pre className="max-h-96 overflow-auto whitespace-pre rounded bg-[var(--color-panel-hover)] p-2 font-mono text-[11px]">{data.body}</pre>
+              <pre className="max-h-96 overflow-auto whitespace-pre rounded bg-[var(--color-panel-hover)] p-2 font-mono text-2xs">{data.body}</pre>
             )}
           </>
         )}
@@ -140,7 +140,7 @@ export function FirstRequestButton({ chatId }: { chatId: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="text-[10px] text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
+        className="text-2xs text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
       >
         View the exact request…
       </button>
@@ -197,7 +197,7 @@ export function PromptSections({
         >
           {lean ? "Lean ✓" : "Lean"}
           {now && other && (
-            <span className="ml-1 font-mono text-[10px] text-[var(--color-text-muted)]">
+            <span className="ml-1 font-mono text-2xs text-[var(--color-text-muted)]">
               {lean
                 ? `${formatTokens(other.totalTokens)} → ${formatTokens(now.totalTokens)}`
                 : `${formatTokens(now.totalTokens)} → ${formatTokens(other.totalTokens)}`}
@@ -209,7 +209,7 @@ export function PromptSections({
         </button>
       </div>
       {!listOpen && warnings.length > 0 && (
-        <p className="mt-1 flex items-center gap-1 text-[11px] text-[#f59e0b]">
+        <p className="mt-1 flex items-center gap-1 text-2xs text-[#f59e0b]">
           <AlertTriangle size={11} /> {warnings.map((w) => w.label).join(", ")} off — see sections.
         </p>
       )}
@@ -229,21 +229,21 @@ export function PromptSections({
                   />
                   <span>{s.label}</span>
                   {zone[s.id] === undefined && app[s.id] === false && (
-                    <span className="text-[10px] text-[var(--color-text-muted)]">off app-wide</span>
+                    <span className="text-2xs text-[var(--color-text-muted)]">off app-wide</span>
                   )}
-                  <span className="ml-auto font-mono text-[10px] text-[var(--color-text-muted)]">
+                  <span className="ml-auto font-mono text-2xs text-[var(--color-text-muted)]">
                     {on && size ? formatTokens(size) : on ? "not sent here" : "off"}
                   </span>
                 </span>
                 {warn && (
-                  <span className="ml-5 flex items-center gap-1 text-[11px] text-[#f59e0b]">
+                  <span className="ml-5 flex items-center gap-1 text-2xs text-[#f59e0b]">
                     <AlertTriangle size={11} /> {warn}
                   </span>
                 )}
               </label>
             );
           })}
-          <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
+          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
             The zone's prompt and plan mode are always sent. “Not sent here”: nothing for that section.
             {Object.keys(zone).length > 0 && (
               <>

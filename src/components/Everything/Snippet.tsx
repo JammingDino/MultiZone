@@ -5,7 +5,7 @@ export function Snippet({ text, className = "" }: { text: string; className?: st
   const m = mailSnippet(text);
   return (
     <>
-      {m && <div className={`${className} truncate text-[11px] text-[var(--color-text-muted)]`}>{m.from} · {m.subject || "(no subject)"}</div>}
+      {m && <div className={`${className} truncate text-2xs text-[var(--color-text-muted)]`}>{m.from} · {m.subject || "(no subject)"}</div>}
       <div className={`${m ? "" : className} line-clamp-2 text-xs text-[var(--color-text-muted)]`}>{m ? m.body : text}</div>
     </>
   );

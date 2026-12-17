@@ -9,7 +9,7 @@ import { useApp } from "@/store/app";
 import { usePoll } from "@/lib/usePoll";
 import { useInFront } from "@/lib/paneChat";
 
-const BTN = "flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-[11px] disabled:opacity-60";
+const BTN = "flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-2xs disabled:opacity-60";
 const PLAIN = `${BTN} border-[var(--color-border)] hover:bg-[var(--color-panel-hover)]`;
 const MAIN = `${BTN} border-transparent bg-[var(--color-accent)] font-medium text-[var(--color-accent-text,#fff)] hover:brightness-110`;
 
@@ -82,7 +82,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   const send = (input: BrowserInput) => browserInput(chatId, input).then(refresh).catch(reportError);
   const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError);
 
-  if (!view) return <p className="text-[11px] text-[var(--color-text-muted)]">Loading…</p>;
+  if (!view) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
   if (!view.open)
     return (
       <EmptyState icon={<Globe size={16} />} title="No browser open">
@@ -96,7 +96,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   return (
     <div className="flex flex-col gap-2" data-testid="browser-pane">
       <div className="flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--color-text-muted)]" title={view.url}>
+        <span className="min-w-0 flex-1 truncate text-2xs text-[var(--color-text-muted)]" title={view.url}>
           {view.tabs > 1 ? `${view.tabs} tabs · ` : ""}
           {view.title ? `${view.title} · ` : ""}
           {view.url}
@@ -146,7 +146,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
         <div className="flex flex-col items-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-8 text-center" data-testid="browser-in-window">
           <AppWindow size={20} className="text-[var(--color-accent)]" />
           {view.reason && <p className="text-xs font-medium">The agent asks: {view.reason}</p>}
-          <p className="text-[11px] text-[var(--color-text-muted)]">
+          <p className="text-2xs text-[var(--color-text-muted)]">
             The page is {where}. What you type there is not shown to the agent. Hand back or close the window when you are done.
           </p>
         </div>
@@ -193,10 +193,10 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
             onChange={(e) => setText(e.target.value)}
             placeholder="Type into the page (click a field first)"
             aria-label="Type into the page"
-            className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px]"
+            className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs"
           />
           {(["Enter", "Tab", "Backspace"] as const).map((k) => (
-            <button key={k} type="button" onClick={() => void send({ kind: "key", key: k })} className="rounded border border-[var(--color-border)] px-1.5 text-[11px] hover:bg-[var(--color-panel-hover)]">
+            <button key={k} type="button" onClick={() => void send({ kind: "key", key: k })} className="rounded border border-[var(--color-border)] px-1.5 text-2xs hover:bg-[var(--color-panel-hover)]">
               {k}
             </button>
           ))}
@@ -205,7 +205,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
           </button>
         </form>
       )}
-      <p className="text-[10px] text-[var(--color-text-muted)]">
+      <p className="text-2xs text-[var(--color-text-muted)]">
         {view.browser} · throwaway profile, deleted when the browser closes
       </p>
     </div>

@@ -141,7 +141,7 @@ function NewGoal() {
         </span>
       </label>
       {recent.length > 0 && (
-        <div className="flex flex-wrap gap-1 text-[11px] text-[var(--color-text-muted)]">
+        <div className="flex flex-wrap gap-1 text-2xs text-[var(--color-text-muted)]">
           {recent.map((f) => (
             <button key={f} type="button" className="rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:text-[var(--color-text)]" onClick={() => setFolder(f)}>
               {f.split(/[\\/]/).pop()}
@@ -187,7 +187,7 @@ function NewGoal() {
         <button type="button" className={BTN} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
-        <span className="text-[11px] text-[var(--color-text-muted)]">{code
+        <span className="text-2xs text-[var(--color-text-muted)]">{code
           ? "Runs by itself, never pushes, and ends with a branch for you to merge."
           : "Runs by itself with the worker zone's tools; results go on a board."}</span>
       </div>
@@ -284,12 +284,12 @@ function GoalView({ id }: { id: string }) {
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 w-5 shrink-0 text-xs text-[var(--color-text-muted)]">{it.position}.</span>
                   <span className="min-w-0 flex-1 text-sm">{it.title}</span>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${it.status === "merged" || it.status === "done" ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-2xs ${it.status === "merged" || it.status === "done" ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
                     {ITEM_BADGE[it.status]}
                   </span>
                 </div>
                 {it.status === "pending" && (
-                  <label className="mt-1 flex items-center gap-2 pl-7 text-[11px] text-[var(--color-text-muted)]">Model
+                  <label className="mt-1 flex items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">Model
                     <input key={`${it.id}:${it.model ?? ""}`} className={`${INPUT} max-w-[16rem] !py-0.5 text-xs`} defaultValue={it.model ?? ""} placeholder="the worker zone's"
                       aria-label={`Model for item ${it.position}`}
                       onBlur={(e) => {
@@ -301,10 +301,10 @@ function GoalView({ id }: { id: string }) {
                   </label>
                 )}
                 {it.status !== "pending" && (
-                  <div className="mt-1 pl-7 text-[11px] text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.model || goal.workerModel || "the worker zone's"}</span></div>
+                  <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.model || goal.workerModel || "the worker zone's"}</span></div>
                 )}
                 {(it.note || it.chatId) && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-[11px] text-[var(--color-text-muted)]">
+                  <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
                     {it.chatId && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
                   </div>
@@ -338,7 +338,7 @@ function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => void }) {
     <article className={`rounded-lg border p-3 ${cardOpen(card) ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
       <div className="flex items-baseline gap-2">
         <h4 className="min-w-0 flex-1 text-sm font-medium">{card.title}</h4>
-        <time className="shrink-0 text-[11px] text-[var(--color-text-muted)]">{new Date(card.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+        <time className="shrink-0 text-2xs text-[var(--color-text-muted)]">{new Date(card.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
       </div>
       {card.body && <Markdown source={card.body} className="mt-1 text-sm" />}
       {card.question && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
@@ -356,7 +356,7 @@ function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => void }) {
             <textarea className={`${INPUT} min-h-[36px]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
           </div>
-          {card.answeredAt && <p className="text-[11px] text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}
+          {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}
         </div>
       )}
     </article>

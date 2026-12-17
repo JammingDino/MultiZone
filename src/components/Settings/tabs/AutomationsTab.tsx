@@ -187,7 +187,7 @@ export function AutomationsTab() {
             {waiting.map((r) => (
               <li key={r.id} className="rounded border border-[var(--color-border)] p-2">
                 <div className="text-sm font-medium">{r.triggerName}</div>
-                <div className="text-[11px] text-[var(--color-text-muted)]">{when(r.firedAt)} · {r.source}</div>
+                <div className="text-2xs text-[var(--color-text-muted)]">{when(r.firedAt)} · {r.source}</div>
                 <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{r.waitingFor}</div>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {cutOff(r) ? (
@@ -318,7 +318,7 @@ export function AutomationsTab() {
               <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
+              <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
               <CheckSignIn check={draft.config.host && draft.config.username && draft.password ? { kind: "mail", config: draft.config, password: draft.password } : null} />
               <Field label="Folder">
                 <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
@@ -344,7 +344,7 @@ export function AutomationsTab() {
               <Field label={draft.id ? "Token (leave empty to keep it)" : "Token"}>
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="A personal access token that can read issues" />
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
+              <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
               <CheckSignIn check={draft.config.repo && draft.password ? { kind: "github", repo: draft.config.repo, token: draft.password } : null} />
               <Field label="Fire on">
                 <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>
@@ -404,7 +404,7 @@ export function AutomationsTab() {
           <Field label="Prompt">
             <textarea className={`${INPUT} min-h-[90px]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
           </Field>
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Fields: {kind.fields} {"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {kind.fields} {"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
 
           <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />
           <Field label="Retries (0 to 5)">
@@ -418,7 +418,7 @@ export function AutomationsTab() {
           <Field label="Daily spend cap ($)">
             <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no cap" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
           </Field>
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">At the cap it pauses and tells you. Counts only models whose price is set or reported by the provider.</p>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At the cap it pauses and tells you. Counts only models whose price is set or reported by the provider.</p>
           <Field label="Max runs per hour">
             <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
           </Field>
@@ -441,7 +441,7 @@ export function AutomationsTab() {
                   )}
                 </>
               ) : (
-                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{closed.note}</p>
+                <p className="mt-1 text-2xs text-[var(--color-text-muted)]">{closed.note}</p>
               )}
             </div>
           )}
@@ -465,17 +465,17 @@ export function AutomationsTab() {
               <li key={t.id} className="rounded border border-[var(--color-border)] p-2.5">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{t.name}{!t.enabled && <span className="ml-2 text-[11px] text-[var(--color-text-muted)]">paused</span>}</div>
-                    <div className="text-[11px] text-[var(--color-text-muted)]">
+                    <div className="text-sm font-medium">{t.name}{!t.enabled && <span className="ml-2 text-2xs text-[var(--color-text-muted)]">paused</span>}</div>
+                    <div className="text-2xs text-[var(--color-text-muted)]">
                       {describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last fired ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
                     </div>
                     {t.kind === "webhook" && (
-                      <div className="mt-1 break-all font-mono text-[11px]" title="POST here">
+                      <div className="mt-1 break-all font-mono text-2xs" title="POST here">
                         {hookUrl(t, settings)}{!settings.apiEnabled && <span className="ml-1 font-sans text-amber-500">(turn the API on in Settings → API)</span>}
                       </div>
                     )}
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt}</div>
-                    {t.lastError && <div className="mt-1 text-[11px] text-[var(--color-danger)]">{t.lastError}</div>}
+                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger)]">{t.lastError}</div>}
                   </div>
                   <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
                   <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
@@ -551,7 +551,7 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
   return (
     <div className="mb-2">
       <div className="mb-1 text-xs font-medium">Then, in order</div>
-      <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">
+      <p className="mb-2 text-2xs text-[var(--color-text-muted)]">
         The run above is step 1. A step can use {"{{previous}}"} (the last answer that ran) or {"{{steps.1}}"}, {"{{steps.2}}"}… (that step's answer).
       </p>
       {steps.map((s, i) => (
@@ -570,13 +570,13 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
                 {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
               </SettingSelect>
               <textarea className={`${INPUT} mt-1 min-h-[50px]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
-              <label className="mt-1 flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+              <label className="mt-1 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
                 Retries for this step (empty: the automation's)
                 <input type="number" min={0} max={5} className={`${INLINE} w-16`} value={s.retries ?? ""} onChange={(e) => patch(i, { retries: e.target.value === "" ? undefined : Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
               </label>
             </>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-2xs text-[var(--color-text-muted)]">
             <span>Only if</span>
             <select className={`${INLINE} w-auto narrow:w-full`} value={s.if?.type ?? ""} aria-label={`Condition for step ${i + 2}`}
               onChange={(e) => { const v = e.target.value; cond(i, v === "" ? null : v === "model" ? { type: "model", question: "" } : { type: v as "contains" | "notContains", text: "" }); }}>

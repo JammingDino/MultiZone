@@ -21,7 +21,7 @@ export function ZoneGuestTools({ toolConfig, setToolConfig }: Props) {
     <div className="mb-2" data-testid="zone-guest-tools">
       <div className="text-sm">
         Tools for guests in a shared chat
-        <span className="block text-[11px] text-[var(--color-text-muted)]">
+        <span className="block text-2xs text-[var(--color-text-muted)]">
           {own ? "This zone's own list." : "Follows Settings → Phone & remote → Live sharing."} Never files, commands, the browser or memories, whatever is ticked.
           {own && <> <button type="button" className="underline" data-testid="zone-guest-tools-reset" onClick={() => setToolConfig(setZoneGuestTools(toolConfig, null))}>Follow Settings</button></>}
         </span>
@@ -60,7 +60,7 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
     <div className="mb-2" data-testid="zone-sandbox-folders">
       <div className="text-sm">
         Folders sandboxed commands may write in
-        <span className="block text-[11px] text-[var(--color-text-muted)]">Commands can always write in the project, temp and tool caches. Add folders here; never your home folder or wider.</span>
+        <span className="block text-2xs text-[var(--color-text-muted)]">Commands can always write in the project, temp and tool caches. Add folders here; never your home folder or wider.</span>
       </div>
       <ul className="mt-1 space-y-1">
         {folders.map((f) => (
@@ -77,7 +77,7 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
         <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="zone-sandbox-add" onClick={() => add(path)}>Add</button>
         {!phoneStandalone() && <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" onClick={() => void browse()}>Browse</button>}
       </div>
-      {err && <div className="mt-1 text-[11px] text-[var(--color-danger,#c44)]">{err}</div>}
+      {err && <div className="mt-1 text-2xs text-[var(--color-danger,#c44)]">{err}</div>}
     </div>
   );
 }
@@ -99,7 +99,7 @@ export function ZoneSecrets({ toolConfig, setToolConfig }: Props) {
     <div className="mb-2" data-testid="zone-secrets">
       <div className="text-sm">
         Secrets this zone may use
-        <span className="block text-[11px] text-[var(--color-text-muted)]">
+        <span className="block text-2xs text-[var(--color-text-muted)]">
           {names.length ? "The model writes <secret:NAME>; the value is filled in when a tool runs and hidden from results." : "None saved yet: add them in Settings → Secrets."}
         </span>
       </div>

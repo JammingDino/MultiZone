@@ -70,7 +70,7 @@ export function ProvidersTab() {
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
         <h3 className="text-sm font-medium">Providers <HelpLink topic="local-models" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
-      <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">Open a provider to set its key, default model and parallel requests.</p>
+      <p className="mt-0.5 text-2xs text-[var(--color-text-muted)]">Open a provider to set its key, default model and parallel requests.</p>
         </div>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
@@ -139,7 +139,7 @@ export function ProvidersTab() {
                 />
                 <span className="shrink-0 font-medium">{p.name}</span>
                 <span className="truncate text-xs text-[var(--color-text-muted)]">{p.baseUrl}</span>
-                <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--color-text-muted)]">
+                <span className="ml-auto shrink-0 font-mono text-2xs text-[var(--color-text-muted)]">
                   {p.defaultModel || ""}
                 </span>
               </button>
@@ -340,7 +340,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
               >
                 {p.name}
                 {p.freeTier && (
-                  <span className="ml-1 text-[10px] text-[var(--color-accent)]">free</span>
+                  <span className="ml-1 text-2xs text-[var(--color-accent)]">free</span>
                 )}
               </button>
             ))}
@@ -364,10 +364,10 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       {/* Said where the key is typed rather than only in the privacy statement,
           because this is the moment someone decides whether to paste one. */}
       {apiKey.trim() !== "" && (
-        <p className="-mt-1 mb-2 text-[11px] text-[var(--color-text-muted)]">Stored unencrypted on this machine.</p>
+        <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">Stored unencrypted on this machine.</p>
       )}
       {preset?.keyUrl && (
-        <p className="-mt-1 mb-2 text-[11px] text-[var(--color-text-muted)]">
+        <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">
           Get a key at{" "}
           <a
             href={preset.keyUrl}
@@ -393,7 +393,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       <Field label="Requests at once">
         <input value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} inputMode="numeric" className="input" placeholder="Automatic" />
       </Field>
-      <p className="-mt-1 mb-2 text-[11px] text-[var(--color-text-muted)]">
+      <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">
         Most requests automations, schedules and goals send at once; the rest wait. Blank: 1 for local, else no limit. Your chats never wait.
       </p>
       {defaultModel.trim() && (
@@ -406,7 +406,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       {testResult && !onConnected && (
         <div className="my-2 rounded bg-[var(--color-panel)] p-2 text-xs text-[var(--color-text-muted)]">{testResult}</div>
       )}
-      <ErrorNote error={saveError} context="Not saved" className="my-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />
+      <ErrorNote error={saveError} context="Not saved" className="my-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
       {onConnected && (
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={() => void onDelete()} className="rounded px-3 py-1.5 coarse:min-h-10 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>

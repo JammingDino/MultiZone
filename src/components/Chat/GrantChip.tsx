@@ -69,7 +69,7 @@ export function GrantedStrip({ chatId, notice, onDismissNotice }: {
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5">
       {paths.length > 0 && (
-        <span className="text-[11px] text-[var(--color-text-muted)]" title="Agents in this chat can read and edit these.">
+        <span className="text-2xs text-[var(--color-text-muted)]" title="Agents in this chat can read and edit these.">
           Access:
         </span>
       )}

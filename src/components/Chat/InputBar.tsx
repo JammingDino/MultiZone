@@ -713,7 +713,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               Plan mode
               <X size={11} />
             </button>
-            <span className="text-[11px] text-[var(--color-text-muted)]">
+            <span className="text-2xs text-[var(--color-text-muted)]">
               Read-only until you approve a plan.
             </span>
           </div>
@@ -729,7 +729,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               Deep research
               <X size={11} />
             </button>
-            <span className="text-[11px] text-[var(--color-text-muted)]">
+            <span className="text-2xs text-[var(--color-text-muted)]">
               The next message is researched and answered with sources.
             </span>
           </div>
@@ -866,7 +866,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               className="w-72 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-lg"
             >
                 <div>
-                  <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+                  <div className="mb-2 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
                     For this message only
                   </div>
 
@@ -904,7 +904,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     <Toggle checked={researchArmed} onChange={setResearchArmed} />
                   </label>
                   {researchArmed && (
-                    <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-[11px] text-[var(--color-text-muted)]">
+                    <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-2xs text-[var(--color-text-muted)]">
                       <span title="Sub-agents research parts of the question, then merge (/research team)">Team</span>
                       <Toggle checked={teamOv ?? researchTeamDefault} onChange={setTeamOv} />
                     </label>
@@ -914,7 +914,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     <Toggle checked={ovAgents} onChange={setOvAgents} />
                   </label>
                   {ovAgents && (
-                    <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-[11px] text-[var(--color-text-muted)]">
+                    <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-2xs text-[var(--color-text-muted)]">
                       <span title="Candidates fix it in separate copies; the tests rank them and the lead picks one. Needs a project folder and a test command">Compete</span>
                       <Toggle checked={ovCompete} onChange={setOvCompete} />
                     </label>

@@ -829,7 +829,7 @@ function SubchatBanner({ zone }: { zone: Zone | null }) {
   const Icon = zone ? getZoneIcon(zone.icon) : Eye;
   const color = zone?.accentColor ?? "var(--color-accent)";
   return (
-    <div className="mx-auto mb-2 flex w-fit max-w-full items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] py-1 pl-1 pr-3 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+    <div className="mx-auto mb-2 flex w-fit max-w-full items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] py-1 pl-1 pr-3 text-2xs leading-relaxed text-[var(--color-text-muted)]">
       <span
         className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
         style={{ background: color }}
@@ -944,7 +944,7 @@ function ToolApprovalBanner({
             <ShieldAlert size={14} className="shrink-0 text-[var(--color-accent)]" />
             <span className="text-sm font-medium">Tool approval required</span>
             {zoneName && (
-              <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+              <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text-muted)]">
                 {zoneName}
               </span>
             )}
@@ -969,7 +969,7 @@ function ToolApprovalBanner({
                   onToggleHunk={hunkCount > 1 ? toggle : undefined}
                 />
                 {hunkCount > 1 && (
-                  <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                  <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
                     Untick a hunk to leave it out — the rest is written as proposed.
                   </p>
                 )}
@@ -985,7 +985,7 @@ function ToolApprovalBanner({
             {showArgs ? "Hide" : "Show"} raw arguments
           </button>
           {showArgs && (
-            <pre className="mb-3 overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-[11px] font-mono leading-relaxed text-[var(--color-text-muted)]">
+            <pre className="mb-3 overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs font-mono leading-relaxed text-[var(--color-text-muted)]">
               {argsDisplay}
             </pre>
           )}
@@ -1018,14 +1018,14 @@ function ToolApprovalBanner({
               standing rule about every future command starting this way is not
               something to agree to by pressing a button labelled "always". */}
           {chosenPrefix && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-border)] pt-2 text-[11px]">
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-border)] pt-2 text-2xs">
               <span className="text-[var(--color-text-muted)]">Rule for</span>
               {prefixes.length > 1 ? (
                 <select
                   value={chosenPrefix}
                   onChange={(e) => setRulePrefix(e.target.value)}
                   // Its widest option is the whole command, which ran past the card.
-                  className="max-w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 font-mono text-[11px]"
+                  className="max-w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 font-mono text-2xs"
                 >
                   {prefixes.map((p) => (
                     <option key={p} value={p}>

@@ -308,12 +308,12 @@ function EverythingBody() {
                 const heading = timeline && (i === 0 || weekOf(hits[i - 1].at) !== weekOf(h.at));
                 return (
                   <li key={`${h.kind}:${h.sourceId}:${h.ref}:${i}`}>
-                    {heading && <div className="mb-1 mt-2 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Week of {day(weekOf(h.at))}</div>}
+                    {heading && <div className="mb-1 mt-2 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Week of {day(weekOf(h.at))}</div>}
                     <button onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="w-full rounded-md px-2 py-1.5 text-left transition hover:bg-[var(--color-panel-hover)]">
                       <div className="flex items-center gap-1.5 text-sm">
                         <KindIcon kind={h.kind} />
                         <span className="min-w-0 truncate font-medium">{h.title}</span>
-                        <span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(h.at)}</span>
+                        <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{day(h.at)}</span>
                       </div>
                       <Snippet text={h.text} className="mt-0.5" />
                     </button>
@@ -331,7 +331,7 @@ function EverythingBody() {
                 <KindIcon kind={f.kind} />
                 <button onClick={() => f.mailId ? openMail(f.mailId) : openSource("chat", f.chatId, f.messageId)} className="min-w-0 flex-1 text-left">
                   <div className="text-sm">{f.text}</div>
-                  <div className="text-[11px] text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
+                  <div className="text-2xs text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
                 </button>
                 <button title="Delete: it's wrong" aria-label="Delete" onClick={() => void api.brainDeleteFact(f.id).then(() => setFacts(facts.filter((x) => x.id !== f.id))).catch(reportError("Couldn't delete it"))}
                   className="shrink-0 rounded p-1 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger)] group-hover:opacity-100 focus:opacity-100">
@@ -344,7 +344,7 @@ function EverythingBody() {
       </div>
       </>)}
 
-      <div className="flex items-center gap-2 border-t border-[var(--color-border)] px-3 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+      <div className="flex items-center gap-2 border-t border-[var(--color-border)] px-3 py-1.5 text-2xs text-[var(--color-text-muted)]">
         <span className="min-w-0 truncate" title={status?.embeddingNote ?? undefined}>
           {status ? `${counts} · searching by ${status.search === "keyword" ? "words" : "words and meaning"}${status.pendingChanges ? ` · ${status.pendingChanges} changes to read` : ""}` : ""}
         </span>

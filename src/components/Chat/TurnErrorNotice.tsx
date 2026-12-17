@@ -363,7 +363,7 @@ function ErrorCard({
           </div>
 
           {showRaw && (
-            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] p-2 text-[11px] text-[var(--color-text-muted)]">
+            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] p-2 text-2xs text-[var(--color-text-muted)]">
               {message}
             </pre>
           )}

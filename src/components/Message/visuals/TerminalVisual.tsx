@@ -47,7 +47,7 @@ export function TerminalVisual({
 
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <span className="text-[var(--color-text-muted)]">
           {language ?? shell ?? distro ?? name.replace(/_/g, " ")}
         </span>
@@ -57,7 +57,7 @@ export function TerminalVisual({
             title={sandbox === "on"
               ? `Ran in the shell sandbox: it could write only inside the project, added folders, temp and tool caches.${wrapped ? ` Fenced in this run: ${wrapped}.` : ""}`
               : "The shell sandbox isn't available on this OS yet: this ran with your normal rights."}
-            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium ${
+            className={`ml-auto rounded px-1.5 py-0.5 text-2xs font-medium ${
               sandbox === "on" ? "bg-sky-500/10 text-sky-400" : "bg-amber-500/10 text-amber-500"
             }`}
           >
@@ -66,7 +66,7 @@ export function TerminalVisual({
         )}
         {exit !== null && (
           <span
-            className={`${sandbox ? "" : "ml-auto "} rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
+            className={`${sandbox ? "" : "ml-auto "} rounded px-1.5 py-0.5 text-2xs font-medium tabular-nums ${
               exit === 0
                 ? "bg-emerald-500/10 text-emerald-400"
                 : "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
@@ -76,7 +76,7 @@ export function TerminalVisual({
           </span>
         )}
       </div>
-      <div className="max-h-[320px] overflow-auto px-2 py-1.5 font-mono text-[11px] leading-relaxed">
+      <div className="max-h-[320px] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed">
         {command && (
           <div className="flex gap-1.5">
             <span className="select-none text-[var(--color-accent)]">$</span>
@@ -110,7 +110,7 @@ function Stream({ text, tone }: { text: string; tone?: string }) {
   return (
     <>
       {clipped && (
-        <div className="text-[10px] text-[var(--color-text-muted)]">
+        <div className="text-2xs text-[var(--color-text-muted)]">
           … first {lines.length - MAX_LINES} lines hidden — full output on the Output tab
         </div>
       )}

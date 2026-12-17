@@ -304,7 +304,7 @@ function ServerStep({ server: s, next, edit, done }: { server: McpServerView; ne
     <>
       <div className="mb-3">
         <div className="text-sm font-medium">{s.name}</div>
-        <div className={`mt-0.5 break-all font-mono text-[11px] ${MUTED}`}>{s.transport === "stdio" ? s.command : s.url}</div>
+        <div className={`mt-0.5 break-all font-mono text-2xs ${MUTED}`}>{s.transport === "stdio" ? s.command : s.url}</div>
       </div>
       {asking ? <ApproveCommand server={s} onApprove={() => void run(() => api.approveMcpServer(s.id, s.trust.fingerprint))} />
         : s.trust.state === "needsComputer" ? <p className={`text-sm ${MUTED}`}>It starts a program, so it runs only on your computer.</p>

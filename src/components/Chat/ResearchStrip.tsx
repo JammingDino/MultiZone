@@ -72,7 +72,7 @@ function Parts({ parts }: { parts: ResearchRun[] }) {
           <div className="flex items-center gap-1.5">
             <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{i + 1}.</span>
             <span className="min-w-0 flex-1 truncate" title={p.question}>{p.question}</span>
-            <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{statusOf(p, false)}</span>
+            <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">{statusOf(p, false)}</span>
             {p.subchatId && (
               <button
                 onClick={() => void setActiveChat(p.subchatId!, "right")}
@@ -103,7 +103,7 @@ function RunDetail({ run, compact = false }: { run: ResearchRun; compact?: boole
   const team = run.parts && run.parts.length > 0 ? run.parts : null;
   const merged = team && (compact || live(run));
   return (
-    <div className="mt-1.5 space-y-1.5 text-[11px]">
+    <div className="mt-1.5 space-y-1.5 text-2xs">
       {merged ? (
         <Bar
           label="Research"
@@ -205,7 +205,7 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
         <span className="min-w-0 truncate font-medium" title={run.question}>
           {run.question}
         </span>
-        <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+        <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
           {(!orphan && researchWait(run, queued, awaiting)) || statusOf(run, orphan)}
         </span>
         {/* A running team's own counters aren't its progress: the merged bar below is (BN 6). */}
@@ -244,7 +244,7 @@ export function ResearchSection({ chatId }: { chatId: string }) {
   const [open, setOpen] = useState<string | null>(null);
   if (runs.length === 0) {
     return (
-      <p className="text-[11px] text-[var(--color-text-muted)]">
+      <p className="text-2xs text-[var(--color-text-muted)]">
         No research here yet. Press the telescope or type /research.
       </p>
     );
@@ -261,11 +261,11 @@ export function ResearchSection({ chatId }: { chatId: string }) {
             <button onClick={() => setOpen(isOpen ? "" : r.id)} aria-expanded={isOpen} className="flex w-full items-start gap-1.5 text-left">
               <Chevron size={12} className="mt-0.5 shrink-0 text-[var(--color-text-muted)]" />
               <span className="line-clamp-3 min-w-0 flex-1 font-medium" title={r.question}>{r.question}</span>
-              <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+              <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
                 {statusOf(r, orphan)}
               </span>
             </button>
-            <div className="mt-0.5 flex items-center gap-2 pl-[18px] text-[10px] text-[var(--color-text-muted)]">
+            <div className="mt-0.5 flex items-center gap-2 pl-[18px] text-2xs text-[var(--color-text-muted)]">
               {live(r) && r.parts?.length ? (
                 <span>team of {r.parts.length}</span>
               ) : (

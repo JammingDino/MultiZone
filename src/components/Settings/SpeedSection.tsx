@@ -44,7 +44,7 @@ export function SpeedSection() {
           )}
         </div>
         {text && (
-          <pre className="max-h-80 select-text overflow-auto whitespace-pre-wrap rounded border border-[var(--color-border)] px-2.5 py-2 text-[11px]">{text}</pre>
+          <pre className="max-h-80 select-text overflow-auto whitespace-pre-wrap rounded border border-[var(--color-border)] px-2.5 py-2 text-2xs">{text}</pre>
         )}
       </div>
     </section>

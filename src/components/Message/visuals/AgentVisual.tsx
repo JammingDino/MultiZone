@@ -133,7 +133,7 @@ function AgentCard({
 
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <Bot size={12} className="shrink-0 text-[var(--color-accent)]" />
         <span className="min-w-0 truncate font-medium text-[var(--color-text)]">
           {title || zone || "sub-agent"}
@@ -143,10 +143,10 @@ function AgentCard({
 
       {task && (
         <div className="border-b border-[var(--color-border)] px-2 py-1.5">
-          <div className="mb-0.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="mb-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
             Task
           </div>
-          <div className="line-clamp-3 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+          <div className="line-clamp-3 whitespace-pre-wrap break-words text-2xs leading-relaxed text-[var(--color-text-muted)]">
             {task}
           </div>
         </div>
@@ -154,11 +154,11 @@ function AgentCard({
 
       {body && (
         <div className="max-h-[220px] overflow-auto px-2 py-1.5">
-          <div className="mb-0.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="mb-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
             {failed ? "Error" : "Reply"}
           </div>
           <div
-            className={`whitespace-pre-wrap break-words text-[11px] leading-relaxed ${
+            className={`whitespace-pre-wrap break-words text-2xs leading-relaxed ${
               failed ? "text-[var(--color-danger)]" : "text-[var(--color-text)]"
             }`}
           >
@@ -168,7 +168,7 @@ function AgentCard({
       )}
 
       {running && !body && (
-        <div className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+        <div className="flex items-center gap-1.5 px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
           <Loader2 size={11} className="animate-spin" /> Working — collect_subagents picks the
           reply up.
         </div>
@@ -177,13 +177,13 @@ function AgentCard({
       <div className="flex items-center gap-2 border-t border-[var(--color-border)] px-2 py-1">
         <button
           onClick={() => setOpenTranscript((v) => !v)}
-          className="flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+          className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
         >
           {openTranscript ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
           Transcript
         </button>
         {shown.length > 0 && (
-          <span className="ml-auto min-w-0 truncate text-[10px] text-[var(--color-text-muted)]">
+          <span className="ml-auto min-w-0 truncate text-2xs text-[var(--color-text-muted)]">
             {shown.join(" · ")}
           </span>
         )}
@@ -207,7 +207,7 @@ function StatusPill({ status }: { status: string }) {
           ? (["no reply", "text-[var(--color-text-muted)]", AlertCircle] as const)
           : (["done", "text-emerald-400", CheckCircle2] as const);
   return (
-    <span className={`ml-auto flex shrink-0 items-center gap-1 text-[10px] ${tone}`}>
+    <span className={`ml-auto flex shrink-0 items-center gap-1 text-2xs ${tone}`}>
       <Icon size={10} className={Icon === Loader2 ? "animate-spin" : undefined} />
       {label}
     </span>
@@ -216,7 +216,7 @@ function StatusPill({ status }: { status: string }) {
 
 function Empty({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+    <div className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
       {children}
     </div>
   );

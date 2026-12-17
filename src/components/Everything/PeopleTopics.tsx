@@ -16,7 +16,7 @@ function Section({ title, icon, count, children }: { title: string; icon: React.
   if (!count) return null;
   return (
     <section className="mt-4" data-testid={`entity-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
-      <h3 className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{icon} {title} ({count})</h3>
+      <h3 className="mb-1 flex items-center gap-1.5 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{icon} {title} ({count})</h3>
       <ul className="flex flex-col gap-0.5">{children}</ul>
     </section>
   );
@@ -28,7 +28,7 @@ function Items({ items, onOpen }: { items: BrainEntityItem[]; onOpen: Open }) {
       {items.map((it, i) => (
         <li key={`${it.sourceId}:${it.ref}:${i}`}>
           <button onClick={() => onOpen(it.kind, it.sourceId, it.ref)} onContextMenu={(e) => { if (it.kind === "board") openBoardMenu(e, it.sourceId); }} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
-            <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{it.title || "(untitled)"}</span><span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(it.at)}</span></div>
+            <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{it.title || "(untitled)"}</span><span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{day(it.at)}</span></div>
             {it.text && <Snippet text={it.text} />}
           </button>
         </li>
@@ -61,7 +61,7 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
       <div className="flex flex-wrap items-center gap-2">
         {editing === null ? <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{page.name}</h2>
           : <input autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") setEditing(null); }} onBlur={() => void save()} aria-label="Name" className="input h-8 text-base" />}
-        <span className="rounded-full border border-[var(--color-border)] px-2 text-[11px] text-[var(--color-text-muted)]">{page.kind}</span>
+        <span className="rounded-full border border-[var(--color-border)] px-2 text-2xs text-[var(--color-text-muted)]">{page.kind}</span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
           {self && <button onClick={() => onAsk(self)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]"><Sparkles size={12} /> Ask about {page.name}</button>}
           <button onClick={() => setEditing(page.name)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]"><Pencil size={12} /> Rename</button>
@@ -93,7 +93,7 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
         {page.notebookLines.map((l, i) => (
           <li key={`${l.notebookId}:${l.start}:${i}`}>
             <button onClick={() => openBoard(l.boardId)} onContextMenu={(e) => openBoardMenu(e, l.boardId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
-              <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{l.title}</span><span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(l.at)}</span></div>
+              <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{l.title}</span><span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{day(l.at)}</span></div>
               <div className="line-clamp-2 text-xs text-[var(--color-text-muted)]"><b>{l.speaker}:</b> {l.text}</div>
             </button>
           </li>
@@ -110,7 +110,7 @@ function FactRow({ f, onOpen }: { f: BrainEntityPage["facts"][number]; onOpen: O
     <li>
       <button onClick={() => f.mailId ? openMail(f.mailId) : onOpen("chat", f.chatId, f.messageId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
         <div className="text-sm">{f.text}</div>
-        <div className="text-[11px] text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
+        <div className="text-2xs text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
       </button>
     </li>
   );
@@ -161,8 +161,8 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
               <li key={e.id}>
                 <button onClick={() => setOpen(e.id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)]">
                   <span className="min-w-0 truncate text-sm font-medium">{e.name}</span>
-                  {e.emails[0] && <span className="min-w-0 truncate text-[11px] text-[var(--color-text-muted)]">{e.emails[0]}</span>}
-                  <span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{e.sources} {e.sources === 1 ? "place" : "places"} · {day(e.lastAt)}</span>
+                  {e.emails[0] && <span className="min-w-0 truncate text-2xs text-[var(--color-text-muted)]">{e.emails[0]}</span>}
+                  <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{e.sources} {e.sources === 1 ? "place" : "places"} · {day(e.lastAt)}</span>
                 </button>
               </li>
             ))}

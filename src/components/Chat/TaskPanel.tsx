@@ -231,7 +231,7 @@ function PlanRows({
           {done} of {steps.length} done
         </span>
         {planHalted(plan) && (
-          <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+          <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
             {plan.status === "paused" ? "paused" : "stopped"}
           </span>
         )}
@@ -246,7 +246,7 @@ function PlanRows({
             <button
               onClick={onContinue}
               title="Carry on with the steps left"
-              className="flex items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+              className="flex items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
             >
               <Play size={8} />
               Continue
@@ -257,7 +257,7 @@ function PlanRows({
               onClick={onStop}
               disabled={plan.stopRequested}
               title="Let the current step finish, then stop and report"
-              className="flex items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)] disabled:opacity-50"
+              className="flex items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)] disabled:opacity-50"
             >
               <Square size={8} />
               {plan.stopRequested ? "Stopping…" : "Stop after this step"}
@@ -297,7 +297,7 @@ function PlanRows({
           ) : (
             <button
               onClick={onStartAdd}
-              className="flex w-fit items-center gap-1 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              className="flex w-fit items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             >
               <Plus size={10} /> Add a step
             </button>
@@ -343,7 +343,7 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
             <CodeSpans text={step.step} />
           </span>
           {(step.error || step.note) && (
-            <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+            <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">
               {step.error ?? step.note}
             </div>
           )}
@@ -370,7 +370,7 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
         <div className="ml-5 max-h-56 overflow-y-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-2 py-1.5">
           {detail && <Markdown source={detail} className="mz-plan-prose" fontSize="0.75rem" plainTables />}
           {step.acceptance?.trim() && (
-            <div className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+            <div className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
               <span className="font-medium text-[var(--color-text)]">Done when </span>
               {step.acceptance}
             </div>

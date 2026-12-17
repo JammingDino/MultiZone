@@ -94,13 +94,13 @@ function ShapedArray({ items, depth }: { items: unknown[]; depth: number }) {
     const keys = Object.keys(items[0]);
     return (
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-[11px]">
+        <table className="w-full border-collapse text-2xs">
           <thead>
             <tr>
               {keys.map((k) => (
                 <th
                   key={k}
-                  className="border-b border-[var(--color-border)] px-2 py-1 text-left font-medium uppercase tracking-wide text-[10px] text-[var(--color-text-muted)]"
+                  className="border-b border-[var(--color-border)] px-2 py-1 text-left font-medium uppercase tracking-wide text-2xs text-[var(--color-text-muted)]"
                 >
                   {k}
                 </th>
@@ -129,7 +129,7 @@ function ShapedArray({ items, depth }: { items: unknown[]; depth: number }) {
     <div className="space-y-0.5">
       {shown.map((item, i) => (
         <div key={i} className="flex gap-2">
-          <span className="select-none tabular-nums text-[10px] text-[var(--color-text-muted)]">
+          <span className="select-none tabular-nums text-2xs text-[var(--color-text-muted)]">
             {i + 1}
           </span>
           <div className="min-w-0 flex-1">
@@ -189,7 +189,7 @@ function Row({ label, value, depth }: { label: string; value: unknown; depth: nu
       >
         {open ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
         <span className="text-[var(--color-text-muted)]">{label}</span>
-        <span className="text-[10px] text-[var(--color-text-muted)]">· {count}</span>
+        <span className="text-2xs text-[var(--color-text-muted)]">· {count}</span>
       </button>
       {open && (
         <div className="mt-1 border-l border-[var(--color-border)] pl-2">
@@ -202,7 +202,7 @@ function Row({ label, value, depth }: { label: string; value: unknown; depth: nu
 
 function Truncation({ count }: { count: number }) {
   return (
-    <div className="pt-1 text-[10px] text-[var(--color-text-muted)]">
+    <div className="pt-1 text-2xs text-[var(--color-text-muted)]">
       + {count} more — full result on the Output tab
     </div>
   );

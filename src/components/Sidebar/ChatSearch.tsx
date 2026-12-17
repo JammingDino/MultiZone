@@ -192,12 +192,12 @@ export function ChatSearch({
                   <div className="flex items-baseline gap-1.5">
                     <span className="truncate text-xs font-medium">{hit.chatTitle}</span>
                     {under && (
-                      <span className="truncate text-[10px] text-[var(--color-text-muted)]">
+                      <span className="truncate text-2xs text-[var(--color-text-muted)]">
                         in {under}
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[var(--color-text-muted)]">
+                  <p className="mt-0.5 line-clamp-2 text-2xs leading-snug text-[var(--color-text-muted)]">
                     <span className="mr-1 uppercase tracking-wide opacity-70">
                       {hit.role === "user" ? "You" : "Reply"}
                     </span>

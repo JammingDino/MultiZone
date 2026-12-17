@@ -63,7 +63,7 @@ export function ToggleRow({
     >
       <div className="min-w-0">
         <div id={id} className="text-sm">{label}</div>
-        {description && <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{description}</div>}
+        {description && <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{description}</div>}
       </div>
       <Toggle checked={checked} onChange={onChange} labelledBy={id} />
     </div>

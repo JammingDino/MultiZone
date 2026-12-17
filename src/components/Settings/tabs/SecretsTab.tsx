@@ -61,7 +61,7 @@ export function SecretsTab() {
                 <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" aria-label="New value" placeholder="New value (leave empty to keep)" value={newValue} onChange={(e) => setNewValue(e.target.value)} />
                 <button type="button" className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]" disabled={tooShort(newValue)} onClick={() => void save(n)}>Save</button>
                 <button type="button" className="px-2 py-0.5 text-[var(--color-text-muted)]" onClick={() => setEditing(null)}>Cancel</button>
-                {hint(newValue) && <div className="w-full text-[11px] text-[var(--color-text-muted)]">{hint(newValue)}</div>}
+                {hint(newValue) && <div className="w-full text-2xs text-[var(--color-text-muted)]">{hint(newValue)}</div>}
               </li>
             ) : (
               <li key={n} className="flex items-center gap-2 text-xs" data-testid={`secret-${n}`}>
@@ -83,8 +83,8 @@ export function SecretsTab() {
             value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !tooShort(value) && void add()} />
           <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="secret-add" disabled={!name.trim() || !value || tooShort(value)} onClick={() => void add()}>Add</button>
         </div>
-        {hint(value) && <div className="mt-1 text-[11px] text-[var(--color-text-muted)]" data-testid="secret-hint">{hint(value)}</div>}
-        {err && <div className="mt-1 text-[11px] text-[var(--color-danger,#c44)]">{err}</div>}
+        {hint(value) && <div className="mt-1 text-2xs text-[var(--color-text-muted)]" data-testid="secret-hint">{hint(value)}</div>}
+        {err && <div className="mt-1 text-2xs text-[var(--color-danger,#c44)]">{err}</div>}
       </section>
     </div>
   );

@@ -190,7 +190,7 @@ function OpenIn() {
         </button>
       )}
       {inBrowser && (
-        <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">
+        <p className="mt-2 text-2xs text-[var(--color-text-muted)]">
           The app window is needed to unlock chats, set up dictation and change the switches below.
         </p>
       )}

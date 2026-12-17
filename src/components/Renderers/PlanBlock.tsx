@@ -149,7 +149,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
         {steps.length} step{steps.length === 1 ? "" : "s"}
       </span>
       <span
-        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+        className={`shrink-0 rounded px-1.5 py-0.5 text-2xs ${
           live ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"
         }`}
       >

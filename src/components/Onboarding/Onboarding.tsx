@@ -282,7 +282,7 @@ export function Onboarding() {
               </button>
             )}
             <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-text)]">
+              <div className="mb-1.5 flex items-center gap-1.5 text-2xs font-medium text-[var(--color-text)]">
                 <Gift size={12} className="text-[var(--color-accent)]" />
                 No key yet? These are free to start
               </div>
@@ -296,18 +296,18 @@ export function Onboarding() {
                   />
                 ))}
                 {!allFree && FREE_TIER_PRESETS.length > 4 && (
-                  <button type="button" onClick={() => setAllFree(true)} className="flex min-h-8 items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-10">
+                  <button type="button" onClick={() => setAllFree(true)} className="flex min-h-8 items-center justify-center gap-1 px-2.5 py-1.5 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-10">
                     <ChevronDown size={12} /> {FREE_TIER_PRESETS.length - 4} more free
                   </button>
                 )}
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+              <p className="mt-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
                 {FREE_TIER_CAVEAT}
               </p>
             </div>
 
             <div>
-              <div className="mb-1.5 text-[11px] text-[var(--color-text-muted)]">
+              <div className="mb-1.5 text-2xs text-[var(--color-text-muted)]">
                 Or pick another service and we'll fill in the address
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -337,7 +337,7 @@ export function Onboarding() {
             <FieldRow label="API key (optional)">
               <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="ob-input" placeholder="sk-… (leave blank for local)" />
             </FieldRow>
-            <p className="text-[11px] text-[var(--color-text-muted)]">
+            <p className="text-2xs text-[var(--color-text-muted)]">
               {selectedPreset?.keyUrl ? (
                 <>
                   Get a {selectedPreset.name} key from{" "}
@@ -381,7 +381,7 @@ export function Onboarding() {
                 placeholder="e.g. llama3.1 or gpt-4o-mini"
               />
             </FieldRow>
-            <p className="text-[11px] text-[var(--color-text-muted)]">
+            <p className="text-2xs text-[var(--color-text-muted)]">
               {models.length > 0
                 ? `Found ${models.length} model${models.length === 1 ? "" : "s"}. Pick the one Quick chats should use — you can change it later in Settings.`
                 : "Type the model name your provider exposes. You can change it later in Settings."}
@@ -429,7 +429,7 @@ export function Onboarding() {
         {/* First run is where someone decides whether to trust this with a key,
             so the answer to "what does it do with my data" belongs here rather
             than only in a settings tab they may never open. */}
-        <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-[var(--color-text-muted)]">
+        <div className="mt-3 flex items-center justify-between gap-3 text-2xs text-[var(--color-text-muted)]">
           <span>{ALONE ? "Chats stay on this phone. No account or telemetry; messages go only to the model you connect." : "Everything stays on this machine. No account, no telemetry."}</span>
           <button
             onClick={() => setShowPrivacy(true)}
@@ -501,7 +501,7 @@ function FreeTierRow({
           {preset.name}
           {selected && <Check size={11} className="text-[var(--color-accent)]" />}
         </div>
-        <div className="truncate text-[11px] text-[var(--color-text-muted)]" title={`${preset.freeTier} · ${preset.blurb}`}>
+        <div className="truncate text-2xs text-[var(--color-text-muted)]" title={`${preset.freeTier} · ${preset.blurb}`}>
           {preset.freeTier} · {preset.blurb}
         </div>
       </button>
@@ -513,7 +513,7 @@ function FreeTierRow({
             onPick();
             void openPath(preset.keyUrl!);
           }}
-          className="flex flex-shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-1 coarse:min-h-10 coarse:px-2.5 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex flex-shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-1 coarse:min-h-10 coarse:px-2.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           Get a key <ExternalLink size={10} />
         </button>

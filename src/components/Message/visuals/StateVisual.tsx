@@ -38,7 +38,7 @@ export function MemoryVisual({
     return (
       <Frame icon={Brain} title={str(result.topic) || "Recalled"} count={`${memories.length}`}>
         {topics.map((t: any, i) => (
-          <div key={`t${i}`} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 text-[11px] last:border-0">
+          <div key={`t${i}`} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 text-2xs last:border-0">
             <span className="font-medium text-[var(--color-text)]">{str(t.title)}</span>
             <span className="text-[var(--color-text-muted)]"> ({String(t.memories ?? t.facts ?? 0)}){str(t.summary) && ` · ${str(t.summary)}`}</span>
           </div>
@@ -46,8 +46,8 @@ export function MemoryVisual({
         {memories.map((m: any, i) => (
           <div key={i} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 last:border-0">
             <Scope scope={str(m.scope)} />
-            {str(m.topic) && <span className="ml-1 text-[10px] text-[var(--color-text-muted)]">{str(m.topic)}</span>}
-            <div className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--color-text)]">
+            {str(m.topic) && <span className="ml-1 text-2xs text-[var(--color-text-muted)]">{str(m.topic)}</span>}
+            <div className="mt-0.5 whitespace-pre-wrap break-words text-2xs leading-relaxed text-[var(--color-text)]">
               {/* The top level lists facts by their short title only. */}
               {str(m.content) || str(m.label)}
             </div>
@@ -61,7 +61,7 @@ export function MemoryVisual({
     const deleted = result.deleted;
     return (
       <Frame icon={Brain} title="Forgotten" count={typeof deleted === "number" ? String(deleted) : ""}>
-        <div className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)] line-through">
+        <div className="px-2 py-1.5 text-2xs text-[var(--color-text-muted)] line-through">
           {str(result.content) || str(args?.content) || str(args?.id) || "entry removed"}
         </div>
       </Frame>
@@ -129,7 +129,7 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
   }
 
   return (
-    <div data-memory-line={action} className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
+    <div data-memory-line={action} className="flex min-w-0 items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
       <Brain size={11} className="shrink-0" />
       <span className="min-w-0 truncate" title={filed ? `${content} (in ${filed})` : content}>
         {undone ? "Undone: " : `${label}${filed ? ` in ${filed}` : ""}: `}
@@ -139,7 +139,7 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
         <button
           onClick={undo}
           disabled={busy}
-          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] disabled:opacity-50"
+          className="shrink-0 rounded px-1.5 py-0.5 text-2xs text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] disabled:opacity-50"
           title={action === "added" ? "Forget this memory" : action === "updated" ? "Put back the earlier wording" : "Put it back as it was"}
         >
           Undo
@@ -169,9 +169,9 @@ export function SkillVisual({
       <Frame icon={BookOpen} title="Skills available" count={String(available.length)}>
         {available.map((s: any, i) => (
           <div key={i} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 last:border-0">
-            <div className="text-[11px] text-[var(--color-text)]">{str(s.name) || str(s.id)}</div>
+            <div className="text-2xs text-[var(--color-text)]">{str(s.name) || str(s.id)}</div>
             {str(s.description) && (
-              <div className="text-[10px] text-[var(--color-text-muted)]">{str(s.description)}</div>
+              <div className="text-2xs text-[var(--color-text-muted)]">{str(s.description)}</div>
             )}
           </div>
         ))}
@@ -188,7 +188,7 @@ export function SkillVisual({
       count={name === "create_skill" ? "new" : name === "update_skill" ? "updated" : "loaded"}
     >
       {str(result.description) && (
-        <div className="border-b border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-b border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {str(result.description)}
         </div>
       )}
@@ -197,7 +197,7 @@ export function SkillVisual({
           {files.map((f: any, i) => (
             <span
               key={i}
-              className="rounded bg-[var(--color-panel)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--color-text-muted)]"
+              className="rounded bg-[var(--color-panel)] px-1.5 py-0.5 font-mono text-2xs text-[var(--color-text-muted)]"
             >
               {typeof f === "string" ? f : str(f.file) || str(f.name)}
             </span>
@@ -206,7 +206,7 @@ export function SkillVisual({
       )}
       {content && (
         <div className="max-h-[220px] overflow-auto px-2 py-1.5">
-          <pre className="whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+          <pre className="whitespace-pre-wrap break-words text-2xs leading-relaxed text-[var(--color-text-muted)]">
             {content}
           </pre>
         </div>
@@ -237,12 +237,12 @@ export function ChangeVisual({
         count={typeof compacted === "number" ? `${compacted} messages` : ""}
       >
         {str(result.summary) && (
-          <div className="max-h-[220px] overflow-auto px-2 py-1.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+          <div className="max-h-[220px] overflow-auto px-2 py-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
             {str(result.summary)}
           </div>
         )}
         {str(result.note) && (
-          <div className="border-t border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+          <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
             {str(result.note)}
           </div>
         )}
@@ -284,7 +284,7 @@ export function ChangeVisual({
       <Line icon={Settings2}>
         Zone <Chip>{to}</Chip>
         {str(result.model) && (
-          <span className="text-[10px] text-[var(--color-text-muted)]"> · {str(result.model)}</span>
+          <span className="text-2xs text-[var(--color-text-muted)]"> · {str(result.model)}</span>
         )}
       </Line>
     );
@@ -310,7 +310,7 @@ export function ChangeVisual({
       <Line icon={Settings2}>
         {verb} <Chip color={str(tag?.color)}>{label}</Chip>
         {result.created_new_tag === true && (
-          <span className="text-[10px] text-[var(--color-text-muted)]"> · new tag</span>
+          <span className="text-2xs text-[var(--color-text-muted)]"> · new tag</span>
         )}
       </Line>
     );
@@ -372,9 +372,9 @@ function AppResultCard({
 
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <span
-          className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${
+          className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs ${
             ok
               ? "bg-emerald-500/10 text-emerald-400"
               : "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
@@ -383,13 +383,13 @@ function AppResultCard({
           {ok ? <Check size={10} /> : <AlertCircle size={10} />}
           {ok ? "Success" : "Error"}
         </span>
-        <span className="shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]">{method}</span>
+        <span className="shrink-0 font-mono text-2xs text-[var(--color-text-muted)]">{method}</span>
         <span className="min-w-0 truncate font-mono text-[var(--color-text)]" title={path}>
           {path}
         </span>
         {status !== null && (
           <span
-            className="ml-auto shrink-0 text-[10px] tabular-nums text-[var(--color-text-muted)]"
+            className="ml-auto shrink-0 text-2xs tabular-nums text-[var(--color-text-muted)]"
             title="HTTP status code"
           >
             {status}
@@ -398,19 +398,19 @@ function AppResultCard({
       </div>
 
       {error ? (
-        <div className="px-2 py-1.5 text-[11px] text-[var(--color-danger)]">{error}</div>
+        <div className="px-2 py-1.5 text-2xs text-[var(--color-danger)]">{error}</div>
       ) : body != null ? (
         <div className="max-h-[280px] overflow-auto px-2 py-1.5">
           <Shaped value={body} />
         </div>
       ) : (
-        <div className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)]">
+        <div className="px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
           {ok ? "Done — the app returned nothing to show." : "No response body."}
         </div>
       )}
 
       {note && (
-        <div className="border-t border-[var(--color-border)] px-2 py-1 text-[10px] text-[var(--color-text-muted)]">
+        <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {note}
         </div>
       )}
@@ -431,11 +431,11 @@ function Frame({
 }) {
   return (
     <div className="overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-2xs">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="min-w-0 truncate text-[var(--color-text)]">{title}</span>
         {count && (
-          <span className="ml-auto shrink-0 text-[10px] text-[var(--color-text-muted)]">{count}</span>
+          <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{count}</span>
         )}
       </div>
       <div className="max-h-[320px] overflow-auto">{children}</div>
@@ -472,7 +472,7 @@ function ContextReadout({ result }: { result: Record<string, unknown> }) {
   }
   return (
     <Frame icon={Gauge} title="Context read" count={str(result.model)}>
-      <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 px-2 py-1.5 text-[11px]">
+      <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 px-2 py-1.5 text-2xs">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
             <span className="text-[var(--color-text-muted)]">{k}</span>
@@ -501,7 +501,7 @@ function Line({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-1.5 text-[11px] text-[var(--color-text)]">
+    <div className="flex items-center gap-1.5 text-2xs text-[var(--color-text)]">
       <Icon size={11} className="shrink-0 text-[var(--color-text-muted)]" />
       {children}
     </div>
@@ -511,7 +511,7 @@ function Line({
 function Chip({ children, color }: { children: React.ReactNode; color?: string }) {
   return (
     <span
-      className="rounded px-1.5 py-0.5 text-[10px]"
+      className="rounded px-1.5 py-0.5 text-2xs"
       style={
         color
           ? { background: `${color}22`, color }
@@ -526,7 +526,7 @@ function Chip({ children, color }: { children: React.ReactNode; color?: string }
 function Scope({ scope }: { scope: string }) {
   if (!scope) return null;
   return (
-    <span className="rounded bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--color-accent)]">
+    <span className="rounded bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-2xs uppercase tracking-wide text-[var(--color-accent)]">
       {scope}
     </span>
   );

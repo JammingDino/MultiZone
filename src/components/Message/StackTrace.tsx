@@ -303,7 +303,7 @@ export function SubchatTranscript({ subchatId }: { subchatId: string }) {
         const isPrompt = m.role === "user";
         return (
           <div key={m.id} className="text-xs">
-            <div className="mb-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="mb-0.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
               {isPrompt ? "Prompt from leader" : "Sub-agent"}
             </div>
             {isPrompt ? (

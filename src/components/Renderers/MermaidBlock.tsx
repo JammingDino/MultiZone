@@ -796,7 +796,7 @@ function MermaidViewport({ svg }: { svg: string }) {
         <ZoomButton title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
           <ZoomOut size={12} />
         </ZoomButton>
-        <span className="px-1 font-mono text-[10px] tabular-nums">
+        <span className="px-1 font-mono text-2xs tabular-nums">
           {Math.round(zoom * ratio * 100)}%
         </span>
         <ZoomButton title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
@@ -829,7 +829,7 @@ function MermaidViewport({ svg }: { svg: string }) {
         </ZoomButton>
       </div>
       {edges && <EdgeSegments {...edges} onPan={panToward} />}
-      <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] opacity-50">
+      <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-2xs text-[var(--color-text-muted)] opacity-50">
         <Move size={10} /> drag to pan · ctrl+wheel or pinch to zoom
         {fullscreen && " · esc to exit"}
       </div>
