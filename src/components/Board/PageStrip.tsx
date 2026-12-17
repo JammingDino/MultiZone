@@ -17,6 +17,9 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
   const [sure, setSure] = useState(false);
   useEffect(() => { setRenaming(false); setSure(false); }, [cur, pages.length]);
   const tabs = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState(""); // which ends of the tabs run past the bar: those ends fade, so a name reads as "more this way", not as cut off
+  const measure = () => { const t = tabs.current; if (t) setCut(`${t.scrollLeft > 1 ? "l" : ""}${t.scrollLeft + t.clientWidth < t.scrollWidth - 1 ? "r" : ""}`); };
+  useEffect(() => { const t = tabs.current; if (!t) return; measure(); const ro = new ResizeObserver(measure); ro.observe(t); return () => ro.disconnect(); }, [pages]);
   useEffect(() => { tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [cur, brief]); // the page in front is in sight
   const done = (v: string) => { setRenaming(false); if (v.trim() !== pages[cur].name) onRename(v.trim()); };
   return (
@@ -26,19 +29,21 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
     <div role="group" aria-label="Pages" className="mz-board-bar pointer-events-auto flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] text-xs shadow-md">
       <button type="button" aria-label="Pages list" title="All pages: click to go, drag to move" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList /></button>
       {many && !brief && <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft /></button>}
-      <div ref={tabs} role="tablist" aria-label="Board pages" className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none]">
+      <div ref={tabs} role="tablist" aria-label="Board pages" onScroll={measure}
+        style={cut ? { maskImage: `linear-gradient(to right, ${cut.includes("l") ? "transparent, black 20px" : "black"}, ${cut.includes("r") ? "black calc(100% - 20px), transparent" : "black"})` } : undefined}
+        className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {pages.map((p, i) => i === cur && renaming ? (
           <input key={p.id} autoFocus aria-label="Page name" defaultValue={p.name} placeholder={`Page ${i + 1}`} maxLength={100}
             onBlur={(e) => done(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = p.name; e.currentTarget.blur(); } }}
             className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 outline-none" />
         ) : (
           <button key={p.id} type="button" role="tab" aria-selected={i === cur} onClick={() => onGo(i)} onDoubleClick={() => i === cur && setRenaming(true)}
-            className={`max-w-32 shrink-0 rounded px-2 ${i === cur ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><span className="truncate">{pageName(p, i)}</span></button>
+            className={`max-w-32 shrink-0 rounded ${brief ? "px-1.5" : "px-2"} ${i === cur ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><span className="truncate">{pageName(p, i)}</span></button>
         ))}
       </div>
       {many && !brief && <button type="button" aria-label="Next page" title="Next page" disabled={cur === pages.length - 1} onClick={() => onGo(cur + 1)} className={btn}><ChevronRight /></button>}
       <button type="button" aria-label="Add a page" title="Add a page after this one" onClick={onAdd} className={btn}><Plus /></button>
-      <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" aria-hidden />
+      {!brief && <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" aria-hidden />}
       <button type="button" aria-label="Rename page" title="Rename (or double-click the name)" onClick={() => setRenaming(true)} className={btn}><Pencil /></button>
       {many && <>
       {!brief && <>
