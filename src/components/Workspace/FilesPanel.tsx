@@ -26,6 +26,7 @@ import { grantAll, pickFolders, useChatPaths } from "@/components/Chat/GrantChip
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { Copy, Lock, MessageSquareShare, X } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { IS_MAC } from "@/lib/shortcuts";
 
@@ -268,6 +269,7 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
   if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone />;
   if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-[10px] text-[var(--color-danger)]" /></div>;
   if (entries === null) return <div style={pad} className="py-0.5 text-[10px] text-[var(--color-text-muted)]">…</div>;
+  if (entries.length === 0 && depth === 0) return <EmptyState icon={<FolderOpen size={16} />} title="No files yet">Files you or the agent add to this folder show up here.</EmptyState>;
   if (entries.length === 0) return <div style={pad} className="py-0.5 text-[10px] italic text-[var(--color-text-muted)]">empty</div>;
 
   return (

@@ -811,7 +811,9 @@ export function HomeScreen() {
 
             {/* What the chat will be — mode, and who else answers — reading
                 left to right from the attach and mic buttons it follows. */}
-            <div className="flex flex-1 items-center gap-2 narrow:flex-wrap">
+            {/* On a phone the chips take a row of their own, under the buttons (polish round 1): squeezed
+                between them they broke onto two lines in the middle of the box, or lay under the folder button. */}
+            <div className="flex min-w-0 flex-1 items-center gap-2 narrow:order-last narrow:basis-full">
 
             {/* Mode */}
             <div className="shrink-0">

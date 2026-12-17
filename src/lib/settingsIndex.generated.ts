@@ -1407,7 +1407,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Browse catalog",
       "Add manually",
       "From Claude Code",
-      "No MCP servers yet."
+      "No MCP servers yet",
+      "Browse the catalog, add one by hand, or bring yours from Claude Code."
     ]
   },
   {

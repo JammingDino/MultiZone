@@ -1,6 +1,7 @@
 import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
@@ -449,6 +450,11 @@ export function AutomationsTab() {
         </section>
       )}
 
+      {triggers.length === 0 && !draft && (
+        <EmptyState icon={<Zap size={16} />} title="No automations yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
+          Start one with New automation, or let a zone set it up: you approve it first.
+        </EmptyState>
+      )}
       {triggers.length > 0 && (
         <section>
           <ul className="flex flex-col gap-2">
