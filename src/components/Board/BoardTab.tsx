@@ -2226,10 +2226,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   /** Whether one finger moves the board now: the setting, live; on "auto" once a pen has been used here, or the board was set to. */
   const fingerPans = () => { const t = prefs.current.boardTouch; return t === "pan" || (t !== "draw" && (metaRef.current.touch === "pan" || penSeen())); };
-  const isPalm = (e: { width: number; height: number }) => Math.max(e.width, e.height) > 70; // css px
+  const isPalm = (e: { width: number; height: number }) => Math.max(e.width, e.height) > 120; // css px: a palm is 30 mm and more; a pressed fingertip or thumb on a Surface at 150% is 70 to 100 px
+  /** The fingers down have moved the board: a hand panning or zooming, not one resting. */
+  const handMoved = () => { const g = gesture.current, v = view.current, f = touchFrom.current; return (g === "pan" || g === "pinch") && (Math.hypot(v.x - f.x, v.y - f.y) > 6 || Math.abs(Math.log(v.z / f.z)) > 0.02); };
   const touchFrom = useRef<View>({ x: 0, y: 0, z: 1 }); // the view before the fingers now down moved it
   /** A pen has come, or a contact has spread: the touches down are the hand that holds it. What they had begun is undone. */
-  const palmDown = () => {
+  const palmDown = (hover = false) => {
+    if (hover && handMoved()) return; // a pen hovering near the hand that pans with it (pen in hand, middle finger on the board)
     const ids = [...pointers.current.keys()].filter((id) => touchIds.current.has(id));
     if (!ids.length) return;
     for (const id of ids) { pointers.current.delete(id); touchIds.current.delete(id); palms.current.add(id); }
@@ -2559,7 +2562,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === "pen") { penAt.current = performance.now(); palmDown(); } // hovering counts: the hand is down with it
+    if (e.pointerType === "pen") { penAt.current = performance.now(); palmDown(e.buttons === 0); } // hovering counts: the hand is down with it
     if (palms.current.has(e.pointerId)) return;
     const sl = slide.current;
     if (sl) {
@@ -2569,7 +2572,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (sl.moved && !sl.raf) slideTo();
       return;
     }
-    if (e.pointerType === "touch" && pointers.current.has(e.pointerId) && isPalm(e)) { palmDown(); return; } // it landed as a fingertip and spread: the hand
+    if (e.pointerType === "touch" && pointers.current.has(e.pointerId) && isPalm(e) && !handMoved()) { palmDown(); return; } // it landed as a fingertip and spread: the hand (a finger that pans may spread as it presses)
     const sg = stencilDrag.current, stc = stencil.current;
     if (sg && sg.id === e.pointerId && stc) {
       const p = at(e), v = view.current;
