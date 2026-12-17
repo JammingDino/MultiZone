@@ -32,13 +32,13 @@ export function rangeIn(sizes: number[], top: number, height: number, over: numb
 }
 
 /**
- * The turns to draw next. The drawn range stays while it still holds the view with half the margin to spare, so a
- * scroll re-renders once per half screen, not per frame; it is replaced when it falls short or has grown to more than
+ * The turns to draw next. The drawn range stays while it still holds the view with three quarters of the margin to
+ * spare, so a scroll draws a turn or two at a time (a frame each), not a half screen at once nor every frame; it is replaced when it falls short or has grown to more than
  * twice what is wanted (a reader following a long stream, or back from a jump). `keep` (a focused turn) stays drawn
  * when it is near, so keyboard focus is not dropped by a scroll.
  */
 export function nextRange(cur: Range | null, sizes: number[], top: number, height: number, over: number, keep = -1): Range {
-  const need = rangeIn(sizes, top, height, over / 2);
+  const need = rangeIn(sizes, top, height, (over * 3) / 4);
   let want = cur && cur.start <= need.start && cur.end >= need.end && cur.end - cur.start <= 2 * (need.end - need.start) + 8
     ? cur
     : rangeIn(sizes, top, height, over);

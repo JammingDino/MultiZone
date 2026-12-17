@@ -26,7 +26,8 @@ test("a small scroll keeps the drawn turns; a long one, a long stream or a jump 
   const sizes = Array(2000).fill(100);
   const cur = nextRange(null, sizes, 50_000, 1000, 1000);
   assert.deepEqual(cur, { start: 490, end: 520 });
-  assert.equal(nextRange(cur, sizes, 50_300, 1000, 1000), cur, "within half the margin: the same object, no render");
+  assert.equal(nextRange(cur, sizes, 50_200, 1000, 1000), cur, "within a quarter of the margin: the same object, no render");
+  assert.deepEqual(nextRange(cur, sizes, 50_300, 1000, 1000), { start: 493, end: 523 });
   assert.deepEqual(nextRange(cur, sizes, 51_000, 1000, 1000), { start: 500, end: 530 });
   const grown = { start: 100, end: 2000 }; // followed a stream for hours
   assert.deepEqual(nextRange(grown, sizes, 199_000, 1000, 1000), { start: 1980, end: 2000 });
