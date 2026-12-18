@@ -57,12 +57,15 @@ import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3, GRAPH_PAD, sampleGraph, arcThrough3 } from "@/lib/graph";
 import { PHONE_OPENS_BYTES, isFullError, mb, raiseTo, roomLine, slowSave, triedBytes } from "@/lib/boardRoom";
 import { BoardInfo } from "./BoardInfo";
-import { ChatCards, dressCard, markSeen, type Needing } from "./chatCards";
-import { needsOrder } from "@/lib/gridCards";
+import { ChatStarter } from "./ChatStarter";
+import { ChatCards, dressCard, markSeen, type CardRow, type LiveCard } from "./chatCards";
+import { CARD_RADIUS, chatsByState, needsOrder, onCards, overCards, readingView } from "@/lib/gridCards";
+import { ChatInCard } from "@/components/Chat/ChatPanel";
+import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
-import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
+import type { AppSettings, Board, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
 
@@ -117,7 +120,7 @@ const LASER_LIFE = 900; // the laser's trail fades over this, as the original's
 const MATH_STEP = 3; // formulas out of view typeset in one frame
 const HIDDEN_KEEP_MS = 20_000; // going back and forth between two boards stays instant
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "node" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+type Tool = "chat" | "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "node" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
 /** Tools drawn a corner at a time (press, drag, lift; tap the last point or Enter to finish): the polyline, and measuring a path or an area. */
 const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
@@ -188,7 +191,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
   const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
-  const [needs, setNeeds] = useState<Needing[]>([]);
+  const [cardRows, setCardRows] = useState<CardRow[]>([]);
+  const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
+  const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
+  const [chatList, setChatList] = useState(false); // the phone's list of the board's chats
+  const [starter, setStarter] = useState<{ bx: number; by: number } | null>(null); // the Chat tool's box, where a new chat goes
+  const overCv = useRef<HTMLCanvasElement>(null), overOf = useRef<{ items: BoardItem[] | null; o: ReturnType<typeof overCards> }>({ items: null, o: { items: [], cards: [] } }); // what lies on a card, drawn again above it
+  const backTo = useRef<View | null>(null), pinchFrom = useRef<View | null>(null), projRef = useRef<string | null>(null);
   const mathEls = useRef(new Map<string, HTMLElement>());
   const mathWas = useRef<{ items: BoardItem[] | null; ink: string; edit: number; dpr: number; held?: boolean }>({ items: null, ink: "", edit: -1, dpr: 0 });
   const [calc, setCalc] = useState<string | null>(null);
@@ -391,6 +400,39 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const paced = useRef<{ v: View; kind: "Zooming" | "Panning" | null; at: number }>({ v: { x: 0, y: 0, z: 0 }, kind: null, at: 0 });
   const asleep = useRef(false), wake = useRef(() => {}); // behind another tab for a while: no pixels are kept
+  /**
+   * What lies on a chat card (ink, notes, shapes after it) drawn again on a canvas above the cards, so it is seen on them;
+   * over a card whose real chat is showing it is faint, as the chat is what you are using. Nothing on a card: the canvas is
+   * emptied once and nothing more is done.
+   */
+  const paintOver = (shown: BoardItem[], v: View, dpr: number, cv: HTMLCanvasElement, ink: string, where: ((it: BoardItem) => BoardItem) | null) => {
+    const oc = overCv.current;
+    if (!oc) return;
+    const memo = overOf.current;
+    if (memo.items !== shown) { memo.items = shown; memo.o = overCards(shown); }
+    const o = memo.o;
+    if (!o.items.length) { if (oc.width) oc.width = oc.height = 0; return; }
+    if (oc.width !== cv.width || oc.height !== cv.height) { oc.width = cv.width; oc.height = cv.height; oc.style.width = cv.style.width; oc.style.height = cv.style.height; }
+    const g = oc.getContext("2d");
+    if (!g) return;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, oc.width, oc.height);
+    g.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
+    g.lineCap = g.lineJoin = "round";
+    const live = cards.current?.liveItems() ?? new Set<BoardItem>(), at = (it: BoardItem) => (where ? where(it) : it);
+    for (const faint of [false, true]) {
+      const cs = o.cards.map((k) => shown[k]!).filter((c) => live.has(c) === faint).map((c) => at(c) as BoardChat);
+      if (!cs.length) continue;
+      g.save();
+      g.beginPath();
+      for (const c of cs) g.roundRect(c.x, c.y, c.w, c.h, Math.min(CARD_RADIUS, c.w / 4, c.h / 4));
+      g.clip();
+      g.globalAlpha = faint ? 0.22 : 1;
+      for (const i of o.items) paintItem(g, at(shown[i]!), ink, metaRef.current);
+      g.restore();
+    }
+  };
+
   const draw = useCallback(() => {
     const cv = canvasRef.current;
     const ctx = cv?.getContext("2d");
@@ -450,6 +492,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.lineWidth = 1.5 / v.z;
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const where = (it: BoardItem) => (carry?.ids.has(shown.indexOf(it)) ? toOf(carry)(it) : it); // in the hand: where it is by now
+    paintOver(shown, v, dpr, cv, ink, carry ? where : null);
     for (const it of lockedOf(shown).map(where)) { // a small padlock at the top right of what is locked
       const b = itemBox(it), s = 9 / v.z, x = b[2] - s * 0.6, y = b[1] - s * 0.4;
       ctx.setLineDash([]); ctx.lineWidth = 1.4 / v.z; ctx.fillRect(x, y + s * 0.45, s, s * 0.7); ctx.beginPath(); ctx.arc(x + s / 2, y + s * 0.45, s * 0.3, Math.PI, 0); ctx.stroke();
@@ -937,6 +980,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           return;
         }
         titleRef.current = b.title;
+        projRef.current = b.projectId ?? null;
         noteJoined(b.joined);
         setBoardAs(b);
         brought.current.clear();
@@ -1204,6 +1248,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const id = window.setTimeout(() => { frameAt.current = framesOf(strokes.current).length ? Math.max(0, frameAt.current) : -1; setFrameN(frameAt.current); view.current = presentFit(strokes.current, frameAt.current, canvasRef.current); redraw(); }, 60);
     return () => window.clearTimeout(id);
   }, [present, redraw]);
+  useEffect(() => { // POST /api/boards/:id/cards/open: into a chat's card, or back out
+    const un = api.onBoardCard((e) => {
+      if (e.id !== boardId) return;
+      if (!e.on) { leaveCard(false); return; }
+      const it = strokes.current.find((x) => x.t === "chat" && x.chat === e.chat), key = it && cards.current?.keyOf(it);
+      if (key) enterKey(key); else setNote("That chat isn't on this page of the board");
+    });
+    return () => { void un.then((f) => f()); };
+  });
   useEffect(() => {
     const un = api.onBoardPresent((e) => {
       if (e.id !== boardId) return;
@@ -1346,7 +1399,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => {
     const h = cardsHost.current;
     if (!h) return;
-    const c = new ChatCards(h, { open: openChat, needs: setNeeds });
+    const c = new ChatCards(h, {
+      open: openChat, needs: setCardRows, live: setLiveCards, into: (key) => enterKey(key),
+      left: () => { backTo.current = null; if (cardsHost.current?.contains(document.activeElement)) wrapRef.current?.focus({ preventScroll: true }); },
+      pinch: (cx0, cy0, cx, cy, k, start) => { if (start || !pinchFrom.current) pinchFrom.current = view.current; const z = zoomAt(pinchFrom.current, cx0, cy0, k); view.current = { ...z, x: z.x + cx - cx0, y: z.y + cy - cy0 }; redraw(); },
+      wheel: (e) => canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true })),
+    });
     cards.current = c;
     redraw();
     // A chat dragged in from the sidebar lands as a card where it is let go.
@@ -1356,6 +1414,52 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
   /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
   const openChat = (chat: string) => { markSeen(chat); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
+  /**
+   * Into a card: its real chat, in place, taking the keys. A small card first glides up to reading size (Esc glides back).
+   * On a phone the chat opens full screen instead, and Back comes back to the same spot.
+   */
+  const enterKey = (key: string) => {
+    const c = cards.current, cv = canvasRef.current;
+    const it = c && (strokes.current.find((x) => x.t === "chat" && c.keyOf(x) === key) as BoardChat | undefined);
+    if (!c || !cv || !it) return;
+    if (!it.chat) { setNote("A private chat: only its owner can open it"); return; }
+    if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
+    if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
+    const to = readingView(it, cv.clientWidth, cv.clientHeight, view.current);
+    if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
+    c.enter(key);
+  };
+  /** Gives the keys back to the board; with `glide`, the view goes back to where it was before a small card was brought up. */
+  const leaveCard = (glide: boolean) => {
+    cards.current?.exit();
+    wrapRef.current?.focus({ preventScroll: true });
+    if (glide && backTo.current) go(backTo.current, 110);
+    backTo.current = null;
+  };
+  /** A tap or click on a card (not a drag): into it, with the tools that pick things (and a finger that moves the board). */
+  const tapCard = (p: Pt, kind: string, mod: boolean) => {
+    if (mod || presenting.current || replay.current !== null) return;
+    if (!(tool === "select" || tool === "lasso" || (kind === "touch" && fingerPans()))) return;
+    const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
+    const card = hit?.t === "chat" ? hit : !hit ? [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0)) : undefined;
+    const key = card && cards.current?.keyOf(card);
+    if (key) enterKey(key);
+  };
+  /** The Chat tool's box was sent: a new chat in that zone, its card where you tapped, its first message on its way. */
+  const startChat = async (text: string, zoneId: string | null, more: boolean, at: { bx: number; by: number }) => {
+    const st = useApp.getState();
+    try {
+      const chat = await api.createChat(zoneId ?? st.appSettings.baseZoneId ?? null, projRef.current);
+      await st.refreshChats();
+      if (!more) cards.current?.enterSoon(chat.id);
+      putChat(chat.id, at.bx, at.by);
+      setTool(more ? "chat" : "select");
+      if (more) setStarter({ bx: at.bx + 480, by: at.by }); // the next one beside it
+      void api.sendMessage(chat.id, [{ type: "text", text }]).catch((e) => setNote(`The chat started, but its message didn't go: ${e instanceof Error ? e.message : String(e)}`));
+    } catch (e) {
+      setNote(`Couldn't start the chat: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   /** Puts chat `chat` on the board as a card with its top-left at (x, y). */
   const putChat = (chat: string, x: number, y: number) => {
     const card: BoardItem = { t: "chat", chat, x: Math.round(x), y: Math.round(y), w: 440, h: 320 };
@@ -1663,6 +1767,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const pasteSpot = useRef<[number, number] | null>(null); // where Paste here was asked for, when only a Ctrl+V may read the clipboard
   const onPaste = (e: React.ClipboardEvent) => {
+    if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; // into the chat in a card, or the Chat tool's box
     const words = e.clipboardData.getData("text/plain");
     if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
     const spot = pasteSpot.current ?? undefined;
@@ -2230,7 +2335,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
         A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
         A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
-        ...(joined ? [] : [{ label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem]),
+        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem]),
         A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
         A("New page here", FileText, () => addPage()),
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
@@ -2402,6 +2507,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.pointerType !== "touch" && pointers.current.has(e.pointerId) && (e.buttons & (e.buttons - 1)) === 0) letGo(); // pressed again with no lift between
     if (slide.current) return; // another finger while one slides on the menu
     setCtx(null);
+    if (cards.current?.exit()) backTo.current = null; // a press on the board gives the keys back from the chat in a card
+    if (starter) setStarter(null);
     view.current = view.current; // a press catches a board still gliding
     panWay.current = [];
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
@@ -2496,6 +2603,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }
       tl = act === "erase" ? "eraser" : act === "pan" ? "pan" : "select";
     }
+    if (tl === "chat" && e.button === 0 && !pans && !spaceRef.current) { setStarter({ bx, by }); pointers.current.delete(e.pointerId); return; } // the Chat tool: its box opens where you tapped
     if (e.button === 0 && tl !== "select" && tl !== "lasso" && tl !== "eraser" && sel.current.length) { // as the original: with another tool in hand, a press on the selection (or its handles) moves it; elsewhere the tool draws and it lets go
       const sb = unionBox(chosen()), z = view.current.z, th = sb && turnHandleAt(sb, z / ui.current, coarseNow());
       if (sb && ((bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]) || cornerAt(sb, bx, by, handlePx(e.pointerType) * ui.current / z) >= 0 || (th && Math.hypot(bx - th[0], by - th[1]) <= turnPx(e.pointerType) * ui.current / z))) tl = "select";
@@ -2551,7 +2659,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           strokes.current = eraseBase.current = [...strokes.current, ...copies];
           sel.current = copies.map((_, k) => first + k);
         }
-        const carry = corner < 0 ? insideFrames(strokes.current, sel.current) : []; // a frame takes what is inside it along
+        const carry = corner < 0 ? [...insideFrames(strokes.current, sel.current), ...onCards(strokes.current, sel.current)] : []; // a frame takes what is inside it along, and a chat card what is drawn on it
         drag.current = { box: sb, corner, from: [bx, by], moved: false, ...(carry.length ? { carry: new Set(carry) } : {}), ...(dupBase ? { dupBase } : {}) };
         if (holdMenu.current) armHoldMenu(e, GRAB_GRACE); // on what it can drag, the menu waits 300 ms more, so a hold then a drag is a drag
       } else {
@@ -2856,7 +2964,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const tap = { ...t1, t1: performance.now() };
       if (e.type === "pointercancel" || t1.moved || tap.t1 - tap.t0 > TAP_MS) lastTap.current = null;
       else if (isDoubleTap(lastTap.current, tap)) { lastTap.current = null; queueMicrotask(() => doubleAt(tap, tap.kind)); }
-      else lastTap.current = tap;
+      else { lastTap.current = tap; const mod = e.shiftKey || e.ctrlKey || e.metaKey || e.altKey; queueMicrotask(() => tapCard(tap, tap.kind, mod)); } // a tap on a card goes into it, once the press has done its picking
     }
     clearHoldMenu();
     if (presenting.current) { presentPointer(e, "up"); return; }
@@ -2998,7 +3106,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
     const card = [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0));
     const writes = (tool === "pen" || tool === "highlighter") && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing
-    if (card?.t === "chat" && !writes) { dblAt.current = performance.now(); if (card.chat) openChat(card.chat); return; } // a card opens its chat
+    if (card?.t === "chat" && !writes) { dblAt.current = performance.now(); const key = cards.current?.keyOf(card); if (key && !cards.current?.inKey) enterKey(key); return; } // a card: into its chat
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
     dblAt.current = performance.now();
@@ -3040,6 +3148,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; // the chat in a card has the keys until Esc
     if (presenting.current) {
       const k = e.key;
       if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) presentStep(1);
@@ -3147,7 +3256,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (/^[1-8]$/.test(e.key)) { const c = palette[+e.key - 1]; if (!c) return; e.preventDefault(); if (sel.current.length) applyAll((all, ks) => recolour(all, ks, c)); pickColour(c); return; }
     // The original's one-letter tools: V select, G lasso, P or B pen, H highlighter, E eraser, T text, K note, C connector, Q laser, F frame (its page tool),
     // R O D box, ellipse, diamond, L A line and arrow, Y graph, S symbols, M measure, N a flowchart node (Tab and Enter grow a tree from it).
-    const to = ({ m: "measure", n: "node", v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol" } as Record<string, Tool>)[k];
+    const to = ({ m: "measure", n: "node", v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol", ...(joined ? {} : { j: "chat" }) } as Record<string, Tool>)[k];
     if (k === "w" && !e.shiftKey && (tool === "symbol" || tool === "wire")) { e.preventDefault(); setTool(tool === "wire" ? "symbol" : "wire"); return; } // W, while the parts are out: wires and parts
     if (to && !e.shiftKey) { e.preventDefault(); setTool(to); }
   };
@@ -3210,6 +3319,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {railGroup("shapes", "Shapes and arrows")}
         {railTool("text", "Text (T)", Type)}
         {railTool("note", "Sticky note (K)", StickyNote)}
+        {!joined && railTool("chat", "Chat (J): tap a spot, pick a zone, type, Enter", MessageSquarePlus)}
         {railGroup("link", "Connectors")}
         {railGroup("measure", "Measuring")}
         {railGroup("insert", "Graphs, maths, symbols and frames")}
@@ -3335,10 +3445,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     <>
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
       onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); }}
-      onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
+      onKeyUp={(e) => { if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { const t = e.dataTransfer.types; if (t.includes("text/plain") || t.includes("Files")) e.preventDefault(); }}
       onDrop={(e) => {
+        if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; // files dropped on the chat in a card are the chat's
         const w = e.dataTransfer.getData("text/plain");
         if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); return; }
         if (!e.dataTransfer.types.includes("Files")) return;
@@ -3368,13 +3479,42 @@ export function BoardTab({ boardId }: { boardId: string }) {
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
       <div ref={cardsHost} className="mz-gc-host" />
+      <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
+      {liveCards.map((l) => createPortal( // the real chat in each card that has one ready; Esc gives the keys back (and glides back)
+        <div className="mz-gc-live-in" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !layerOpen()) { e.preventDefault(); e.stopPropagation(); leaveCard(true); } }}>
+          <ChatInCard chatId={l.chat} />
+        </div>, l.body, l.key))}
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <div ref={layerRef} data-board-controls className="pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
-      {needs.length > 0 && !present && ( // chats on the board waiting for you: each in turn, nearest first
+      {needs.length > 0 && !present && !narrow && ( // chats on the board waiting for you: each in turn, nearest first
         <button type="button" onClick={nextNeeding} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
           <span aria-hidden className="mz-gc-needs-dot" />{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}
         </button>
       )}
+      {narrow && cardRows.length > 0 && !present && ( // a phone: a corner of its own opens the list of the board's chats
+        <button type="button" onClick={() => setChatList((o) => !o)} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" title="The chats on this board" aria-live="polite">
+          {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? (needs.length === 1 ? "1 needs you" : `${needs.length} need you`) : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
+        </button>
+      )}
+      {chatList && narrow && (() => { // needs you, working, the rest; a tap opens the chat full screen, Back comes back here
+        const g = chatsByState(cardRows), row = (r: CardRow) => (
+          <button key={r.key} type="button" data-state={r.state} className="mz-gc-row" onClick={() => { setChatList(false); if (r.chat && r.state !== "gone") openChat(r.chat); else setNote(r.state === "gone" ? (phoneStandalone() ? "This chat is on your computer" : "This chat was deleted") : "A private chat: only its owner can open it"); }}>
+            <span aria-hidden className="mz-gc-dot" /><span className="mz-gc-row-title">{r.title}</span><span className="mz-gc-row-word">{r.word}</span>
+          </button>
+        );
+        return (
+          <div role="dialog" aria-label="Chats on this board" className="mz-gc-list pointer-events-auto" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") setChatList(false); }}>
+            {g.needs.length > 0 && <><div className="mz-gc-list-h">Needs you</div>{g.needs.map(row)}</>}
+            {g.working.length > 0 && <><div className="mz-gc-list-h">Working</div>{g.working.map(row)}</>}
+            {g.rest.length > 0 && <><div className="mz-gc-list-h">{g.needs.length || g.working.length ? "The rest" : "Chats"}</div>{g.rest.map(row)}</>}
+          </div>
+        );
+      })()}
+      {starter && (() => { // the Chat tool: a zone, a message, Enter
+        const v = view.current, x = (starter.bx * v.z + v.x) / uiK, y = (starter.by * v.z + v.y) / uiK;
+        return <ChatStarter key={`${starter.bx},${starter.by}`} x={x} y={y} narrow={narrow} onClose={() => { setStarter(null); wrapRef.current?.focus({ preventScroll: true }); }}
+          onStart={(text, zone, more) => { const at = starter; setStarter(null); void startChat(text, zone, more, at); }} />;
+      })()}
       {ctx && <BoardMenu key={`${ctx.x},${ctx.y}`} x={ctx.x / uiK} y={ctx.y / uiK} model={buildMenu(ctx)} held={ctx.held} big={coarseNow()} onClose={() => setCtx(null)} />}
       {up && !toolsOn && <EdgeTab side="bottom" what="tools" open={false} onToggle={() => setApp({ boardToolsShown: true })} style={{ bottom: under - EDGE }} className="left-1/2 -ml-6" />}
       {fly && toolsOn && (

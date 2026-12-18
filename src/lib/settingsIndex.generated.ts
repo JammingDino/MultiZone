@@ -672,7 +672,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "chat cards",
       "grid",
-      "updates a second"
+      "updates a second",
+      "ready",
+      "real chat",
+      "How many cards keep their real chat ready after you click into them. The rest go back to still cards, which cost next to nothing."
     ]
   },
   {

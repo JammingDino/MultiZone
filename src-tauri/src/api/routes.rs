@@ -420,6 +420,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list, except that items of a kind the sender doesn't know are kept: name every kind past the first twelve that you know in `knows` (e.g. [\"chat\"]) to delete one by leaving it out, as an app from before 0.23.10 drops chat cards it can't draw; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. `baseRev` (the board's updatedAt the change was made from) makes it conditional: 409 (an error starting stale:) when someone saved since, for clients that merge (a shared board's do, by each item's `u`). `itemsDelta` (with `baseRev`, not on a joined board) says only what changed: the new list in order, [start, count] for a run of the items at baseRev and an object for each other item (or a text holding several as JSON, commas between); `itemsOf` (how many items there were) has it refused when that isn't so; the answer then has no items. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 24 MB of items. A board may weigh what Settings → Boards allows (app settings `boardMaxMb`, default 24, 0 is no limit; `boardMaxPages`, default 100; `boardUndo`, default 200; set with PATCH /api/settings/app_settings): a save over it answers 413 with {error, limit (MB), size (MB), raiseTo (MB, 0 for no limit)} and saves nothing; a board already over a limit lowered since keeps saving at its size but may not grow. The request body cap follows it. A shared board stays at 8 MB, which no setting changes"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/:id/cards", "Put a chat on the board as a card: {chat (its id), x?, y?, w? (440), h? (320), page? (1-based)}. Without x and y it takes the next free place in a grid of cards, four across, beside what is on the page. A card is the board item {t: \"chat\", chat, x, y, w, h}: the board stores which chat, where and how big, never what it says; the window shows its name, state (working, needs you, done, idle) and the end of the conversation, sized by how wide it is on screen. Guests, public links, live sharing and the board's shared chat get every card as an empty {t: \"chat\", chat: \"\", x, y, w, h} box (\"Private chat\"), and a guest's save can't add one or change which chat one shows. 201 {board, item}; 404 for a chat that isn't there"),
+    r("POST", "/api/boards/:id/cards/open", "Go into a chat's card on the board, as a click does: {chat} → the window shows that chat's real conversation inside its card (scroll, type, answer, approve, stop), bringing a small card up to reading size first; {on: false} gives the keys back to the board. The last gridLiveWindows (4) cards you went into keep their chat ready. Nothing is sent to the chat. {ok: true}; 404 when no card of that chat is on the board; 409 when no window is open to show it"),
     r("GET", "/api/chats/:id/tail", "The end of a chat, as a board card shows it: {title, updatedAt, messages: [{role: user|assistant, text, cut (its start was left out)}]} with about `?chars=` (2000, most 4000) of the newest words, oldest first. {locked: true, title} for a locked chat; {gone: true} for one deleted"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (as frames: a named rectangle that Present steps through; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
     r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
@@ -3370,6 +3371,21 @@ pub async fn board_add_card(State(st): State<ApiState>, Path(id): Path<String>, 
     let out = commands::boards::add_card(&st.db, &id, &chat, &body).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok((StatusCode::CREATED, Json(out)).into_response())
+}
+
+/// Into a chat's card on the board, as a click does: its real chat in place, taking the keys (`{chat}`); `{on: false}`
+/// gives the keys back to the board. The window shows it; nothing is sent to the chat.
+pub async fn board_open_card(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let b = commands::boards::get(&st.db, &id).await?;
+    let body = body.map_or(json!({}), |b| b.0);
+    let on = body.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let chat = body["chat"].as_str().or_else(|| body["chatId"].as_str()).unwrap_or("").to_string();
+    if on && !b.items.as_ref().and_then(Value::as_array).is_some_and(|all| all.iter().any(|i| i["t"] == "chat" && i["chat"] == chat.as_str())) {
+        return Err(ApiError(crate::error::AppError::NotFound(format!("no card of chat {chat} on board {id}"))));
+    }
+    commands::layout::window_takes_it(&st.app)?;
+    let _ = st.app.emit("board-card", json!({ "id": id, "chat": if on { Some(chat) } else { None }, "on": on }));
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 pub async fn chat_tail(State(st): State<ApiState>, Path(id): Path<String>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {

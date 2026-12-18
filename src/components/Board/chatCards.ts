@@ -7,12 +7,17 @@
 //   2. A card holds only the end of its chat that fits, not the whole answer.
 //   3. A card shows new words at most `gridCardUpdatesPerSecond` (4) times a second, one card a frame; nothing runs while
 //      nothing changes (no frame loop, no timer), and nothing at all while the board is behind another tab.
+// Step 2, cards you use: a card you click into gets the real chat (components/Chat/ChatPanel ChatInCard, put in by the
+// board through a portal) in a layer of its own over the still cards. The last `gridLiveWindows` (4) you used stay ready;
+// only the one you are in takes the pointer, the wheel and the keys. While the view moves a real chat slides and scales as a
+// picture (one transform); it is laid out for its new size once the view is still.
 import { useApp } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
 import type { BoardChat, BoardItem } from "@/lib/types";
-import { CARD_RADIUS, NEEDS_MIN, cardTone, charsFor, levelOf, stateOf, tailOf, toolWord, type Block, type CardState } from "@/lib/gridCards";
+import { CARD_RADIUS, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, cardTone, charsFor, levelOf, stateOf, tailOf, toolWord, type Block, type CardState } from "@/lib/gridCards";
+import { phoneStandalone } from "@/lib/remote/phone";
 
 type Layer = { el: HTMLDivElement; S: View };
 interface Card {
@@ -38,8 +43,15 @@ interface Card {
   wasWorking: boolean;
   /** The answer it watched being written, shown until the chat's saved end is read again. */
   last: string;
+  /** Its real chat is showing over it: its own words are not drawn. */
+  covered: boolean;
 }
 export interface Needing { key: string; chat: string; x: number; y: number; w: number; h: number }
+/** Every card on the board with its state, for "N need you" and the phone's list. */
+export interface CardRow extends Needing { state: CardState; title: string; word: string }
+/** A card whose real chat is ready: the board puts the chat into `body`. */
+export interface LiveCard { key: string; chat: string; body: HTMLDivElement }
+interface Live { key: string; chat: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string }
 
 const SETTLE_MS = 100;
 const SEEN_KEY = "multizone.grid.seen";
@@ -96,7 +108,28 @@ export class ChatCards {
   /** For the test scripts: frames that changed a card, and how many new-words updates there were. */
   private probe = ((window as unknown as { __grid?: { changed: boolean; updates: number; layouts: number } }).__grid ??= { changed: false, updates: 0, layouts: 0 });
 
-  constructor(private host: HTMLDivElement, private opts: { open: (chat: string) => void; needs?: (cards: Needing[]) => void }) {
+  private live: Live[] = []; // most recently used first
+  private entered: Live | null = null;
+  private liveHost: HTMLDivElement | null = null;
+  private held = new Map<string, BoardChat>();
+  private liveMoved = false;
+  private soon: string | null = null;
+  private pinch: { d: number; cx: number; cy: number } | null = null;
+
+  constructor(private host: HTMLDivElement, private opts: {
+    open: (chat: string) => void;
+    needs?: (cards: CardRow[]) => void;
+    /** The cards whose real chat is ready, most recent first: the board renders a chat into each body. */
+    live?: (cards: LiveCard[]) => void;
+    /** The card you were in went (too small, off the board, closed): the board takes the keys back. */
+    left?: () => void;
+    /** A card that was asked for with `enterSoon` is on the board now. */
+    into?: (key: string) => void;
+    /** Two fingers on the chat you are in move the board: from screen point (cx0, cy0) to (cx, cy), zoomed by k. */
+    pinch?: (cx0: number, cy0: number, cx: number, cy: number, k: number, start: boolean) => void;
+    /** Ctrl and the wheel (or a trackpad pinch) over the chat you are in zoom the board, not the page. */
+    wheel?: (e: WheelEvent) => void;
+  }) {
     this.unsub.push(useApp.subscribe((s, p) => {
       if (s.streamingByChat !== p.streamingByChat || s.pendingApprovalByChat !== p.pendingApprovalByChat || s.questionsByChat !== p.questionsByChat || s.chats !== p.chats) this.changed();
       if (s.activeChatId !== p.activeChatId && s.activeChatId && this.has(s.activeChatId)) { markSeen(s.activeChatId); this.changed(); }
@@ -120,10 +153,12 @@ export class ChatCards {
       this.slide();
       this.kick();
     }
+    if (this.held.size) this.held.clear();
     if (where) for (const c of this.cards.values()) { // in the hand: it follows now, not after the move
       const to = where(c.it) as BoardChat;
-      if (to !== c.it && (to.x !== c.it.x || to.y !== c.it.y || to.w !== c.it.w || to.h !== c.it.h)) this.place({ ...c, it: to } as Card, c);
+      if (to !== c.it && (to.x !== c.it.x || to.y !== c.it.y || to.w !== c.it.w || to.h !== c.it.h)) { this.place({ ...c, it: to } as Card, c); this.held.set(c.key, to); }
     }
+    if (this.live.length) this.placeLive(false);
   }
 
   /** Behind another tab: nothing is drawn or updated until it is back. */
@@ -135,6 +170,7 @@ export class ChatCards {
 
   destroy() {
     this.unsub.forEach((u) => u());
+    this.live = []; this.entered = null;
     cancelAnimationFrame(this.raf); window.clearTimeout(this.timer);
     this.host.replaceChildren();
     this.cards.clear();
@@ -153,13 +189,19 @@ export class ChatCards {
       const key = `${it.chat}|${n}`;
       keep.add(key);
       const c = this.cards.get(key);
-      if (!c) { const nc = this.make(key, it, z); this.cards.set(key, nc); this.todo.push(nc); if (it.chat) fresh.push(it.chat); return; }
+      if (!c) {
+        const nc = this.make(key, it, z); this.cards.set(key, nc); this.todo.push(nc); if (it.chat) fresh.push(it.chat);
+        if (this.soon && it.chat === this.soon) { this.soon = null; queueMicrotask(() => this.opts.into?.(key)); }
+        return;
+      }
       const geo = c.it.x !== it.x || c.it.y !== it.y || c.it.w !== it.w || c.it.h !== it.h;
       c.it = it;
       if (c.z !== z) { c.z = z; c.el.style.zIndex = String(z); }
       if (geo) { if (++moved <= 3 && this.L) this.place(c); else if (!this.todo.includes(c)) this.todo.push(c); }
     });
     for (const [k, c] of this.cards) if (!keep.has(k)) { c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
+    if (this.live.some((l) => !keep.has(l.key))) { for (const l of this.live.filter((l) => !keep.has(l.key))) this.dropLive(l); this.emitLive(); }
+    if (this.live.length) this.liveMoved = true;
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
     if (fresh.length) this.askedBefore(fresh);
     this.changed();
@@ -185,7 +227,7 @@ export class ChatCards {
     head.append(dot, title, open);
     const word = el("div", "mz-gc-word"), body = el("div", "mz-gc-body"), ask = el("div", "mz-gc-ask");
     e.append(head, word, body, ask);
-    const c: Card = { key, it, z, el: e, title, word, body, ask, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "" };
+    const c: Card = { key, it, z, el: e, title, word, body, ask, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false };
     e.dataset.chat = it.chat ? "1" : "";
     return c;
   }
@@ -248,7 +290,7 @@ export class ChatCards {
   private changed() {
     if (!this.cards.size) return;
     const s = useApp.getState(), unlocked = useChatLocks.getState().unlocked, byId = new Map(s.chats.map((c) => [c.id, c]));
-    const needing: Needing[] = [];
+    const needing: Needing[] = [], rows: CardRow[] = [];
     for (const c of this.cards.values()) {
       const chat = c.it.chat, row = chat ? byId.get(chat) : undefined, st = chat ? s.streamingByChat[chat] ?? null : null;
       if (c.wasWorking && !st && chat) {
@@ -263,11 +305,13 @@ export class ChatCards {
       const { state } = stateOf(chat, { exists: !!row || !s.chats.length, locked: !!row && isLockedNow(s.chats, chat, unlocked), streaming: st, approvals: s.pendingApprovalByChat[chat]?.length ?? 0, questions: s.questionsByChat[chat]?.length ?? 0, unseen: fresh.has(chat) || (!!row && row.updatedAt > (sn[chat] ?? row.updatedAt)) });
       if (state !== c.state) { c.state = state; this.tone(c); c.want = true; if (c.L) this.place(c); }
       if (state === "needs") needing.push({ key: c.key, chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h });
+      rows.push({ key: c.key, chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h, state, title: !chat ? "Private chat" : row?.title || (state === "gone" ? (phoneStandalone() ? "A chat" : "Deleted chat") : "Untitled chat"), word: state === "gone" && phoneStandalone() ? "On your computer" : stateOf(chat, { exists: state !== "gone", locked: state === "locked", streaming: st, approvals: s.pendingApprovalByChat[chat]?.length ?? 0, questions: s.questionsByChat[chat]?.length ?? 0, unseen: state === "done" }).word });
       const sig = this.sigOf(c, row, st);
       if (sig !== c.drawn) { c.want = true; this.dirty.add(c); }
     }
-    const ns = needing.map((n) => n.key).join(",");
-    if (ns !== this.needsSig) { this.needsSig = ns; this.opts.needs?.(needing); this.frameBadges(needing); }
+    const ns = rows.map((n) => `${n.key}:${n.word}:${n.title}`).join(",");
+    if (ns !== this.needsSig) { this.needsSig = ns; this.opts.needs?.(rows); this.frameBadges(needing); }
+    for (const l of this.live) { const r = rows.find((x) => x.key === l.key); if (r) this.headLive(l, r.title, r.word, r.state); }
     if (this.dirty.size) this.kick();
   }
 
@@ -279,13 +323,15 @@ export class ChatCards {
 
   /** Puts the card's words in: its name and state, and as its width allows, what it is doing and the end of the chat. */
   private draw(c: Card) {
+    if (c.covered) { c.want = true; this.dirty.delete(c); return; } // its real chat lies over it: drawn when that goes
     c.want = false; c.at = performance.now(); this.dirty.delete(c);
     const s = useApp.getState(), chat = c.it.chat, row = chat ? s.chats.find((x) => x.id === chat) : undefined, st = chat ? s.streamingByChat[chat] ?? null : null;
     c.drawn = this.sigOf(c, row, st);
     if (c.lv < 0) return;
     const { word } = stateOf(chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: st, approvals: c.state === "needs" ? s.pendingApprovalByChat[chat]?.length ?? 0 : 0, questions: c.state === "needs" ? s.questionsByChat[chat]?.length ?? 0 : 0, unseen: c.state === "done" });
-    c.title.textContent = !chat ? "Private chat" : row?.title || (c.state === "gone" ? "Deleted chat" : "Untitled chat");
-    c.word.textContent = word;
+    const away = c.state === "gone" && phoneStandalone(); // a board from the computer, on a phone working on its own
+    c.title.textContent = !chat ? "Private chat" : row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
+    c.word.textContent = away ? "On your computer" : word;
     c.el.setAttribute("aria-label", `${c.title.textContent}: ${word}`);
     const words = c.lv > 0 && (c.state === "working" || c.state === "needs" || c.state === "done" || c.state === "idle");
     let blocks: Block[] = [];
@@ -347,6 +393,7 @@ export class ChatCards {
     this.raf = 0;
     if (this.asleep || !this.V) return;
     const still = t - this.moved > SETTLE_MS;
+    if (still && this.liveMoved) this.placeLive(true);
     if (still && this.L && !same(this.L.S, this.V)) {
       // Laid out again for this view: at a new zoom in a new layer (the old ones stay pictures until emptied); after a pan
       // in the same one, only what came near or went far.
@@ -379,6 +426,154 @@ export class ChatCards {
     if (!still || this.todo.length || (this.dirty.size && !this.timer)) this.kick();
   };
   private lastW = 0; private lastH = 0;
+
+  // ── The real chat in a card ──
+
+  /** Into card `key`: its real chat, ready and taking the keys. False when it has no chat to show (a guest's box, deleted). */
+  enter(key: string): boolean {
+    const c = this.cards.get(key);
+    if (!c || !c.it.chat || c.state === "gone" || c.state === "private") return false;
+    let l = this.live.find((x) => x.key === key);
+    if (!l) l = this.makeLive(c);
+    this.live = [l, ...this.live.filter((x) => x !== l)];
+    const max = Math.max(1, Math.min(8, Math.round(useApp.getState().appSettings.gridLiveWindows ?? LIVE_DEFAULT)));
+    for (const old of this.live.slice(max)) this.dropLive(old);
+    this.setIn(l);
+    markSeen(c.it.chat);
+    this.emitLive();
+    this.liveMoved = true; this.placeLive(true);
+    this.focusIn(l, 12);
+    return true;
+  }
+  /** The card of chat `chat` is about to be put on the board: go into it once it is there (`opts.into`). */
+  enterSoon(chat: string) { this.soon = chat; }
+  /** Gives the keys back to the board; its chat stays ready. True if you were in one. */
+  exit(): boolean { if (!this.entered) return false; this.setIn(null); return true; }
+  /** The key of the card you are in, if any. */
+  get inKey(): string | null { return this.entered?.key ?? null; }
+  /** The board items whose real chat is showing now (ink over them is drawn faded). */
+  liveItems(): Set<BoardItem> {
+    const out = new Set<BoardItem>();
+    for (const l of this.live) if (l.shown) { const c = this.cards.get(l.key); if (c) out.add(c.it); }
+    return out;
+  }
+  /** The key of card item `it` on this board. */
+  keyOf(it: BoardItem): string | null { for (const c of this.cards.values()) if (c.it === it) return c.key; return null; }
+  /** Puts the card back to a still card: its real chat goes. */
+  close(key: string) { const l = this.live.find((x) => x.key === key); if (!l) return; const was = l === this.entered; this.dropLive(l); this.emitLive(); if (was) this.opts.left?.(); }
+
+  private setIn(l: Live | null) {
+    if (this.entered === l) return;
+    if (this.entered) delete this.entered.el.dataset.in;
+    this.entered = l;
+    if (l) l.el.dataset.in = "1";
+  }
+
+  /** The composer, once the chat is drawn (a few frames after it is first made ready). */
+  private focusIn(l: Live, tries: number) {
+    requestAnimationFrame(() => {
+      if (this.entered !== l) return;
+      const f = l.body.querySelector<HTMLElement>("textarea, input:not([type=hidden])");
+      if (f && l.shown) f.focus({ preventScroll: true });
+      else if (tries > 0) this.focusIn(l, tries - 1);
+    });
+  }
+
+  private makeLive(c: Card): Live {
+    if (!this.liveHost) {
+      const h = (this.liveHost = el("div", "mz-gc-live-host"));
+      this.host.append(h);
+      h.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.opts.wheel?.(e); } }, { passive: false });
+      const touch = (e: TouchEvent) => {
+        if (e.touches.length < 2) { this.pinch = null; return; }
+        e.preventDefault(); // two fingers move the board, never the chat or the page
+        const r = this.host.getBoundingClientRect(), a = e.touches[0]!, b = e.touches[1]!;
+        const cx = (a.clientX + b.clientX) / 2 - r.left, cy = (a.clientY + b.clientY) / 2 - r.top, d = Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
+        const start = !this.pinch;
+        if (start) this.pinch = { d, cx, cy };
+        const p = this.pinch!;
+        this.opts.pinch?.(p.cx, p.cy, cx, cy, d / p.d, start);
+      };
+      h.addEventListener("touchstart", touch, { passive: false });
+      h.addEventListener("touchmove", touch, { passive: false });
+      h.addEventListener("touchend", touch);
+      h.addEventListener("touchcancel", touch);
+    }
+    const e = el("div", "mz-gc-live"), head = el("div", "mz-gc-live-head"), dot = el("span", "mz-gc-dot"), title = el("span", "mz-gc-title"), word = el("span", "mz-gc-live-word");
+    const btn = (label: string, svg: string, run: () => void) => {
+      const b = el("button", "mz-gc-open"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label); b.innerHTML = svg;
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); run(); });
+      return b;
+    };
+    const key = c.key, chat = c.it.chat;
+    head.append(dot, title, word,
+      btn("Open beside the board", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>', () => { markSeen(chat); this.opts.open(chat); }),
+      btn("Back to a card (Esc gives the keys back)", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>', () => this.close(key)));
+    const body = el("div", "mz-gc-live-body");
+    e.append(head, body);
+    e.dataset.shown = "0";
+    e.setAttribute("role", "region");
+    e.addEventListener("focusin", () => { if (this.entered !== l) this.setIn(l); }); // Tab into it: the keys follow
+    const l: Live = { key, chat, el: e, title, word, body, lw: 0, lh: 0, shown: false, state: "" };
+    this.headLive(l, c.title.textContent || "Chat", c.word.textContent || "", c.state);
+    this.liveHost.append(e);
+    return l;
+  }
+
+  private headLive(l: Live, title: string, word: string, state: string) {
+    if (l.title.textContent !== title) { l.title.textContent = title; l.el.setAttribute("aria-label", `Chat: ${title}`); }
+    if (l.word.textContent !== word) l.word.textContent = word;
+    if (l.state !== state) {
+      l.state = state; l.el.dataset.state = state;
+      const k = cardTone(state, this.light), st = l.el.style;
+      st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
+    }
+  }
+
+  private dropLive(l: Live) {
+    this.live = this.live.filter((x) => x !== l);
+    if (this.entered === l) this.entered = null;
+    l.el.remove();
+    const c = this.cards.get(l.key);
+    if (c?.covered) { c.covered = false; c.el.style.visibility = ""; c.want = true; this.dirty.add(c); this.kick(); }
+  }
+
+  private emitLive() { this.opts.live?.(this.live.map((l) => ({ key: l.key, chat: l.chat, body: l.body }))); }
+
+  /**
+   * Puts each ready chat over its card in the current view. While the view moves it slides and scales as a picture; once
+   * still (`still`), it is laid out at its size on screen, letters at reading size. Too small to read, or out of sight: the
+   * still card shows instead (the chat keeps its place and scroll, unseen), and the keys go back to the board.
+   */
+  private placeLive(still: boolean) {
+    const V = this.V;
+    if (!V) return;
+    let left = false, scaled = false;
+    for (const l of [...this.live]) {
+      const c = this.cards.get(l.key);
+      if (!c) continue;
+      const it = this.held.get(l.key) ?? c.it, held = this.held.has(l.key);
+      let sx = V.x + it.x * V.z, sy = V.y + it.y * V.z, sw = it.w * V.z, sh = it.h * V.z;
+      const show = sw >= READ_MIN[0] && sh >= READ_MIN[1] && sx < this.W && sy < this.H && sx + sw > 0 && sy + sh > 0;
+      if (show !== l.shown) {
+        l.shown = show; l.el.dataset.shown = show ? "1" : "0";
+        c.covered = show; c.el.style.visibility = show ? "hidden" : "";
+        if (!show) { c.want = true; this.dirty.add(c); this.kick(); }
+      }
+      if (!show) { if (l === this.entered) { this.setIn(null); left = true; } continue; }
+      const s = l.el.style, skew = l.lw > 0 && Math.abs(sw / sh - l.lw / l.lh) > 0.005;
+      let tf: string;
+      if (still || held || skew || !l.lw || Math.abs(sw - l.lw) < 0.5) {
+        [sx, sy, sw, sh] = [Math.round(sx), Math.round(sy), Math.round(sw), Math.round(sh)];
+        if (sw !== l.lw || sh !== l.lh) { s.width = `${sw}px`; s.height = `${sh}px`; l.lw = sw; l.lh = sh; s.borderRadius = `${Math.min(CARD_RADIUS * V.z, sw / 4, sh / 4).toFixed(1)}px`; }
+        tf = `translate(${sx}px,${sy}px)`;
+      } else { tf = `translate(${sx}px,${sy}px) scale(${(sw / l.lw).toFixed(4)})`; scaled = true; } // a picture of itself until the view is still
+      if (s.transform !== tf) s.transform = tf;
+    }
+    this.liveMoved = scaled;
+    if (scaled) this.kick();
+    if (left) this.opts.left?.();
+  }
 
   private needsList(): Needing[] { return [...this.cards.values()].filter((c) => c.state === "needs").map((c) => ({ key: c.key, chat: c.it.chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h })); }
 }

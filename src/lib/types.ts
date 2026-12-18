@@ -1515,6 +1515,8 @@ export interface AppSettings {
   boardUndo: number;
   /** How many times a second a chat card on a board shows new words (1 to 60; the chat you are in stays live at full speed). */
   gridCardUpdatesPerSecond: number;
+  /** How many chat cards on a board keep their real chat ready (1 to 8): the last you clicked into; the rest go back to still cards. */
+  gridLiveWindows: number;
   /** Paper for new boards. */
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
@@ -2248,6 +2250,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardMaxPages: 100,
   boardUndo: 200,
   gridCardUpdatesPerSecond: 4,
+  gridLiveWindows: 4,
   boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
   boardTouch: "auto",

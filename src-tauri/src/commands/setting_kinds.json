@@ -155,6 +155,7 @@
   "battery"
  ],
  "gridCardUpdatesPerSecond": "number",
+ "gridLiveWindows": "number",
  "guestTools": "array",
  "homeLastLines": "boolean",
  "homeRows": "number",
