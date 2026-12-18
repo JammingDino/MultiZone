@@ -27,9 +27,9 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
 | R22 | The zoom panel and the page bar overlap (maybe only your setup) | Not seen on the Mac at any width from 700 to 1,700, with 1 to 12 pages, touch on or off. A photo or screenshot of it would let us fix it |
 | R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | To do |
-| R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | Design okayed (Q17). Being built |
+| R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | Built, for the next release (0.23.10): see T73 |
 | R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | Built for the phone, for the next release (0.23.10): opening the chat, tapping the notice or coming back to the app clears it. On Windows its toasts are grouped by chat and removed natively when the chat opens (untested on real Windows) |
-| R27 | Start the app with or without the graphics card, for battery life on laptops | Design okayed (Q16). Being built |
+| R27 | Start the app with or without the graphics card, for battery life on laptops | Built, for the next release (0.23.10): see T72 |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Traced: the 391 ms is React drawing a large part of the page at once (probably at start or on opening a board), 77 ms is opening a board or chat from a click, 73 ms is reading the main code at start. Next: virtual lists (Q15) and splitting the start-up drawing |
 | R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
 | R30 | Boards need generous limits that you can raise, not limits you hit | Design okayed (Q18). Being built |
@@ -120,6 +120,8 @@ All in 0.23.8 unless it says otherwise.
 - T70: On the phone board, the tool rail's fold tab stays at the end of the bar, always in view and clear of the hand tool and "Pressure" (polish round 5) (0.23.10)
 - T71: On Windows, opening a chat clears its notifications from Action Center (R25). Not yet run on real Windows (0.23.10)
 - T72: Opening the app on a very long chat is quick again: the start-up work fell from about 130 to 110 ms (it was 106 before long chats changed), with scrolling and find in chat as before (0.23.10)
+- T72: A Graphics choice in Settings → Data (Windows only): let Windows choose, built-in, graphics card, or built-in on battery; taskbar starts with either, or safe mode; it falls back to the normal start if one fails (0.23.10)
+- T73: MCP commands: Approve all when several wait, Always allow or deny a server's tools, and an optional "Claude checks them" mode that asks you about anything odd; agents can't approve any of it (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
