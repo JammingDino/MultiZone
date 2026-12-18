@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EmptyState } from "@/components/common/EmptyState";
 import { Search, X, Loader2, Library } from "lucide-react";
 import { openEverything } from "@/lib/everything";
 import * as api from "@/lib/tauri";
@@ -174,9 +175,9 @@ export function ChatSearch({
       )}
 
       {active && !busy && hits.length === 0 && (
-        <p className="px-1 py-3 text-xs text-[var(--color-text-muted)]">
-          Nothing matches “{query.trim()}”.
-        </p>
+        <EmptyState icon={<Search size={16} />} title={`Nothing matches “${query.trim()}”`}>
+          Try another word.
+        </EmptyState>
       )}
 
       {active && hits.length > 0 && (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, FileUp, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Bookmark, Download, FileUp, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -7,6 +7,7 @@ import { saveTextFile } from "@/lib/saveFile";
 import { runParams, type RunParam, type SavedRun } from "@/lib/types";
 import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from "@/lib/savedRunFile";
 import { Field, SettingSelect } from "../controls";
+import { EmptyState } from "@/components/common/EmptyState";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
 const SMALL = "min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]";
@@ -192,6 +193,12 @@ export function SavedRunsTab() {
             </button>
           </div>
         </section>
+      )}
+
+      {runs.length === 0 && !draft && (
+        <EmptyState icon={<Bookmark size={16} />} title="No saved runs yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
+          Save a prompt you use often, with blanks for what changes.
+        </EmptyState>
       )}
 
       {runs.length > 0 && (

@@ -1,7 +1,8 @@
 import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
-import { Play, Pencil, Trash2, Plus } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
+import { CalendarClock, Play, Pencil, Trash2, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -240,6 +241,12 @@ export function SchedulesTab() {
             </button>
           </div>
         </section>
+      )}
+
+      {runs.length === 0 && !draft && (
+        <EmptyState icon={<CalendarClock size={16} />} title="No scheduled runs yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
+          Send a prompt on a clock: every day, on certain days, or once.
+        </EmptyState>
       )}
 
       {runs.length > 0 && (
