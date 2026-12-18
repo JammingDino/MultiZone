@@ -475,6 +475,10 @@ export const setBoardAudio = (boardId: string, src: string, ms: number, source?:
 export const deleteBoardAudio = (boardId: string) => invoke<Board>("delete_board_audio", { boardId });
 export const importDpoBoard = (path: string, projectId?: string) =>
   invoke<{ board: Board; imported: number; dropped: Record<string, number> }>("import_dpo_board", { path, projectId });
+/** The API asked to go into a chat card on a board (its real chat, in place), or to give the keys back to the board. */
+export function onBoardCard(handler: (e: { id: string; chat: string | null; on: boolean }) => void) {
+  return listen<{ id: string; chat: string | null; on: boolean }>("board-card", (e) => handler(e.payload));
+}
 /** The API asked for a board to go into, or out of, Present mode. */
 export function onBoardPresent(handler: (e: { id: string; on: boolean; page: number | null }) => void) {
   return listen<{ id: string; on: boolean; page: number | null }>("board-present", (e) => handler(e.payload));

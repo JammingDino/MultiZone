@@ -66,6 +66,8 @@ pub const FORWARDED: &[&str] = &[
     "reminder-fired",
     // A board was put into, or taken out of, Present mode over the API (Workings phase 6).
     "board-present",
+    // Into a chat's card on a board, or back out, over the API (The Grid, step 2).
+    "board-card",
     // A picture of a board is wanted; a browser tab or phone draws it as the window does and answers with a command.
     "board-snapshot-request",
     // A speed report is wanted: the window adds what it measured, and answers with a command.

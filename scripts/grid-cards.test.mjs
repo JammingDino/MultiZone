@@ -3,7 +3,7 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blocksOf, cardTone, levelOf, pictureItems, stateOf, tailOf } from "../src/lib/gridCards.ts";
+import { READ_MIN, blocksOf, cardTone, chatsByState, levelOf, onCards, overCards, pictureItems, readingView, stateOf, tailOf } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -56,4 +56,36 @@ test("nothing of a chat goes out in a picture of the board or its text", () => {
   assert.equal(itemsText(items).split("\n")[1], "- chat card at 10,20");
   assert.ok(!itemsText(items).includes("c-secret"));
   assert.equal(pictureItems([items[0]]).length, 1);
+});
+
+test("clicking into a card glides only as far as it must: zoomed in to reading size, never out, and centred", () => {
+  const c = { x: 100, y: 100, w: 440, h: 320 };
+  assert.equal(readingView(c, 1600, 1000, { x: 0, y: 0, z: 1 }), null, "in sight and big enough: the view stays");
+  const far = readingView(c, 1600, 1000, { x: 0, y: 0, z: 0.25 });
+  assert.ok(far && far.z * c.w >= READ_MIN[0] && far.z * c.h >= READ_MIN[1], "a small card comes up to reading size");
+  assert.ok(Math.abs(far.x + (c.x + c.w / 2) * far.z - 800) < 1e-6 && Math.abs(far.y + (c.y + c.h / 2) * far.z - 500) < 1e-6, "and to the middle");
+  const off = readingView(c, 1600, 1000, { x: -2000, y: 0, z: 2 });
+  assert.ok(off && off.z <= 2 && off.z * c.w <= 1600 - 96, "a big card out of sight comes into view whole");
+  const near = readingView(c, 1600, 1000, { x: -150, y: 0, z: 0.9 }); // big enough, half out of sight
+  assert.ok(near && near.z >= 0.9, "never zoomed out to read");
+});
+
+test("ink on a card is drawn above it and moves with it; ink beside it is not", () => {
+  const items = [
+    { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5, 5, 5, 0.5] }, // under, before the card
+    { t: "chat", chat: "c1", x: 100, y: 100, w: 200, h: 100 },
+    { t: "stroke", c: "ink", w: 2, p: [150, 150, 0.5, 160, 160, 0.5] }, // on it
+    { t: "stroke", c: "ink", w: 2, p: [280, 190, 0.5, 330, 230, 0.5] }, // across its edge, middle outside
+    { t: "stroke", c: "ink", w: 2, p: [800, 800, 0.5, 810, 810, 0.5] }, // far away
+    { t: "frame", x: 0, y: 0, w: 1000, h: 1000 },
+  ];
+  assert.deepEqual(overCards(items), { items: [2, 3], cards: [1] });
+  assert.deepEqual(overCards(items.filter((it) => it.t !== "chat")), { items: [], cards: [] }, "no cards: nothing more to draw");
+  assert.deepEqual(onCards(items, [1]), [2], "only what lies on it goes with it");
+  assert.deepEqual(onCards(items, [0]), [], "a stroke carries nothing");
+});
+
+test("the phone's list: needs you, then working, then the rest", () => {
+  const l = chatsByState([{ state: "idle", k: 1 }, { state: "working", k: 2 }, { state: "needs", k: 3 }, { state: "done", k: 4 }]);
+  assert.deepEqual([l.needs.map((c) => c.k), l.working.map((c) => c.k), l.rest.map((c) => c.k)], [[3], [2], [1, 4]]);
 });

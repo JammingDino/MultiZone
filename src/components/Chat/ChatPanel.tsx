@@ -382,6 +382,11 @@ const ChatBar = memo(function ChatBar({ chatId }: { chatId: string }) {
   );
 });
 
+/** The real chat, inside a card on a board (The Grid, step 2): the same pane a tab shows, behind the same lock. */
+export function ChatInCard({ chatId }: { chatId: string }) {
+  return <LockGate chatId={chatId}><ChatPane chatId={chatId} /></LockGate>;
+}
+
 /**
  * One chat, as a tab in the main column's tiles (0.18.3): its
  * transcript, and whatever is waiting on the user — approvals, a question, the

@@ -1,4 +1,5 @@
-import type { BoardItem } from "./types";
+import type { BoardChat, BoardItem } from "./types";
+import { bounds } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
@@ -120,4 +121,59 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
 export function pictureItems(items: BoardItem[]): BoardItem[] {
   if (!items.some((it) => it.t === "chat")) return items;
   return items.map((it) => (it.t === "chat" && it.title === undefined ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+}
+
+// ── Step 2: cards you use (the real chat inside a card) ──
+
+/** Under this size on screen a card shows its still words, not the real chat (it is too small to read or type in). */
+export const READ_MIN: [number, number] = [300, 220];
+/** How many cards keep their real chat ready at once (the last you used); the rest go back to still cards. */
+export const LIVE_DEFAULT = 4;
+
+/**
+ * Where the view goes so card `c` can be used: as it is, if it is in sight and already big enough to read; else zoomed in
+ * (never out) until it is, and centred, with room round it. `null`: no need to move.
+ */
+export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, pad = 48): { x: number; y: number; z: number } | null {
+  const sx = v.x + c.x * v.z, sy = v.y + c.y * v.z, sw = c.w * v.z, sh = c.h * v.z;
+  const big = sw >= READ_MIN[0] && sh >= READ_MIN[1], inSight = sx >= 0 && sy >= 0 && sx + sw <= W && sy + sh <= H;
+  if (big && inSight) return null;
+  const fit = Math.min((W - 2 * pad) / c.w, (H - 2 * pad) / c.h);
+  const z = big ? Math.min(v.z, fit) : Math.max(Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1)), v.z);
+  return { x: W / 2 - (c.x + c.w / 2) * z, y: H / 2 - (c.y + c.h / 2) * z, z };
+}
+
+
+/**
+ * What lies on top of a chat card (after it in the list, and over it): the board draws these again above the cards, so ink
+ * on a card is seen. `items`: their indices; `cards`: the cards' indices. Nothing on a card: both empty, and nothing extra
+ * is drawn.
+ */
+export function overCards(items: BoardItem[]): { items: number[]; cards: number[] } {
+  const cards: number[] = [], out: number[] = [];
+  items.forEach((it, i) => {
+    if (it.t === "chat") { cards.push(i); return; }
+    if (!cards.length || it.t === "frame") return;
+    const b = bounds(it);
+    if (cards.some((k) => { const c = items[k] as BoardChat; return b[0] < c.x + c.w && b[2] > c.x && b[1] < c.y + c.h && b[3] > c.y; })) out.push(i);
+  });
+  return { items: out, cards: out.length ? cards : [] };
+}
+
+/** What a chat card takes along when it is moved: what lies on it (after it, its middle inside), as a frame does. */
+export function onCards(items: BoardItem[], sel: number[]): number[] {
+  const cs = sel.filter((i) => items[i]?.t === "chat");
+  if (!cs.length) return [];
+  const own = new Set(sel);
+  return items.flatMap((it, i) => {
+    if (own.has(i) || it.t === "chat" || it.t === "frame") return [];
+    const b = bounds(it);
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    return cs.some((k) => { const c = items[k] as BoardChat; return k < i && cx >= c.x && cx <= c.x + c.w && cy >= c.y && cy <= c.y + c.h; }) ? [i] : [];
+  });
+}
+
+/** The phone's list of a board's chats: those that need you, then those working, then the rest. */
+export function chatsByState<T extends { state: CardState }>(cards: T[]): { needs: T[]; working: T[]; rest: T[] } {
+  return { needs: cards.filter((c) => c.state === "needs"), working: cards.filter((c) => c.state === "working"), rest: cards.filter((c) => c.state !== "needs" && c.state !== "working") };
 }
