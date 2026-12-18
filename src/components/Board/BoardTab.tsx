@@ -112,6 +112,7 @@ const SAVE_MAX = 500; // and never longer, nor put off longer while the pen is d
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const LASER_LIFE = 900; // the laser's trail fades over this, as the original's
+const MATH_STEP = 3; // formulas out of view typeset in one frame
 const HIDDEN_KEEP_MS = 20_000; // going back and forth between two boards stays instant
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
 type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "node" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
@@ -641,12 +642,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
     mathWas.current = { items, ink, edit: editIdx.current, dpr, held: !!held };
     const seen = new Map<string, number>(), all: (readonly [number, BoardMath, string])[] = mathsIn(items).filter(([i]) => i !== editIdx.current).map(([i, it]) => { const k = mathKey(it), nth = seen.get(k) ?? 0; seen.set(k, nth + 1); return [i, it, `${nth}|${k}`] as const; }); // the same formula twice: one element each
     const keep = new Set<string>(all.map(([, , key]) => key)), left = [...mathEls.current.keys()].filter((k) => !keep.has(k));
-    let measured = false;
+    const fresh: [string, HTMLElement][] = [];
+    // Typeset out of view a few a frame, so a board of many formulas does not hold up its first frame.
+    const cv = canvasRef.current, near = (it: BoardMath) => !cv || (it.x * v.z + v.x < cv.clientWidth + 200 && it.y * v.z + v.y < cv.clientHeight + 200 && (it.x + 2000) * v.z + v.x > -200 && (it.y + 400) * v.z + v.y > -200);
+    let room = MATH_STEP, later = false;
     for (const [i, it, key] of all) {
       let el = mathEls.current.get(key);
       if (!el) {
         const had = left.findIndex((k) => k.slice(k.indexOf("\n") + 1) === it.s); // only its size has changed: the same one, larger
         if (had >= 0) { const k = left.splice(had, 1)[0]!; el = mathEls.current.get(k)!; mathEls.current.delete(k); el.style.fontSize = `${it.size}px`; }
+        else if (!near(it) && room-- <= 0) { later = true; continue; }
         else {
           el = document.createElement("div");
           el.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 0;white-space:nowrap;line-height:1.25;font-size:${it.size}px`;
@@ -654,13 +659,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
           layer.appendChild(el);
         }
         mathEls.current.set(key, el);
-        measured = sizeMath(key, el) || measured;
+        fresh.push([key, el]);
       }
       el.style.color = it.c === "ink" ? ink : it.c;
       const to = held?.ids.has(i) ? toOf(held)(items[i]!) : null, now = to && (to.t === "math" ? to : inlineTex(to)); // in the hand it is stretched; set afresh at its new size when put down
       el.style.transform = now ? `translate(${now.x}px, ${now.y}px) scale(${now.size / it.size})` : `translate(${it.x}px, ${it.y}px)`;
     }
     for (const [k, el] of mathEls.current) if (!keep.has(k)) { el.remove(); mathEls.current.delete(k); }
+    // Measured after they are all in, so the page is laid out once, not once for each new formula.
+    let measured = false;
+    for (const [key, el] of fresh) measured = sizeMath(key, el) || measured;
+    if (later) { mathWas.current.held = true; redraw(); }
     if (measured) window.setTimeout(() => { if (idle()) strokes.current = relink(strokes.current); redraw(); }, 0); // what is tied to it meets its real edge
   }
   /** The items as the hand leaves them. Maths at a new size is measured first: what is tied to it meets its real edge. */
@@ -1314,9 +1323,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, [draw, redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest are refs
 
   // An open tab nobody is looking at: its pixels (up to 320 MB at 4K) go after a while, and are painted again when it is shown.
-  const inView = useInFront();
+  const inView = useInFront(), seen = useRef(false);
   useLayoutEffect(() => {
-    if (inView) { if (asleep.current) wake.current(); return; }
+    if (inView) { seen.current = true; if (asleep.current) wake.current(); return; }
+    if (!seen.current) { asleep.current = true; return; } // opened behind another tab: nothing to paint until it is shown
     const id = window.setTimeout(() => {
       asleep.current = true;
       scene.current?.clear();
