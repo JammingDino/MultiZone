@@ -1498,6 +1498,67 @@ html.glass .mz-splash-tile {
   }
 }
 
+/* Chats as live cards on a board (components/Board/chatCards.ts). Over the canvas, under the bars; the board's own pointer
+   handling picks, moves and sizes them, so only their buttons take a press. Plain solid colours set per state
+   (lib/gridCards.ts cardTone), no blur and no shadow: each card is a still layer of its own, cheap to slide and stack. */
+.mz-gc-host { position: absolute; inset: 0; overflow: hidden; pointer-events: none; contain: strict; }
+.mz-gc-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
+.mz-gc {
+  position: absolute; left: 0; top: 0; box-sizing: border-box; overflow: hidden; contain: strict; will-change: transform;
+  display: flex; flex-direction: column; padding: 10px 12px 10px;
+  background: var(--gc-fill); color: var(--gc-text); border: var(--gc-edge-w, 1px) solid var(--gc-edge);
+  font: 13px/1.45 var(--font-family, "Inter", system-ui, sans-serif); text-align: left; user-select: none;
+}
+.mz-gc[data-state="gone"], .mz-gc[data-state="private"], .mz-gc[data-state="locked"] { border-style: dashed; }
+.mz-gc-head { display: flex; align-items: center; gap: 6px; min-height: 20px; flex-shrink: 0; }
+.mz-gc-dot { width: 7px; height: 7px; border-radius: 99px; background: var(--gc-word); flex-shrink: 0; opacity: .9; }
+.mz-gc[data-state="idle"] .mz-gc-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--gc-word); }
+.mz-gc-title { flex: 1; min-width: 0; font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-gc-open {
+  pointer-events: auto; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; margin: -3px -4px -3px 0; border-radius: 7px; color: var(--gc-word); background: transparent;
+}
+.mz-gc-open:hover { background: color-mix(in srgb, var(--gc-edge) 30%, transparent); }
+.mz-gc-word { font-size: 12px; color: var(--gc-word); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; margin-top: 1px; }
+.mz-gc-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; margin-top: 6px; overflow-wrap: anywhere; }
+.mz-gc-body > * { flex-shrink: 0; margin: 0; }
+.mz-gc-h { font-weight: 600; }
+.mz-gc-li { padding-left: 14px; position: relative; }
+.mz-gc-li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 4px; height: 4px; border-radius: 9px; background: currentColor; opacity: .6; }
+.mz-gc-code { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--gc-edge) 22%, transparent); max-height: 9.8em; overflow: hidden; }
+.mz-gc-you { align-self: flex-end; max-width: 85%; padding: 4px 9px; border-radius: 10px; font-size: 12.5px; background: color-mix(in srgb, var(--gc-edge) 26%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-gc-ask { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
+.mz-gc-ask:not(:empty) { margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
+.mz-gc-what { font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mz-gc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.mz-gc-btn {
+  pointer-events: auto; min-height: 28px; padding: 3px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+  color: var(--gc-text); background: transparent; border: 1px solid color-mix(in srgb, var(--gc-edge) 70%, transparent);
+}
+.mz-gc-btn.yes { background: var(--gc-edge); border-color: var(--gc-edge); color: var(--gc-fill); }
+.mz-gc-btn:hover { filter: brightness(1.08); }
+.mz-gc-btn:disabled { opacity: .5; }
+.mz-gc-btn:focus-visible, .mz-gc-open:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+@media (pointer: coarse) { .mz-gc-btn { min-height: 40px; padding: 6px 14px; } .mz-gc-open { width: 36px; height: 36px; } }
+/* Small on screen: only the name, then a line of what it is doing. */
+.mz-gc[data-lv="0"] { padding: 4px 8px; justify-content: center; }
+.mz-gc[data-lv="0"] .mz-gc-word, .mz-gc[data-lv="0"] .mz-gc-body, .mz-gc[data-lv="0"] .mz-gc-open { display: none; }
+.mz-gc[data-lv="0"] .mz-gc-title { font-size: 12px; }
+.mz-gc[data-lv="1"] .mz-gc-body { gap: 2px; font-size: 12px; }
+.mz-gc[data-lv="1"] .mz-gc-code, .mz-gc[data-lv="1"] .mz-gc-you { display: none; }
+.mz-gc-count {
+  position: absolute; left: 0; top: 0; padding: 2px 9px; border-radius: 99px; font: 600 12px/18px var(--font-family, system-ui, sans-serif);
+  color: #2a2114; background: #f0b45a; white-space: nowrap;
+}
+.mz-gc-needs {
+  position: absolute; left: 50%; top: calc(var(--cell, 28px) + 18px); transform: translateX(-50%); z-index: 20;
+  display: inline-flex; align-items: center; gap: 7px; height: var(--cell, 28px); padding: 0 12px; border-radius: 99px;
+  font-size: 12.5px; font-weight: 600; color: var(--mz-folder-ink, #f0b45a);
+  background: var(--color-panel); border: 1px solid color-mix(in srgb, #e0a33a 55%, var(--color-border));
+}
+[data-board-tab][data-chat-over="1"] { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.mz-gc-needs-dot { width: 7px; height: 7px; border-radius: 99px; background: #e0a33a; }
+
 /* Every bar on a board (top, zoom, pages, presenting) is a row of one cell:
    the same height, icon and middle line, with a mouse or a finger. BoardTab
    sets `--cell` (28px, 40 for a finger) and works out the bars' height from it. */

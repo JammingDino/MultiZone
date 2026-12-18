@@ -154,6 +154,7 @@
   "card",
   "battery"
  ],
+ "gridCardUpdatesPerSecond": "number",
  "guestTools": "array",
  "homeLastLines": "boolean",
  "homeRows": "number",

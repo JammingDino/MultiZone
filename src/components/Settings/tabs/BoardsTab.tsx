@@ -165,6 +165,11 @@ export function BoardsTab() {
         </div>
       </section>
       <Limits />
+      <section data-search="chat cards|grid|live|updates a second|battery">
+        <h3 className="mb-1 text-sm font-medium">Chat cards</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">How often a chat on a board shows its new words. Fewer is easier on the battery; the chat you are in stays live.</p>
+        <OptionCards value={s.gridCardUpdatesPerSecond} onChange={(gridCardUpdatesPerSecond) => set({ gridCardUpdatesPerSecond })} options={[2, 4, 10].concat([2, 4, 10].includes(s.gridCardUpdatesPerSecond) ? [] : [s.gridCardUpdatesPerSecond]).map((n): [number, string] => [n, `${n} times a second${n === 4 ? " (usual)" : ""}`])} />
+      </section>
     </div>
   );
 }

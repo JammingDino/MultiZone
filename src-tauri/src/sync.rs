@@ -316,6 +316,11 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
         let mut found = vec![];
         if tbl == "boards" {
             if let Some(Value::String(items)) = names.iter().position(|c| *c == "items").and_then(|i| vals.get_mut(i)) {
+                if existing && row.get("item_kinds").is_none() {
+                    // From an app before chat cards: it dropped the ones it couldn't draw, which stay.
+                    let had: Option<String> = sqlx::query_scalar("SELECT items FROM boards WHERE id = ?1").bind(c.id.as_str()).fetch_optional(&mut *tx).await?;
+                    if let Some(had) = had { *items = crate::commands::boards::keep_unknown(&had, std::mem::take(items), &Value::Null); }
+                }
                 let (stored, f) = crate::commands::boards::shelve_text(std::mem::take(items));
                 (*items, found) = (stored, f);
             }

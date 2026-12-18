@@ -11,6 +11,7 @@ use crate::llm::types::{Tool, ToolFunction};
 use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 
 const MAX_NODES: usize = 60;
 const MAX_EDGES: usize = 120;
@@ -182,6 +183,11 @@ pub fn definitions() -> Vec<Tool> {
                             "description": "Board units. line{x1,y1,x2,y2,arrow?,bend? -1..1} dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (deg clockwise)} graph{x,y,w?,h?,functions[] (each y=f(x), or an arc: \"arc(cx, cy, radius, from_deg, to_deg)\" counter-clockwise),x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: a sum a line}",
                             "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["line", "dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
+                        "cards": {
+                            "type": "array",
+                            "description": "Chats to show on the board as live cards (the user's chats, by id; the board stores which chat, never its words). Without x,y a card takes the next free place in a grid of cards. A card is about 440x320; read the board for where they are.",
+                            "items": { "type": "object", "properties": { "chat": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["chat"] }
+                        },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
                         "scale": { "type": "number" },
@@ -212,7 +218,7 @@ fn one_line(t: &str) -> String {
 
 fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" | "symbol" | "graph" | "frame" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "note" | "image" | "symbol" | "graph" | "frame" | "chat" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" | "math" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
@@ -270,6 +276,12 @@ fn r0(r: &[f64; 4]) -> String {
 /// A board as compact text. Items are numbered `#n` in drawing order; an arrow
 /// says which items its ends land on.
 pub fn read_text(b: &boards::Board) -> String {
+    read_text_named(b, &HashMap::new())
+}
+
+/// `read_text` with chat cards named: `cards` holds, for each chat a card shows, its name and state. A card whose chat
+/// isn't in it reads as a private chat (all of them, for the board's shared chat and its guests). Never the chat's words.
+pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> String {
     let items: Vec<Value> = b.items.as_ref().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let mut out = format!("Board \"{}\" (id {}, revision {}), paper {}, {} items", b.title, b.id, b.updated_at, b.paper, items.len());
     if b.unit != "px" { out += &format!(", measured in {} (1 board unit = {} {})", b.unit, b.scale, b.unit); }
@@ -300,6 +312,7 @@ pub fn read_text(b: &boards::Board) -> String {
             "note" => out += &format!("#{i} note [{}] {}: {}\n", s(it, "bg"), r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "text" => out += &format!("#{i} text {}: {}\n", r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "image" => out += &format!("#{i} image {}\n", r0(&rect_of(it).unwrap())),
+            "chat" => out += &format!("#{i} chat card {}: {}\n", r0(&rect_of(it).unwrap()), it["chat"].as_str().and_then(|c| cards.get(c)).map_or("a private chat", String::as_str)),
             "dim" => {
                 let len = (num(it, "x2") - num(it, "x1")).hypot(num(it, "y2") - num(it, "y1"));
                 let text = if s(it, "s").is_empty() { fmt_len(len, &b.unit, b.scale) } else { s(it, "s") };
@@ -379,17 +392,43 @@ fn last_read(chat_id: &str, board_id: &str) -> Option<i64> {
 
 /// The board text shown to a chat without it asking (injected before a question): remembers the revision like `board_read`, so a first edit needs no extra read.
 pub fn read_text_for(chat_id: &str, b: &boards::Board) -> String {
+    read_named_for(chat_id, b, &HashMap::new())
+}
+/// `read_text_for` with chat cards named (`card_names`): only for the board's owner's own chats, never a shared board's.
+pub fn read_named_for(chat_id: &str, b: &boards::Board, cards: &HashMap<String, String>) -> String {
     note_read(chat_id, &b.id, b.updated_at);
-    read_text(b)
+    read_text_named(b, cards)
 }
 
-pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+/// The name and state of each chat the board's cards show, for an agent of the owner's: `"Title" (working)`. None for a
+/// chat that asks from a shared board (its room): there every card is a private chat.
+pub async fn card_names(db: &SqlitePool, app: Option<&tauri::AppHandle>, chat_id: &str, b: &boards::Board) -> HashMap<String, String> {
+    let ids: Vec<String> = b.items.as_ref().and_then(Value::as_array).map(|a| a.iter().filter(|i| i["t"] == "chat").filter_map(|i| i["chat"].as_str().filter(|c| !c.is_empty()).map(str::to_string)).collect()).unwrap_or_default();
+    if ids.is_empty() || crate::remote::share::room_board(db, chat_id).await.is_some() { return HashMap::new(); }
+    let running: Vec<String> = match app.and_then(|a| tauri::Manager::try_state::<crate::state::AppState>(a)) {
+        Some(st) => st.active_streams.read().await.keys().cloned().collect(),
+        None => vec![],
+    };
+    let mut out = HashMap::new();
+    for id in ids {
+        let row: Option<(String, Option<String>)> = sqlx::query_as("SELECT title, lock_kind FROM chats WHERE id = ?1").bind(&id).fetch_optional(db).await.ok().flatten();
+        let said = match row {
+            None => "a deleted chat".to_string(),
+            Some((_, Some(_))) => "a locked chat".to_string(),
+            Some((t, None)) => format!("{:?} ({})", t, if running.iter().any(|k| k == &id || k.starts_with(&format!("{id}::"))) { "working" } else { "idle" }),
+        };
+        out.insert(id, said);
+    }
+    out
+}
+
+pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str, app: Option<&tauri::AppHandle>) -> AppResult<String> {
     let Some(id) = args["board_id"].as_str().filter(|i| !i.is_empty()) else {
         let all = boards::list(db, None).await?;
         return Ok(json!({ "boards": all.iter().map(|b| json!({ "id": b.id, "title": b.title })).collect::<Vec<_>>() }).to_string());
     };
     match boards::get(db, id).await {
-        Ok(b) => Ok(read_text_for(chat_id, &b)),
+        Ok(b) => { let names = card_names(db, app, chat_id, &b).await; Ok(read_named_for(chat_id, &b, &names)) }
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
 }
@@ -831,7 +870,7 @@ pub fn apply_edits(all: &mut [Value], edits: &[Value]) -> Result<Vec<usize>, Str
         if w.is_some() || h.is_some() {
             if w.is_some_and(|w| !(w > 0.0 && w <= 10_000.0)) || h.is_some_and(|h| !(h > 0.0 && h <= 10_000.0)) { return Err("w and h are between 0 and 10000".into()) }
             match kind.as_str() {
-                "note" | "image" | "symbol" | "graph" | "frame" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
+                "note" | "image" | "symbol" | "graph" | "frame" | "chat" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
                 "shape" if matches!(s(it, "k").as_str(), "rect" | "ellipse" | "diamond") => {
                     let (x, y) = (num(it, "x1").min(num(it, "x2")), num(it, "y1").min(num(it, "y2")));
                     let (ow, oh) = ((num(it, "x2") - num(it, "x1")).abs(), (num(it, "y2") - num(it, "y1")).abs());
@@ -905,7 +944,7 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
         let n = added.len();
         all.extend(added);
         if !edits.is_empty() { drop_items(&mut all, &gone); } // after the edges above named items by number; relinks moved items' arrows
-        match boards::update(db, board_id, &json!({ "items": all, "baseRev": b.updated_at })).await {
+        match boards::update(db, board_id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat"] })).await {
             Err(AppError::Conflict(_)) => continue,
             r => return Ok((r?, n, edits.len())),
         }
@@ -916,6 +955,17 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
 /// An edge end as a node id: the id itself, else the node whose text it is.
 fn node_id(nodes: &[Node], k: &str) -> String {
     nodes.iter().find(|n| n.id == k).or_else(|| nodes.iter().find(|n| n.text.eq_ignore_ascii_case(k.trim()))).map_or(k.to_string(), |n| n.id.clone())
+}
+
+/// Why `board_write`'s `cards` can't be placed, if they can't: a shared board's chat never puts a chat where its guests are.
+pub async fn write_cards_check(db: &SqlitePool, chat_id: &str, args: &Value) -> Option<String> {
+    let cards = args["cards"].as_array()?;
+    if cards.is_empty() { return None; }
+    if cards.len() > MAX_NODES { return Some(format!("at most {MAX_NODES} cards a call")); }
+    if crate::remote::share::room_board(db, chat_id).await.is_some() {
+        return Some("a shared board's chat can't put chats on it: nothing of a chat reaches its guests".into());
+    }
+    cards.iter().any(|c| c["chat"].as_str().filter(|c| !c.is_empty()).is_none()).then(|| "every card needs the chat's id in `chat`".into())
 }
 
 pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::AppHandle) -> AppResult<String> {
@@ -947,7 +997,9 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     let edits = args["edits"].as_array().cloned().unwrap_or_default();
     if !edits.is_empty() && args["board_id"].as_str().filter(|i| !i.is_empty()).is_none() { return err("edits need a board_id: read the board first"); }
     if edits.len() > MAX_NODES { return err(&format!("at most {MAX_NODES} edits a call")); }
-    if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty() { return err("nothing to do: give nodes, mermaid, edges, marks or edits"); }
+    let cards = args["cards"].as_array().cloned().unwrap_or_default();
+    if let Some(e) = write_cards_check(db, chat_id, args).await { return err(&e); }
+    if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty() && cards.is_empty() { return err("nothing to do: give nodes, mermaid, edges, marks, edits or cards"); }
     if g.nodes.len() > MAX_NODES || g.edges.len() > MAX_EDGES { return err(&format!("at most {MAX_NODES} nodes and {MAX_EDGES} edges a call")); }
     let (id, created) = match args["board_id"].as_str().filter(|i| !i.is_empty()) {
         Some(id) => (id.to_string(), false),
@@ -981,10 +1033,20 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     }
     // A revision from earlier in this chat's own chain of edits still stands.
     if !edits.is_empty() && revision.is_some_and(|r| chain(chat_id, &id).contains(&r)) { revision = last_read(chat_id, &id); }
-    let (after, added, edited) = match add_graph_edits(db, &id, &g, &marks, &edits, revision, page).await {
+    let drawn = !(g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty());
+    let (mut after, mut added, edited) = match if drawn { add_graph_edits(db, &id, &g, &marks, &edits, revision, page).await } else { boards::get(db, &id).await.map(|b| (b, 0, 0)) } {
         Ok(r) => r,
         Err(e) => return err(&e.to_string()),
     };
+    for c in &cards {
+        let mut at = c.clone();
+        at["page"] = json!(page + 1);
+        match boards::add_card(db, &id, c["chat"].as_str().unwrap_or(""), &at).await {
+            Ok(_) => added += 1,
+            Err(e) => return err(&e.to_string()),
+        }
+    }
+    if !cards.is_empty() { after = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) }; }
     if !edits.is_empty() { note_own_edit(chat_id, &id, after.updated_at); }
     boards::announce(app, &id, false, Some("agent"));
     // A joined board (phase 4): the host sees this app's agent at what it drew, under this app's guest name.
@@ -1124,7 +1186,7 @@ mod tests {
         ]).as_array().unwrap()).unwrap();
         assert_eq!((marks[6]["k"].as_str(), marks[6]["he"].as_str(), marks[6]["cv"][1].as_f64()), (Some("arrow"), Some("closed"), Some(0.25)));
         add_graph(&pool, &b.id, &Graph::default(), &marks, 0).await.unwrap();
-        let text = read(&json!({ "board_id": b.id }), &pool, "c-t").await.unwrap();
+        let text = read(&json!({ "board_id": b.id }), &pool, "c-t", None).await.unwrap();
         assert!(last_read("c-t", &b.id).is_some(), "board_read remembers the revision");
         assert!(text.contains("measured in mm"), "{text}");
         assert!(text.contains("dimension 100.0 mm from 0,0 to 200,0"), "{text}");
@@ -1270,12 +1332,12 @@ mod tests {
         let g = parse_mermaid("flowchart TD\nA[Draft] -->|then| B[Ship]").unwrap();
         add_graph(&pool, &b.id, &g, &[], 0).await.unwrap();
         boards::update(&pool, &b.id, &json!({ "strokes": [{ "c": "#f00", "w": 2, "p": [0, 0, 0.5, 50, 50, 0.5], "e": true }] })).await.unwrap();
-        let text = read(&json!({ "board_id": b.id }), &pool, "c-t").await.unwrap();
+        let text = read(&json!({ "board_id": b.id }), &pool, "c-t", None).await.unwrap();
         assert!(last_read("c-t", &b.id).is_some(), "board_read remembers the revision");
         assert!(text.contains("Draft") && text.contains("Ship"), "{text}");
         assert!(text.contains("arrow #0 -> #1"), "arrow ends are items: {text}");
         assert!(text.contains("1 pen strokes (1 highlighter)"), "{text}");
-        assert!(read(&json!({}), &pool, "c-t").await.unwrap().contains("Plan"), "no id lists the boards");
+        assert!(read(&json!({}), &pool, "c-t", None).await.unwrap().contains("Plan"), "no id lists the boards");
     }
 
     #[tokio::test]

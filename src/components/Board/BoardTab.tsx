@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal } from "lucide-react";
+import { Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useApp } from "@/store/app";
@@ -57,6 +57,8 @@ import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3, GRAPH_PAD, sampleGraph, arcThrough3 } from "@/lib/graph";
 import { PHONE_OPENS_BYTES, isFullError, mb, raiseTo, roomLine, slowSave, triedBytes } from "@/lib/boardRoom";
 import { BoardInfo } from "./BoardInfo";
+import { ChatCards, dressCard, markSeen, type Needing } from "./chatCards";
+import { needsOrder } from "@/lib/gridCards";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
@@ -185,6 +187,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
+  const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
+  const [needs, setNeeds] = useState<Needing[]>([]);
   const mathEls = useRef(new Map<string, HTMLElement>());
   const mathWas = useRef<{ items: BoardItem[] | null; ink: string; edit: number; dpr: number; held?: boolean }>({ items: null, ink: "", edit: -1, dpr: 0 });
   const [calc, setCalc] = useState<string | null>(null);
@@ -544,6 +548,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (cursors.current.size) paintCursors(ctx, dpr, v, cursors.current.values(), shown, cur.current ? pagesRef.current[cur.current]?.id ?? null : null, where);
     syncMath(ink, shown, v, carry);
+    if (cards.current) { // a card in the hand follows it now; the rest are laid out once the view is still
+      const held = carry ? new Set<BoardItem>([...carry.ids].map((i) => shown[i]!).filter((it) => it?.t === "chat")) : null;
+      cards.current.sync(shown, v, cv.clientWidth, cv.clientHeight, isLight(ink) === false, held?.size ? (it) => (held.has(it) ? toOf(carry!)(it) : it) : undefined);
+    }
     const w = window as unknown as { __boardDrawMs?: number[] };
     (w as { __boardView?: View }).__boardView = v; // read by the test scripts
     (w.__boardDrawMs ??= []).push(performance.now() - now);
@@ -1324,6 +1332,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   // An open tab nobody is looking at: its pixels (up to 320 MB at 4K) go after a while, and are painted again when it is shown.
   const inView = useInFront();
+  useLayoutEffect(() => { cards.current?.sleep(!inView); if (inView) redraw(); }, [inView]); // cards stop at once behind another tab; the pixels go after a while
   useLayoutEffect(() => {
     if (inView) { if (asleep.current) wake.current(); return; }
     const id = window.setTimeout(() => {
@@ -1334,6 +1343,35 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }, HIDDEN_KEEP_MS);
     return () => window.clearTimeout(id);
   }, [inView]);
+  useEffect(() => {
+    const h = cardsHost.current;
+    if (!h) return;
+    const c = new ChatCards(h, { open: openChat, needs: setNeeds });
+    cards.current = c;
+    redraw();
+    // A chat dragged in from the sidebar lands as a card where it is let go.
+    const el = wrapRef.current, drop = (e: Event) => { const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail; const [x, y] = board(at({ clientX: d.x, clientY: d.y })); putChat(d.chat, x - 220, y - 30); };
+    el?.addEventListener("mz-chat-drop", drop);
+    return () => { el?.removeEventListener("mz-chat-drop", drop); c.destroy(); cards.current = null; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
+  /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
+  const openChat = (chat: string) => { markSeen(chat); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
+  /** Puts chat `chat` on the board as a card with its top-left at (x, y). */
+  const putChat = (chat: string, x: number, y: number) => {
+    const card: BoardItem = { t: "chat", chat, x: Math.round(x), y: Math.round(y), w: 440, h: 320 };
+    commit([...strokes.current, card]);
+    sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
+    setNote(`Put "${useApp.getState().chats.find((c) => c.id === chat)?.title || "the chat"}" on the board`);
+  };
+  /** "N need you": the next card waiting for you, brought into view at reading size, its first button ready for the keyboard. */
+  const needAt = useRef(0);
+  const nextNeeding = () => {
+    const cv = canvasRef.current;
+    if (!cv || !needs.length) return;
+    const v = view.current, mid = toBoard(v, cv.clientWidth / 2, cv.clientHeight / 2), order = needsOrder(needs, mid), n = order[needAt.current++ % order.length]!;
+    go(fitView([{ t: "chat", chat: n.chat, x: n.x, y: n.y, w: n.w, h: n.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(1, v.z)));
+    window.setTimeout(() => cards.current?.focus(n.key), 450);
+  };
 
   const at = (e: { clientX: number; clientY: number }): Pt => {
     const r = canvasRef.current!.getBoundingClientRect();
@@ -2078,6 +2116,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             A("Typeset beside it", Sigma, () => { const b = bounds(one); commit([...strokes.current, { t: "text", x: b[2] + 30, y: b[1], s: `$$${latexOf(one)!.replace(/\n/g, " ")}$$`, c: "ink", size: one.t === "text" ? one.size : 18 }]); sel.current = [strokes.current.length - 1]; setSelN(1); redraw(); })] : []),
           ...(one && one.at !== undefined && sound.ms !== null ? [A("Play from here", Play, () => playSound(Math.max(0, one.at! - 2000)))] : []), // as the original's: the sound from a little before this was written
           ...(one?.t === "text" ? [A(one.calc ? "Stop calculating" : "Calculate each line", Calculator, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "text" ? { ...it, calc: !it.calc } : it))))] : []),
+          ...(one?.t === "chat" && one.chat ? [A("Open the chat", MessageSquare, () => openChat(one.chat))] : []),
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
           A("Frame the selection", Frame, frameSel),
@@ -2173,7 +2212,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         { k: "rows", items: [{ label: "More…", Icon: Ellipsis, sub: "more" }] },
       ] };
     }
-    return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}`, pic: () => frameThumb(f) })) }] }, main: [
+    const recent = [...useApp.getState().chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
+    return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}`, pic: () => frameThumb(f) })) }],
+      chats: [{ k: "title", text: "Put a chat here" }, { k: "rows", items: recent.length ? recent.map((ch) => A(ch.title || "Untitled chat", MessageSquare, () => putChat(ch.id, c.bx, c.by))) : [A("No chats yet", MessageSquare, () => undefined, { off: true })] }, { k: "title", text: "Or drag one in from the sidebar" }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
@@ -2189,6 +2230,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
         A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
         A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
+        ...(joined ? [] : [{ label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem]),
         A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
         A("New page here", FileText, () => addPage()),
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
@@ -2954,6 +2996,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (tool === "eraser" || tool === "text" || tool === "note" || tool === "math" || tool === "laser" || tool === "pan") return;
     if (performance.now() - dblAt.current < DOUBLE_GUARD) return;
     const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
+    const card = [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0));
+    const writes = (tool === "pen" || tool === "highlighter") && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing
+    if (card?.t === "chat" && !writes) { dblAt.current = performance.now(); if (card.chat) openChat(card.chat); return; } // a card opens its chat
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
     dblAt.current = performance.now();
@@ -3322,8 +3367,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
         onDoubleClick={onDoubleClick}
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
+      <div ref={cardsHost} className="mz-gc-host" />
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <div ref={layerRef} data-board-controls className="pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
+      {needs.length > 0 && !present && ( // chats on the board waiting for you: each in turn, nearest first
+        <button type="button" onClick={nextNeeding} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
+          <span aria-hidden className="mz-gc-needs-dot" />{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}
+        </button>
+      )}
       {ctx && <BoardMenu key={`${ctx.x},${ctx.y}`} x={ctx.x / uiK} y={ctx.y / uiK} model={buildMenu(ctx)} held={ctx.held} big={coarseNow()} onClose={() => setCtx(null)} />}
       {up && !toolsOn && <EdgeTab side="bottom" what="tools" open={false} onToggle={() => setApp({ boardToolsShown: true })} style={{ bottom: under - EDGE }} className="left-1/2 -ml-6" />}
       {fly && toolsOn && (
@@ -3909,7 +3960,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         lists.current[cur.current] = strokes.current;
         return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
           paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current,
-          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })) }} />;
+          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })), dress: dressCard }} />;
       })()}
     </>
   );

@@ -94,7 +94,19 @@ let tilesDrag: ((tab: string, x: number, y: number, phase: Phase) => void) | nul
  * pane: into it, or onto an edge to open it beside what is there.
  */
 export function dragIntoTiles(e: React.PointerEvent<HTMLElement>, tab: string, dragged: { current: boolean }, onStart?: () => void) {
-  followDrag(e, (x, y, phase) => tilesDrag?.(tab, x, y, phase), dragged, onStart);
+  const chat = chatOf(tab);
+  followDrag(e, (x, y, phase) => {
+    // A chat let go of over a board's paper goes on it as a card (the board puts it there), not into the pane.
+    const board = chat ? document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-board-tab]") : null;
+    if (board && !document.elementFromPoint(x, y)?.closest("[data-board-controls] button, [data-board-controls] [role=toolbar]")) {
+      tilesDrag?.(tab, x, y, "cancel");
+      board.dataset.chatOver = phase === "move" ? "1" : "";
+      if (phase === "drop") board.dispatchEvent(new CustomEvent("mz-chat-drop", { detail: { chat, x, y } }));
+      return;
+    }
+    document.querySelectorAll<HTMLElement>("[data-chat-over='1']").forEach((b) => (b.dataset.chatOver = ""));
+    tilesDrag?.(tab, x, y, phase);
+  }, dragged, onStart);
 }
 
 export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): string {

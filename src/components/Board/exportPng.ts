@@ -1,3 +1,4 @@
+import { pictureItems } from "@/lib/gridCards";
 import { PX, inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { THIN_PX, detail, inkBox, paintItem, paintJunctions, paintPaper, paperFill, picturesIn, printBox, startLabels, thinLine } from "./paint";
@@ -20,6 +21,7 @@ export const pngZoom = (w: number, h: number, maxSide: number, scale?: number) =
  * (Safari taints it), the PNG is made again with the TeX as text.
  */
 export async function boardPng(items: BoardItem[], paper: BoardPaper, background: string, ink: string, units: Units = PX, frame?: { box?: [number, number, number, number]; maxSide: number; scale?: number }): Promise<Blob | null> {
+  items = pictureItems(items);
   const b = frame?.box ?? printBox(items);
   if (!b) return null;
   if (frame?.box) { // a part of a full board: what is nowhere near it has nothing to paint there (dimensions nudge each other's labels, so all of those stay)

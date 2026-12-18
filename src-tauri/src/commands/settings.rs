@@ -308,6 +308,7 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     for (k, most) in [("boardMaxMb", 4096.0), ("boardMaxPages", 10000.0), ("boardUndo", 100000.0)] {
         if num(k).is_some_and(|n| n.fract() != 0.0 || !(0.0..=most).contains(&n)) { bad.push(format!("{k} is a whole number from 0 to {most}; 0 is no limit")); }
     }
+    if num("gridCardUpdatesPerSecond").is_some_and(|n| !(1.0..=60.0).contains(&n)) { bad.push("gridCardUpdatesPerSecond is between 1 and 60".into()); }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
     if num("boardHoldDelay").is_some_and(|n| !(200.0..=1500.0).contains(&n)) { bad.push("boardHoldDelay is between 200 and 1500".into()); }
     if num("boardControlSize").is_some_and(|n| n != 0.0 && !(1.0..=2.0).contains(&n)) { bad.push("boardControlSize is 1 to 2, or 0 to follow the board's size".into()); }

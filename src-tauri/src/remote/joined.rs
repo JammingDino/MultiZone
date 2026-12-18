@@ -153,11 +153,12 @@ pub async fn forget(db: &SqlitePool, board_id: &str) {
     let _ = crate::secret_store::delete(db, &key(board_id)).await;
 }
 
-/// What the host sent, as items fit to keep: checked like any save, and no `pdf` path
-/// (this app's Everything reads the file a path names).
+/// What the host sent, as items fit to keep: checked like any save, no `pdf` path
+/// (this app's Everything reads the file a path names), and a chat card only as the empty box it is to a guest.
 pub fn clean_items(items: &Value) -> Value {
     let mut items: Vec<Value> = items.as_array().cloned().unwrap_or_default();
     for i in &mut items {
+        if i["t"] == "chat" { *i = crate::remote::share::private_card(i); }
         if let Some(o) = i.as_object_mut() {
             o.remove("pdf");
         }
@@ -217,7 +218,7 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
         fetch(db, j).await?; // the host's board now has them, under the same `u`: the window merges and saves again
         return Err(AppError::Conflict(crate::commands::boards::STALE.into()));
     }
-    let v = call(db, j, reqwest::Method::PUT, "/api/guest/board", Some(json!({ "items": items, "pages": pages, "baseRev": base }))).await?;
+    let v = call(db, j, reqwest::Method::PUT, "/api/guest/board", Some(json!({ "items": items, "pages": pages, "baseRev": base, "knows": body.get("knows") }))).await?;
     let rev = v["rev"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no revision".into()))?;
     mirror(db, &j.board_id, &items, Some(&pages), None, rev).await
 }

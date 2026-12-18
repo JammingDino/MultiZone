@@ -869,7 +869,7 @@ async fn dispatch_inner(
         "terminal_list" => terminal::list(db, chat_id).await,
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
         "board_read" if args["view"] == true => boards::view(args, db, sink.app(), zone_config.get("vision_capable").and_then(Value::as_bool).unwrap_or(true)).await,
-        "board_read" => boards::read(args, db, chat_id).await,
+        "board_read" => boards::read(args, db, chat_id, Some(sink.app())).await,
         "gmail_search" | "gmail_read_message" | "calendar_list_events" => crate::google::run_tool(name, args, db, http).await,
         n if always_asks(n) => Ok(run_outward(n, args, chat_id, db, http).await),
         "board_write" => {

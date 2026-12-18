@@ -665,6 +665,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Chat cards",
+    "description": "How often a chat on a board shows its new words. Fewer is easier on the battery; the chat you are in stays live.",
+    "keywords": [
+      "chat cards",
+      "grid",
+      "updates a second"
+    ]
+  },
+  {
     "tab": "notifications",
     "tabLabel": "Notifications",
     "heading": "Notify me when",

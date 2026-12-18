@@ -960,8 +960,20 @@ fn not_a_board() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": "this invite is for a chat, not a board" }))).into_response()
 }
 
-/// The board as a guest sees it: no project, recording, notebook, or the paths
-/// of PDF files on the host's computer.
+/// A chat card as anyone but the board's owner gets it: an empty box, "Private chat", where it is and how big. No chat id,
+/// name, state or cost: nothing of a chat reaches a guest, a public link, a joined app or the board's shared chat by way of a board.
+pub fn private_card(i: &Value) -> Value {
+    let mut o = serde_json::Map::new();
+    o.insert("t".into(), json!("chat"));
+    o.insert("chat".into(), json!(""));
+    for k in ["x", "y", "w", "h", "u", "pg", "g", "lk"] {
+        if let Some(v) = i.get(k).filter(|v| !v.is_null()) { o.insert(k.into(), v.clone()); }
+    }
+    Value::Object(o)
+}
+
+/// The board as a guest sees it: no project, recording, notebook, the paths
+/// of PDF files on the host's computer, or anything of a chat on it.
 pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
     let items: Vec<Value> = b
         .items
@@ -970,6 +982,7 @@ pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
         .map(|a| {
             a.iter()
                 .map(|i| {
+                    if i["t"] == "chat" { return private_card(i); }
                     let mut i = i.clone();
                     if let Some(o) = i.as_object_mut() {
                         o.remove("pdf");
@@ -997,11 +1010,27 @@ pub fn oversize_new_picture(current: &Value, incoming: &[Value]) -> bool {
 
 /// What a guest saves keeps the host's PDF paths they were never shown (by `u`),
 /// and no path of the guest's own: the host's Everything reads the file a path names.
-pub fn keep_hidden(current: &Value, incoming: &mut [Value]) {
+/// A chat card keeps the chat the host gave it (by `u`): a guest may move, size or delete the box they see, never add one
+/// or point one at a chat. A card the guest couldn't name (no `u`) stays.
+pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
     let hidden: HashMap<&str, &Value> = current
         .as_array()
         .map(|a| a.iter().filter_map(|i| Some((i.get("u")?.as_str()?, i.get("pdf")?))).collect())
         .unwrap_or_default();
+    let cards: HashMap<&str, &Value> = current
+        .as_array()
+        .map(|a| a.iter().filter(|i| i["t"] == "chat").filter_map(|i| Some((i.get("u")?.as_str()?, i.get("chat")?))).collect())
+        .unwrap_or_default();
+    incoming.retain_mut(|it| {
+        if it["t"] != "chat" { return true; }
+        let Some(chat) = it["u"].as_str().and_then(|u| cards.get(u)).map(|c| (*c).clone()) else { return false };
+        *it = private_card(it);
+        it["chat"] = chat;
+        true
+    });
+    if let Some(a) = current.as_array() {
+        incoming.extend(a.iter().filter(|i| i["t"] == "chat" && i.get("u").is_none()).cloned());
+    }
     for it in incoming.iter_mut() {
         let Some(o) = it.as_object_mut() else { continue };
         // A guest never names a file on the host's computer: theirs is dropped, the host's own kept.
@@ -1030,9 +1059,12 @@ pub struct BoardSave {
     pages: Option<Value>,
     #[serde(rename = "baseRev")]
     base_rev: i64,
+    /// The item kinds past the first twelve the guest's app knows (`["chat"]`): one that leaves a kind out keeps those items.
+    #[serde(default)]
+    knows: Option<Value>,
 }
 
-/// `PUT /api/guest/board {items, pages?, baseRev}`: a guest's merged board.
+/// `PUT /api/guest/board {items, pages?, baseRev, knows?}`: a guest's merged board.
 /// 409 when someone saved since `baseRev`: read it again, merge, save again.
 pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Json(body): Json<BoardSave>) -> Result<Response, ApiError> {
     let Some(id) = ctx.board_id.clone() else { return Ok(not_a_board()) };
@@ -1045,7 +1077,7 @@ pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<Gu
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a picture can be at most 4 MB, and a new one goes through the picture route");
     }
     keep_hidden(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
-    let mut patch = json!({ "items": items, "baseRev": body.base_rev });
+    let mut patch = json!({ "items": items, "baseRev": body.base_rev, "knows": body.knows });
     if let Some(p) = body.pages {
         patch["pages"] = p;
     }
@@ -1989,6 +2021,66 @@ mod tests {
         keep_hidden(b.items.as_ref().unwrap(), &mut back);
         assert_eq!(back[1]["pdf"], "/Users/me/secret.pdf");
         assert!(back[0].get("pdf").is_none() && back[2].get("pdf").is_none(), "a guest can't point an item at a file of the host's");
+    }
+
+    #[tokio::test]
+    async fn nothing_of_a_chat_reaches_a_guest_by_way_of_a_board() {
+        let db = board_db().await;
+        crate::commands::boards::add_card(&db, "b", "other", &json!({ "x": 100, "y": 50 })).await.unwrap();
+        start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        let held = b.items.clone().unwrap();
+        let card = held.as_array().unwrap().iter().find(|i| i["t"] == "chat").cloned().unwrap();
+        assert_eq!(card["chat"], "other");
+        let u = card["u"].as_str().unwrap().to_string();
+        // What a guest, a public link or a joined app reads: an empty box where the card is, and nothing else of it.
+        let view = guest_board_view(&b);
+        let text = view.to_string();
+        assert!(!text.contains("\"other\"") && !text.contains("Private\""), "no chat id or name: {text}");
+        let boxed = view["items"].as_array().unwrap().iter().find(|i| i["t"] == "chat").cloned().unwrap();
+        assert_eq!(boxed, json!({ "t": "chat", "chat": "", "x": 100.0, "y": 50.0, "w": 440.0, "h": 320.0, "u": u }));
+        // A joined app keeps it as that box too, whatever a host sends.
+        let mirrored = crate::remote::joined::clean_items(&held);
+        assert!(!mirrored.to_string().contains("\"other\""), "{mirrored}");
+        // A guest moves the box, plants a card of their own, and points another box at a chat by an id they guessed.
+        let save = |items: Vec<Value>| { let mut v = items; keep_hidden(&held, &mut v); v };
+        let mut moved = boxed.clone();
+        moved["x"] = json!(300);
+        let back = save(vec![moved.clone(), json!({ "t": "chat", "chat": "c", "x": 0, "y": 0, "w": 10, "h": 10, "u": "planted" }), json!({ "t": "chat", "chat": "c", "x": 0, "y": 0, "w": 10, "h": 10 })]);
+        assert_eq!(back.len(), 1, "a guest can't add a card: {back:?}");
+        assert_eq!((back[0]["chat"].as_str(), back[0]["x"].as_f64()), (Some("other"), Some(300.0)), "it still shows the host's chat, where the guest put it");
+        let mut repointed = boxed.clone();
+        repointed["chat"] = json!("c");
+        assert_eq!(save(vec![repointed])[0]["chat"], "other", "nor change which chat it shows");
+        // Saved as board_save saves: a guest's app that knows cards deletes the box; an older one that dropped it keeps it.
+        let put = |items: Vec<Value>, knows: Value| { let db = db.clone(); async move {
+            let rev = crate::commands::boards::get(&db, "b").await.unwrap().updated_at;
+            crate::commands::boards::update(&db, "b", &json!({ "items": items, "baseRev": rev, "knows": knows })).await.unwrap()
+        } };
+        let notes: Vec<Value> = held.as_array().unwrap().iter().filter(|i| i["t"] != "chat").cloned().collect();
+        let kept = put(save(notes.clone()), Value::Null).await;
+        assert!(kept.items.unwrap().as_array().unwrap().iter().any(|i| i["chat"] == "other"), "an app before cards can't delete one it never saw");
+        let gone = put(save(notes), json!(["chat"])).await;
+        assert!(!gone.items.unwrap().to_string().contains("\"other\""), "deleting the box takes the card off");
+        assert!(sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = 'other'").fetch_optional(&db).await.unwrap().is_some(), "the chat stays");
+    }
+
+    #[tokio::test]
+    async fn the_shared_boards_own_chat_and_its_agent_see_only_private_cards() {
+        let db = board_db().await;
+        crate::commands::boards::add_card(&db, "b", "other", &json!({})).await.unwrap();
+        let share = start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        // The owner's own agent gets the chat's name and state; the room's gets a private chat, its picture of the board too.
+        let mine = crate::tools::boards::card_names(&db, None, "c", &b).await;
+        assert!(crate::tools::boards::read_named_for("c", &b, &mine).contains("chat card") && mine["other"].contains("Private"), "{mine:?}");
+        let room = crate::tools::boards::card_names(&db, None, &share.chat_id, &b).await;
+        assert!(room.is_empty());
+        let said = crate::tools::boards::read_named_for(&share.chat_id, &b, &room);
+        assert!(said.contains("chat card") && said.contains("a private chat") && !said.contains("other") && !said.contains("Private\""), "{said}");
+        // And it can't put a chat on the board for the guests to see.
+        let out = crate::tools::boards::write_cards_check(&db, &share.chat_id, &json!({ "cards": [{ "chat": "other" }] })).await;
+        assert!(out.is_some_and(|e| e.contains("shared board")));
     }
 
     #[test]
