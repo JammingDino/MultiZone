@@ -50,6 +50,7 @@ Nothing here changes until you say.
 | # | Question | Claude suggests |
 |---|---|---|
 | Q19 | R29: how much of The Grid to build, and in what order? The speed trial passed at 4K with three changes (docs/designs/r29-grid.md) | A: all of it in eight steps, about 66-88% of a week over this week and next, with a look from you after goals in detail |
+| Q20 | Type is small on a 4K screen at 100%: scale it up there by default (A), ask once on first run with a preview (B), or leave it and point to the setting (C)? (docs/designs/polish-benchmark.md, "Question for the user") | A: start at 125% on screens 2560 px wide or more at 1x, settable back in Settings → Appearance |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
@@ -129,6 +130,7 @@ All in 0.23.8 unless it says otherwise.
 - T78: Polish, round 6: board export's choices sit in a tidy grid with Small, Medium and Large margins, and every control there is finger-sized on touch; the empty board's hint is shorter and no longer says right-click on touch; the board's fold tabs are easier to hit with a finger; the slash menu has steady type sizes, finger-sized rows and the whole description on hover. Maker's marks only, no blind marking yet (0.23.10)
 - T79: The graph tool (R23): placing a graph opens its window at once, beside it; drag the window by its grip, it follows the graph as you pan, zoom or move it, and closes when you deselect or delete the graph. Arcs can be drawn: "Draw an arc", then three taps (start, a point on it, end); agents can add arcs too. Checked with a mouse at laptop size, 4K and phone width; pen and touch not tried on real hardware; a long arc line can overlap the graph's legend (0.23.10)
 - T80: Polish, round 7: the slash menu is wider and shows each skill's description on two lines instead of cutting it; the board's "Draw anywhere" hint no longer hides under the notebook or pen panel's fold tab on the laptop; on a phone board the tool strip's edge fades more softly, so the last tool no longer shows as half an icon. Blind marking of rounds 5+6 against round 4: newer better in 20 of 30 pairs, older in 2 (both the hint under the fold tab, now fixed), mean 6.76 to 7.03. Round 7 has maker's marks only (0.23.10)
+- T81: Polish, round 8: board export is only as tall as its previews and choices need, with no empty block under the pages, and shows bigger previews at 4K; on a phone the board's Paper and pen panel no longer sits off the left edge with a cut corner, and its buttons are finger-sized on touch. Maker's marks only (export 7.6, mean 7.28) (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
