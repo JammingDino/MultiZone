@@ -94,9 +94,27 @@ w1, branch `work/w1-virtual` against `3f38937a`. `perf.mjs --seed heavy --screen
 
 **Find in this chat.** Ctrl+F (Cmd+F) in a chat, "Find in chat" in the pane menu, the palette, or `POST /api/layout/show` with `@find:<chat id>[:<words>]` opens a find bar over the chat. It searches every turn's text in the store, not only the turns drawn, shows "n of m", steps with Enter and Shift+Enter, draws and centres each hit with its words marked, and closes with Esc (`src/lib/chatFind.ts`).
 
-**Worse, and why.** Scrolling back down over more than 40 turns draws them again (p95 7.5 to 16.5 ms), where before every turn stayed on the page; most frames are faster all the same. Following a streaming answer measures the turns in view on each piece of text (p95 3.9 to 6.6). Showing the long chat's tab again lays out the screen of turns above the view that has not been measured yet (+3.5 ms). Start-up opens on the long chat: the first commit's style and layout grow by about 20 ms (slowed 3 times); taking `content-visibility` off did not change it, and the cause was not found.
+**Worse, and why.** Scrolling back down over more than 40 turns draws them again (p95 7.5 to 16.5 ms), where before every turn stayed on the page; most frames are faster all the same. Following a streaming answer measures the turns in view on each piece of text (p95 3.9 to 6.6). Showing the long chat's tab again lays out the screen of turns above the view that has not been measured yet (+3.5 ms). Start-up opens on the long chat: the first commit's style and layout grew by about 20 ms (slowed 3 times); found and mostly won back the same day, below.
 
 **Differs for the user.** The "Show earlier messages" button is gone: the whole chat is in the scrollbar. The browser's own find (where WebView2 offers it) finds only the turns drawn; the app's find bar finds all.
+
+## Start-up on a long chat, won back (18 December)
+
+w1, branch `work/w1-startup` against `23642815`. The same release binary showing each page (`--dist`), heavy seed, 4K, CPU slowed 3 times, taken in turns, load 4 to 5, no compiler. Medians, ms; "main thread busy" is the long tasks (over 50 ms) until the app is ready.
+
+| | before the virtual list (`2e54fbac`) | virtual list (`23642815`) | now |
+|---|---|---|---|
+| Start-up, main thread busy (12 launches a round, two rounds) | **106**, 106 | 128, 132 | 110, 110 |
+| Start-up, the chat seen | **260**, 262 | 270, 287 | 271, 269 |
+| Start-up, main thread busy (`perf.mjs --runs 5 --use 1`, two rounds) | | 123, 125 | **109**, 109 |
+
+Every in-use step of `perf.mjs --use 1` stayed within its spread (scrolling the long chat, opening and switching chats, a search hit, streaming, keys, boards).
+
+**The cause, from the trace.** `MZ_TRACE_MORE=1` (new: what forced each style and layout, with its stack) showed the start-up's longest task, the first React commit, styling 2,185 elements and laying out 2,223 (23 and 15 ms) where it had styled 838: the first screen of turns was in it. Whatever reads the layout during the commit forces them in: the thread's own measuring pass, the composer sizing itself, the home tab behind the chat taking focus (`autoFocus`), the tiles reading their gap with `getComputedStyle`. Before the virtual list every turn had `content-visibility: auto`, so Chromium left them out of those reads and drew them in the frame's own rendering task, under 50 ms and so not a long task. That is why taking `content-visibility` off the new list changed nothing: it was the old list's that had hidden the work.
+
+**What changed.** A thread with nothing measured yet draws its turns held (`data-wait`, `content-visibility: hidden`), so the commit's layout reads skip them. A resize observer, which reports after the frame's layout and before it is painted, lets them go and measures them; a search hit or the find bar landing in that commit lets them go first. No frame is painted with them held (`src/components/Chat/MessageThread.tsx`, `src/styles.css`).
+
+**Not reached.** Start-up is still about 4 ms (4%) over the page before the virtual list; the rest is in the commit's script, not found. The chat is seen about 9 ms later than before the virtual list, unchanged by this. Seen while checking, also on the page before this change: showing a long chat that was opened behind another tab sometimes sits 87 px above the bottom for three or four frames before it settles.
 
 ## How it is measured
 

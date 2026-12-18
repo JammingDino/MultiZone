@@ -126,6 +126,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const layoutPass = useCallback((from: "commit" | "frame" | "scroll" | "resize") => {
     const c = containerRef.current, rows = rowsRef.current;
     if (!c || !rows || c.clientHeight === 0 || jumpingRef.current) return;
+    rows.removeAttribute("data-wait"); // measured now, so laid out now (see the effect below)
     // Reaching the bottom follows again before the turns drawn there change its height (the listener below says the same).
     if (from === "scroll") pinnedRef.current = afterScroll(pinnedRef.current, lastGeomRef.current, geomOf(c));
     // A turn drawn in full (not yet measured) or in view is measured. Once measured it skips layout and paint while out of
@@ -452,6 +453,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       return;
     }
     jumpingRef.current = false;
+    rowsRef.current?.removeAttribute("data-wait");
     const el = rowsRef.current?.querySelector<HTMLElement>(`[data-msg~="${CSS.escape(pendingJumpMessageId)}"]`);
     const target = (el?.firstElementChild ?? el) as HTMLElement | null;
     if (el && target) {
@@ -485,6 +487,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   useLayoutEffect(() => {
     const c = containerRef.current;
     if (!hit || !inFront || !c || c.clientHeight === 0) return;
+    rowsRef.current?.removeAttribute("data-wait");
     // New words start from the view, as a browser's find does: the first hit at or below the top of the screen.
     const asked = `${findOpened}|${findQuery}`;
     if (askedRef.current !== asked) {
