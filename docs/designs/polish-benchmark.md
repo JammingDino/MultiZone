@@ -75,33 +75,33 @@ Marked by the worker who made the changes (w4, 17 Dec; round 6 is again the make
 fit. Each mark is the mean of the eight criteria. A second, blind marking of the same pictures is still to come; trust
 it over these where they differ.
 
-| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 (maker) | Round 7 (maker) | Round 8 (maker) |
-|---|---|---|---|---|---|---|---|---|---|
-| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 |
-| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
-| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 |
-| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 | 6.7 | 6.9 | 7.3 | 7.3 |
-| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 | 7.7 | 7.7 | 7.7 | 7.7 |
-| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 |
-| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 |
-| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 | 6.6 | 6.9 | 7.0 | 7.1 |
-| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 | 6.9 | 6.9 | 6.9 | 7.1 |
-| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 | 6.8 | 7.0 | 7.2 | 7.2 |
-| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.6 |
-| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** | **7.18** | **7.22** | **7.25** | **7.28** |
+| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 (maker) | Round 7 (maker) | Round 8 (maker) | Round 9 (maker) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 |
+| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
+| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 |
+| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.4 |
+| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 | 6.7 | 6.9 | 7.3 | 7.3 | 7.3 |
+| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 | 7.7 | 7.7 | 7.7 | 7.7 | 7.7 |
+| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 |
+| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 |
+| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 | 6.6 | 6.9 | 7.0 | 7.1 | 7.1 |
+| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 | 6.9 | 6.9 | 6.9 | 7.1 | 7.1 |
+| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 | 6.8 | 7.0 | 7.2 | 7.2 | 7.2 |
+| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.6 | 7.6 |
+| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** | **7.18** | **7.22** | **7.25** | **7.28** | **7.29** |
 
 ## What each round changed
 
@@ -200,6 +200,18 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Pictures: `scratchpad/polish/round8/` (01, 07, 17, 18, 19, 20 at all six variants; same seed profile as round 7).
 - Maker's marks: Export 7.2 to 7.6 (fit, empty state gone), Board 7.0 to 7.1, Paper and pen 6.9 to 7.1,
   Notebook 7.2 (shared clip fix only, unchanged). Unchecked by anyone else.
+
+**Round 9 (blind marking of rounds 7 and 8, then the zone menu and the pane menu).**
+- Blind marking, rounds 7 and 8 against round 6 (38 pairs, random sides, a Sonnet marker given only the rubric): round 8
+  newer better in 6 of 30, older in 0, the same in 24, mean 7.16 to 7.26; round 7 newer better in 2 of 8 laptop pairs,
+  older 0, mean 7.33 to 7.38. No pair got worse. Most "same" pairs are home, where only the test data differs.
+- Zone menu (composer): Quick, Smart and Multizone sit in the same 20 px icon tile as the zones, so every name starts
+  on one line; the greyed Multizone row says "Needs a Response Leader zone" (was "No Response Leader zone yet"); New
+  zone... lines up with the rest.
+- Pane menu (the ... on a pane): "Move New chat to" and "Close New chat" are "Move tab to" and "Close tab".
+- Maker's marks: zone menu 7.1 to 7.4. Pictures: `scratchpad/polish/round9/` (before/ and after/; zone menu at
+  laptop dark and light, 4K, phone; pane menu at laptop and 4K).
+- Not done: settings pages, empty states and dialogs were not re-shot or changed this round; the phone's pane menu was not shot.
 
 ## Question for the user
 
