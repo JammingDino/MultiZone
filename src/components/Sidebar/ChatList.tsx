@@ -10,7 +10,7 @@ import { Popover, pointRect } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
-import { chatTab } from "@/lib/tabLayout";
+import { chatTab, type TabLayout } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
@@ -461,6 +461,32 @@ interface RowActions {
   toggleBranches: (chatId: string) => void;
 }
 
+/**
+ * A mouse press opens the chat as the button goes down, not when it comes up (R17): a click holds the button about
+ * 80 ms, so the chat is on screen by the time it would have started drawing. A chat not read yet opens once its
+ * messages are in, so it never shows empty first. A press that becomes a drag puts the tiles back as they were.
+ */
+type Press = { id: string; layout: TabLayout; active: string | null; done?: TabLayout };
+let pressed: Press | null = null;
+function openOnPress(id: string, open: (id: string) => void) {
+  const s = useApp.getState(), p: Press = (pressed = { id, layout: s.tabLayout, active: s.activeChatId });
+  const go = () => { if (pressed !== p) return; open(id); p.done = useApp.getState().tabLayout; };
+  // Forgotten once the click that ends this press has run (it comes in the same task as the button going up).
+  const end = () => { removeEventListener("pointerup", end, true); removeEventListener("pointercancel", end, true); setTimeout(() => { if (pressed === p) pressed = null; }); };
+  addEventListener("pointerup", end, true); addEventListener("pointercancel", end, true);
+  if (s.messagesByChat[id]) go();
+  else void s.loadMessages(id).then(go, () => {});
+}
+function undoPress() {
+  const p = pressed;
+  pressed = null;
+  // Unless something else has moved the tiles since.
+  if (p?.done && useApp.getState().tabLayout === p.done) {
+    useApp.getState().updateTabLayout(() => p.layout);
+    useApp.setState({ activeChatId: p.active });
+  }
+}
+
 /** One chat. Memoized on what it shows: a list of hundreds redraws only the rows that changed. */
 const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
   chat: Chat;
@@ -486,15 +512,16 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       // it beside what is there (0.18.3).
       onPointerDown={(e) => {
         if (e.button !== 0 || editing) return;
-        dragIntoTiles(e, chatTab(chat.id), dragged);
+        dragIntoTiles(e, chatTab(chat.id), dragged, undoPress);
         // Read while the button is still going down, so the click has the messages to draw. Not under a finger: that may be a scroll.
         const s = useApp.getState();
-        if (e.pointerType !== "touch" && !s.messagesByChat[chat.id]) void s.loadMessages(chat.id).then(() => warmMarkdown(useApp.getState().messagesByChat[chat.id] ?? []), () => {});
+        if (e.pointerType === "mouse" && !e.ctrlKey && !e.metaKey && !(e.target as Element).closest("button")) openOnPress(chat.id, on.current.onSelect);
+        else if (e.pointerType !== "touch" && !s.messagesByChat[chat.id]) void s.loadMessages(chat.id).then(() => warmMarkdown(useApp.getState().messagesByChat[chat.id] ?? []), () => {});
       }}
       onClick={(e) => {
         if (dragged.current) { dragged.current = false; return; }
         if (e.ctrlKey || e.metaKey) void useApp.getState().setActiveChat(chat.id, "right");
-        else on.current.onSelect(chat.id);
+        else if (!(pressed?.id === chat.id && pressed.done)) on.current.onSelect(chat.id);
         // On a phone the drawer closes once the picked chat is on screen; the chat already there changes nothing to close it on.
         if (phoneNow()) useApp.getState().setSidebarOpen(false);
       }}

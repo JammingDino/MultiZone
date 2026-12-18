@@ -56,6 +56,7 @@
     const gaps = stop(), long = longTasks.filter(([s]) => s >= t0 - 1).reduce((n, [, d]) => n + d, 0), lf = loafsIn(t0);
     send({ k: "step", name, ms: +t.toFixed(1), sync: +sync.toFixed(1), blocked: blocked(gaps), long: Math.round(long), loaf: lf.length ? Math.round(Math.max(...lf.map(([, d]) => d))) : 0, loafs: lf.map(([, d, w]) => [Math.round(d), w]) });
     if (first) send({ k: "step", name: name + ": first frame", ms: +seen.toFixed(1), blocked: 0 });
+    return { t0, seen };
   }
   const gapsOut = (name, gaps, extra = {}) => { performance.mark("mz:" + name + ":end"); send({ k: "frames", name, gaps: gaps.map((g) => +g.toFixed(1)), blocked: blocked(gaps), nodes: $$("*").length, ...extra }); };
   const begin = (name) => { performance.mark("mz:" + name + ":start"); return frames(); };
@@ -147,12 +148,21 @@
   }
 
   // A row clicked as a hand does it: the button is down for 80 ms, and the time runs from when it comes up.
-  const open = async (title) => {
+  // With `done`, `pressed` is when the button went down, and `seenInPress` when the first frame showing it was out, if that was
+  // before the button came up (R17: a chat can open on the press).
+  const open = async (title, done) => {
     const el = A().row(title), p = (type, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, buttons }));
+    let up = false;
+    const click = Object.assign(() => { up = true; p("pointerup", 0); el.click(); }, { pressed: now(), seenInPress: null, watched: null });
+    if (done) click.watched = (async () => { while (!up) { await raf(); if (!up && done()) { const t = await drawn(); if (!up) click.seenInPress = t; return; } } })();
     p("pointerdown", 1); await sleep(80);
-    return () => { p("pointerup", 0); el.click(); };
+    return click;
   };
-  const openStep = async (name, title, done) => step(name, await open(title), done, true);
+  const openStep = async (name, title, done) => {
+    const click = await open(title, done), r = await step(name, click, done, true);
+    await click.watched;
+    if (r) send({ k: "step", name: name + ": from the press", ms: +((click.seenInPress ?? r.t0 + r.seen) - click.pressed).toFixed(1), blocked: 0 });
+  };
 
   /** Ten switches as fast as the frames go: what each costs, and that no frame was without its chat. */
   async function flips(name, x, y, n = 10) {
