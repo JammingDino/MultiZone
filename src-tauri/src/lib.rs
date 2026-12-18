@@ -779,6 +779,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::boards::copy_board_version,
         commands::boards::copy_joined_board,
         commands::boards::get_board_audio,
+        commands::boards::get_board_picture,
         notebook::list_notebooks,
         notebook::get_notebook,
         notebook::create_notebook,

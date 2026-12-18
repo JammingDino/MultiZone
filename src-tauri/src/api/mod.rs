@@ -259,8 +259,10 @@ pub(crate) struct FromAgent;
 pub(crate) const BOARD_BODY: usize = 32 << 20;
 
 /// A board's request body may weigh what a board may (Settings → Boards) and room for the rest; 0 there is no limit.
+/// Its pictures don't count towards the board's limit, but a client that sends them inline sends them here.
+/// shortcut: a fixed 256 MB for inline pictures; size it from the board itself if real boards come near it.
 pub(crate) fn board_body() -> usize {
-    crate::commands::boards::max_bytes().saturating_add(8 << 20).max(BOARD_BODY)
+    crate::commands::boards::max_bytes().saturating_add(8 << 20).max(BOARD_BODY).saturating_add(256 << 20)
 }
 
 async fn board_body_limit(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
@@ -421,6 +423,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/copy", post(h::board_copy_joined))
         .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio).layer(axum::middleware::from_fn(board_body_limit)))
         .route("/api/boards/import-dpo", post(h::board_import_dpo))
+        .route("/api/boards/pictures/:hash", get(h::board_picture))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
         .route("/api/chats/:id/messages/:messageId", axum::routing::patch(h::update_message))
         .route("/api/chats/:id/messages/from", axum::routing::delete(h::delete_messages_from))

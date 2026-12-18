@@ -142,6 +142,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   get_all_chat_tags: { method: "GET", path: "/api/chat-tags" },
   get_board: { method: "GET", path: "/api/boards/:id" },
   get_board_audio: { method: "GET", path: "/api/boards/:id/audio" },
+  get_board_picture: { method: "GET", path: "/api/boards/pictures/:hash" },
   get_board_share: { method: "GET", path: "/api/boards/:id/share" },
   get_chat_share: { method: "GET", path: "/api/chats/:id/share" },
   get_chat_subagents: { method: "GET", path: "/api/chats/:id/subagents" },
