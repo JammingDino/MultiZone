@@ -4,6 +4,7 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import type { ContentPart, Message, StreamEvent } from "@/lib/types";
 import { budgetLine } from "./researchLine.ts";
@@ -74,6 +75,8 @@ export async function notifyWaiting(title: string, body: string, flash = true, c
 
   if (!(await ensurePermission())) return;
   try {
+    // Windows: a toast grouped by chat, so opening the chat can remove it (the plugin can't).
+    if (chatId && onWindows() && (await invoke("toast_show", { chatId, title, body: body || null }).then(() => true, () => false))) return;
     // The id is per chat, so opening the chat can take its notices away again.
     sendNotification({ title, ...(body ? { body } : {}), ...(chatId ? { id: chatNoteId(chatId) } : {}) });
   } catch { /* a failed notification must never break the turn */ }
@@ -89,12 +92,15 @@ export function chatNoteId(chatId: string): number {
   return h & 0x7fffffff;
 }
 
+const onWindows = () => typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
+
 /**
- * Take a chat's notices out of the shade. Android removes them; the desktop
- * notification plugin has no remove (Windows and macOS toasts go by themselves
- * or when clicked), so there this quietly does nothing.
+ * Take a chat's notices out of the shade. Android removes them, and Windows
+ * removes the chat's toast group (`win_toast.rs`). macOS toasts go by themselves
+ * or when clicked, so there this quietly does nothing.
  */
 export async function clearChatNotices(chatId: string): Promise<void> {
+  if (onWindows()) await invoke("toast_clear", { chatId }).catch(() => {});
   try {
     await removeActive([{ id: chatNoteId(chatId) }]);
   } catch { /* desktop plugin: not supported */ }

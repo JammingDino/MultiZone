@@ -21,6 +21,7 @@ mod help;
 mod keep_alive;
 mod share_intake;
 mod phone_notify;
+mod win_toast;
 mod audio;
 mod checkpoints;
 mod checks;
@@ -922,6 +923,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::pending_questions,
         commands::messages::answer_question,
         phone_notify::set_app_visible,
+        win_toast::toast_show,
+        win_toast::toast_clear,
         share_intake::take_share_intake,
         commands::voice::list_voice_input_devices,
         commands::voice::start_dictation,

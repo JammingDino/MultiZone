@@ -450,6 +450,8 @@ export const GUI_ONLY: Record<string, string> = {
   stop_dictation: "ends a capture that only the window could have started",
   take_pending_launch: "hands the desktop window the path this machine launched it on",
   take_share_intake: "the phone reading what it was opened for: a share from another app, or a launcher shortcut; only the phone itself has it",
+  toast_clear: "the window removing a chat's Windows toasts when the chat is opened",
+  toast_show: "the window posting a Windows toast in its chat's group; an agent triggers notices through the runs themselves",
   transcribe_audio_file: "transcribes a file chosen in a native file dialog",
   updater_retry_authorization: "hands the window the built-in read token for one retry; a remote caller must never receive it",
   upload_attachment: "moves bytes the window already holds into app storage",
