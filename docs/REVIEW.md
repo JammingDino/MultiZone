@@ -31,7 +31,7 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | Built for the phone, for the next release (0.23.10): opening the chat, tapping the notice or coming back to the app clears it. On Windows its toasts are grouped by chat and removed natively when the chat opens (untested on real Windows) |
 | R27 | Start the app with or without the graphics card, for battery life on laptops | Built, for the next release (0.23.10): see T73 |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Traced: the 391 ms is React drawing a large part of the page at once (probably at start or on opening a board), 77 ms is opening a board or chat from a click, 73 ms is reading the main code at start. Next: virtual lists (Q15) and splitting the start-up drawing |
-| R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Speed trial done: smooth at 4K; on the laptop screen 8 cards writing use 17% of a core, less than one open chat streaming (37%); 31% at 4K; one hitch after a zoom, fixed by laying cards out one a frame. Design waiting for you (Q19) |
+| R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Building option A (Q19), step 1 of 8 first: cards you watch, with nothing of a chat reaching a guest. You look after step 3 (goals in detail) |
 | R30 | Boards need generous limits that you can raise, not limits you hit | Built, both options, for the next release (0.23.10): see T75 and T77 |
 
 Said earlier, still open:
@@ -49,7 +49,6 @@ Nothing here changes until you say.
 
 | # | Question | Claude suggests |
 |---|---|---|
-| Q19 | R29: how much of The Grid to build, and in what order? The speed trial passed at 4K with three changes (docs/designs/r29-grid.md) | A: all of it in eight steps, about 66-88% of a week over this week and next, with a look from you after goals in detail |
 | Q20 | Type is small on a 4K screen at 100%: scale it up there by default (A), ask once on first run with a preview (B), or leave it and point to the setting (C)? (docs/designs/polish-benchmark.md, "Question for the user") | A: start at 125% on screens 2560 px wide or more at 1x, settable back in Settings → Appearance |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
@@ -156,6 +155,7 @@ All in 0.23.8 unless it says otherwise.
 
 | When | What | Your words |
 |---|---|---|
+| 19 Dec | Q19: The Grid, option A: all of R29 in eight steps (docs/designs/r29-grid.md), with a look after step 3 | "Yeah go with A" |
 | 18 Dec | Q16: a Graphics choice in Settings → Data (default as today), and taskbar entries to start with or without the graphics card | "Yes to all of these" |
 | 18 Dec | Q17: Approve all, Always allow a server's tools, and an optional "Claude checks them" mode; default stays Ask me | "Yes to all of these" |
 | 18 Dec | Q18: board limits in Settings → Boards with a warning and a Raise button now; pictures kept outside the board after | "Yes to all of these" |
