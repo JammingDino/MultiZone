@@ -3883,7 +3883,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {state === "ready" && up && !edit && !strokes.current.length && ( // a clean page says how to begin, and goes with the first stroke
         <div aria-hidden className="mz-ink-pop pointer-events-none absolute inset-0 grid place-items-center text-center">
-          <div className="flex max-w-[17rem] flex-col items-center gap-1 px-2 text-balance">
+          <div className={`flex ${coarse ? "max-w-[17rem] px-2" : "max-w-[9.5rem] px-1"} flex-col items-center gap-1 text-balance`}>
             <p className="text-sm font-medium text-[var(--color-text-muted)]">{coarse ? "Write or draw anywhere" : "Draw anywhere"}</p>
             <p className="text-xs text-[color-mix(in_srgb,var(--color-text-muted)_75%,transparent)]">{coarse ? "Hold a finger or the pen still for the ring of tools" : "Hold the pen still for the ring of tools; right-click for everything"}</p>
           </div>

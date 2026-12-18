@@ -1849,8 +1849,8 @@ html.mz-editorial .mz-queue-chip {
   text-align: left;
 }
 .mz-slash-row > svg { flex: none; color: var(--color-text-muted); }
-.mz-slash-row .nm { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13px var(--mz-mono); }
-.mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--color-text-muted); }
+.mz-slash-row .nm { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13px var(--mz-mono); }
+.mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 1.35; color: var(--color-text-muted); }
 .mz-slash-row .src { flex: none; font-size: var(--text-2xs); color: var(--color-text-muted); }
 .mz-slash-row .enter { flex: none; padding: 0 5px; border-radius: 4px; font: var(--text-2xs) var(--mz-mono); background: rgb(255 255 255 / 0.2); }
 @media (pointer: coarse) { .mz-slash-row, .mz-palette-row { min-height: 44px; } }
@@ -2232,9 +2232,9 @@ html.light [data-board-tab] {
 .mz-ink-on { background-color: var(--ink-now); color: var(--on-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 14%, transparent); }
 /* The tool strip scrolls sideways on a phone: an end with more past it fades (BoardTab sets data-l and data-r). */
 .mz-ink-scroll { scrollbar-width: none; }
-.mz-ink-scroll[data-l] { mask-image: linear-gradient(90deg, transparent, #000 18px); }
-.mz-ink-scroll[data-r] { mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
-.mz-ink-scroll[data-l][data-r] { mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); }
+.mz-ink-scroll[data-l] { mask-image: linear-gradient(90deg, transparent, #000 32px); }
+.mz-ink-scroll[data-r] { mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
+.mz-ink-scroll[data-l][data-r] { mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 }
 /* Its buttons round, whatever their own corners (outside the layer, so over the utilities). */
 .mz-ink-bare button { border-radius: 9999px; }
