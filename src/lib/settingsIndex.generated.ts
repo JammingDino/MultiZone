@@ -651,6 +651,20 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Limits",
+    "description": "Big boards open and save more slowly. A board already over a limit you lower keeps what it has; it just stops growing.",
+    "keywords": [
+      "size",
+      "megabytes",
+      "pages",
+      "undo steps",
+      "full",
+      "raise"
+    ]
+  },
+  {
     "tab": "notifications",
     "tabLabel": "Notifications",
     "heading": "Notify me when",

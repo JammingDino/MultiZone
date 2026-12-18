@@ -11,6 +11,41 @@ use tauri::{AppHandle, Emitter, State};
 /// shortcut: a board's strokes are rewritten whole on every save; past ~5 MB
 /// that gets slow, so split strokes into rows of their own when boards grow.
 pub(crate) const MAX_STROKES_BYTES: usize = 24 << 20;
+
+// Settings → Boards: `boardMaxMb` and `boardMaxPages` (0 is no limit), kept here so the save path needs no database read.
+static LIMIT_MB: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(24);
+static LIMIT_PAGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(100);
+
+/// The most a board's items may weigh, in bytes.
+pub(crate) fn max_bytes() -> usize {
+    match LIMIT_MB.load(std::sync::atomic::Ordering::Relaxed) { 0 => usize::MAX, m => m.saturating_mul(1 << 20) }
+}
+/// The most pages a board may have.
+pub(crate) fn max_pages() -> usize {
+    match LIMIT_PAGES.load(std::sync::atomic::Ordering::Relaxed) { 0 => usize::MAX, n => n }
+}
+/// The two limits as the settings give them: a whole number, 0 for none, anything else the default.
+pub(crate) fn limits_from(app: &Value) -> (usize, usize) {
+    let n = |k: &str, d: usize| app.get(k).and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok()).unwrap_or(d);
+    (n("boardMaxMb", 24), n("boardMaxPages", 100))
+}
+/// Re-read the limits from `app_settings` (at launch, and on every write).
+pub async fn sync_limits(db: &SqlitePool) {
+    let app: Value = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = 'app_settings'")
+        .fetch_optional(db).await.ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    let (mb, pages) = limits_from(&app);
+    LIMIT_MB.store(mb, std::sync::atomic::Ordering::Relaxed);
+    LIMIT_PAGES.store(pages, std::sync::atomic::Ordering::Relaxed);
+}
+/// What the next step up from a full board's limit is, in MB (0: no limit).
+fn raise_to(limit: usize, size: usize) -> u64 {
+    [24u64, 48, 96, 200, 400, 800].into_iter().find(|mb| (*mb as usize) << 20 > limit.max(size)).unwrap_or(0)
+}
+/// Whether `len` bytes fit a board that may hold `limit`: one already bigger than that (a limit lowered since) may keep its size, not grow.
+fn room(len: usize, limit: usize, was: usize) -> AppResult<()> {
+    if len <= limit.max(was) { return Ok(()); }
+    Err(AppError::BoardFull { limit: (limit >> 20) as u64, size: len as f64 / 1048576.0, raise_to: raise_to(limit, len) })
+}
 /// A shared board holds less: a friend's app from before 0.23.9 can't keep its copy of a bigger one, and would stop following it.
 /// shortcut: for everyone on the share, whatever their version; raise it when apps that old are gone.
 const SHARED_BYTES: usize = 8 << 20;
@@ -59,6 +94,9 @@ pub struct Board {
     /// `itemsDelta` (runs of the list before and new items) for each write in between, to be applied in turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_since: Option<Vec<Box<serde_json::value::RawValue>>>,
+    /// How much room the items take: `{bytes, limit}` (MB, 0 for none) on a save; a read of the whole board adds `pictures`, `ink` and `recordings` (bytes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<Value>,
 }
 
 type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>);
@@ -95,7 +133,26 @@ fn board(r: Row, with_items: bool) -> Board {
         items: with_items.then_some(items),
         joined: None,
         items_since: None,
+        size: None,
     }
+}
+
+/// `{bytes, limit}` for a board whose items weigh `bytes`; `limit` is in MB, 0 when there is none.
+fn size_now(bytes: usize) -> Value {
+    json!({ "bytes": bytes, "limit": LIMIT_MB.load(std::sync::atomic::Ordering::Relaxed) })
+}
+
+/// `size_now` with what takes the room: pictures and everything else in the items (ink, shapes, notes), and the recording's.
+fn size_split(items: &str, recordings: i64) -> Value {
+    #[derive(serde::Deserialize)]
+    struct T<'a> { #[serde(borrow)] t: &'a str }
+    let list: Vec<&RawValue> = serde_json::from_str(items).unwrap_or_default();
+    let pictures: usize = list.iter().filter(|i| serde_json::from_str::<T>(i.get()).is_ok_and(|t| t.t == "image")).map(|i| i.get().len() + 1).sum();
+    let mut v = size_now(items.len());
+    v["pictures"] = json!(pictures);
+    v["ink"] = json!(items.len().saturating_sub(pictures));
+    v["recordings"] = json!(recordings);
+    v
 }
 
 const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1)";
@@ -109,7 +166,9 @@ pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Bo
     .bind(project_id)
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().map(|r| board(r, false)).collect())
+    // Each board's weight, for Settings → Boards ("your biggest board is …") and the lists that sort by it.
+    let bytes: std::collections::HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>("SELECT id, length(CAST(items AS BLOB)) FROM boards").fetch_all(db).await?.into_iter().collect();
+    Ok(rows.into_iter().map(|r| { let n = bytes.get(&r.0).copied().unwrap_or(0).max(0) as usize; let mut b = board(r, false); b.size = Some(size_now(n)); b }).collect())
 }
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Board> {
@@ -150,6 +209,8 @@ pub async fn view(db: &SqlitePool, id: &str, strokes: bool) -> AppResult<BoardVi
     board.joined = joined.as_ref().map(crate::remote::joined::view);
     let items = RawValue::from_string(raw).unwrap_or_else(|_| empty_list()); // unreadable reads as empty, as `get` has it
     let strokes = strokes.then(|| strokes_of(items.get()));
+    let audio: Option<i64> = sqlx::query_scalar("SELECT length(src) FROM board_audio WHERE board_id = ?").bind(id).fetch_optional(db).await?;
+    board.size = Some(size_split(items.get(), audio.unwrap_or(0)));
     Ok(BoardView { board, items, strokes })
 }
 
@@ -183,8 +244,10 @@ pub async fn changes_since(db: &SqlitePool, id: &str, since: i64, of: usize) -> 
     let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
     let mut r = row.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
     let Some(steps) = steps_since(id, since, of, r.4, &r.5) else { return Ok(None) };
+    let bytes = r.5.len();
     r.5 = "[]".into();
     let mut b = board(r, false);
+    b.size = Some(size_now(bytes));
     b.items_since = steps.iter().map(|d| serde_json::value::RawValue::from_string(d.to_string()).ok()).collect();
     Ok(b.items_since.is_some().then_some(b))
 }
@@ -232,16 +295,18 @@ fn clean_title(title: &str) -> AppResult<String> {
 }
 
 pub(crate) fn items_text(items: &Value) -> AppResult<String> {
+    items_text_over(items, 0)
+}
+/// `was`: what the board weighs now, which it may keep even over its limit.
+pub(crate) fn items_text_over(items: &Value, was: usize) -> AppResult<String> {
     if !items.as_array().is_some_and(|a| a.iter().all(|i| i.get("t").is_some_and(Value::is_string))) {
         return Err(AppError::Invalid("items must be an array of {t: stroke|shape|text|note|image, ...}".into()));
     }
-    full(items.to_string())
+    full(items.to_string(), was)
 }
-/// The items' text, unless it is more than a board holds.
-fn full(text: String) -> AppResult<String> {
-    if text.len() > MAX_STROKES_BYTES {
-        return Err(AppError::Invalid(format!("this board is full: its items are {:.1} MB and a board holds {} MB; move some to another board, or delete a picture", text.len() as f64 / 1048576.0, MAX_STROKES_BYTES >> 20)));
-    }
+/// The items' text, unless it is more than a board holds (or than it held already).
+fn full(text: String, was: usize) -> AppResult<String> {
+    room(text.len(), max_bytes(), was)?;
     Ok(text)
 }
 
@@ -285,7 +350,7 @@ fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<(String, 
             _ => return Err(bad()),
         }
     }
-    Ok((full(format!("[{}]", out.join(",")))?, format!("[{}]", step.join(",")), had.len()))
+    Ok((full(format!("[{}]", out.join(",")), current.len())?, format!("[{}]", step.join(",")), had.len()))
 }
 
 // ── Steps: what each recent write changed, so an open tab takes in an agent's change as that change ──
@@ -406,7 +471,7 @@ fn delta_between(was: &str, now: &str) -> Option<(String, usize)> {
 /// `strokes` replaces only the stroke items and keeps the rest.
 fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
     if let Some(items) = body.get("items") {
-        return items_text(items).map(Some);
+        return items_text_over(items, current.len()).map(Some);
     }
     let Some(strokes) = body.get("strokes") else { return Ok(None) };
     let Some(strokes) = strokes.as_array() else {
@@ -420,7 +485,7 @@ fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
         }
         s
     }));
-    items_text(&Value::Array(all)).map(Some)
+    items_text_over(&Value::Array(all), current.len()).map(Some)
 }
 
 fn one_of(body: &Value, key: &str, allowed: &[&str]) -> AppResult<Option<String>> {
@@ -443,11 +508,12 @@ fn scale_of(body: &Value) -> AppResult<Option<f64>> {
     }
 }
 
-/// `pages`: `[{id, name}]`, at most 100, ids unique. `[]` is one unnamed page.
-pub(crate) fn pages_text(body: &Value) -> AppResult<Option<String>> {
+/// `pages`: `[{id, name}]`, at most Settings → Boards allows (`was`: or as many as the board has), ids unique. `[]` is one unnamed page.
+pub(crate) fn pages_text(body: &Value, was: usize) -> AppResult<Option<String>> {
     let Some(p) = body.get("pages").filter(|p| !p.is_null()) else { return Ok(None) };
-    let bad = || AppError::Invalid("pages must be an array of {id, name}: at most 100, each id 1 to 40 characters and unique".into());
-    let a = p.as_array().filter(|a| a.len() <= 100).ok_or_else(bad)?;
+    let most = max_pages().max(was);
+    let bad = || AppError::Invalid(format!("pages must be an array of {{id, name}}: at most {}, each id 1 to 40 characters and unique", if most == usize::MAX { "any number".into() } else { most.to_string() }));
+    let a = p.as_array().filter(|a| a.len() <= most).ok_or_else(bad)?;
     let mut ids = std::collections::HashSet::new();
     let clean: Vec<Value> = a
         .iter()
@@ -474,7 +540,7 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let colour = body.get("paperColor").and_then(Value::as_str).or(colour_default.as_str()).unwrap_or("").chars().take(64).collect::<String>();
     let unit = one_of(body, "unit", UNITS)?.unwrap_or_else(|| "px".into());
     let scale = scale_of(body)?.unwrap_or(1.0);
-    let pages = pages_text(body)?.unwrap_or_else(|| "[]".into());
+    let pages = pages_text(body, 0)?.unwrap_or_else(|| "[]".into());
     let id = super::new_id();
     let now = super::now_ts();
     sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -524,9 +590,9 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
     let colour = body.get("paperColor").and_then(Value::as_str).map(|c| c.chars().take(64).collect::<String>());
     let unit = one_of(body, "unit", UNITS)?;
     let scale = scale_of(body)?;
-    let pages = pages_text(body)?;
     let current: Option<(String, String, i64)> = sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
     let (current, current_pages, rev) = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    let pages = pages_text(body, serde_json::from_str::<Vec<Value>>(&current_pages).map_or(0, |p| p.len()))?;
     // `baseRev`: the `updatedAt` this save was made from. A live shared board's
     // clients merge (src/lib/boardLive.ts), so a save from a stale read is refused, not allowed to win.
     let base_rev = body.get("baseRev").and_then(Value::as_i64);
@@ -596,9 +662,13 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
         // Without the items: they are what the sender has. One that gets them was not understood (an app from before 0.23.8) and sends them whole.
         let cols = COLS.replacen(" items,", " '[]',", 1);
         let row: Option<Row> = sqlx::query_as(&format!("SELECT {cols} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
-        return row.map(|r| board(r, false)).map(Some).ok_or_else(|| AppError::NotFound(format!("board {id}")));
+        let mut b = row.map(|r| board(r, false)).ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+        b.size = Some(size_now(after.len()));
+        return Ok(Some(b));
     }
-    get(db, id).await.map(Some)
+    let mut b = get(db, id).await?;
+    b.size = Some(size_now(after.len()));
+    Ok(Some(b))
 }
 
 /// History: a version is kept before the first save that follows `HISTORY_GAP_MS` of quiet, so a long
@@ -1127,13 +1197,55 @@ mod tests {
         assert!(MAX_STROKES_BYTES < crate::api::BOARD_BODY, "a full board still fits in a request");
     }
 
+    #[test]
+    fn a_board_saves_under_at_and_over_its_limit_and_one_over_already_keeps_its_size() {
+        let mb = 1usize << 20;
+        assert!(room(23 * mb, 24 * mb, 0).is_ok(), "under");
+        assert!(room(24 * mb, 24 * mb, 0).is_ok(), "at");
+        let e = room(24 * mb + 1, 24 * mb, 0).unwrap_err();
+        assert!(matches!(e, AppError::BoardFull { limit: 24, raise_to: 48, .. }), "over: {e:?}");
+        assert!(room(30 * mb, 24 * mb, 30 * mb).is_ok(), "a board over a lowered limit saves at its size");
+        assert!(room(30 * mb + 1, 24 * mb, 30 * mb).is_err(), "and does not grow");
+        assert!(room(usize::MAX, usize::MAX, 0).is_ok(), "no limit");
+        assert!(matches!(room(50 * mb, 48 * mb, 0).unwrap_err(), AppError::BoardFull { raise_to: 96, .. }));
+        assert_eq!(raise_to(800 * mb, 801 * mb), 0, "past the last step: none");
+        assert_eq!(limits_from(&json!({ "boardMaxMb": 0, "boardMaxPages": 500 })), (0, 500));
+        assert_eq!(limits_from(&json!({ "boardMaxMb": "x" })), (24, 100));
+    }
+
+    #[test]
+    fn pages_stop_at_their_limit_but_a_board_over_it_keeps_its_pages() {
+        let pages = |n: usize| json!({ "pages": (0..n).map(|i| json!({ "id": format!("p{i}"), "name": "" })).collect::<Vec<_>>() });
+        assert!(pages_text(&pages(100), 0).is_ok(), "at");
+        assert!(pages_text(&pages(99), 0).is_ok(), "under");
+        assert!(pages_text(&pages(101), 0).is_err(), "over");
+        assert!(pages_text(&pages(120), 120).is_ok(), "a board that has more keeps them");
+        assert!(pages_text(&pages(121), 120).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_view_says_what_takes_the_room() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "B", "items": [{ "t": "note", "s": "a" }, { "t": "image", "src": "data:image/png;base64,AAAA", "x": 0, "y": 0, "w": 1, "h": 1 }] })).await.unwrap();
+        sqlx::query("INSERT INTO board_audio (board_id, mime, ms, src, created_at) VALUES (?, 'audio/webm', 1, 'abcd', 1)").bind(&b.id).execute(&pool).await.unwrap();
+        let size = serde_json::to_value(view(&pool, &b.id, false).await.unwrap()).unwrap()["size"].clone();
+        let (bytes, pictures, ink) = (size["bytes"].as_u64().unwrap(), size["pictures"].as_u64().unwrap(), size["ink"].as_u64().unwrap());
+        assert!(pictures > 40 && ink > 5 && pictures + ink == bytes, "{size}");
+        assert_eq!(size["recordings"], 4);
+        assert!(size["limit"].is_u64());
+    }
+
     #[tokio::test]
     async fn a_view_reads_as_get_does_without_parsing() {
         let pool = pool().await;
         let items = json!([{ "t": "note", "s": "a" }, { "t": "stroke", "c": "ink", "w": 2.2, "p": [0.1, 1e21, 0.30000000000000004] }]);
         let b = create(&pool, &json!({ "title": "B", "items": items })).await.unwrap();
         let full = serde_json::to_value(get(&pool, &b.id).await.unwrap()).unwrap();
-        assert_eq!(serde_json::to_value(view(&pool, &b.id, true).await.unwrap()).unwrap(), full, "the same, strokes and all");
+        let mut whole = serde_json::to_value(view(&pool, &b.id, true).await.unwrap()).unwrap();
+        let size = whole.as_object_mut().unwrap().remove("size").unwrap();
+        assert_eq!((size["bytes"].as_u64(), size["pictures"].as_u64(), size["recordings"].as_u64()), (Some(items.to_string().len() as u64), Some(0), Some(0)));
+        assert_eq!(size["ink"], size["bytes"], "no pictures: all of it is ink");
+        assert_eq!(whole, full, "the same, strokes and all");
         let lean = serde_json::to_value(view(&pool, &b.id, false).await.unwrap()).unwrap();
         assert!(lean.get("strokes").is_none());
         assert_eq!(lean["items"], full["items"]);

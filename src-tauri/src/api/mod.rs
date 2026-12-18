@@ -255,7 +255,21 @@ pub(crate) async fn call_in_process(
 #[derive(Clone, Copy)]
 pub(crate) struct FromAgent;
 
+/// What a guest's board save may weigh (the shared board's own limit is fixed: 8 MB).
 pub(crate) const BOARD_BODY: usize = 32 << 20;
+
+/// A board's request body may weigh what a board may (Settings → Boards) and room for the rest; 0 there is no limit.
+pub(crate) fn board_body() -> usize {
+    crate::commands::boards::max_bytes().saturating_add(8 << 20).max(BOARD_BODY)
+}
+
+async fn board_body_limit(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use tower::{Layer, ServiceExt};
+    match axum::extract::DefaultBodyLimit::max(board_body()).layer(next).oneshot(req).await {
+        Ok(r) => r,
+        Err(e) => match e {},
+    }
+}
 
 /// A guest's few routes, each pinned to their one chat by their own token,
 /// which `auth_mw` never accepts — so every other route answers them 401.
@@ -373,8 +387,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/reviews", get(h::list_reviews))
         .route("/api/reviews/:id", get(h::get_review))
         // A board's items (pictures inside) are up to 24 MB, as is a recording: past axum's 2 MB default these were refused.
-        .route("/api/boards", get(h::list_boards).post(h::create_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
-        .route("/api/boards/:id", get(h::get_board).patch(h::update_board).delete(h::delete_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
+        .route("/api/boards", get(h::list_boards).post(h::create_board).layer(axum::middleware::from_fn(board_body_limit)))
+        .route("/api/boards/:id", get(h::get_board).patch(h::update_board).delete(h::delete_board).layer(axum::middleware::from_fn(board_body_limit)))
         .route("/api/notebooks", get(h::list_notebooks).post(h::create_notebook))
         .route("/api/notebooks/:id", get(h::get_notebook).patch(h::update_notebook).delete(h::delete_notebook))
         .route("/api/notebooks/:id/audio", get(h::get_notebook_audio).put(h::set_notebook_audio).delete(h::delete_notebook_audio).layer(axum::extract::DefaultBodyLimit::max(560 * 1024 * 1024)))
@@ -405,7 +419,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/versions/:versionId/restore", post(h::board_restore_version))
         .route("/api/boards/:id/versions/:versionId/copy", post(h::board_copy_version))
         .route("/api/boards/:id/copy", post(h::board_copy_joined))
-        .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
+        .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio).layer(axum::middleware::from_fn(board_body_limit)))
         .route("/api/boards/import-dpo", post(h::board_import_dpo))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
         .route("/api/chats/:id/messages/:messageId", axum::routing::patch(h::update_message))
@@ -955,6 +969,10 @@ impl IntoResponse for ApiError {
             AppError::Db(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => StatusCode::NOT_FOUND,
             AppError::Invalid(_) => StatusCode::BAD_REQUEST,
             AppError::Conflict(_) => StatusCode::CONFLICT,
+            AppError::BoardFull { limit, size, raise_to } => {
+                let body = json!({ "error": self.0.to_string(), "limit": limit, "size": size, "raiseTo": raise_to });
+                return (StatusCode::PAYLOAD_TOO_LARGE, Json(body)).into_response();
+            }
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let error = match &self.0 {

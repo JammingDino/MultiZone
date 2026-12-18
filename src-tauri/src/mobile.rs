@@ -207,6 +207,7 @@ pub fn run() {
                         handle.manage(state);
                         let st = handle.state::<AppState>();
                         crate::chat_lock::sync_idle(&st.db).await;
+                        crate::commands::boards::sync_limits(&st.db).await;
                         crate::chat_lock::start_sealer(handle.clone());
                         // The phone's own HTTP API, off unless switched on: how an
                         // agent sets this phone up, as on a computer.
