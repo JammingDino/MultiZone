@@ -12,6 +12,7 @@
 //   --cpu     how many times slower the page's CPU is (3, and 6 for the slow case). Only the page: the backend, raster
 //             threads and GPU run at this Mac's speed, so process start, SQLite, disk and pixels are better than the real thing.
 //   --panes   chats open side by side, plus a board at 4 (default 1)
+//   --rep     how many times each in-use step is repeated in a round (5)
 //   --runs    how many launches to time (after two unmeasured ones that warm the disk cache and set the last screen)
 //   --use     how many times to play the in-use steps (driver.js)
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
@@ -23,6 +24,11 @@
 //   --glass   with the frosted glass look on, over a gradient: what blurring behind every pane costs
 //   --as      the test profile's name, and --port its port: runs by two people at once each need their own
 //   --steps   switch: only the steps that open and switch chats (quicker, for trying changes)
+//             long: the steps a speed report showed frames over 50 ms in (R28): start-up on three panes with tabs behind and two
+//             boards of 1,500 strokes, pictures and PDF pages, opening chats and boards, switching tabs, home, Settings, palette.
+//             Each step's row says its frames over 50 ms; run it at --screen laptop --cpu 4 and --screen 4k, with --capped
+//   --capped  frames at the screen's pace (vsync), as a person sees them, instead of flat out: a frame's length is then what
+//             the speed report counts. Flat out, frames that only wait for the compositor are counted long too
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
 //             MZ_TRACE_MORE=1 adds to the traces what forced each style and layout, with its stack, and why (far slower again)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
@@ -111,9 +117,30 @@ UPDATE settings SET value=json_set(value,'$.openIn','window','$.apiEnabled',json
 }
 
 // ── Run ──
+const LONG = opt("steps", "") === "long", CAPPED = argv.includes("--capped");
+/** A small PDF of `n` pages, so the busy boards' PDF pages have a file behind them to sharpen from. */
+const pdfFile = (n) => {
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${Array.from({ length: n }, (_, i) => `${3 + 2 * i} 0 R`).join(" ")}] /Count ${n} >>`];
+  for (let i = 0; i < n; i++) {
+    const st = `BT /F1 28 Tf 72 700 Td (Page ${i + 1} of the handout) Tj ET`;
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${4 + 2 * i} 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>`, `<< /Length ${st.length} >>\nstream\n${st}\nendstream`);
+  }
+  let out = "%PDF-1.4\n";
+  const at = objs.map((o, i) => { const k = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return k; });
+  const x = out.length;
+  return out + `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((k) => `${String(k).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+};
+/** Three boards as a person's get: 1,500 written words, highlighter, notes, tied boxes, type, maths, 12 pictures and 8 PDF pages. */
+function seedBusy() {
+  const pdf = join(WORK, "handout.pdf"); writeFileSync(pdf, pdfFile(8));
+  const pic = "data:image/png;base64," + readFileSync(join(HERE, "../../src-tauri/icons/128x128@2x.png")).toString("base64");
+  const items = [...BOARDS.busy.items(), ...Array.from({ length: 8 }, (_, i) => ({ t: "image", x: 3600 + (i % 4) * 620, y: Math.floor(i / 4) * 880, w: 595, h: 842, src: pic, pdf, pn: i + 1 }))];
+  const v = q(JSON.stringify(items).replaceAll("PICTURE", pic));
+  sql(["PRAGMA trusted_schema=ON;", "BEGIN;", ...[1, 2, 3].map((i) => `INSERT OR REPLACE INTO boards(id,title,items,paper,pages,created_at,updated_at) VALUES('pb-busy-${i}','Busy board ${i}',${v},'dots','[]',${T0 + 100 + i},${T0 + 100 + i});`), "COMMIT;"].join("\n"));
+}
 const recent = (n) => title(CHATS - n);
 const CFG = {
-  rep: 5, panes: PANES,
+  rep: +opt("rep", 5), panes: PANES,
   wantChat: true,
   small: [1, 2, 3, 4].map((n) => ({ title: recent(n), last: `pm-${CHATS - n}-${PER}` })),
   // Shuffled, so each round finds chats it has not opened yet (heavy's full chats are its latest 50).
@@ -121,6 +148,7 @@ const CFG = {
   steps: opt("steps", ""),
   large: BIG ? { title: "Perf large chat", last: `pm-big-${BIG}` } : null,
   boards: ["Perf board 20", "Perf board 19", "Perf board 18"],
+  busy: ["Busy board 1", "Busy board 3"],
   queries: ["quick", "lazy", "panel"],
   stream: "mix=12 maths=1 tokens=1500 delay=8 go",
 };
@@ -147,7 +175,7 @@ async function openPage(js) {
   await sleep(200);
   const url = readFileSync(LOGIN, "utf8").trim(), origin = url.split("/#")[0], code = /mzlogin=([^&]+)/.exec(url)[1];
   const { token } = await (await fetch(`${origin}/api/local/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json();
-  const b = await browser({ ...SCREENS[SCREEN], cpu: CPU });
+  const b = await browser({ ...SCREENS[SCREEN], cpu: CPU, capped: CAPPED });
   const signIn = `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: origin, token }))})}catch{};`;
   const before = async (source) => (await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: signIn + source })).identifier;
   const ident = await before(js);
@@ -179,7 +207,10 @@ async function surface(cfg) {
   await visit(false); // the layout is stored, the HTTP cache filled
   const show = (tab, how) => api("/layout/show", "POST", { tab, show: how }).catch((e) => console.error("  " + e.message)); // a prototype has no layout to ask for
   await show(BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, "tab");
-  for (let i = 1; i < PANES; i++) await show(i === 3 ? "board:pb-20" : `chat:pc-${CHATS - 10 - i}`, "beside");
+  if (LONG) { // pane one: the long chat in front of a busy board and a chat; beside it a chat, then a busy board
+    for (const t of ["board:pb-busy-1", `chat:pc-${CHATS - 2}`, BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`]) await show(t, "tab");
+    await show(`chat:pc-${CHATS - 3}`, "beside"); await show("board:pb-busy-2", "beside");
+  } else for (let i = 1; i < PANES; i++) await show(i === 3 ? "board:pb-20" : `chat:pc-${CHATS - 10 - i}`, "beside");
   await sleep(1500);
   const reload = cfg.what; cfg.what = "startup";
   got.length = 0;
@@ -208,7 +239,9 @@ const row = (name, v, extra = "") => { if (v.length) { const r = { name, n: v.le
 
 function report(all) {
   const by = (k) => [...new Set(all.filter((o) => o.k === k).map((o) => o.name))];
-  for (const n of by("step")) { const s = all.filter((o) => o.k === "step" && o.name === n); row(n, s.map((o) => o.ms), `blocked ${pct(s.map((o) => o.blocked), 50)}`); }
+  for (const n of by("step")) { const s = all.filter((o) => o.k === "step" && o.name === n), lf = s.flatMap((o) => o.loafs ?? []); row(n, s.map((o) => o.ms), `blocked ${pct(s.map((o) => o.blocked), 50)}${lf.length ? `, ${lf.length} frames over 50 ms, longest ${Math.max(...lf.map(([d]) => d))}` : ""}`); }
+  const over = all.filter((o) => o.k === "step").flatMap((o) => (o.loafs ?? []).map(([d, w]) => [d, o.name, w])).sort((x, y) => y[0] - x[0]);
+  if (over.length) console.log(`frames over 50 ms in the steps: ${over.length}, longest:\n${over.slice(0, 8).map(([d, n, w]) => `  ${d} ms  ${n}  (${w})`).join("\n")}`);
   for (const n of by("keys")) { const s = all.filter((o) => o.k === "keys" && o.name === n); row(`${n}: work`, s.flatMap((o) => o.work)); row(`${n}: to paint`, s.flatMap((o) => o.paint)); }
   const budget = SCREENS[SCREEN]?.budget ?? 17.5;
   for (const n of by("frames")) { const s = all.filter((o) => o.k === "frames" && o.name === n), g = s.flatMap((o) => o.gaps); row(`${n}: frame`, g, `over budget ${Math.round(100 * g.filter((x) => x > budget).length / g.length)}%, ${s[0].nodes} nodes`); }
@@ -226,6 +259,7 @@ function finish() {
 const mock = spawn("node", [join(HERE, "../mock-provider.mjs"), "--port", String(MOCK)], { stdio: "ignore" }); children.add(mock);
 if (opt("fresh") !== undefined || argv.includes("--fresh")) rmSync(DATA, { recursive: true, force: true });
 if (!existsSync(DB) || sql("select count(*) from chats where id like 'pc-%'").trim() === "0") { console.log(`seeding ${PROFILE}…`); await seed(); }
+if (LONG) seedBusy();
 
 // What the last run's streamed answers added, so every run times the same chats.
 sql("PRAGMA trusted_schema=ON; DELETE FROM messages WHERE chat_id LIKE 'pc-%' AND id NOT LIKE 'pm-%';");
@@ -279,6 +313,9 @@ if (SCREEN) {
   raw.startup = r.starts; raw.use = r.uses;
   for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`page: ${m}`, r.starts.map((s) => s?.at[m]).filter(Number.isFinite));
   row("page: main thread busy", r.starts.map((s) => s?.long.reduce((n, [, d]) => n + d, 0)).filter(Number.isFinite));
+  const sl = r.starts.map((s) => s?.loafs ?? []);
+  row("page: frames over 50 ms", sl.map((l) => l.length)); row("page: longest frame", sl.map((l) => Math.max(0, ...l.map(([, d]) => d))));
+  console.log("start-up's frames over 50 ms, last launch: " + JSON.stringify(sl.at(-1)));
   raw.startWhere = breakdown(r.startTrace); console.log("start, ms by kind: " + JSON.stringify(raw.startWhere));
   if (PROFILE_JS && r.startTrace) { const f = openSync(join(OUT, `${NAME}-start-trace.jsonl`), "w"); r.startTrace.forEach((e) => writeSync(f, JSON.stringify(e) + "\n")); }
   report(r.uses.flat());
