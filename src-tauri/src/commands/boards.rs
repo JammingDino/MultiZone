@@ -1498,8 +1498,10 @@ pub async fn chat_tail(db: &SqlitePool, chat: &str, chars: usize) -> AppResult<V
     let rows: Vec<(String, String)> = sqlx::query_as("SELECT role, content FROM messages WHERE chat_id = ?1 AND role IN ('user', 'assistant') AND content <> '' ORDER BY created_at DESC LIMIT 6")
         .bind(chat).fetch_all(db).await?;
     let (mut left, mut out) = (chars.clamp(200, 4000), vec![]);
-    for (role, text) in rows {
+    for (role, content) in rows {
         if left == 0 { break; }
+        let text = if content.starts_with('[') { crate::brain::visible_text(&content) } else { content }; // its words, not its hidden parts
+        if text.trim().is_empty() { continue; }
         let n = text.chars().count();
         let kept: String = if n > left { text.chars().skip(n - left).collect() } else { text };
         left = left.saturating_sub(n);

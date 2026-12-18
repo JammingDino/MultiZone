@@ -219,7 +219,7 @@ pub async fn chat_allowed(db: &SqlitePool, chat_id: &str) -> AppResult<Option<(S
 
 /// The visible words of a stored message: its `text` parts, not `hidden_text`
 /// (attachment bodies, project rules), the same rule as message search (042).
-fn visible_text(content: &str) -> String {
+pub(crate) fn visible_text(content: &str) -> String {
     let parts: Vec<Value> = serde_json::from_str(content).unwrap_or_default();
     parts
         .iter()
