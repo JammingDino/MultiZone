@@ -228,6 +228,21 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Not done: sentence-case headings and the 4K type size (both wait for the user); light theme not shot; the empty
   chat list was shot by emptying the lists in the browser, not on a fresh profile; no blind marking.
 
+**Round 11 (blind marking of rounds 9 and 10, then the light theme).**
+- Blind marking, rounds 9 and 10 against their "before" pictures (28 pairs, random sides, a Sonnet marker with Read and
+  Write only, given the rubric): newer better in 13, older in 0, the same in 15; mean 7.22 to 7.48.
+- Light theme shot on 13 surfaces (home, two chats with a long answer, code and a table, sidebar hover, settings
+  Appearance, Chat, Providers and Zones, board, zone menu, pane menu, palette, delete dialog, slash menu) at laptop, 4K and
+  phone. A text-contrast probe over 12 pages in light found two real faults: code token colours (strings 3.2:1,
+  properties 3.7:1, functions 4.05:1) and the off switch, whose track was the panel border colour (about 1.3:1 on white).
+  Both fixed: darker token colours on light (`codeTokens.css`), and the off track uses the stronger border colour.
+- Looked at but left: light borders (`#d8dde4` on white, about 1.35:1) are soft on pills and cards; darkening
+  them changes the whole light theme, so it waits for a look by the user. The probe's other hits were the dimmed
+  backdrop behind dialogs and a mirrored element, not real text.
+- Maker's marks (unchecked by anyone else): Settings (light) 7.8 to 7.9, Chat with code (light) 7.2 to 7.4.
+- Pictures: `scratchpad/polish/round11/` (before/ all surfaces; after/ chat, long chat, settings Chat at laptop and
+  phone). Not done: 4K after pictures, sentence-case headings, 4K type size.
+
 ## Question for the user
 
 **The type is small on a 4K screen at 100%.** Everything is drawn at the same size as on a laptop at 150%, so on a
