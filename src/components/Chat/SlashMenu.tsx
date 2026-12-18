@@ -259,6 +259,9 @@ export function SlashMenu({
   const row = (e: Entry, i: number, className: string, children: React.ReactNode) => (
     <button
       key={entryKey(e)}
+      role="option"
+      aria-selected={i === cursor}
+      title={entryDetail(e) ?? undefined}
       onMouseMove={() => setCursor(i)}
       onClick={() => void choose(e)}
       data-selected={i === cursor || undefined}
@@ -277,7 +280,7 @@ export function SlashMenu({
           /{query}
           <span>{results.length} {results.length === 1 ? "match" : "matches"}</span>
         </div>
-        <div className="min-h-0 overflow-y-auto">
+        <div role="listbox" aria-label="Commands and skills" className="min-h-0 overflow-y-auto">
           {asking || results.map((e, i) => row(e, i, "mz-palette-row", (
             <>
               <span className="car" aria-hidden>›</span>
@@ -298,10 +301,10 @@ export function SlashMenu({
 
   // Bubble: the selected row takes the message bubble's gradient.
   return (
-    <div className="mz-slash absolute bottom-full left-0 z-50 mb-2 max-h-64 w-full max-w-md overflow-y-auto">
+    <div role="listbox" aria-label="Commands and skills" className="mz-slash absolute bottom-full left-0 z-50 mb-2 max-h-64 w-full max-w-md overflow-y-auto">
       {asking || results.map((e, i) => row(e, i, "mz-slash-row", (
         <>
-          {e.kind === "builtin" ? <ClipboardList size={13} /> : e.kind === "skill" ? <Sparkles size={13} /> : e.kind === "run" ? <Play size={13} /> : e.kind === "prompt" ? <Terminal size={13} /> : <FileText size={13} />}
+          {e.kind === "builtin" ? <ClipboardList size={14} /> : e.kind === "skill" ? <Sparkles size={14} /> : e.kind === "run" ? <Play size={14} /> : e.kind === "prompt" ? <Terminal size={14} /> : <FileText size={14} />}
           <span className="nm">{slashed(e) ? "/" : ""}{entryLabel(e)}</span>
           <span className="ds">{entryDetail(e)}</span>
           {!slashed(e) && <span className="src">{kindOf(e)}</span>}

@@ -27,7 +27,7 @@ export interface ExportHost {
   /** drag out a box on the board; null when let go of */
   pickRegion?: () => Promise<Box | null>;
 }
-const MARGINS: [number, string][] = [[0, "None"], [24, "S"], [48, "M"], [96, "L"]];
+const MARGINS: [number, string][] = [[0, "None"], [24, "Small"], [48, "Medium"], [96, "Large"]];
 const PAPERS: [Paper, string][] = [["actual", "Actual size"], ["a4", "A4"], ["a3", "A3"], ["letter", "Letter"]];
 const SCALES: [number, string][] = [[1, "1×"], [2, "2×"], [3, "3×"], [4, "4×"]];
 const DPIS: [number, string][] = [[150, "150 dpi"], [200, "200 dpi"], [300, "300 dpi"]];
@@ -161,10 +161,10 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
 
   /** One choice of a few, side by side. */
   const seg = <T extends string | number>(label: string, opts: readonly (readonly [T, string, string?])[], v: T, pickOne: (v: T) => void, across = true) => (
-    <div role="radiogroup" aria-label={label} onKeyDown={radioKeys} className={`flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg)] p-0.5 ${across ? "" : "w-fit"}`}>
-      {opts.map(([k, l, off]) => (
+    <div role="radiogroup" aria-label={label} onKeyDown={radioKeys} className={`gap-0.5 rounded-lg bg-[var(--color-bg)] p-0.5 ${opts.length > 4 ? "grid grid-cols-6" : "flex flex-wrap"} ${across ? "" : "w-fit"}`}>
+      {opts.map(([k, l, off], i) => (
         <button key={k} type="button" role="radio" aria-checked={v === k} tabIndex={v === k ? 0 : -1} disabled={!!off} title={off || undefined} onClick={() => pickOne(k)}
-          className={`whitespace-nowrap rounded-md py-1 coarse:min-h-9 ${across ? "flex-1 px-2" : "px-3"} ${v === k ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] font-medium text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"} disabled:pointer-events-none disabled:opacity-40`}>{l}</button>
+          className={`whitespace-nowrap rounded-md py-1 coarse:min-h-11 ${opts.length > 4 ? (opts.length % 3 && i >= opts.length - (opts.length % 3) ? (opts.length % 3 === 2 ? "col-span-3" : "col-span-6") : "col-span-2") + " px-1" : across ? "flex-1 px-2" : "px-3"} ${v === k ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] font-medium text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"} disabled:pointer-events-none disabled:opacity-40`}>{l}</button>
       ))}
     </div>
   );
@@ -199,7 +199,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
         <div className="flex w-[300px] shrink-0 flex-col border-l border-[var(--color-border)] narrow:min-h-0 narrow:w-full narrow:flex-1 narrow:border-l-0 narrow:border-t">
           <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
             {row("What to export", seg("What to export", areas, usable, (a) => (a === "region" && !region ? void pick() : setArea(a))))}
-            {usable === "region" && region && <div className="flex items-center gap-2"><span className="flex-1 tabular-nums">{Math.round((region[2] - region[0]) * MM)} × {Math.round((region[3] - region[1]) * MM)} mm of the board</span><button type="button" onClick={() => void pick()} className="rounded-md border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)] coarse:min-h-9">Draw again</button></div>}
+            {usable === "region" && region && <div className="flex items-center gap-2"><span className="flex-1 tabular-nums">{Math.round((region[2] - region[0]) * MM)} × {Math.round((region[3] - region[1]) * MM)} mm of the board</span><button type="button" onClick={() => void pick()} className="rounded-md border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)] coarse:min-h-11">Draw again</button></div>}
             {(usable === "board" || usable === "page" || usable === "selection") && row("Margin", seg("Margin", MARGINS, margin, (boardExportMargin) => set({ boardExportMargin })))}
             {pdf && row("Paper", seg("Paper", PAPERS, paper, (boardExportPaper) => set({ boardExportPaper })))}
             {pdf && row("Picture sharpness", seg("Picture sharpness", DPIS, dpi, (boardExportDpi) => set({ boardExportDpi })))}
@@ -209,12 +209,12 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
             {pdf && <p className="leading-relaxed text-[var(--color-text-muted)]">Light pages, as they print. Ink, lines and words stay sharp at any zoom.</p>}
             <p aria-live="polite" className="font-medium tabular-nums leading-relaxed">{sizeOf(format, sheets, scale, paper)}</p>
             <label className="mt-auto flex flex-col gap-1.5"><span className="text-[var(--color-text-muted)]">File name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} autoComplete="off" className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] coarse:min-h-10" />
+              <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} autoComplete="off" className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] coarse:min-h-11" />
             </label>
           </div>
           <div className="flex shrink-0 justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
-            <button type="button" onClick={onClose} className="rounded-md px-3 py-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-10">Cancel</button>
-            <button type="submit" disabled={busy || !sheets.length || !name.replace(EXT, "").trim()} className="rounded-md bg-[var(--color-accent)] px-4 py-1.5 font-medium text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-10">{busy ? "Saving…" : "Save…"}</button>
+            <button type="button" onClick={onClose} className="rounded-md px-3 py-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11">Cancel</button>
+            <button type="submit" disabled={busy || !sheets.length || !name.replace(EXT, "").trim()} className="rounded-md bg-[var(--color-accent)] px-4 py-1.5 font-medium text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-11">{busy ? "Saving…" : "Save…"}</button>
           </div>
         </div>
       </form>
