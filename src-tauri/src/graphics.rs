@@ -134,6 +134,12 @@ pub async fn started_ok(db: &sqlx::SqlitePool, dir: &Path) {
     }
 }
 
+/// A second launch writes the marker in `apply_at_start` and then hands over to the running app, which never gets to
+/// clear it: the running app does that here, or the next real start would count as a failed one and reset the choice.
+pub fn handed_over(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(TRYING));
+}
+
 /// After a settings write: copy the choice to the mirror file. A new choice clears an old failure note.
 pub async fn mirror(db: &sqlx::SqlitePool, dir: &Path) {
     let now = crate::limit_resume::app_setting(db, "graphics").await;
@@ -212,6 +218,16 @@ mod tests {
         assert_eq!(read_choice(d.path()), Mode::Auto);
         assert!(d.path().join(FAILED).exists());
         assert!(!d.path().join(TRYING).exists());
+    }
+
+    #[test]
+    fn a_launch_handed_to_the_running_app_is_not_a_failed_start() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(CHOICE), "card").unwrap();
+        assert_eq!(decide(d.path(), None, false), Some("--force_high_performance_gpu")); // the second launch
+        handed_over(d.path()); // the running app is told
+        assert_eq!(decide(d.path(), None, false), Some("--force_high_performance_gpu"), "choice kept");
+        assert!(!d.path().join(FAILED).exists());
     }
 
     #[test]

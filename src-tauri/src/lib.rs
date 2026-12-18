@@ -223,6 +223,8 @@ pub fn run() {
                 if app.try_state::<AppState>().is_none() {
                     return;
                 }
+                // This launch wrote the graphics "trying" marker before handing over; it is not a start.
+                graphics::handed_over(&app.state::<AppState>().app_data_dir);
                 // Double-clicking the app again means "show me MultiZone", which
                 // in browser mode is a tab rather than the window.
                 if remote::local::browser_mode() {

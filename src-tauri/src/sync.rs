@@ -122,8 +122,15 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
             continue;
         }
         let deleted = row.is_none();
-        if tbl == "boards" && row.as_ref().is_some_and(|r| serde_json::to_string(r).map_or(0, |s| s.len()) > board_max()) {
-            continue;
+        if tbl == "boards" {
+            // Its pictures beside it go over inline (below), so they weigh here as they always did.
+            let beside = match row.as_ref().and_then(|r| r.get("items")).and_then(Value::as_str) {
+                Some(items) => crate::commands::boards::pictures_beside(db, &id, items).await?,
+                None => 0,
+            };
+            if row.as_ref().is_some_and(|r| serde_json::to_string(r).map_or(0, |s| s.len()).saturating_add(beside) > board_max()) {
+                continue;
+            }
         }
         let mut row = row;
         if let Some(Value::String(items)) = row.as_mut().filter(|_| tbl == "boards").and_then(|r| r.get_mut("items")) {
@@ -1066,6 +1073,18 @@ mod tests {
         assert_eq!(ids(&c, "SELECT id FROM boards ORDER BY id").await, vec!["b", "full"]);
         assert!(ids(&c, "SELECT id FROM board_versions").await.is_empty());
         assert!(ids(&c, "SELECT board_id FROM board_audio").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_board_whose_pictures_beside_it_are_huge_is_not_sent() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        let h = "a".repeat(64);
+        board(&p, "pics", &format!("[{{\"t\":\"image\",\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"src\":\"blob:{h}\"}}]"), 1).await;
+        sqlx::query("INSERT INTO board_blobs (board_id, hash, data) VALUES ('pics', ?1, ?2)").bind(&h).bind("Q".repeat(board_max() + 1)).execute(&p).await.unwrap();
+        board(&p, "small", "[1]", 1).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&c, "SELECT id FROM boards ORDER BY id").await, vec!["small"]);
     }
 
     fn row(tbl: &str, id: &str, updated: i64) -> Change {
