@@ -904,6 +904,8 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     let share = start(db, &chat_id, cap_usd, hours).await?;
     sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
     if named {
+        let (items, found) = crate::commands::boards::shelve_text(items); // its pictures stay beside it
+        crate::commands::boards::keep_pictures(&mut *db.acquire().await?, board_id, &items, &found).await?;
         sqlx::query("UPDATE boards SET items = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
             .bind(board_id)
             .bind(items)

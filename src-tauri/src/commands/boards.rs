@@ -142,14 +142,15 @@ fn size_now(bytes: usize) -> Value {
     json!({ "bytes": bytes, "limit": LIMIT_MB.load(std::sync::atomic::Ordering::Relaxed) })
 }
 
-/// `size_now` with what takes the room: pictures and everything else in the items (ink, shapes, notes), and the recording's.
-fn size_split(items: &str, recordings: i64) -> Value {
+/// `size_now` with what takes the room: pictures (`beside`: those kept beside the board, which don't count towards its
+/// limit), everything else in the items (ink, shapes, notes), and the recording's.
+fn size_split(items: &str, recordings: i64, beside: usize) -> Value {
     #[derive(serde::Deserialize)]
     struct T<'a> { #[serde(borrow)] t: &'a str }
     let list: Vec<&RawValue> = serde_json::from_str(items).unwrap_or_default();
     let pictures: usize = list.iter().filter(|i| serde_json::from_str::<T>(i.get()).is_ok_and(|t| t.t == "image")).map(|i| i.get().len() + 1).sum();
     let mut v = size_now(items.len());
-    v["pictures"] = json!(pictures);
+    v["pictures"] = json!(pictures + beside);
     v["ink"] = json!(items.len().saturating_sub(pictures));
     v["recordings"] = json!(recordings);
     v
@@ -195,7 +196,8 @@ pub struct BoardView {
     strokes: Option<Box<RawValue>>,
 }
 
-pub async fn view(db: &SqlitePool, id: &str, strokes: bool) -> AppResult<BoardView> {
+/// `refs`: the items' pictures as `blob:<hash>` (`picture` has each), for a client that takes them so; else inline.
+pub async fn view(db: &SqlitePool, id: &str, strokes: bool, refs: bool) -> AppResult<BoardView> {
     let mut joined = crate::remote::joined::get(db, id).await;
     if let Some(j) = joined.as_ref().filter(|j| !j.ended) {
         if crate::remote::joined::fetch(db, j).await.is_err() {
@@ -204,13 +206,15 @@ pub async fn view(db: &SqlitePool, id: &str, strokes: bool) -> AppResult<BoardVi
     }
     let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
     let mut row = row.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
-    let raw = std::mem::replace(&mut row.5, "[]".into());
+    let mut raw = std::mem::replace(&mut row.5, "[]".into());
+    if joined.is_none() { raw = move_over(db, id, raw).await; } // a joined board is the host's, kept as it sends it
     let mut board = board(row, false);
     board.joined = joined.as_ref().map(crate::remote::joined::view);
+    let audio: Option<i64> = sqlx::query_scalar("SELECT length(src) FROM board_audio WHERE board_id = ?").bind(id).fetch_optional(db).await?;
+    board.size = Some(size_split(&raw, audio.unwrap_or(0), pictures_beside(db, id, &raw).await?));
+    if !refs { raw = inflate(db, id, raw).await?; }
     let items = RawValue::from_string(raw).unwrap_or_else(|_| empty_list()); // unreadable reads as empty, as `get` has it
     let strokes = strokes.then(|| strokes_of(items.get()));
-    let audio: Option<i64> = sqlx::query_scalar("SELECT length(src) FROM board_audio WHERE board_id = ?").bind(id).fetch_optional(db).await?;
-    board.size = Some(size_split(items.get(), audio.unwrap_or(0)));
     Ok(BoardView { board, items, strokes })
 }
 
@@ -239,7 +243,8 @@ fn strokes_of(items: &str) -> Box<RawValue> {
 
 /// Only what changed since `since` (when the tab's list was `of` items long), as `itemsSince`, when every write in
 /// between is still known; `None` when it isn't, or for a joined board, which is always read whole.
-pub async fn changes_since(db: &SqlitePool, id: &str, since: i64, of: usize) -> AppResult<Option<Board>> {
+/// `refs` as `view` has it.
+pub async fn changes_since(db: &SqlitePool, id: &str, since: i64, of: usize, refs: bool) -> AppResult<Option<Board>> {
     if crate::remote::joined::get(db, id).await.is_some() { return Ok(None); }
     let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM boards WHERE id = ?")).bind(id).fetch_optional(db).await?;
     let mut r = row.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
@@ -248,14 +253,19 @@ pub async fn changes_since(db: &SqlitePool, id: &str, since: i64, of: usize) -> 
     r.5 = "[]".into();
     let mut b = board(r, false);
     b.size = Some(size_now(bytes));
-    b.items_since = steps.iter().map(|d| serde_json::value::RawValue::from_string(d.to_string()).ok()).collect();
+    let mut since = Vec::with_capacity(steps.len());
+    for d in steps {
+        let d = if refs { d.to_string() } else { inflate(db, id, d.to_string()).await? };
+        since.push(serde_json::value::RawValue::from_string(d).ok());
+    }
+    b.items_since = since.into_iter().collect();
     Ok(b.items_since.is_some().then_some(b))
 }
 
 /// `get`, or only what changed since `since` (`of` items long) when that is known (`changes_since`).
 pub async fn get_since(db: &SqlitePool, id: &str, since: Option<i64>, of: Option<u64>) -> AppResult<Board> {
     if let (Some(since), Some(of)) = (since, of.and_then(|n| usize::try_from(n).ok())) {
-        if let Some(b) = changes_since(db, id, since, of).await? { return Ok(b); }
+        if let Some(b) = changes_since(db, id, since, of, false).await? { return Ok(b); }
     }
     get(db, id).await
 }
@@ -268,11 +278,11 @@ pub enum BoardRead {
     Whole(BoardView),
 }
 
-pub async fn read(db: &SqlitePool, id: &str, since: Option<i64>, of: Option<u64>, strokes: bool) -> AppResult<BoardRead> {
+pub async fn read(db: &SqlitePool, id: &str, since: Option<i64>, of: Option<u64>, strokes: bool, refs: bool) -> AppResult<BoardRead> {
     if let (Some(since), Some(of)) = (since, of.and_then(|n| usize::try_from(n).ok())) {
-        if let Some(b) = changes_since(db, id, since, of).await? { return Ok(BoardRead::Changes(b)); }
+        if let Some(b) = changes_since(db, id, since, of, refs).await? { return Ok(BoardRead::Changes(b)); }
     }
-    Ok(BoardRead::Whole(view(db, id, strokes).await?))
+    Ok(BoardRead::Whole(view(db, id, strokes, refs).await?))
 }
 
 /// The board as this app holds it (for a joined board, the copy, at the host's revision).
@@ -281,7 +291,10 @@ async fn local(db: &SqlitePool, id: &str, joined: Option<&crate::remote::joined:
         .bind(id)
         .fetch_optional(db)
         .await?;
-    let mut b = row.map(|r| board(r, true)).ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    let mut r = row.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    if joined.is_none() { r.5 = move_over(db, id, r.5).await; }
+    r.5 = inflate(db, id, r.5).await?; // every reader in the app takes pictures inline
+    let mut b = board(r, true);
     b.joined = joined.map(crate::remote::joined::view);
     Ok(b)
 }
@@ -304,9 +317,9 @@ pub(crate) fn items_text_over(items: &Value, was: usize) -> AppResult<String> {
     }
     full(items.to_string(), was)
 }
-/// The items' text, unless it is more than a board holds (or than it held already).
+/// The items' text, unless it is more than a board holds (or than it held already). Its pictures don't count: they are kept beside it.
 fn full(text: String, was: usize) -> AppResult<String> {
-    room(text.len(), max_bytes(), was)?;
+    room(stored_len(&text), max_bytes(), was)?;
     Ok(text)
 }
 
@@ -541,6 +554,7 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let unit = one_of(body, "unit", UNITS)?.unwrap_or_else(|| "px".into());
     let scale = scale_of(body)?.unwrap_or(1.0);
     let pages = pages_text(body, 0)?.unwrap_or_else(|| "[]".into());
+    let (items, found) = shelve_text(items);
     let id = super::new_id();
     let now = super::now_ts();
     sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -559,6 +573,10 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
         .bind(now)
         .execute(db)
         .await?;
+    if let Err(e) = keep_pictures(&mut *db.acquire().await?, &id, &items, &found).await {
+        sqlx::query("DELETE FROM boards WHERE id = ?").bind(&id).execute(db).await?; // nothing half made
+        return Err(e);
+    }
     get(db, &id).await
 }
 
@@ -604,15 +622,14 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
         Some(d) => { let (t, step, of) = spliced(&current, d, body.get("itemsOf").and_then(Value::as_u64))?; (Some(t), Some((step, of))) }
         None => (merged_items(&current, body)?, None),
     };
-    if items.is_some() && crate::remote::share::board_shared(db, id).await {
+    let shared = items.is_some() && crate::remote::share::board_shared(db, id).await;
+    if shared {
         // Shared: every item keeps a `u` of its own, which the merge goes by.
         sent = None; // what was sent may have been given ids: worked out from the list as written
         items = items.map(|t| {
             let mut v: Vec<Value> = serde_json::from_str(&t).unwrap_or_default();
             if crate::remote::share::with_ids(&mut v) { Value::Array(v).to_string() } else { t }
         });
-        let now = items.as_ref().map_or(0, String::len);
-        if now > current.len() { fits_shared(now)?; } // one that is over already may still be made smaller
     }
     if let (Some(p), None) = (&pages, &items) {
         // Pages written without items: what sat on a page that is gone goes with it.
@@ -621,9 +638,19 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
         let kept: Vec<&Value> = all.iter().filter(|i| i["pg"].as_str().map_or(true, |g| keep.iter().any(|k| k == g))).collect();
         if kept.len() < all.len() { items = Some(serde_json::to_string(&kept).unwrap_or_default()); }
     }
+    // Pictures out of the items and beside the board, in what is written and in what is handed on to open tabs.
+    let mut found = vec![];
+    if let Some(t) = items.take() { let (t, f) = shelve_text(t); items = Some(t); found = f; }
+    if let Some((step, of)) = sent.take() { sent = Some((shelve_text(step).0, of)); }
+    if let (true, Some(t)) = (shared, &items) {
+        // A friend's older app holds the pictures inline: that is what has to fit.
+        let now = whole_len(db, id, t, &found).await?;
+        if now > whole_len(db, id, &current, &[]).await? { fits_shared(now)?; } // one that is over already may still be made smaller
+    }
     if items.as_deref().is_some_and(|n| n != current) {
         snapshot(db, id, "", &current, &current_pages, false).await?;
     }
+    if let Some(t) = &items { keep_pictures(&mut *db.acquire().await?, id, t, &found).await?; }
     let done: Option<(i64,)> = sqlx::query_as(
         "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
          paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), \
@@ -700,42 +727,271 @@ fn thin(rows: &[(String, i64, bool)], now: i64) -> Vec<String> {
 const HISTORY_BYTES: i64 = 48_000_000;
 const BLOB_MIN: usize = 2048;
 
-/// Swap every picture's data URL for `blob:<hash>` (storing it once); `None` when the text is not item JSON.
-async fn shelve_images(db: &SqlitePool, id: &str, items: &str) -> AppResult<String> {
-    use sha2::{Digest, Sha256};
-    let Ok(mut v) = serde_json::from_str::<Value>(items) else { return Ok(items.to_string()) };
-    let mut found = Vec::new();
-    for it in v.as_array_mut().into_iter().flatten() {
-        if let Some(src) = it["src"].as_str().filter(|s| it["t"] == "image" && s.len() >= BLOB_MIN && s.starts_with("data:")) {
-            let hash = format!("{:x}", Sha256::digest(src.as_bytes()));
-            found.push((hash.clone(), src.to_string()));
-            it["src"] = json!(format!("blob:{hash}"));
-        }
-    }
-    if found.is_empty() {
-        return Ok(items.to_string());
-    }
-    for (hash, data) in found {
-        sqlx::query("INSERT OR IGNORE INTO board_blobs (board_id, hash, data) VALUES (?, ?, ?)").bind(id).bind(hash).bind(data).execute(db).await?;
-    }
-    Ok(v.to_string())
+// ── Pictures beside the board (R30 option B, docs/designs/r30-board-limits.md) ──
+// A picture's data URL is kept once in `board_blobs` by its sha256, and the items hold `"src":"blob:<sha256>"` in its place,
+// as versions always did: a board is its ink, so a save or an open moves kilobytes, not every picture again. The items stay
+// text: a picture is found and swapped where it sits, nothing is parsed and written out again, so one read back is byte for
+// byte the one saved. Whoever reads a board gets its pictures inline (`inflate`) unless it says it takes references (the window).
+
+const REF: &str = "blob:";
+const REF_LEN: usize = 5 + 64;
+/// A picture neither the board nor a version refers to is dropped this long after that is first seen: an undo in a tab
+/// still open may bring it back.
+const BLOB_GRACE_MS: i64 = 7 * DAY_MS;
+
+/// Whether `"src":` ends just before byte `q`, the opening quote of a value.
+fn after_src_key(b: &[u8], q: usize) -> bool {
+    let ws = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r');
+    let mut k = q;
+    while k > 0 && ws(b[k - 1]) { k -= 1; }
+    if k == 0 || b[k - 1] != b':' { return false; }
+    k -= 1;
+    while k > 0 && ws(b[k - 1]) { k -= 1; }
+    k >= 5 && &b[k - 5..k] == b"\"src\""
 }
 
-/// The reverse of `shelve_images`.
-async fn unshelve_images(db: &SqlitePool, id: &str, items: &str) -> AppResult<String> {
-    if !items.contains("\"blob:") {
-        return Ok(items.to_string());
+/// Each `"src"` value in the items' text that starts with `prefix`, as the byte range inside its quotes. One with an
+/// escape in it is left alone: its text is not its value.
+fn srcs<'a>(text: &'a str, prefix: &str) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let (b, pat) = (text.as_bytes(), format!("\"{prefix}"));
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        while let Some(i) = text[from..].find(&pat) {
+            let start = from + i + 1;
+            from = start;
+            if !after_src_key(b, start - 1) { continue; }
+            let n = text[start..].find('"')?; // memchr: a picture is megabytes
+            if b[start..start + n].contains(&b'\\') { from = start + n + 1; continue; }
+            from = start + n + 1;
+            return Some((start, start + n));
+        }
+        None
+    })
+}
+
+fn is_hash(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The fingerprints the items' pictures refer to, each once.
+fn refs_in(text: &str) -> Vec<&str> {
+    let mut seen = std::collections::HashSet::new();
+    srcs(text, REF).map(|(a, z)| &text[a + REF.len()..z]).filter(|h| is_hash(h) && seen.insert(*h)).collect()
+}
+
+/// Every `blob:<hash>` anywhere in a text, keys or not: what may not be cleared away (looser than `refs_in` on purpose).
+fn mentions(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices(REF).filter_map(|(i, _)| text.get(i + REF.len()..i + REF_LEN)).filter(|h| is_hash(h))
+}
+
+/// A picture inline in the items (a data URL of `BLOB_MIN` or more).
+fn inline_pictures(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    srcs(text, "data:").filter(|(a, z)| z - a >= BLOB_MIN)
+}
+
+/// What the items weigh with their pictures beside them: what counts towards a board's limit.
+fn stored_len(text: &str) -> usize {
+    text.len() - inline_pictures(text).map(|(a, z)| z - a - REF_LEN).sum::<usize>()
+}
+
+/// The items with every inline picture out, `blob:<hash>` in its place, and each picture once.
+pub(crate) fn shelve_text(text: String) -> (String, Vec<(String, String)>) {
+    use sha2::{Digest, Sha256};
+    let (mut out, mut last, mut found) = (String::new(), 0, Vec::<(String, String)>::new());
+    for (a, z) in inline_pictures(&text) {
+        let data = &text[a..z];
+        let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
+        out.push_str(&text[last..a]);
+        out.push_str(REF);
+        out.push_str(&hash);
+        last = z;
+        if !found.iter().any(|(h, _)| *h == hash) { found.push((hash, data.to_string())); }
     }
-    let Ok(mut v) = serde_json::from_str::<Value>(items) else { return Ok(items.to_string()) };
-    for it in v.as_array_mut().into_iter().flatten() {
-        if let Some(hash) = it["src"].as_str().and_then(|s| s.strip_prefix("blob:")).map(str::to_string) {
-            let d: Option<(String,)> = sqlx::query_as("SELECT data FROM board_blobs WHERE board_id = ? AND hash = ?").bind(id).bind(hash).fetch_optional(db).await?;
-            if let Some((d,)) = d {
-                it["src"] = json!(d);
+    if last == 0 { return (text, found); }
+    out.push_str(&text[last..]);
+    (out, found)
+}
+
+/// The items with the pictures in `got` put back in place of their references.
+fn inflate_with(text: &str, got: &std::collections::HashMap<String, String>) -> String {
+    let (mut out, mut last) = (String::new(), 0);
+    for (a, z) in srcs(text, REF) {
+        let Some(d) = got.get(&text[a + REF.len()..z]) else { continue };
+        out.push_str(&text[last..a]);
+        if d.bytes().any(|c| c == b'"' || c == b'\\' || c < 0x20) {
+            let q = serde_json::to_string(d).unwrap_or_default(); // only a version from before 0.23.9 could hold one
+            out.push_str(&q[1..q.len().saturating_sub(1)]);
+        } else {
+            out.push_str(d);
+        }
+        last = z;
+    }
+    if last == 0 { return text.to_string(); }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// The pictures `hashes` stand for: this board's, else any board's (the same fingerprint is the same picture).
+async fn blobs_of(c: &mut sqlx::SqliteConnection, id: &str, hashes: &[&str]) -> AppResult<std::collections::HashMap<String, String>> {
+    let mut got = std::collections::HashMap::new();
+    for part in hashes.chunks(400) {
+        let marks = vec!["?"; part.len()].join(",");
+        let sql = format!("SELECT hash, data FROM board_blobs WHERE board_id = ? AND hash IN ({marks})");
+        let mut q = sqlx::query_as::<_, (String, String)>(&sql).bind(id);
+        for h in part { q = q.bind(*h); }
+        got.extend(q.fetch_all(&mut *c).await?);
+        let rest: Vec<&&str> = part.iter().filter(|h| !got.contains_key(**h)).collect();
+        if rest.is_empty() { continue; }
+        let marks = vec!["?"; rest.len()].join(",");
+        let sql = format!("SELECT hash, data FROM board_blobs WHERE hash IN ({marks}) GROUP BY hash");
+        let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+        for h in rest { q = q.bind(&**h); }
+        got.extend(q.fetch_all(&mut *c).await?);
+    }
+    Ok(got)
+}
+
+/// The items with their pictures inline, as a client that knows nothing of references reads them.
+pub(crate) async fn inflate_on(c: &mut sqlx::SqliteConnection, id: &str, text: String) -> AppResult<String> {
+    let refs = refs_in(&text);
+    if refs.is_empty() { return Ok(text); }
+    let got = blobs_of(c, id, &refs).await?;
+    Ok(inflate_with(&text, &got))
+}
+pub(crate) async fn inflate(db: &SqlitePool, id: &str, text: String) -> AppResult<String> {
+    inflate_on(&mut *db.acquire().await?, id, text).await
+}
+
+/// Keep `found` beside board `id`, and every picture its items refer to: one pasted from another board is copied from
+/// there. A reference no board has is refused, as the save would lose that picture.
+pub(crate) async fn keep_pictures(c: &mut sqlx::SqliteConnection, id: &str, stored: &str, found: &[(String, String)]) -> AppResult<()> {
+    for (h, d) in found {
+        // One kept already is not written again (a client that sends pictures inline sends them on every save).
+        sqlx::query("INSERT INTO board_blobs (board_id, hash, data) VALUES (?, ?, ?) ON CONFLICT(board_id, hash) DO UPDATE SET gone_at = NULL WHERE gone_at IS NOT NULL").bind(id).bind(h).bind(d).execute(&mut *c).await?;
+    }
+    let refs = refs_in(stored);
+    for part in refs.chunks(400) {
+        let marks = vec!["?"; part.len()].join(",");
+        // Seen again first, so a clear-away that has not run yet no longer can (it only takes a row still marked).
+        let sql = format!("UPDATE board_blobs SET gone_at = NULL WHERE board_id = ? AND gone_at IS NOT NULL AND hash IN ({marks})");
+        let mut q = sqlx::query(&sql).bind(id);
+        for h in part { q = q.bind(*h); }
+        q.execute(&mut *c).await?;
+        let sql = format!("SELECT hash FROM board_blobs WHERE board_id = ? AND hash IN ({marks})");
+        let mut q = sqlx::query_scalar::<_, String>(&sql).bind(id);
+        for h in part { q = q.bind(*h); }
+        let have: std::collections::HashSet<String> = q.fetch_all(&mut *c).await?.into_iter().collect();
+        for h in part.iter().filter(|h| !have.contains(**h)) {
+            let n = sqlx::query("INSERT INTO board_blobs (board_id, hash, data) SELECT ?1, hash, data FROM board_blobs WHERE hash = ?2 LIMIT 1").bind(id).bind(*h).execute(&mut *c).await?.rows_affected();
+            if n == 0 {
+                return Err(AppError::Invalid(format!("a picture in this save (src blob:{h}) is not kept in this app any more: send it as a data URL")));
             }
         }
     }
-    Ok(v.to_string())
+    Ok(())
+}
+
+/// What the pictures beside the board weigh, each once.
+async fn pictures_beside(db: &SqlitePool, id: &str, stored: &str) -> AppResult<usize> {
+    let refs = refs_in(stored);
+    let mut n = 0i64;
+    for part in refs.chunks(400) {
+        let marks = vec!["?"; part.len()].join(",");
+        let sql = format!("SELECT COALESCE(SUM(length(data)), 0) FROM board_blobs WHERE board_id = ? AND hash IN ({marks})");
+        let mut q = sqlx::query_scalar::<_, i64>(&sql).bind(id);
+        for h in part { q = q.bind(*h); }
+        n += q.fetch_one(db).await?;
+    }
+    Ok(n.max(0) as usize)
+}
+
+/// What the items weigh with every picture inline, as an app from before 0.23.9 holds them (a shared board's limit).
+async fn whole_len(db: &SqlitePool, id: &str, stored: &str, found: &[(String, String)]) -> AppResult<usize> {
+    let refs = refs_in(stored);
+    if refs.is_empty() { return Ok(stored.len()); }
+    let mut sizes: std::collections::HashMap<String, usize> = found.iter().map(|(h, d)| (h.clone(), d.len())).collect();
+    for part in refs.chunks(400) {
+        let marks = vec!["?"; part.len()].join(",");
+        let sql = format!("SELECT hash, length(data) FROM board_blobs WHERE board_id = ? AND hash IN ({marks})");
+        let mut q = sqlx::query_as::<_, (String, i64)>(&sql).bind(id);
+        for h in part { q = q.bind(*h); }
+        for (h, l) in q.fetch_all(db).await? { sizes.entry(h).or_insert(l.max(0) as usize); }
+    }
+    Ok(srcs(stored, REF).fold(stored.len(), |n, (a, z)| n + sizes.get(&stored[a + REF.len()..z]).map_or(0, |l| l.saturating_sub(z - a))))
+}
+
+/// A board from before pictures were kept beside it, moved over on its first read here: in one transaction, kept only
+/// when the board reads back exactly as it was; otherwise it stays as it was (and is tried again on its next read).
+async fn move_over(db: &SqlitePool, id: &str, items: String) -> String {
+    if inline_pictures(&items).next().is_none() { return items; }
+    match try_move_over(db, id, &items).await {
+        Ok(Some(moved)) => moved,
+        Ok(None) => items,
+        Err(e) => { tracing::warn!("board {id}: pictures not moved beside it: {e}"); items }
+    }
+}
+async fn try_move_over(db: &SqlitePool, id: &str, old: &str) -> AppResult<Option<String>> {
+    let (new, found) = shelve_text(old.to_string());
+    let mut tx = db.begin().await?;
+    keep_pictures(&mut tx, id, &new, &found).await?;
+    // Its revision stays: what it holds is the same, so open tabs and the phone carry on as they were.
+    if sqlx::query("UPDATE boards SET items = ?2 WHERE id = ?1 AND items = ?3").bind(id).bind(&new).bind(old).execute(&mut *tx).await?.rows_affected() == 0 {
+        return Ok(None); // written meanwhile: that write moved them
+    }
+    let back: String = sqlx::query_scalar("SELECT items FROM boards WHERE id = ?").bind(id).fetch_one(&mut *tx).await?;
+    if inflate_on(&mut tx, id, back).await? != old {
+        tracing::warn!("board {id}: its pictures did not read back the same; left as it was");
+        return Ok(None); // dropped: rolled back
+    }
+    tx.commit().await?;
+    Ok(Some(new))
+}
+
+/// Clear away the pictures nothing refers to any more, `BLOB_GRACE_MS` after that is first seen; one referred to again stays.
+async fn tidy_pictures(db: &SqlitePool, id: &str, now: i64) -> AppResult<()> {
+    let texts: Vec<String> = sqlx::query_scalar("SELECT items FROM boards WHERE id = ?1 UNION ALL SELECT items FROM board_versions WHERE board_id = ?1").bind(id).fetch_all(db).await?;
+    let used: std::collections::HashSet<&str> = texts.iter().flat_map(|t| mentions(t)).collect();
+    let rows: Vec<(String, Option<i64>)> = sqlx::query_as("SELECT hash, gone_at FROM board_blobs WHERE board_id = ?").bind(id).fetch_all(db).await?;
+    for (h, gone) in rows {
+        let q = match (used.contains(h.as_str()), gone) {
+            (true, Some(_)) => sqlx::query("UPDATE board_blobs SET gone_at = NULL WHERE board_id = ? AND hash = ?").bind(id).bind(&h),
+            (false, None) => sqlx::query("UPDATE board_blobs SET gone_at = ? WHERE board_id = ? AND hash = ? AND gone_at IS NULL").bind(now).bind(id).bind(&h),
+            // Only while still marked: a save that refers to it again unmarks it first (`keep_pictures`).
+            (false, Some(t)) if now - t >= BLOB_GRACE_MS => sqlx::query("DELETE FROM board_blobs WHERE board_id = ? AND hash = ? AND gone_at <= ?").bind(id).bind(&h).bind(now - BLOB_GRACE_MS),
+            _ => continue,
+        };
+        q.execute(db).await?;
+    }
+    Ok(())
+}
+
+/// The most one picture may weigh as a data URL.
+const MAX_PICTURE: usize = 64 << 20;
+
+/// A picture put beside board `id` before an item refers to it (the window does this as you paste, so a save of the board
+/// never carries it): `{src: a data:image/… URL}` → `{hash, src: "blob:<hash>"}`, what the item's `src` is then.
+pub async fn put_picture(db: &SqlitePool, id: &str, src: &str) -> AppResult<Value> {
+    use sha2::{Digest, Sha256};
+    if crate::remote::joined::get(db, id).await.is_some() {
+        return Err(AppError::Invalid("a joined board's pictures go to its host with the save: put them in the items".into()));
+    }
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    if !src.starts_with("data:image/") || src.len() < BLOB_MIN || src.bytes().any(|c| c == b'"' || c == b'\\' || c < 0x20) {
+        return Err(AppError::Invalid(format!("src must be a picture as a data URL (data:image/…;base64,…) of at least {BLOB_MIN} characters; a smaller one goes in the items")));
+    }
+    if src.len() > MAX_PICTURE {
+        return Err(AppError::Invalid(format!("the picture is {} MB; one may be at most {} MB", src.len() >> 20, MAX_PICTURE >> 20)));
+    }
+    let hash = format!("{:x}", Sha256::digest(src.as_bytes()));
+    keep_pictures(&mut *db.acquire().await?, id, "", &[(hash.clone(), src.to_string())]).await?;
+    Ok(json!({ "hash": hash, "src": format!("{REF}{hash}") }))
+}
+
+/// A picture beside any board, by its fingerprint: `{hash, src}` (`GET /api/boards/pictures/:hash`).
+pub async fn picture(db: &SqlitePool, hash: &str) -> AppResult<Value> {
+    if !is_hash(hash) { return Err(AppError::Invalid("a picture's fingerprint is 64 hex characters (the part after blob:)".into())); }
+    let d: Option<String> = sqlx::query_scalar("SELECT data FROM board_blobs WHERE hash = ? LIMIT 1").bind(hash).fetch_optional(db).await?;
+    d.map(|src| json!({ "hash": hash, "src": src })).ok_or_else(|| AppError::NotFound(format!("picture {hash}")))
 }
 
 async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &str, force: bool) -> AppResult<bool> {
@@ -750,7 +1006,9 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
             return Ok(false);
         }
     }
-    let items = &shelve_images(db, id, items).await?;
+    let (shelved, found) = shelve_text(items.to_string());
+    keep_pictures(&mut *db.acquire().await?, id, "", &found).await?; // a board not yet moved over: its pictures, for the version
+    let items = &shelved;
     if last.is_some() {
         let same: (bool,) = sqlx::query_as("SELECT items = ?2 FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).bind(items).fetch_one(db).await?;
         if same.0 {
@@ -768,8 +1026,7 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
     // Over the byte cap: drop the oldest until it fits, keeping the newest two.
     sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id IN (SELECT id FROM (SELECT id, SUM(length(items)) OVER (ORDER BY created_at DESC, rowid DESC) AS run, ROW_NUMBER() OVER (ORDER BY created_at DESC, rowid DESC) AS n FROM board_versions WHERE board_id = ?1) WHERE run > ?2 AND n > 2)")
         .bind(id).bind(HISTORY_BYTES).execute(db).await?;
-    sqlx::query("DELETE FROM board_blobs WHERE board_id = ?1 AND NOT EXISTS (SELECT 1 FROM board_versions v WHERE v.board_id = ?1 AND instr(v.items, 'blob:' || hash) > 0)")
-        .bind(id).execute(db).await?;
+    tidy_pictures(db, id, now).await?;
     Ok(true)
 }
 
@@ -793,10 +1050,11 @@ pub async fn list_versions(db: &SqlitePool, id: &str) -> AppResult<Vec<Value>> {
 pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> AppResult<Board> {
     let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
     let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
-    let items = unshelve_images(db, id, &items).await?;
-    if crate::remote::share::board_shared(db, id).await { fits_shared(items.len())?; }
+    // The version's pictures are beside the board already: it goes back as it is kept, references and all.
+    if crate::remote::share::board_shared(db, id).await { fits_shared(whole_len(db, id, &items, &[]).await?)?; }
     let cur: (String, String) = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
     snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
+    keep_pictures(&mut *db.acquire().await?, id, &items, &[]).await?;
     sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;
     get(db, id).await
 }
@@ -806,8 +1064,7 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
 pub async fn copy_version(db: &SqlitePool, id: &str, version_id: &str, title: Option<&str>) -> AppResult<Board> {
     let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
     let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
-    let items = unshelve_images(db, id, &items).await?;
-    let b = get(db, id).await?;
+    let b = get(db, id).await?; // the new board takes the version's pictures from this one, by fingerprint (`keep_pictures`)
     let title = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| format!("{} (an earlier version)", b.title));
     let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!([]));
     create(db, &json!({ "title": title, "projectId": b.project_id, "items": parse(&items), "pages": parse(&pages), "paper": b.paper, "paperColor": b.paper_color, "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale })).await
@@ -895,8 +1152,8 @@ pub async fn list_boards(state: State<'_, AppState>, project_id: Option<String>)
 }
 
 #[tauri::command]
-pub async fn get_board(state: State<'_, AppState>, board_id: String, since: Option<i64>, of: Option<u64>) -> AppResult<BoardRead> {
-    read(&state.db, &board_id, since, of, false).await // the window reads items, never strokes
+pub async fn get_board(state: State<'_, AppState>, board_id: String, since: Option<i64>, of: Option<u64>, pictures: Option<String>) -> AppResult<BoardRead> {
+    read(&state.db, &board_id, since, of, false, pictures.as_deref() == Some("refs")).await // the window reads items, never strokes
 }
 
 #[tauri::command]
@@ -950,6 +1207,18 @@ pub async fn update_board_json(app: AppHandle, state: State<'_, AppState>, reque
     let b = update(&state.db, &id, &body).await?;
     announce(&app, &b.id, false, source.as_deref());
     Ok(b)
+}
+
+/// A picture beside a board, by its fingerprint (an item's `src` is `blob:<hash>` when the board is read with `pictures=refs`).
+#[tauri::command]
+pub async fn get_board_picture(state: State<'_, AppState>, hash: String) -> AppResult<Value> {
+    picture(&state.db, &hash).await
+}
+
+/// Put a picture beside a board before an item refers to it: `{hash, src: "blob:<hash>"}`.
+#[tauri::command]
+pub async fn put_board_picture(state: State<'_, AppState>, board_id: String, src: String) -> AppResult<Value> {
+    put_picture(&state.db, &board_id, &src).await
 }
 
 #[tauri::command]
@@ -1228,7 +1497,7 @@ mod tests {
         let pool = pool().await;
         let b = create(&pool, &json!({ "title": "B", "items": [{ "t": "note", "s": "a" }, { "t": "image", "src": "data:image/png;base64,AAAA", "x": 0, "y": 0, "w": 1, "h": 1 }] })).await.unwrap();
         sqlx::query("INSERT INTO board_audio (board_id, mime, ms, src, created_at) VALUES (?, 'audio/webm', 1, 'abcd', 1)").bind(&b.id).execute(&pool).await.unwrap();
-        let size = serde_json::to_value(view(&pool, &b.id, false).await.unwrap()).unwrap()["size"].clone();
+        let size = serde_json::to_value(view(&pool, &b.id, false, false).await.unwrap()).unwrap()["size"].clone();
         let (bytes, pictures, ink) = (size["bytes"].as_u64().unwrap(), size["pictures"].as_u64().unwrap(), size["ink"].as_u64().unwrap());
         assert!(pictures > 40 && ink > 5 && pictures + ink == bytes, "{size}");
         assert_eq!(size["recordings"], 4);
@@ -1241,16 +1510,16 @@ mod tests {
         let items = json!([{ "t": "note", "s": "a" }, { "t": "stroke", "c": "ink", "w": 2.2, "p": [0.1, 1e21, 0.30000000000000004] }]);
         let b = create(&pool, &json!({ "title": "B", "items": items })).await.unwrap();
         let full = serde_json::to_value(get(&pool, &b.id).await.unwrap()).unwrap();
-        let mut whole = serde_json::to_value(view(&pool, &b.id, true).await.unwrap()).unwrap();
+        let mut whole = serde_json::to_value(view(&pool, &b.id, true, false).await.unwrap()).unwrap();
         let size = whole.as_object_mut().unwrap().remove("size").unwrap();
         assert_eq!((size["bytes"].as_u64(), size["pictures"].as_u64(), size["recordings"].as_u64()), (Some(items.to_string().len() as u64), Some(0), Some(0)));
         assert_eq!(size["ink"], size["bytes"], "no pictures: all of it is ink");
         assert_eq!(whole, full, "the same, strokes and all");
-        let lean = serde_json::to_value(view(&pool, &b.id, false).await.unwrap()).unwrap();
+        let lean = serde_json::to_value(view(&pool, &b.id, false, false).await.unwrap()).unwrap();
         assert!(lean.get("strokes").is_none());
         assert_eq!(lean["items"], full["items"]);
         sqlx::query("UPDATE boards SET items = 'not json'").execute(&pool).await.unwrap();
-        assert_eq!(serde_json::to_value(view(&pool, &b.id, true).await.unwrap()).unwrap()["items"], json!([]), "unreadable reads as empty");
+        assert_eq!(serde_json::to_value(view(&pool, &b.id, true, false).await.unwrap()).unwrap()["items"], json!([]), "unreadable reads as empty");
     }
 
     #[tokio::test]
@@ -1527,5 +1796,186 @@ mod tests {
         let a = get(&pool, "a").await.unwrap();
         assert_eq!(a.items, Some(json!([{ "c": "ink", "w": 2, "p": [0, 0, 0.5], "t": "stroke" }])));
         assert_eq!(get(&pool, "b").await.unwrap().items, Some(json!([])));
+    }
+
+    // ── Pictures beside the board (R30 option B) ──
+
+    fn pic(n: usize, c: char) -> String { format!("data:image/png;base64,{}", c.to_string().repeat(n)) }
+    async fn stored(pool: &SqlitePool, id: &str) -> String { sqlx::query_scalar("SELECT items FROM boards WHERE id = ?").bind(id).fetch_one(pool).await.unwrap() }
+    async fn blob_rows(pool: &SqlitePool, id: &str) -> i64 { sqlx::query_scalar("SELECT COUNT(*) FROM board_blobs WHERE board_id = ?").bind(id).fetch_one(pool).await.unwrap() }
+
+    #[test]
+    fn a_picture_is_found_where_it_sits_and_put_back_byte_for_byte() {
+        let (a, b) = (pic(5000, 'A'), pic(3000, 'B'));
+        let text = format!(r#"[{{"t":"image","src":"{a}","x":1}},{{"t":"image", "src" : "{b}"}},{{"t":"note","s":"{a}"}},{{"t":"image","src":"{a}"}},{{"t":"image","src":"data:,tiny"}}]"#);
+        let (st, found) = shelve_text(text.clone());
+        assert_eq!(found.len(), 2, "each picture once");
+        assert_eq!(st.matches("\"blob:").count(), 3, "both copies of A and B; a note's words and a tiny picture stay");
+        assert!(st.contains(&format!(r#""s":"{a}""#)) && st.contains("data:,tiny"));
+        assert_eq!(stored_len(&text), st.len());
+        assert_eq!(refs_in(&st).len(), 2);
+        let got: std::collections::HashMap<String, String> = found.into_iter().collect();
+        assert_eq!(inflate_with(&st, &got), text, "the same bytes back");
+        // An escaped value is not a plain data URL: left alone.
+        let esc = format!(r#"[{{"t":"image","src":"{}\"x"}}]"#, pic(3000, 'C'));
+        assert_eq!(shelve_text(esc.clone()).0, esc);
+    }
+
+    #[tokio::test]
+    async fn pictures_are_kept_beside_the_board_and_every_reader_gets_them_inline() {
+        let pool = pool().await;
+        let (a, b) = (pic(300_000, 'A'), pic(200_000, 'B'));
+        let items = json!([{ "t": "image", "x": 0, "y": 0, "w": 10, "h": 10, "src": a }, { "t": "image", "x": 20, "y": 0, "w": 10, "h": 10, "src": a }, { "t": "image", "x": 40, "y": 0, "w": 10, "h": 10, "src": b }, { "t": "text", "x": 0, "y": 0, "s": "hi", "size": 20, "c": "ink" }]);
+        let made = create(&pool, &json!({ "title": "P", "items": items })).await.unwrap();
+        assert_eq!(made.items.as_ref(), Some(&items), "the answer has them inline");
+        let st = stored(&pool, &made.id).await;
+        assert!(st.len() < 2000, "the board holds references: {}", st.len());
+        assert_eq!(blob_rows(&pool, &made.id).await, 2);
+        assert_eq!(get(&pool, &made.id).await.unwrap().items, Some(items.clone()));
+        let inline = serde_json::to_value(view(&pool, &made.id, false, false).await.unwrap()).unwrap();
+        assert_eq!(inline["items"], items);
+        let refs = serde_json::to_value(view(&pool, &made.id, false, true).await.unwrap()).unwrap();
+        let src = refs["items"][0]["src"].as_str().unwrap().to_string();
+        assert!(src.starts_with("blob:") && refs["items"][1]["src"] == src);
+        assert_eq!(picture(&pool, &src[5..]).await.unwrap()["src"], json!(a));
+        assert!(matches!(picture(&pool, "nope").await, Err(AppError::Invalid(_))));
+        assert!(matches!(picture(&pool, &"0".repeat(64)).await, Err(AppError::NotFound(_))));
+        // The room: pictures are counted beside, not in the bytes the limit is about.
+        let size = &refs["size"];
+        assert_eq!(size["bytes"], json!(st.len()));
+        assert!(size["pictures"].as_u64().unwrap() >= (a.len() + b.len()) as u64, "{size}");
+        assert!(size["ink"].as_u64().unwrap() < 200, "{size}");
+        // A tab's save of one stroke writes only the ink; one sending a reference back keeps the picture.
+        let n = 4;
+        let r = update(&pool, &made.id, &json!({ "itemsDelta": [[0, n], { "t": "stroke", "c": "ink", "w": 2, "p": [0, 0, 0.5] }], "itemsOf": n, "baseRev": made.updated_at })).await.unwrap();
+        assert!(r.size.unwrap()["bytes"].as_u64().unwrap() < 2000);
+        let moved = json!({ "t": "image", "x": 99, "y": 0, "w": 10, "h": 10, "src": src });
+        let r = update(&pool, &made.id, &json!({ "itemsDelta": [moved, [1, 4]], "itemsOf": 5, "baseRev": r.updated_at })).await.unwrap();
+        assert_eq!(get(&pool, &made.id).await.unwrap().items.unwrap()[0]["src"], json!(a));
+        assert_eq!(r.items, None);
+        // A reference no board has is refused, not saved as a hole.
+        let lost = json!([{ "t": "image", "x": 0, "y": 0, "w": 1, "h": 1, "src": format!("blob:{}", "e".repeat(64)) }]);
+        assert!(matches!(update(&pool, &made.id, &json!({ "items": lost })).await, Err(AppError::Invalid(_))));
+        assert!(matches!(create(&pool, &json!({ "title": "Q", "items": lost })).await, Err(AppError::Invalid(_))));
+        assert_eq!(list(&pool, None).await.unwrap().len(), 1, "the refused board is not left half made");
+    }
+
+    #[tokio::test]
+    async fn a_board_over_its_limit_with_pictures_inline_fits_once_they_are_beside_it() {
+        let text = format!(r#"[{{"t":"image","src":"{}"}},{{"t":"stroke","p":[1,2,3]}}]"#, pic(3 << 20, 'A'));
+        assert!(room(text.len(), 1 << 20, 0).is_err(), "inline it is 3 MB");
+        assert!(room(stored_len(&text), 1 << 20, 0).is_ok(), "beside, its ink is what counts");
+    }
+
+    #[tokio::test]
+    async fn an_old_board_moves_over_on_its_first_read_and_reads_back_the_same() {
+        let pool = pool().await;
+        let old = format!(r#"[{{"t":"image","x":0,"y":0,"w":1,"h":1,"src":"{}"}},{{"t":"stroke","c":"ink","w":2,"p":[0,0,0.5]}}]"#, pic(100_000, 'Z'));
+        sqlx::query("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('old', 'Old', ?, 1, 7)").bind(&old).execute(&pool).await.unwrap();
+        // A failure on the way leaves it as it was, and it reads the same.
+        sqlx::query("CREATE TRIGGER no_room BEFORE INSERT ON board_blobs BEGIN SELECT RAISE(ABORT, 'disk full'); END").execute(&pool).await.unwrap();
+        let read = serde_json::to_value(view(&pool, "old", false, true).await.unwrap()).unwrap();
+        assert_eq!(read["items"], serde_json::from_str::<Value>(&old).unwrap());
+        assert_eq!(stored(&pool, "old").await, old, "untouched");
+        sqlx::query("DROP TRIGGER no_room").execute(&pool).await.unwrap();
+        // Then it moves: the board holds a reference, its revision stays, and it reads back byte for byte.
+        let read = serde_json::to_value(view(&pool, "old", false, true).await.unwrap()).unwrap();
+        assert!(read["items"][0]["src"].as_str().unwrap().starts_with("blob:"));
+        assert_eq!(read["updatedAt"], 7);
+        let st = stored(&pool, "old").await;
+        assert!(st.len() < 500 && blob_rows(&pool, "old").await == 1);
+        assert_eq!(inflate(&pool, "old", st).await.unwrap(), old);
+        assert_eq!(get(&pool, "old").await.unwrap().items.unwrap(), serde_json::from_str::<Value>(&old).unwrap());
+        // A joined board is the host's: kept as it was sent.
+        sqlx::query("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('j', 'J', ?, 1, 7)").bind(&old).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at, ended_at) VALUES ('j', 'http://h', 'g', 'n', 1, 2)").execute(&pool).await.unwrap();
+        assert_eq!(get(&pool, "j").await.unwrap().items.unwrap(), serde_json::from_str::<Value>(&old).unwrap());
+        view(&pool, "j", false, true).await.unwrap();
+        assert_eq!(stored(&pool, "j").await, old);
+    }
+
+    #[tokio::test]
+    async fn pictures_nothing_refers_to_go_a_week_later_and_never_one_still_in_use() {
+        let pool = pool().await;
+        let (a, b) = (pic(5000, 'A'), pic(5000, 'B'));
+        let img = |s: &str| json!({ "t": "image", "x": 0, "y": 0, "w": 1, "h": 1, "src": s });
+        let bd = create(&pool, &json!({ "title": "T", "items": [img(&a)] })).await.unwrap();
+        save_version(&pool, &bd.id, "with A").await.unwrap();
+        update(&pool, &bd.id, &json!({ "items": [img(&b)] })).await.unwrap();
+        let now = super::super::now_ts();
+        let count = |p: &SqlitePool| { let (p, id) = (p.clone(), bd.id.clone()); async move { blob_rows(&p, &id).await } };
+        tidy_pictures(&pool, &bd.id, now + 30 * DAY_MS).await.unwrap();
+        assert_eq!(count(&pool).await, 2, "A is in a version, B on the board");
+        sqlx::query("DELETE FROM board_versions").execute(&pool).await.unwrap();
+        tidy_pictures(&pool, &bd.id, now).await.unwrap();
+        assert_eq!(count(&pool).await, 2, "A is marked, not dropped");
+        tidy_pictures(&pool, &bd.id, now + 6 * DAY_MS).await.unwrap();
+        assert_eq!(count(&pool).await, 2, "still inside the week");
+        // An undo in an open tab brings A back by its reference: kept, and unmarked.
+        let ha = refs_in(&shelve_text(serde_json::to_string(&[img(&a)]).unwrap()).0).iter().map(|h| h.to_string()).next().unwrap();
+        update(&pool, &bd.id, &json!({ "items": [img(&format!("blob:{ha}")), img(&b)] })).await.unwrap();
+        tidy_pictures(&pool, &bd.id, now + 30 * DAY_MS).await.unwrap();
+        assert_eq!(count(&pool).await, 2);
+        assert_eq!(get(&pool, &bd.id).await.unwrap().items.unwrap()[0]["src"], json!(a));
+        // Taken off for good: marked, then gone a week on; B stays throughout.
+        update(&pool, &bd.id, &json!({ "items": [img(&b)] })).await.unwrap();
+        sqlx::query("DELETE FROM board_versions").execute(&pool).await.unwrap();
+        tidy_pictures(&pool, &bd.id, now + 31 * DAY_MS).await.unwrap();
+        tidy_pictures(&pool, &bd.id, now + 38 * DAY_MS).await.unwrap();
+        assert_eq!(count(&pool).await, 1);
+        assert_eq!(get(&pool, &bd.id).await.unwrap().items.unwrap()[0]["src"], json!(b));
+    }
+
+    #[tokio::test]
+    async fn a_picture_pasted_from_another_board_is_copied_beside_it_and_versions_share_the_rows() {
+        let pool = pool().await;
+        let a = pic(5000, 'A');
+        let img = |s: &str| json!({ "t": "image", "x": 0, "y": 0, "w": 1, "h": 1, "src": s });
+        let x = create(&pool, &json!({ "title": "X", "items": [img(&a)] })).await.unwrap();
+        let r = serde_json::to_value(view(&pool, &x.id, false, true).await.unwrap()).unwrap();
+        let y = create(&pool, &json!({ "title": "Y" })).await.unwrap();
+        update(&pool, &y.id, &json!({ "items": [r["items"][0].clone()] })).await.unwrap();
+        assert_eq!(blob_rows(&pool, &y.id).await, 1, "Y has its own copy");
+        delete(&pool, &x.id).await.unwrap();
+        assert_eq!(get(&pool, &y.id).await.unwrap().items.unwrap()[0]["src"], json!(a));
+        // A version, a restore and a copy of a version keep the one row; the copy gets its own.
+        save_version(&pool, &y.id, "v").await.unwrap();
+        update(&pool, &y.id, &json!({ "items": [] })).await.unwrap();
+        let v = list_versions(&pool, &y.id).await.unwrap()[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(blob_rows(&pool, &y.id).await, 1);
+        assert_eq!(restore_version(&pool, &y.id, &v).await.unwrap().items.unwrap()[0]["src"], json!(a));
+        assert!(stored(&pool, &y.id).await.contains("blob:"));
+        let c = copy_version(&pool, &y.id, &v, None).await.unwrap();
+        assert_eq!(c.items.unwrap()[0]["src"], json!(a));
+        assert_eq!(blob_rows(&pool, &c.id).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_pasted_picture_goes_beside_the_board_first_and_the_save_carries_only_its_fingerprint() {
+        let pool = pool().await;
+        let a = pic(9000, 'P');
+        let b = create(&pool, &json!({ "title": "Paste" })).await.unwrap();
+        let p = put_picture(&pool, &b.id, &a).await.unwrap();
+        assert_eq!(put_picture(&pool, &b.id, &a).await.unwrap(), p, "once, however often");
+        let src = p["src"].as_str().unwrap();
+        let r = update(&pool, &b.id, &json!({ "itemsDelta": [{ "t": "image", "x": 0, "y": 0, "w": 1, "h": 1, "src": src }], "itemsOf": 0, "baseRev": b.updated_at })).await.unwrap();
+        assert!(r.size.unwrap()["bytes"].as_u64().unwrap() < 200);
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap()[0]["src"], json!(a));
+        for bad in ["data:,x", "javascript:alert(1)", &format!("data:image/png;base64,{}\"", "A".repeat(3000))] {
+            assert!(matches!(put_picture(&pool, &b.id, bad).await, Err(AppError::Invalid(_))), "{bad:.40}");
+        }
+        assert!(matches!(put_picture(&pool, "none", &a).await, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn a_shared_board_counts_its_pictures_inline() {
+        let pool = pool().await;
+        let a = pic(5 << 20, 'A');
+        let img = |x: i64| json!({ "t": "image", "x": x, "y": 0, "w": 1, "h": 1, "src": a });
+        let b = create(&pool, &json!({ "title": "S", "items": [img(0)] })).await.unwrap();
+        let st = stored(&pool, &b.id).await;
+        assert_eq!(whole_len(&pool, &b.id, &st, &[]).await.unwrap(), serde_json::to_string(&json!([img(0)])).unwrap().len());
+        let two = shelve_text(serde_json::to_string(&json!([img(0), img(9)])).unwrap()).0;
+        assert!(fits_shared(whole_len(&pool, &b.id, &two, &[]).await.unwrap()).is_err(), "twice 5 MB inline is past 8 MB");
     }
 }

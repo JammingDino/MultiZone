@@ -5,6 +5,9 @@ import { isLight } from "@/lib/ink";
 import { applySteps, normPages, openLists, splitPages } from "@/lib/boardPages";
 import type { BoardItem } from "@/lib/types";
 import { boardPng } from "@/components/Board/exportPng";
+import { setPictureSource } from "@/components/Board/paint";
+
+setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // boards are read with their pictures beside them
 
 /**
  * Serves the backend's board pictures (`board_read` with `view`, POST /api/boards/:id/snapshot): draws the

@@ -46,7 +46,7 @@ import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readU
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
-import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem, paperFill, printBox, onImageLoaded, wrap } from "./paint";
+import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem, paperFill, printBox, onImageLoaded, knownPicture, setPictureSource, wrap } from "./paint";
 import { Scene, boxOf, itemBox, mathsIn } from "./scene";
 import { LiveInk } from "./liveInk";
 import { paintSelection, type Theme } from "./overlay";
@@ -61,6 +61,8 @@ import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penA
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
+
+setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
 
 type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
 
@@ -1530,11 +1532,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const w = Math.min(img.naturalWidth, IMAGE_SHOWN) , h = (w * img.naturalHeight) / img.naturalWidth;
       const cv = canvasRef.current!;
       const [cx, cy] = where ?? board({ x: cv.clientWidth / 2, y: cv.clientHeight / 2 });
-      commit([...strokes.current, { t: "image", x: cx - w / 2, y: cy - h / 2, w, h, src: out }]);
-      sel.current = [strokes.current.length - 1];
-      setSelN(1);
-      setTool("select");
-      redraw();
+      // Kept beside the board first, so the item holds only its fingerprint; inline when that fails (or the board is a friend's).
+      void (joined ? Promise.resolve(out) : api.putBoardPicture(boardId, out).then((p) => { knownPicture(p.src, out); return p.src; }, () => out)).then((at) => {
+        commit([...strokes.current, { t: "image", x: cx - w / 2, y: cy - h / 2, w, h, src: at }]);
+        sel.current = [strokes.current.length - 1];
+        setSelN(1);
+        setTool("select");
+        redraw();
+      });
     };
     img.src = src;
   };
@@ -1557,7 +1562,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     try {
       if (saveTimer.current) await save();
       const r = await api.addPdfPages(boardId, pdf.path, pdf.pages || "1", cur.current + 1);
-      take(r.board);
+      take(await api.getBoard(boardId).catch(() => r.board)); // read again with the pages beside the board, as the tab holds every other picture
       const added = strokes.current.filter((i) => i.t === "image").slice(-r.placed.length);
       view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();

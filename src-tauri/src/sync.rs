@@ -125,6 +125,11 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
         if tbl == "boards" && row.as_ref().is_some_and(|r| serde_json::to_string(r).map_or(0, |s| s.len()) > board_max()) {
             continue;
         }
+        let mut row = row;
+        if let Some(Value::String(items)) = row.as_mut().filter(|_| tbl == "boards").and_then(|r| r.get_mut("items")) {
+            // The other device may be an app from before pictures were kept beside a board: it gets them inline.
+            *items = crate::commands::boards::inflate(db, &id, std::mem::take(items)).await?;
+        }
         out.push(Change { seq, tbl, id, chat_id, deleted, row });
     }
     Ok(out)
@@ -300,11 +305,25 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
             (1..=names.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", "),
             pk.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
         );
+        // A board's pictures go beside it here, as they do on every save.
+        let mut found = vec![];
+        if tbl == "boards" {
+            if let Some(Value::String(items)) = names.iter().position(|c| *c == "items").and_then(|i| vals.get_mut(i)) {
+                let (stored, f) = crate::commands::boards::shelve_text(std::mem::take(items));
+                (*items, found) = (stored, f);
+            }
+        }
         let mut q = sqlx::query(&sql);
         for v in &vals {
             q = bind_json(q, v);
         }
         n += q.execute(&mut *tx).await?.rows_affected() as usize;
+        if tbl == "boards" {
+            let stored = names.iter().position(|c| *c == "items").and_then(|i| vals[i].as_str()).unwrap_or("");
+            if let Err(e) = crate::commands::boards::keep_pictures(&mut tx, &c.id, stored, &found).await {
+                tracing::warn!("sync: board {}: {e}", c.id);
+            }
+        }
     }
     sqlx::query("UPDATE sync_meta SET origin = NULL WHERE id = 1").execute(&mut *tx).await?;
     tx.commit().await?;
@@ -1011,6 +1030,27 @@ mod tests {
         sqlx::query("UPDATE boards SET items = '[7]', updated_at = 21 WHERE id = 'b'").execute(&c).await.unwrap();
         run(&p, &c, &mut st).await;
         assert_eq!(st.branched, 0);
+    }
+
+    #[tokio::test]
+    async fn a_boards_pictures_travel_inline_and_are_kept_beside_it_on_arrival() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        let pic = format!("data:image/png;base64,{}", "Q".repeat(50_000));
+        let items = json!([{ "t": "image", "x": 0, "y": 0, "w": 1, "h": 1, "src": pic }, { "t": "stroke", "c": "ink", "w": 2, "p": [0, 0, 0.5] }]);
+        let b = crate::commands::boards::create(&p, &json!({ "title": "Pics", "items": items })).await.unwrap();
+        // What goes over the wire has the picture inline: an older app on the other end can show it.
+        let page = changes(&p, 0, None, 100).await.unwrap();
+        let row = page.changes.iter().find(|ch| ch.tbl == "boards").unwrap().row.as_ref().unwrap();
+        assert!(row["items"].as_str().unwrap().contains(&pic));
+        run(&p, &c, &mut st).await;
+        let kept: String = sqlx::query_scalar("SELECT items FROM boards WHERE id = ?").bind(&b.id).fetch_one(&c).await.unwrap();
+        assert!(kept.contains("blob:") && kept.len() < 1000, "beside the board on the computer too: {kept}");
+        assert_eq!(ids(&c, "SELECT hash FROM board_blobs").await.len(), 1);
+        assert_eq!(crate::commands::boards::get(&c, &b.id).await.unwrap().items.unwrap(), items);
+        // Nothing comes back: the move on arrival was the other device's own write.
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed, 0);
     }
 
     #[tokio::test]
