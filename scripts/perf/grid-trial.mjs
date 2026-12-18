@@ -4,13 +4,14 @@
 // not the app (nothing of the feature is built); the chats behind them stream for real from the mock, so the app does that work too.
 //
 //   node scripts/perf/grid-trial.mjs <env.json> [--screen 4k|laptop] [--cpu 1] [--cards 30] [--writing 8] [--live 8]
-//                                    [--mode layers|canvas|none] [--every 100] [--stagger 0] [--secs 8] [--no-cpu] [--out file.json] [--shot file.png]
+//                                    [--mode layers|canvas|none] [--every 100] [--stagger 0] [--paras 6] [--secs 8] [--no-cpu] [--out file.json] [--shot file.png]
 //
 // <env.json> is { api, token } of a test instance whose first zone answers from scripts/mock-provider.mjs (never the user's own).
 //   --mode     layers: each card its own still layer, words in the page (the design); canvas: every card drawn into one picture
 //              over the board, a changed card repainting only its own rectangle (the "words in the tiles" fallback); none: the
 //              board alone, for comparison
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
+//   --paras    paragraphs already in each card (6, about 400 words; fewer: a card keeps only the end that shows)
 //   --stagger  after a move, lay out this many cards a frame, nearest the middle first (0: all in one frame)
 //   --every    ms between new words on one near live card (100: ten times a second); far and quiet ones every 500
 //   --cpu      how many times slower the page runs (3 stands in for the Surface; pixels still use this Mac's GPU)
@@ -24,6 +25,7 @@ import { prose, rng } from "../seed-content.mjs";
 const argv = process.argv.slice(2), opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
 const ENV = JSON.parse(readFileSync(argv[0], "utf8")), SCREEN = opt("screen", "4k"), CPU = +opt("cpu", 1), SECS = +opt("secs", 8);
 const CFG = { n: +opt("cards", 30), writing: +opt("writing", 8), live: +opt("live", opt("writing", 8)), mode: opt("mode", "layers"), every: +opt("every", 100), stagger: +opt("stagger", 0) };
+if (!["layers", "canvas", "none"].includes(CFG.mode)) { console.error("--mode is layers, canvas or none"); process.exit(2); }
 const BUDGET = 1000 / 240;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const api = async (path, method = "GET", body) => {
@@ -41,7 +43,7 @@ const talk = () => chats.forEach((c) => void api(`/chats/${c.id}/messages?wait=t
 const hush = () => Promise.all(chats.map((c) => api(`/chats/${c.id}/cancel`, "POST").catch(() => {})));
 
 // ── In the page: the stand-in cards ──
-const texts = Array.from({ length: CFG.n }, (_, i) => Array.from({ length: 6 }, (_, k) => prose(rng(i * 10 + k + 1), 40 + ((i + k) % 4) * 25)));
+const texts = Array.from({ length: CFG.n }, (_, i) => Array.from({ length: +opt("paras", 6) }, (_, k) => prose(rng(i * 10 + k + 1), 40 + ((i + k) % 4) * 25)));
 const pool = prose(rng(99), 400).split(/\s+/);
 const CARDS = `(() => {
   const cfg = ${JSON.stringify(CFG)}, texts = ${JSON.stringify(texts)}, pool = ${JSON.stringify(pool)};
@@ -115,7 +117,10 @@ const CARDS = `(() => {
       g.changed = true; g.updates++; return;
     }
   };
-  let tl = 0;
+  // Frames only while something moves or writes: woken by the board drawing a new view, or by words.
+  let tl = 0, ticking = false, bv = window.__boardView;
+  const kick = (g.kick = () => { if (!ticking) { ticking = true; tl = 0; requestAnimationFrame(frame); } });
+  Object.defineProperty(window, "__boardView", { configurable: true, get: () => bv, set: (v) => { bv = v; kick(); } });
   const same = (a, b) => a && b && a.x === b.x && a.y === b.y && a.z === b.z;
   const frame = (t) => {
     const V = window.__boardView, dt = tl ? t - tl : 0; tl = t;
@@ -134,9 +139,9 @@ const CARDS = `(() => {
       for (const l of layers.splice(0)) if (l === L || l.el.childElementCount) layers.push(l); else l.el.remove();
       g.changed = true;
     } else if (t - moved > 100 && !g.paused) flush(t);
-    requestAnimationFrame(frame);
+    if (t - moved < 300 || todo.length || !g.paused) requestAnimationFrame(frame); else ticking = false;
   };
-  requestAnimationFrame(frame);
+  kick();
 })()`;
 
 // Every frame's gap, and whether the cards changed in it. Put in first, so its callback runs before the cards' in each frame.
@@ -159,6 +164,8 @@ async function open(capped, cpu = CPU) {
   await sleep(2000);
   return b;
 }
+/** Puts the cards in, or says why it couldn't: a silent failure would time the bare board. */
+const addCards = async (b) => { const r = await b.cdp("Runtime.evaluate", { expression: CARDS }); if (r.exceptionDetails || !(await b.evaluate("!!window.__grid"))) throw new Error("the cards didn't go in: " + JSON.stringify(r.exceptionDetails?.exception?.description ?? r.exceptionDetails ?? "no __grid")); };
 const keys = (b) => async (k, code = k, modifiers = 0) => { const o = { key: k, code, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : undefined }; await b.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...o }); await b.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...o }); };
 
 // ── Frames ──
@@ -168,13 +175,13 @@ const cx = Math.round(bx[0] + bx[2] / 2), cy = Math.round(bx[1] + bx[3] / 2);
 const home = async () => { await b.evaluate(`document.querySelector('[data-board-tab="${board.id}"]').focus()`); await key("Escape"); await key("0", "Digit0", CTRL); await sleep(800); };
 await home();
 await b.evaluate(PROBE);
-if (CFG.mode !== "none") await b.evaluate(CARDS);
+if (CFG.mode !== "none") await addCards(b);
 let sent = [];
 const send = (m, p) => sent.push(b.cdp(m, p).catch((e) => console.error("  " + e.message)));
 const pace = async (n, every, f) => { const t0 = performance.now(); for (let i = 0; i < n; i++) { const w = t0 + i * every - performance.now(); if (w > 1) await sleep(w); f(i); } await Promise.all(sent); sent = []; };
 const wheel = (dx, dy, modifiers = 0) => send("Input.dispatchMouseEvent", { type: "mouseWheel", x: cx, y: cy, deltaX: dx, deltaY: dy, modifiers });
 const fingers = (type, pts) => send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id, radiusX: 5, radiusY: 5 })) });
-const writing = (on) => b.evaluate(`window.__grid && (window.__grid.paused = ${!on})`);
+const writing = (on) => b.evaluate(`window.__grid && (window.__grid.paused = ${!on}, window.__grid.kick())`);
 
 const rows = [];
 const round = async (name, run, { trace = false } = {}) => {
@@ -224,9 +231,9 @@ if (!argv.includes("--no-cpu")) {
   talk(); await sleep(1500);
   await measure(`board alone, ${CFG.writing} chats streaming`);
   if (CFG.mode !== "none") {
-    await c.evaluate(CARDS); await sleep(500);
+    await addCards(c); await sleep(500);
     await measure("cards, streaming, none shown");
-    await c.evaluate("window.__grid.paused = false");
+    await c.evaluate("window.__grid.paused = false; window.__grid.kick()");
     await measure(`cards, ${CFG.writing} writing`);
   }
   await hush(); await c.close();
