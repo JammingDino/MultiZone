@@ -75,33 +75,33 @@ Marked by the worker who made the changes (w4, 17 Dec; round 6 is again the make
 fit. Each mark is the mean of the eight criteria. A second, blind marking of the same pictures is still to come; trust
 it over these where they differ.
 
-| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 (maker) | Round 7 (maker) |
-|---|---|---|---|---|---|---|---|---|
-| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 |
-| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
-| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 |
-| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 | 6.7 | 6.9 | 7.3 |
-| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 | 7.7 | 7.7 | 7.7 |
-| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 | 7.2 | 7.2 | 7.2 |
-| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.2 | 7.2 |
-| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 | 6.6 | 6.9 | 7.0 |
-| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 | 6.9 | 6.9 | 6.9 |
-| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 | 6.8 | 7.0 | 7.2 |
-| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 |
-| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** | **7.18** | **7.22** | **7.25** |
+| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 (maker) | Round 7 (maker) | Round 8 (maker) |
+|---|---|---|---|---|---|---|---|---|---|
+| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 |
+| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
+| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 |
+| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 | 6.7 | 6.9 | 7.3 | 7.3 |
+| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 | 7.7 | 7.7 | 7.7 | 7.7 |
+| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 |
+| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.2 | 7.2 | 7.2 |
+| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 | 6.6 | 6.9 | 7.0 | 7.1 |
+| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 | 6.9 | 6.9 | 6.9 | 7.1 |
+| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 | 6.8 | 7.0 | 7.2 | 7.2 |
+| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.6 |
+| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** | **7.18** | **7.22** | **7.25** | **7.28** |
 
 ## What each round changed
 
@@ -187,6 +187,36 @@ tools. Best: the palette (7.5) and the guest page (7.4).
   large empty block under the page previews; left for the next round.
 - Pictures: `scratchpad/polish/round7/` (01, 07, 17, 19, 20 at all six variants).
 
+**Round 8 (the export dialog, then the next-lowest board surface).**
+- Export fits its content: the dialog is as wide as the other panels but only as tall as the previews and choices
+  need (with a floor of 600 px), so the large empty block under the page previews on a laptop is gone. The 4K size
+  keeps its big fixed preview; the phone keeps the full screen.
+- Phone board: the Paper and pen panel was pushed 12 px off the left edge (its corner cut) because the board's
+  box could scroll sideways when the panel opened; the box now clips and cannot scroll. Its buttons are 44 px tall
+  by touch (colour swatches 36 px).
+- Looked at but left: the board's panel headings (BEHAVIOUR, PEN SETUPS) are spaced capitals, as the sidebar's
+  and about 40 other files' are. Sentence case is what Linear does; changing one place would split the app, so it is
+  a whole-app choice (see the question below).
+- Pictures: `scratchpad/polish/round8/` (01, 07, 17, 18, 19, 20 at all six variants; same seed profile as round 7).
+- Maker's marks: Export 7.2 to 7.6 (fit, empty state gone), Board 7.0 to 7.1, Paper and pen 6.9 to 7.1,
+  Notebook 7.2 (shared clip fix only, unchanged). Unchecked by anyone else.
+
+## Question for the user
+
+**The type is small on a 4K screen at 100%.** Everything is drawn at the same size as on a laptop at 150%, so on a
+4K desktop it all reads small. I did not change the default. Options:
+
+- **A. Scale by screen.** On a screen 2560 px wide or more (and 1x), start at 125%; the user can set it back in
+  Settings → Appearance. Fixes 4K with no action; a first run on a big monitor looks different from a laptop's.
+- **B. Ask once.** On the first run (and once after this update) show "Make everything bigger?" with 100%, 125%,
+  150% and a live preview. No surprise; one more step, and existing users only see it if they are on a big screen.
+- **C. Leave it.** Keep 100%, and mention the scale setting in Help and in the 4K release note. Nothing changes;
+  4K stays small until someone finds the setting.
+
+Recommendation: **A**, with a quiet "Text size" note in the next release notes, because a big-screen user who does
+nothing gets the right size and anyone who disliked it has the one setting to undo it. B is the fallback if A feels
+presumptuous.
+
 ## Not done, and why
 
 - **Round 3 marks** are the worker's own, from the laptop pictures of what changed and the phone board ones; the
@@ -199,7 +229,8 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - **Home (6.8)** waits for Q8–Q10; only the phone composer row changed.
 - **The slash menu (6.7)** keeps its gradient on the selected row: it follows the message bubble style on purpose.
 - **4K at 100%**: everything is small, not only the panels. A larger default scale on big screens is a behaviour
-  change, left for a decision.
+  change, left for a decision (options in "Question for the user").
+- **Sentence-case section headings** across the app (sidebar, board panels): a whole-app change, not started.
 - **Motion** was marked from code and stills only (Chromium at 60 Hz); not measured at 120 or 240 Hz here.
 
 ## Marked blind

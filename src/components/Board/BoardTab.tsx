@@ -3297,7 +3297,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         });
       }}
       style={{ "--cell": `${cell}px`, "--ink-now": colour === "ink" ? "var(--color-text)" : colour, "--on-ink": colour === "ink" ? "var(--color-bg)" : inkOn(colour), ...(meta.paperColor ? { background: meta.paperColor, "--ink-paper": meta.paperColor } : {}) } as React.CSSProperties}
-      className={`overflow-hidden bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
+      className={`overflow-clip bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
       <canvas
         ref={canvasRef}
         aria-label="Drawing board"
@@ -3799,21 +3799,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Paper</span>
             {PAPERS.map((p) => (
               <button key={p} type="button" aria-pressed={meta.paper === p} onClick={() => setBoard({ paper: p })}
-                className={`rounded px-2 py-0.5 capitalize ${meta.paper === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
+                className={`rounded px-2 py-0.5 coarse:min-h-11 capitalize ${meta.paper === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
             ))}
           </div>
           <div className="flex items-center gap-1">
             <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Colour</span>
             {PAPER_COLOURS.map((c) => (
               <button key={c || "theme"} type="button" aria-label={c ? `Paper colour ${c}` : "Theme paper colour"} aria-pressed={meta.paperColor === c} onClick={() => setBoard({ paperColor: c })}
-                className={`h-5 w-5 rounded-full border-2 ${meta.paperColor === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c || "var(--color-bg)" }} />
+                className={`h-5 w-5 coarse:h-9 coarse:w-9 rounded-full border-2 ${meta.paperColor === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c || "var(--color-bg)" }} />
             ))}
           </div>
           <div className="flex items-center gap-1">
             <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Units</span>
             {(["px", "mm", "cm", "in"] as const).map((u) => (
               <button key={u} type="button" aria-pressed={meta.unit === u} onClick={() => setBoard({ unit: u, scale: +UNIT_PER_PX[u].toPrecision(6) })}
-                className={`rounded px-2 py-0.5 ${meta.unit === u ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{u}</button>
+                className={`rounded px-2 py-0.5 coarse:min-h-11 ${meta.unit === u ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{u}</button>
             ))}
             {meta.unit !== "px" && (
               <label className="flex items-center gap-1 text-[var(--color-text-muted)]">1 unit =
@@ -3828,14 +3828,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <span className="w-16 shrink-0 text-[var(--color-text-muted)]">One finger</span>
             {(["auto", "draw", "pan"] as const).map((t) => (
               <button key={t} type="button" aria-pressed={shown.touch === t} onClick={() => setApp({ boardTouch: t })} title={t === "auto" ? "Draws until you use a pen here, then pans" : undefined}
-                className={`rounded px-2 py-0.5 ${shown.touch === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{t === "draw" ? "Draws" : t === "pan" ? "Pans" : "Automatic"}</button>
+                className={`rounded px-2 py-0.5 coarse:min-h-11 ${shown.touch === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{t === "draw" ? "Draws" : t === "pan" ? "Pans" : "Automatic"}</button>
             ))}
           </div>
           <div className="flex items-center gap-1">
             <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Pressure</span>
             {PRESSURES.map((p) => (
               <button key={p} type="button" aria-pressed={meta.pressure === p} onClick={() => setBoard({ pressure: p })}
-                className={`rounded px-2 py-0.5 capitalize ${meta.pressure === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
+                className={`rounded px-2 py-0.5 coarse:min-h-11 capitalize ${meta.pressure === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
             ))}
           </div>
         </div>
