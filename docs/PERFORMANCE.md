@@ -8,6 +8,8 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **Since then (16 December, 0.23.8): changing chat takes a third of the time.** See [Switching chats](#switching-chats-16-december); the tables below it are from before that.
 
+**19 December (R17):** with a mouse a chat opens as the button goes down: when it comes up, a seen chat is on screen 4 ms later instead of 18 to 26, a new one 4 to 22 instead of 34 to 72, about 100 ms sooner from the press. Clicks without a press (keys, tabs, the API) are unchanged. See [Opening on the press](#opening-a-chat-on-the-press-r17-19-december).
+
 **19 December (R28):** the start draws the tab in focus first and the rest after: its long tasks fell from about 250 to 80 ms slowed 4 times, and the chat shows 16% sooner. Frames over 50 ms remain. See [Frames over 50 ms](#frames-over-50-ms-r28-19-december).
 
 **17 December:** a second try took a new chat from 64 to 57 ms and fixed a search hit that jumped; a seen chat stayed at 14 to 18 ms. See [the second try](#switching-chats-second-try-17-december).
@@ -146,6 +148,34 @@ w1, branch `work/w1-r28-long-frames` against `4c097840`. The 0.23.9 speed report
 **Not reached.** No frame over 50 ms was the goal; it is not met. What is left over 50 ms, slowed 4 times: React's first commit at start (about 85 to 115 ms: the DOM of the shell, the sidebar and the chat in focus, and an autofocus that styles all of it), the busy board's first paint (about 60 to 110 ms of drawing 1,500 words), the long chat's first measuring pass, and opening a board or a chat in place of another (50 to 60 ms: its whole DOM styled and laid out; Trellis focuses it in the next frame, which is where the style shows). Clicks are 12 to 15 ms only for a chat or board seen before; a new chat is 43 to 48 ms and the palette 39. Opening a board not seen yet still waits about 400 ms for its data from this debug build's backend (not a frame).
 
 **Tried and dropped.** Letting a board opened behind sleep until shown took its paint out of the start, but its first showing then took 119 ms instead of 30 at 4K; it now paints in a spare moment after the start, as it did at the start before.
+
+## Opening a chat on the press (R17, 19 December)
+
+w1, branch `work/w1-r17-seen-switch` against `fff02c41`. `perf.mjs <release binary> --steps switch --use 2 --runs 1 --dist <built page>`, one binary showing each side's page, before and after in turns. **Load 3.8 to 8.3 from other workers' runs**, with a compiler beside a few rounds, so today's "before" reads slower than on 17 December (seen chat 18 to 26 here against 14 to 18 then). Medians (p95), ms.
+
+"After the click" is from the button coming up to the first frame showing the chat, as in the sections above. "From the press" is new (`driver.js`): from the button going down to that frame. The driver holds the button 80 ms, but slowed down the hold reads 110 to 140 ms, so "before" from the press is the hold plus the click.
+
+| | 4K 3x, small (two rounds) | 4K 3x, heavy | laptop 4x, small | laptop 3x, small |
+|---|---|---|---|---|
+| Back to a seen chat, after the click | 25.3, 19.6 → **4.2, 4.2** (p95 29, 36 → 10, 11) | 17.9 → **3.5** | 21.4 → **3.1** | 17.5 → **3.6** |
+| the same, from the press | 137, 137 → **29, 33** | 130 → **25** | 124 → **29** | 114 → **26** |
+| Back to the 2,000-message chat, after the click | – | 22.5 → **3.9** | – | – |
+| the same, from the press | – | 118 → **23** | – | – |
+| A chat not opened yet, after the click | 72.3, 72.8 → **21.7, 22.7** (p95 125 → 34, 40) | 33.8 → **3.8** (p95 42.5 → 20.6) | 57.7 → **16.5** | 44.3 → **7.2** |
+| the same, from the press | 194, 190 → **97, 100** | 130 → **50** | 173 → **85** | 133 → **75** |
+| Ten quick switches, a click with no press, each | 27.1, 25.4 → 23.4, 24.1 | 14.4 → 14.7 | 20.8 → 20.3 | 16.4 → 16.3 |
+
+**What changed**
+- **A mouse press on a chat in the sidebar opens it** (`src/components/Sidebar/ChatList.tsx`), the way it would have opened on the click; the click that ends the press then has nothing left to do. A chat not read yet opens once its messages are in, so it never shows empty first. A press that becomes a drag (a chat dragged onto a pane) puts the tiles and the chat in front back as they were, unless something else moved them meanwhile. Ctrl/Cmd, the buttons inside a row, a finger and a pen (which may be scrolling) still open on the click.
+- **Clearing a chat's notices** (a call out to Windows or the phone) runs after the frame that shows it, and `phoneNow()` keeps one media query instead of asking for a new one on every click. Both were small; the quick switches above did not move beyond the noise.
+
+**Where a click's time goes** (traced at full speed, 40 switches back and forth, 4K): about 2.5 ms of script (the store's listeners for every mounted component, Trellis drawing its tab strips, React drawing the two rows, the panes and the title bar), 1.6 ms of style and layout for the tab coming in, and 2 ms painting the window at 4K. Selector matching is under 1 ms of the style; what the rest is was not pinned down (the trace shows the turns held by `content-visibility` restyled as the tab comes in). The sidebar's own part is small: two rows redraw, and 200 one-line selectors run.
+
+**Not reached.** The goals were 10 ms for a seen chat and 20 for a new one after the click. A seen chat is at 3 to 4 everywhere (p95 6 to 11). A new chat is at 4 to 22, p95 21 to 40: the click often lands while the chat opened on the press is still being drawn. A click with no press before it (the keyboard, the tab strip, the API, a tap) is as before, 14 to 24 ms slowed: cutting that would need the components in tabs behind others to stop listening to the store, which was not tried because effects in those tabs (a queued message, a stream ending) might depend on it.
+
+**Differs for the user.** With a mouse, a chat opens as the button goes down. Dragging a chat from the sidebar onto a pane shows it in the pane for that moment, then puts back what was there.
+
+**Checked.** `--steps switch` rounds have no failed step on either side, including ten quick switches with every frame showing the chat picked; a full heavy round on the new page (streaming, typing, scrolling, resizing, Settings, the palette, boards, search) has no failed step either, and switching while another chat streams shows the chat 3.7 ms after the click (p95 9.3). In the page: a press then a click opens the chat once; a press that turns into a drag leaves the tabs and the chat in front exactly as before the press.
 
 ## How it is measured
 

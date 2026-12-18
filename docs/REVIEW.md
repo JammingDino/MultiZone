@@ -39,7 +39,7 @@ Said earlier, still open:
 | # | What you said | Where it is |
 |---|---|---|
 | R16 | The app uses too much processor and memory while open (16 Dec) | Both cut, for the next release (0.23.10). Processor: streaming while covered 34% to 7% of a core, moving backdrop 16% to 6%. Memory after an hour's use: 12% less in the Mac window, 38% less in the engine Windows uses; hidden for six minutes, 35 to 40% less. Our Mac tests; your laptop's Speed report (Settings > Data) after about an hour will show the real Windows result |
-| R17 | Switching chats didn't improve much (16 Dec) | Faster in 0.23.8 (55 to 15 ms in our test). A second try for 0.23.10: new chats draw what fills the window first (about 10% quicker), and a search hit lands without a jump. The 10 ms goal is not reached; showing only what's on screen in long lists is the next step (Q15) |
+| R17 | Switching chats didn't improve much (16 Dec) | Third try, for the next release (0.23.10): with a mouse the chat now opens as the button goes down, so when it comes up a chat you've seen is already there (26 to 4 ms in our 4K test, slowed 3 times) and a new one nearly is (72 to 22 ms); from the press it shows about 100 ms sooner. A tap, the keyboard and the tab strip are no faster (14 to 24 ms). See T87 |
 | R18 | The whole app 100x faster, at startup and in use (15 Dec) | Part done in 0.23.8. Other native frameworks still to be tried |
 | R19 | Smart search barely ever works (16 Dec) | Better in 0.23.8. You chose (Q3): keep the free engines, paid search only as a switch or your own key through MCP |
 
@@ -135,6 +135,7 @@ All in 0.23.8 unless it says otherwise.
 - T84: Polish, round 11: the light theme was shot on its main surfaces at laptop, 4K and phone; a switch that is off now has a visible track on light (it matched the panel border before), and code in chat answers is darker on light so strings, properties and functions pass 4.5:1 contrast. Blind marking of rounds 9+10: newer better in 13 of 28 pairs, older in 0, the rest the same (0.23.10)
 - T85: On Windows, starting MultiZone a second time while it is open no longer makes the next start forget your graphics choice. (0.23.10)
 - T86: The app draws the tab you're looking at first when it starts, and the other panes and tabs just after: start-up blocks the page about 80 ms instead of 250 slowed to your laptop's speed (4K: 135 instead of 305), the chat shows 16% sooner, and a board with many formulas lays itself out once instead of once per formula. Frames over 50 ms are fewer at 4K (14 to 10 in the test) but not gone (R28) (0.23.10)
+- T87: With a mouse, a chat opens as you press on it in the sidebar rather than when you let go, so it is on screen about 100 ms sooner: a chat you've seen shows 4 ms after the button comes up instead of 26 (4K, slowed 3 times), a new one 22 instead of 72, and on the laptop screen 3 instead of 21 and 17 instead of 58 (slowed 4 times). Dragging a chat onto a pane shows it for that moment, then puts back what was there. Taps, keys and tabs open as before (R17) (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
