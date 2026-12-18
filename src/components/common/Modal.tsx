@@ -27,13 +27,13 @@ const WORKSPACE_SIZE = "h-[clamp(700px,86vh,1100px)] w-[clamp(980px,72vw,1440px)
  */
 const MOBILE_SIZE = "narrow:h-full narrow:max-h-full narrow:w-full narrow:max-w-full narrow:rounded-none narrow:border-0";
 
+/** A workspace as wide as the others but as tall as its content (a floor so it never looks like a strip); the phone keeps the full screen. */
+const FIT_SIZE = "h-auto min-h-[min(600px,94vh)] w-[clamp(980px,72vw,1440px)] short:max-h-full short:rounded-none short:border-y-0";
+
 /**
  * A question-sized dialog on a phone is a bottom sheet: it sits on the bottom edge at the height of its
  * content (capped, scrolling inside), thumb-reachable, instead of a screen with one button in a corner.
  */
-/** A workspace as wide as the others but as tall as its content (a floor so it never looks like a strip); the phone keeps the full screen. */
-const FIT_SIZE = "h-auto min-h-[min(600px,94vh)] w-[clamp(980px,72vw,1440px)] short:max-h-full short:rounded-none short:border-y-0";
-
 const SHEET_SIZE = "narrow:h-auto narrow:max-h-[92%] narrow:w-full narrow:max-w-full narrow:overflow-y-auto narrow:rounded-b-none narrow:rounded-t-xl narrow:border-x-0 narrow:border-b-0";
 
 /**
