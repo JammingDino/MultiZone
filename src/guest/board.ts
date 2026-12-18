@@ -341,7 +341,7 @@ function listen() {
 async function enter() {
   sync = new LiveSync({
     get: async () => { const v = await call("GET", "/api/guest/board"); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
-    put: async (list, ps, baseRev) => (await call("PUT", "/api/guest/board", { items: list, pages: ps, baseRev })).rev,
+    put: async (list, ps, baseRev) => (await call("PUT", "/api/guest/board", { items: list, pages: ps, baseRev, knows: ["chat"] })).rev, // it draws chat cards (as private boxes): leaving one out deletes it
     local: () => ({ items, pages }),
     apply: (list, ps) => { items = list; pages = ps; page = Math.min(page, pages.length - 1); const here = new Set(pageItems().map((i) => i.u)); sel = sel.filter((u) => here.has(u)); redraw(); },
     idle: () => !drag,

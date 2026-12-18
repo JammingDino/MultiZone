@@ -406,6 +406,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/reminders/:id/schedule", post(h::schedule_reminder))
         .route("/api/reminders/:id/automation", post(h::run_reminder_automation))
         .route("/api/boards/:id/desk", post(h::board_desk))
+        .route("/api/boards/:id/cards", post(h::board_add_card))
+        .route("/api/chats/:id/tail", get(h::chat_tail))
         .route("/api/boards/:id/flowchart", post(h::board_flowchart))
         .route("/api/boards/:id/pdf", post(h::board_pdf))
         .route("/api/boards/:id/snapshot", post(h::board_snapshot))
@@ -1325,7 +1327,7 @@ async fn board_part(db: &SqlitePool, chat_id: &str, b: &BoardSend) -> Result<Inp
         .await
         .map_err(AppError::from)?;
     let tools = zone_tools.is_some_and(|(t,)| serde_json::from_str::<Vec<String>>(&t).is_ok_and(|v| v.iter().any(|x| x == "boards")));
-    let dump = if tools { String::new() } else { crate::tools::boards::read_text_for(chat_id, &board) };
+    let dump = if tools { String::new() } else { let names = crate::tools::boards::card_names(db, None, chat_id, &board).await; crate::tools::boards::read_named_for(chat_id, &board, &names) };
     Ok(InputPart::HiddenText { text: board_marker(&board.title, &board.id, b.page, pages, b.items.as_deref().unwrap_or(&[]), tools, &dump) })
 }
 

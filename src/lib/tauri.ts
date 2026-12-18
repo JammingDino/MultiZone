@@ -444,9 +444,18 @@ export const getBoardPicture = (hash: string) => invoke<{ hash: string; src: str
 /** A pasted picture put beside the board first: its item's `src` is then the `blob:<hash>` this answers, so no save carries it. */
 export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: string; src: string }>("put_board_picture", { boardId, src });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
+/** The item kinds past the first twelve this app draws, sent with every save: a save that leaves one of them out deletes it,
+ * where an older app's (which can't draw it, so never sends it) keeps it. */
+export const BOARD_KNOWS = ["chat"];
+/** Put a chat on a board as a live card: at x, y (board units), else in the next free place of a grid of cards. */
+export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
+  invoke<{ board: Board; item: import("./types").BoardChat }>("add_board_card", { boardId, chatId, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
+/** The end of a chat as its cards show it: its newest words (about `chars`), oldest first. */
+export interface ChatTail { title?: string; updatedAt?: number; messages?: { role: string; text: string; cut: boolean }[]; locked?: boolean; gone?: boolean }
+export const getChatTail = (chatId: string, chars = 2000) => invoke<ChatTail>("get_chat_tail", { chatId, chars });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
 export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; /** instead of `items`, with `baseRev`: what changed (lib/boardPages.ts deltaOf); the answer then has no items */ itemsDelta?: ([number, number] | BoardItem | string)[]; /** how many items it counts from: refused when the app has another number */ itemsOf?: number; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[]; /** the updatedAt this was made from: refused as "stale:" if the board changed since */ baseRev?: number }, source?: string) =>
-  invoke<Board>("update_board", { boardId, ...patch, source });
+  invoke<Board>("update_board", { boardId, ...patch, knows: BOARD_KNOWS, source });
 /** The same save with its `itemsDelta` written out already, as JSON text (lib/boardPages.ts packBlob): many changed items, sent without being written out again. */
 export const updateBoardWritten = (boardId: string, itemsDelta: Blob, rest: { itemsOf: number; pages: { id: string; name: string }[]; baseRev: number }, source?: string) =>
   invokeJson<Board>("update_board", "update_board_json", { boardId }, new Blob([`{"boardId":${JSON.stringify(boardId)},"source":${JSON.stringify(source ?? null)},"itemsDelta":`, itemsDelta, `,${JSON.stringify(rest).slice(1)}`]));

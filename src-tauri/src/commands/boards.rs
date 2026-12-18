@@ -480,6 +480,29 @@ fn delta_between(was: &str, now: &str) -> Option<(String, usize)> {
     Some((format!("[{}]", out.join(",")), old.len()))
 }
 
+/// The kinds of item every app has drawn since boards began. An app names any other kind it knows in a save's `knows`.
+const FIRST_KINDS: &[&str] = &["stroke", "shape", "text", "note", "image", "dim", "ruler", "angle", "symbol", "graph", "math", "frame"];
+
+/// A whole list from an app that doesn't know a kind (`knows` leaves it out, and none is in the list) keeps the board's items
+/// of that kind, at the end: an older app drops what it can't draw, such as chat cards (0.23.10), and its save must not
+/// delete them. An app that knows a kind deletes one by leaving it out.
+pub(crate) fn keep_unknown(current: &str, items: String, knows: &Value) -> String {
+    #[derive(serde::Deserialize)]
+    struct Kind<'a> { #[serde(borrow, default)] t: Option<std::borrow::Cow<'a, str>> }
+    let kind = |r: &RawValue| serde_json::from_str::<Kind>(r.get()).ok().and_then(|k| k.t).map(|t| t.into_owned());
+    let named: Vec<&str> = knows.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let Ok(had) = serde_json::from_str::<Vec<&RawValue>>(current) else { return items };
+    let unknown: Vec<(&RawValue, String)> = had.into_iter().filter_map(|r| Some((r, kind(r)?))).filter(|(_, t)| !FIRST_KINDS.contains(&t.as_str()) && !named.contains(&t.as_str())).collect();
+    if unknown.is_empty() { return items; }
+    let joined = {
+        let Ok(sent) = serde_json::from_str::<Vec<&RawValue>>(&items) else { return items };
+        let sent_kinds: std::collections::HashSet<String> = sent.iter().filter_map(|r| kind(r)).collect();
+        let keep: Vec<&RawValue> = unknown.into_iter().filter(|(_, t)| !sent_kinds.contains(t)).map(|(r, _)| r).collect();
+        if keep.is_empty() { None } else { serde_json::to_string(&sent.into_iter().chain(keep).collect::<Vec<_>>()).ok() }
+    };
+    joined.unwrap_or(items)
+}
+
 /// What a write means for the item list: `items` replaces it; an old client's
 /// `strokes` replaces only the stroke items and keeps the rest.
 fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
@@ -620,7 +643,7 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
     let (mut items, mut sent) = match delta {
         Some(_) if base_rev.is_none() => return Err(AppError::Invalid("itemsDelta needs the baseRev it counts from".into())),
         Some(d) => { let (t, step, of) = spliced(&current, d, body.get("itemsOf").and_then(Value::as_u64))?; (Some(t), Some((step, of))) }
-        None => (merged_items(&current, body)?, None),
+        None => (merged_items(&current, body)?.map(|t| if body.get("items").is_some() { keep_unknown(&current, t, &body["knows"]) } else { t }), None),
     };
     let shared = items.is_some() && crate::remote::share::board_shared(db, id).await;
     if shared {
@@ -1185,10 +1208,11 @@ pub async fn update_board(
     scale: Option<f64>,
     pages: Option<Value>,
     base_rev: Option<i64>,
+    knows: Option<Value>,
     source: Option<String>,
 ) -> AppResult<Board> {
     // The same keys the HTTP route takes, so the browser mapping sends one body for both.
-    let patch = json!({ "title": title, "items": items, "itemsDelta": items_delta, "itemsOf": items_of, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev });
+    let patch = json!({ "title": title, "items": items, "itemsDelta": items_delta, "itemsOf": items_of, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev, "knows": knows });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());
@@ -1426,6 +1450,77 @@ pub async fn layout_board_tree(app: AppHandle, state: State<'_, AppState>, board
     Ok(out)
 }
 
+/// A chat card's size when none is given: wide enough on screen at 100% to show the end of the conversation.
+const CARD: (f64, f64) = (440.0, 320.0);
+
+/// Puts chat `chat` on the board as a card (`{t: "chat", chat, x, y, w, h}`, the chat's words never stored): at `x`, `y` when
+/// given, else in the next free place of a grid of cards (four across) beside what is on the page. Answers {board, item}.
+pub async fn add_card(db: &SqlitePool, id: &str, chat: &str, at: &Value) -> AppResult<Value> {
+    if sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1").bind(chat).fetch_optional(db).await?.is_none() {
+        return Err(AppError::NotFound(format!("chat {chat}")));
+    }
+    let size = |k: &str, d: f64| at[k].as_f64().filter(|v| v.is_finite() && *v >= 40.0 && *v <= 10_000.0).unwrap_or(d);
+    let (w, h) = (size("w", CARD.0), size("h", CARD.1));
+    for _ in 0..6 {
+        let b = get(db, id).await?;
+        let ids = crate::tools::boards::page_ids(&b.pages);
+        let page = at["page"].as_u64().map_or(0, |p| p.saturating_sub(1) as usize).min(ids.len().saturating_sub(1));
+        let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let here: Vec<&Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).collect();
+        let (x, y) = match (at["x"].as_f64().filter(|v| v.is_finite()), at["y"].as_f64().filter(|v| v.is_finite())) {
+            (Some(x), Some(y)) => (x, y),
+            _ => {
+                let cards: Vec<[f64; 4]> = here.iter().filter(|i| i["t"] == "chat").map(|i| { let n = |k: &str| i[k].as_f64().unwrap_or(0.0); [n("x"), n("y"), n("x") + n("w"), n("y") + n("h")] }).collect();
+                let rest: Vec<Value> = here.iter().filter(|i| i["t"] != "chat").map(|i| (*i).clone()).collect();
+                // The grid starts at the first card, else below the drawing.
+                let (x0, y0) = cards.first().map(|c| (c[0], c[1])).or_else(|| crate::tools::boards::extent(&rest).map(|e| (e[0], e[3] + 60.0))).unwrap_or((40.0, 40.0));
+                let free = |x: f64, y: f64| !cards.iter().any(|c| x < c[2] && x + w > c[0] && y < c[3] && y + h > c[1]);
+                (0..400).map(|n| (x0 + (n % 4) as f64 * (w + 40.0), y0 + (n / 4) as f64 * (h + 40.0))).find(|(x, y)| free(*x, *y)).unwrap_or((x0, y0))
+            }
+        };
+        let mut item = json!({ "t": "chat", "chat": chat, "x": x, "y": y, "w": w, "h": h });
+        crate::tools::boards::tag_page(std::slice::from_mut(&mut item), &ids, page);
+        all.push(item.clone());
+        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat"] })).await {
+            Err(AppError::Conflict(_)) => continue,
+            r => return Ok(json!({ "board": r?, "item": item })),
+        }
+    }
+    Err(AppError::Conflict(STALE.into()))
+}
+
+/// The end of a chat for its cards: its last words, newest last, cut to about `chars` (most 4000), for a card to show
+/// without reading the whole chat. `{locked: true}` and nothing else for a locked chat; `{gone: true}` for one deleted.
+pub async fn chat_tail(db: &SqlitePool, chat: &str, chars: usize) -> AppResult<Value> {
+    let found: Option<(String, i64)> = sqlx::query_as("SELECT title, updated_at FROM chats WHERE id = ?1").bind(chat).fetch_optional(db).await?;
+    let Some((title, updated)) = found else { return Ok(json!({ "gone": true })) };
+    if crate::chat_lock::ensure_open(db, chat).await.is_err() { return Ok(json!({ "locked": true, "title": title })) }
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT role, content FROM messages WHERE chat_id = ?1 AND role IN ('user', 'assistant') AND content <> '' ORDER BY created_at DESC LIMIT 6")
+        .bind(chat).fetch_all(db).await?;
+    let (mut left, mut out) = (chars.clamp(200, 4000), vec![]);
+    for (role, text) in rows {
+        if left == 0 { break; }
+        let n = text.chars().count();
+        let kept: String = if n > left { text.chars().skip(n - left).collect() } else { text };
+        left = left.saturating_sub(n);
+        out.push(json!({ "role": role, "text": kept, "cut": n > kept.chars().count() }));
+    }
+    out.reverse();
+    Ok(json!({ "title": title, "updatedAt": updated, "messages": out }))
+}
+
+#[tauri::command]
+pub async fn add_board_card(app: AppHandle, state: State<'_, AppState>, board_id: String, chat_id: String, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>) -> AppResult<Value> {
+    let out = add_card(&state.db, &board_id, &chat_id, &json!({ "x": x, "y": y, "w": w, "h": h, "page": page })).await?;
+    announce(&app, &board_id, false, None);
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn get_chat_tail(state: State<'_, AppState>, chat_id: String, chars: Option<usize>) -> AppResult<Value> {
+    chat_tail(&state.db, &chat_id, chars.unwrap_or(2000)).await
+}
+
 #[tauri::command]
 pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<()> {
     delete(&state.db, &board_id).await?;
@@ -1435,6 +1530,19 @@ pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_save_from_an_app_before_chat_cards_keeps_them() {
+        use serde_json::{json, Value};
+        let had = r##"[{"t":"note","x":0,"y":0,"w":1,"h":1,"s":"a","bg":"#fff"},{"t":"chat","chat":"c1","x":0,"y":0,"w":440,"h":320},{"t":"future","q":1}]"##;
+        let note = r##"[{"t":"note","x":5,"y":0,"w":1,"h":1,"s":"a","bg":"#fff"}]"##.to_string();
+        let kinds = |s: &str| serde_json::from_str::<Vec<Value>>(s).unwrap().iter().map(|i| i["t"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(kinds(&super::keep_unknown(had, note.clone(), &Value::Null)), ["note", "chat", "future"], "what it couldn't draw stays, at the end");
+        assert_eq!(kinds(&super::keep_unknown(had, note.clone(), &json!(["chat"]))), ["note", "future"], "an app that knows cards deletes one by leaving it out");
+        let with_card = r#"[{"t":"chat","chat":"c2","x":0,"y":0,"w":1,"h":1}]"#.to_string();
+        assert_eq!(kinds(&super::keep_unknown(had, with_card, &Value::Null)), ["chat", "future"], "a list with cards in knows them");
+        assert_eq!(super::keep_unknown("[]", note.clone(), &Value::Null), note, "nothing to keep: the list as sent");
+    }
+
     #[test]
     fn history_thins_by_age_as_workings_does() {
         let now = 100 * super::DAY_MS;

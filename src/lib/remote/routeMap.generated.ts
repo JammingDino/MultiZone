@@ -18,6 +18,7 @@ export interface RouteBinding {
 }
 
 export const ROUTE_MAP: Record<string, RouteBinding> = {
+  add_board_card: { method: "POST", path: "/api/boards/:id/cards" },
   add_chat_tag: { method: "POST", path: "/api/chats/:id/tags" },
   add_flowchart: { method: "POST", path: "/api/boards/:id/flowchart" },
   add_notebook_entry: { method: "POST", path: "/api/notebooks/:id/entries" },
@@ -147,6 +148,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   get_chat_share: { method: "GET", path: "/api/chats/:id/share" },
   get_chat_subagents: { method: "GET", path: "/api/chats/:id/subagents" },
   get_chat_tags: { method: "GET", path: "/api/chats/:id/tags" },
+  get_chat_tail: { method: "GET", path: "/api/chats/:id/tail" },
   get_chat_zones: { method: "GET", path: "/api/chats/:id/perspectives" },
   get_compete: { method: "GET", path: "/api/compete/:id" },
   get_db_stats: { method: "GET", path: "/api/stats" },
