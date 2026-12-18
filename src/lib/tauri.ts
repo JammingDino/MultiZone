@@ -438,7 +438,11 @@ export function onGoalsChanged(handler: (e: { id: string; notify?: { title: stri
 // Boards (Workings phase 1): drawing canvases that open as `board:<id>` tabs.
 export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards", { projectId });
 /** `since`: the list this caller holds, as it was at that revision; the answer may then carry only what changed (`itemsSince`). */
-export const getBoard = (boardId: string, since?: { rev: number; of: number }) => invoke<Board>("get_board", { boardId, ...(since && { since: since.rev, of: since.of }) });
+export const getBoard = (boardId: string, since?: { rev: number; of: number }) => invoke<Board>("get_board", { boardId, pictures: "refs", ...(since && { since: since.rev, of: since.of }) });
+/** A picture kept beside a board, by the fingerprint in its item's `src` (`blob:<hash>`). */
+export const getBoardPicture = (hash: string) => invoke<{ hash: string; src: string }>("get_board_picture", { hash });
+/** A pasted picture put beside the board first: its item's `src` is then the `blob:<hash>` this answers, so no save carries it. */
+export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: string; src: string }>("put_board_picture", { boardId, src });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
 export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; /** instead of `items`, with `baseRev`: what changed (lib/boardPages.ts deltaOf); the answer then has no items */ itemsDelta?: ([number, number] | BoardItem | string)[]; /** how many items it counts from: refused when the app has another number */ itemsOf?: number; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[]; /** the updatedAt this was made from: refused as "stale:" if the board changed since */ baseRev?: number }, source?: string) =>

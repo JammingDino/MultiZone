@@ -254,18 +254,32 @@ export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.p
 /** Past the whole-page cap, the part of a PDF page in view at this zoom's pixels (`u0, v0, u1, v1`: fractions of the page), by `pdf|page`; drawn over the page. */
 export const tiles = new Map<string, { c: HTMLCanvasElement; u0: number; v0: number; u1: number; v1: number; px: number }>();
 
+/** How a picture kept beside its board (`src` is `blob:<sha256>`) is fetched: set by whoever reads boards that way (lib/tauri.ts getBoardPicture). */
+let pictureOf: ((hash: string) => Promise<string>) | null = null;
+export const setPictureSource = (f: (hash: string) => Promise<string>) => { pictureOf = f; };
+/** A picture this page has already (just pasted), under the reference it is kept by, so it is not fetched back. */
+export const knownPicture = (ref: string, data: string) => { if (!images.has(ref)) { const im = new Image(); im.onload = () => watching.forEach((f) => f(ref)); im.src = data; images.set(ref, im); } };
+const REF = /^blob:[0-9a-f]{64}$/;
+const coming = new Map<string, Promise<void>>();
+
 function imageOf(src: string) {
   let img = images.get(src);
   if (!img) {
-    img = new Image();
+    const im = (img = new Image());
     img.onload = () => watching.forEach((f) => f(src));
-    img.src = src;
+    // shortcut: one that can't be fetched stays a blank box until the page reloads; retry it if the app ever drops out mid-board.
+    if (pictureOf && REF.test(src)) coming.set(src, pictureOf(src.slice(5)).then((d) => { im.src = d; }, () => {}).finally(() => coming.delete(src)));
+    else img.src = src;
     images.set(src, img);
   }
   return img;
 }
 /** Once every picture among `items` can be drawn (or can't be read at all): an export is painted once, so it has to wait for them. */
-export const picturesIn = (items: BoardItem[]) => Promise.all(items.map((it) => (it.t === "image" ? imageOf(it.src).decode().catch(() => undefined) : undefined)));
+export const picturesIn = (items: BoardItem[]) => Promise.all(items.map((it) => {
+  if (it.t !== "image") return undefined;
+  const img = imageOf(it.src);
+  return (coming.get(it.src) ?? Promise.resolve()).then(() => img.decode()).catch(() => undefined);
+}));
 
 function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
   const img = imageOf(it.src);

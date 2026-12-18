@@ -421,6 +421,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/versions/:versionId/restore", post(h::board_restore_version))
         .route("/api/boards/:id/versions/:versionId/copy", post(h::board_copy_version))
         .route("/api/boards/:id/copy", post(h::board_copy_joined))
+        .route("/api/boards/:id/pictures", post(h::board_put_picture).layer(axum::middleware::from_fn(board_body_limit)))
         .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio).layer(axum::middleware::from_fn(board_body_limit)))
         .route("/api/boards/import-dpo", post(h::board_import_dpo))
         .route("/api/boards/pictures/:hash", get(h::board_picture))

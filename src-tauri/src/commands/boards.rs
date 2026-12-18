@@ -964,6 +964,28 @@ async fn tidy_pictures(db: &SqlitePool, id: &str, now: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// The most one picture may weigh as a data URL.
+const MAX_PICTURE: usize = 64 << 20;
+
+/// A picture put beside board `id` before an item refers to it (the window does this as you paste, so a save of the board
+/// never carries it): `{src: a data:image/… URL}` → `{hash, src: "blob:<hash>"}`, what the item's `src` is then.
+pub async fn put_picture(db: &SqlitePool, id: &str, src: &str) -> AppResult<Value> {
+    use sha2::{Digest, Sha256};
+    if crate::remote::joined::get(db, id).await.is_some() {
+        return Err(AppError::Invalid("a joined board's pictures go to its host with the save: put them in the items".into()));
+    }
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    if !src.starts_with("data:image/") || src.len() < BLOB_MIN || src.bytes().any(|c| c == b'"' || c == b'\\' || c < 0x20) {
+        return Err(AppError::Invalid(format!("src must be a picture as a data URL (data:image/…;base64,…) of at least {BLOB_MIN} characters; a smaller one goes in the items")));
+    }
+    if src.len() > MAX_PICTURE {
+        return Err(AppError::Invalid(format!("the picture is {} MB; one may be at most {} MB", src.len() >> 20, MAX_PICTURE >> 20)));
+    }
+    let hash = format!("{:x}", Sha256::digest(src.as_bytes()));
+    keep_pictures(&mut *db.acquire().await?, id, "", &[(hash.clone(), src.to_string())]).await?;
+    Ok(json!({ "hash": hash, "src": format!("{REF}{hash}") }))
+}
+
 /// A picture beside any board, by its fingerprint: `{hash, src}` (`GET /api/boards/pictures/:hash`).
 pub async fn picture(db: &SqlitePool, hash: &str) -> AppResult<Value> {
     if !is_hash(hash) { return Err(AppError::Invalid("a picture's fingerprint is 64 hex characters (the part after blob:)".into())); }
@@ -1190,6 +1212,12 @@ pub async fn update_board_json(app: AppHandle, state: State<'_, AppState>, reque
 #[tauri::command]
 pub async fn get_board_picture(state: State<'_, AppState>, hash: String) -> AppResult<Value> {
     picture(&state.db, &hash).await
+}
+
+/// Put a picture beside a board before an item refers to it: `{hash, src: "blob:<hash>"}`.
+#[tauri::command]
+pub async fn put_board_picture(state: State<'_, AppState>, board_id: String, src: String) -> AppResult<Value> {
+    put_picture(&state.db, &board_id, &src).await
 }
 
 #[tauri::command]
@@ -1919,6 +1947,23 @@ mod tests {
         let c = copy_version(&pool, &y.id, &v, None).await.unwrap();
         assert_eq!(c.items.unwrap()[0]["src"], json!(a));
         assert_eq!(blob_rows(&pool, &c.id).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_pasted_picture_goes_beside_the_board_first_and_the_save_carries_only_its_fingerprint() {
+        let pool = pool().await;
+        let a = pic(9000, 'P');
+        let b = create(&pool, &json!({ "title": "Paste" })).await.unwrap();
+        let p = put_picture(&pool, &b.id, &a).await.unwrap();
+        assert_eq!(put_picture(&pool, &b.id, &a).await.unwrap(), p, "once, however often");
+        let src = p["src"].as_str().unwrap();
+        let r = update(&pool, &b.id, &json!({ "itemsDelta": [{ "t": "image", "x": 0, "y": 0, "w": 1, "h": 1, "src": src }], "itemsOf": 0, "baseRev": b.updated_at })).await.unwrap();
+        assert!(r.size.unwrap()["bytes"].as_u64().unwrap() < 200);
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap()[0]["src"], json!(a));
+        for bad in ["data:,x", "javascript:alert(1)", &format!("data:image/png;base64,{}\"", "A".repeat(3000))] {
+            assert!(matches!(put_picture(&pool, &b.id, bad).await, Err(AppError::Invalid(_))), "{bad:.40}");
+        }
+        assert!(matches!(put_picture(&pool, "none", &a).await, Err(AppError::NotFound(_))));
     }
 
     #[tokio::test]

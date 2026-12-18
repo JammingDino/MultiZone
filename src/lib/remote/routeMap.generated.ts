@@ -274,6 +274,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   probe_zone: { method: "POST", path: "/api/zones/:id/probe", unwrap: "back" },
   process_notebook: { method: "POST", path: "/api/notebooks/:id/process" },
   prune_checkpoints: { method: "POST", path: "/api/checkpoints/prune" },
+  put_board_picture: { method: "POST", path: "/api/boards/:id/pictures" },
   queue_chat_message: { method: "POST", path: "/api/chats/:id/queue" },
   quick_chat: { method: "POST", path: "/api/quick/chat" },
   quick_open_in_main: { method: "POST", path: "/api/quick/open-in-main" },
