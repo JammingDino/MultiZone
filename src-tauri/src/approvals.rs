@@ -211,6 +211,11 @@ pub struct Policy {
     shell_deny: Vec<String>,
     edit_allow: Vec<String>,
     edit_deny: Vec<String>,
+    /// Short ids of MCP servers whose tools run unasked: the user's global
+    /// `mcpAllow` entries whose pin still matches the server (R24), and those
+    /// refused outright (`mcpDeny`, any layer, matched by id alone).
+    mcp_allow: Vec<String>,
+    mcp_deny: Vec<String>,
     /// Refuse edits inside any `.git` (0.22): app setting `protectGit`, on
     /// unless set to false. Built in rather than a default `editDeny` entry,
     /// which would miss every install whose list was saved before, and every
@@ -256,6 +261,14 @@ struct ApprovalConfig {
     edit_allow: Vec<String>,
     #[serde(default)]
     edit_deny: Vec<String>,
+    /// `<serverId>@<pin>` ([`crate::mcp::trust::tool_rule`]): that server's tools
+    /// run unasked while it is as it was. Read from the global settings only,
+    /// where Settings → MCP shows and removes each one.
+    #[serde(default)]
+    mcp_allow: Vec<String>,
+    /// Server ids (an `@pin` is ignored) whose tools are refused.
+    #[serde(default)]
+    mcp_deny: Vec<String>,
     /// "auto" | "ask" | "manual", overriding the global `planEntry` setting.
     /// Read from a project's policy only (0.20.0).
     #[serde(default)]
@@ -302,7 +315,8 @@ pub fn check_config(v: &Value) -> Result<(), String> {
                     }
                 }
             }
-            "shellAllow" | "shellDeny" | "editAllow" | "editDeny" => strings(k, val)?,
+            "shellAllow" | "shellDeny" | "editAllow" | "editDeny" | "mcpDeny" => strings(k, val)?,
+            "mcpAllow" => return Err("approvals.mcpAllow is the user's, in Settings → MCP (Tools: always allow); a project can't set it".into()),
             "planEntry" => {
                 if val.as_str().and_then(crate::plans::PlanEntry::from_key).is_none() {
                     return Err("approvals.planEntry must be \"auto\", \"ask\" or \"manual\"".into());
@@ -312,7 +326,7 @@ pub fn check_config(v: &Value) -> Result<(), String> {
             "competeAutoPick" => {}
             other => {
                 return Err(format!(
-                    "unknown approvals key `{other}`: use categories, shellAllow, shellDeny, editAllow, editDeny, planEntry, competeAutoPick"
+                    "unknown approvals key `{other}`: use categories, shellAllow, shellDeny, editAllow, editDeny, mcpDeny, planEntry, competeAutoPick"
                 ))
             }
         }
@@ -377,9 +391,25 @@ impl Policy {
             .and_then(crate::plans::PlanEntry::from_key)
             .unwrap_or_else(|| crate::plans::PlanEntry::from_settings(&settings));
 
+        // An allowance counts only for the server exactly as it was allowed.
+        let servers: Vec<crate::db::models::McpServer> =
+            sqlx::query_as(&format!("SELECT {} FROM mcp_servers", crate::mcp::SERVER_COLS)).fetch_all(db).await.unwrap_or_default();
+        let mcp_allow = servers
+            .iter()
+            .filter(|s| global.mcp_allow.contains(&crate::mcp::trust::tool_rule(s)))
+            .map(|s| crate::mcp::short_id(&s.id))
+            .collect();
+        let mcp_deny = [&global.mcp_deny, &project.mcp_deny, &zone.mcp_deny]
+            .into_iter()
+            .flatten()
+            .map(|e| crate::mcp::short_id(e.split('@').next().unwrap_or("")))
+            .collect();
+
         Self {
             level,
             categories,
+            mcp_allow,
+            mcp_deny,
             // Prefix lists concatenate rather than replace. A zone adding
             // "deny `git push`" must not silently drop the global deny list —
             // the whole point of a deny list is that it cannot be lost by
@@ -517,6 +547,24 @@ impl Policy {
                 _ if self.in_scratch(arguments, project_dir) => return Decision::Auto,
                 PathRule::Outside(_) => return Decision::Ask,
                 PathRule::Silent => {}
+            }
+        }
+
+        // A server's tools, by the server (R24): deny first, as everywhere else.
+        if category == Category::Mcp && own == Category::Mcp {
+            if let Some((short, _)) = crate::mcp::parse_qualified(tool) {
+                if self.mcp_deny.contains(&short) {
+                    return Decision::Deny {
+                        reason: format!(
+                            "Refused: `{tool}` belongs to an MCP server whose tools this app's approval settings \
+                             refuse. This is not a prompt you can retry — carry on without it, or tell the user."
+                        ),
+                        rule: "mcpDeny",
+                    };
+                }
+                if self.mcp_allow.contains(&short) {
+                    return Decision::Auto;
+                }
             }
         }
 
@@ -2145,5 +2193,57 @@ mod tests {
         assert!(matches!(p.decide("enter_plan_mode", "{}", 0, None), Decision::Deny { .. }));
         assert!(check_config(&json!({ "categories": { "shell": true }, "planEntry": "ask" })).is_ok());
         assert!(check_config(&json!({ "shellAlow": [] })).is_err());
+    }
+
+    /// "Always allow" a server's tools (R24) holds for the server exactly as it
+    /// was allowed: an edit to its command, address, environment or headers asks
+    /// again. Only the global list counts, a deny wins, and a project can't add one.
+    #[tokio::test]
+    async fn a_servers_always_allow_is_pinned_to_the_server_as_it_was() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, url, headers, enabled, created_at, updated_at) VALUES ('aaaa1111-0000', 'gh', 'http', 'https://a', '{\"Authorization\":\"Bearer t\"}', 1, 0, 0)")
+            .execute(&db).await.unwrap();
+        let row = || async { sqlx::query_as::<_, crate::db::models::McpServer>(&format!("SELECT {} FROM mcp_servers", crate::mcp::SERVER_COLS)).fetch_one(&db).await.unwrap() };
+        let rule = crate::mcp::trust::tool_rule(&row().await);
+        let set = |v: Value| {
+            let db = db.clone();
+            async move {
+                sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+                    .bind(json!({ "approvals": v }).to_string()).execute(&db).await.unwrap();
+            }
+        };
+        let tool = crate::mcp::qualified_name("aaaa1111-0000", "list_issues");
+        let other = crate::mcp::qualified_name("bbbb2222-0000", "list_issues");
+        let ask = r#"{"categories":{"mcp":false}}"#;
+        assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Ask, "default: asks");
+
+        set(json!({ "mcpAllow": [rule.clone()] })).await;
+        let p = Policy::load(&db, None, Some(ask)).await;
+        assert_eq!(p.decide(&tool, "{}", 1, None), Decision::Auto);
+        assert_eq!(p.decide(&other, "{}", 1, None), Decision::Ask, "only that server");
+
+        for edit in ["UPDATE mcp_servers SET url = 'https://b'", "UPDATE mcp_servers SET headers = '{\"Authorization\":\"Bearer u\"}'"] {
+            sqlx::query(edit).execute(&db).await.unwrap();
+            assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Ask, "{edit}: asks again");
+            sqlx::query("UPDATE mcp_servers SET url = 'https://a', headers = '{\"Authorization\":\"Bearer t\"}'").execute(&db).await.unwrap();
+        }
+        assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Auto, "back as allowed");
+
+        // A bare id, or one with another pin, allows nothing.
+        set(json!({ "mcpAllow": ["aaaa1111-0000", "aaaa1111-0000@0000000000000000"] })).await;
+        assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Ask);
+
+        // Only the global list: a zone's or project's mcpAllow is not read.
+        set(json!({})).await;
+        let zone = json!({ "categories": { "mcp": false }, "mcpAllow": [rule.clone()] }).to_string();
+        assert_eq!(Policy::load(&db, Some(&zone), Some(&zone)).await.decide(&tool, "{}", 1, None), Decision::Ask);
+        assert!(check_config(&json!({ "mcpAllow": [rule.clone()] })).is_err());
+        assert!(check_config(&json!({ "mcpDeny": ["x"] })).is_ok());
+
+        // A deny anywhere wins over the allow, and holds after an edit.
+        set(json!({ "mcpAllow": [rule.clone()] })).await;
+        let deny = r#"{"mcpDeny":["aaaa1111-0000"]}"#;
+        assert!(matches!(Policy::load(&db, None, Some(deny)).await.decide(&tool, "{}", 1, None), Decision::Deny { rule: "mcpDeny", .. }));
     }
 }

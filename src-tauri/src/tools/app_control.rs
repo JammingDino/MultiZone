@@ -158,7 +158,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             Some("who drives the browser is the user's to say; the `browser_show` tool gives them a window and the controls, and they hand back")
         }
         "browser" if p.starts_with("/api/chats/") && method.eq_ignore_ascii_case("DELETE") => Some("`browser_close` closes your browser, once the user has handed it back"),
-        "approve" if p.starts_with("/api/mcp/") => {
+        "approve" | "approve-all" if p.starts_with("/api/mcp/") => {
             Some("an MCP server's command runs on the user's computer, so only they approve it, in Settings → MCP; tell them it is waiting there")
         }
         "unlock" | "remove-lock" | "lock-password" | "app-password" => Some(
@@ -310,6 +310,8 @@ mod tests {
         assert!(refusal("POST", "/api/mcp/servers").is_none());
         assert!(refusal("POST", "/api/mcp/servers/s1/approve").unwrap().contains("Settings → MCP"));
         assert!(refusal("POST", "/api/mcp/servers/s1/approve?x=1#y").is_some());
+        assert!(refusal("POST", "/api/mcp/servers/approve-all").unwrap().contains("Settings → MCP"));
+        assert!(refusal("POST", "/api/mcp/servers/s1/revoke").is_none(), "taking an approval back is allowed");
         // Secrets: names may be read; saving, changing and deleting are the user's (2).
         assert!(refusal("GET", "/api/secrets").is_none());
         for (m, p) in [("POST", "/api/secrets"), ("PATCH", "/api/secrets/T"), ("DELETE", "/api/secrets/T")] {

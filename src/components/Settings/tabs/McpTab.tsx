@@ -11,7 +11,8 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
-import { SettingSelect } from "../controls";
+import { OptionCards, SettingSelect } from "../controls";
+import { mcpToolRule, withMcpToolRule, type McpToolRule } from "@/lib/mcpToolRule";
 import { phoneStandalone } from "@/lib/remote/phone";
 import type { McpDraft } from "@/lib/connect";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
@@ -88,6 +89,12 @@ export function McpTab() {
     await refreshMcpServers();
   }
 
+  async function revoke(s: McpServerView) {
+    setErrorById((e) => ({ ...e, [s.id]: "" }));
+    await api.revokeMcpServer(s.id).catch((e) => setErrorById((prev) => ({ ...prev, [s.id]: String(e) })));
+    await refreshMcpServers();
+  }
+
   async function disconnect(s: McpServerView) {
     await api.disconnectMcpServer(s.id);
     await refreshMcpServers();
@@ -155,6 +162,9 @@ export function McpTab() {
             : "Local commands or remote endpoints. Enable tools per zone."}
         </p>
       </section>
+
+      {!ALONE && <CommandReview />}
+      <ApproveAllWaiting servers={mcpServers} />
 
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -248,6 +258,8 @@ export function McpTab() {
               )}
 
               {s.trust.state === "pending" && <ApproveCommand server={s} onApprove={() => void approve(s)} />}
+              {s.trust.state === "trusted" && <ApprovedBy server={s} onRevoke={() => void revoke(s)} />}
+              {s.trust.state !== "needsComputer" && <ToolsRule server={s} />}
 
               {errorById[s.id] && (
                 <ErrorNote error={errorById[s.id]} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
@@ -274,11 +286,119 @@ export function McpTab() {
   );
 }
 
+/** "New and changed commands": ask me (the default), or Claude checks them first (R24). */
+function CommandReview() {
+  const mode = useApp((s) => s.appSettings.mcpCommandReview ?? "ask");
+  const setAppSettings = useApp((s) => s.setAppSettings);
+  const servers = useApp((s) => s.mcpServers);
+  const noModel = useApp((s) => s.zones.length === 0);
+  const refresh = useApp((s) => s.refreshMcpServers);
+  async function choose(v: "ask" | "claude") {
+    await setAppSettings({ mcpCommandReview: v });
+    if (v !== "claude") return;
+    // The ones already waiting are checked now, not at the next launch.
+    const waiting = servers.filter((s) => s.enabled && s.trust.state === "pending" && !s.trust.reason);
+    await Promise.all(waiting.map((s) => api.connectMcpServer(s.id).catch(() => {})));
+    await refresh().catch(() => {});
+  }
+  return (
+    <section data-testid="mcp-command-review">
+      <h3 className="mb-1 text-sm font-medium">New and changed commands</h3>
+      <OptionCards
+        value={mode}
+        onChange={(v) => void choose(v)}
+        options={[
+          ["ask", "Ask me", "Each one waits for your approval."],
+          ["claude", "Claude checks them, and asks me only about odd ones", "Ordinary published packages start without asking. A shell, a file by its path, a web address or a package from git always asks."],
+        ]}
+      />
+      {mode === "claude" && noModel && (
+        <p className="mt-1 text-2xs text-amber-500">No model is set up for Claude to check with, so each one asks you.</p>
+      )}
+    </section>
+  );
+}
+
+/** Two or more commands waiting: approve them in one go, each pinned to what is listed here. */
+export function ApproveAllWaiting({ servers, className = "" }: { servers: McpServerView[]; className?: string }) {
+  const refresh = useApp((s) => s.refreshMcpServers);
+  const [oneByOne, setOneByOne] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const waiting = servers.filter((s) => s.trust.state === "pending" && s.trust.fingerprint);
+  if (waiting.length < 2 || oneByOne) return null;
+  async function approveAll() {
+    setBusy(true);
+    try {
+      const r = await api.approveMcpServers(Object.fromEntries(waiting.map((s) => [s.id, s.trust.fingerprint as string])));
+      setSkipped(r.skipped.map((k) => `${servers.find((s) => s.id === k.id)?.name ?? k.id}: ${k.why}`));
+    } catch (e) {
+      setSkipped([String(e)]);
+    } finally {
+      setBusy(false);
+      await refresh().catch(() => {});
+    }
+  }
+  return (
+    <div data-testid="mcp-approve-all" className={`${className} rounded border border-amber-500/40 bg-amber-500/10 p-3 text-xs`}>
+      <div className="font-medium">{waiting.length} servers are waiting for your approval. They won't run until you approve.</div>
+      <ul className="mt-1.5 flex flex-col gap-1">
+        {waiting.map((s) => (
+          <li key={s.id} className="min-w-0 text-[var(--color-text-muted)]">
+            <span className="text-[var(--color-text)]">{s.name}</span>:{" "}
+            <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
+            {s.trust.envKeys.length > 0 && <> (uses <span className="font-mono">{s.trust.envKeys.join(", ")}</span>)</>}
+            {s.trust.reason && <div className="text-2xs">Claude asks you: {s.trust.reason}</div>}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button onClick={() => void approveAll()} disabled={busy} className={`rounded px-3 py-1.5 coarse:min-h-10 ${PRIMARY_ACTION}`}>
+          {busy ? <Loader2 size={12} className="animate-spin" /> : `Approve all ${waiting.length}`}
+        </button>
+        <button onClick={() => setOneByOne(true)} className="rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-10 hover:border-[var(--color-accent)]">
+          Choose one by one
+        </button>
+      </div>
+      {skipped.length > 0 && <div className="mt-1.5 text-2xs text-[var(--color-danger)]">Not approved: {skipped.join("; ")}</div>}
+    </div>
+  );
+}
+
+/** Who approved this command, Claude's reason when it was Claude, and the way to take it back. */
+function ApprovedBy({ server: s, onRevoke }: { server: McpServerView; onRevoke: () => void }) {
+  return (
+    <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-2xs text-[var(--color-text-muted)]">
+      <span>{s.trust.reviewedBy === "claude" ? `Approved by Claude${s.trust.reason ? `: ${s.trust.reason}` : ""}` : "Approved by you"}</span>
+      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger)] hover:underline coarse:min-h-10">Take back</button>
+    </div>
+  );
+}
+
+/** "Tools: ask me / always allow / always deny" for this server, kept with the other approval rules. */
+function ToolsRule({ server: s }: { server: McpServerView }) {
+  const approvals = useApp((st) => st.appSettings.approvals);
+  const setAppSettings = useApp((st) => st.setAppSettings);
+  const { rule, changed } = mcpToolRule(approvals, s);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs" data-testid="mcp-tools-rule">
+      <span className="text-[var(--color-text-muted)]">Tools:</span>
+      <OptionCards<McpToolRule>
+        value={rule}
+        onChange={(v) => void setAppSettings({ approvals: withMcpToolRule(approvals, s, v) })}
+        options={[["ask", "Ask me"], ["allow", "Always allow"], ["deny", "Always deny"]]}
+      />
+      {changed && <span className="text-amber-500">Changed since you allowed its tools, so they ask again.</span>}
+    </div>
+  );
+}
+
 /** A command waiting for the user's yes: what it runs, in full, and the one button that lets it. */
 export function ApproveCommand({ server: s, onApprove }: { server: McpServerView; onApprove: () => void }) {
   return (
     <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-2xs">
       <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
+      {s.trust.reason && <div className="mt-1">Claude asks you: {s.trust.reason}</div>}
       <div className="mt-1 text-[var(--color-text-muted)]">
         Runs: <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
         {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}

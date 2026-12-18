@@ -703,6 +703,10 @@ export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
 export const approveMcpServer = (id: string, fingerprint?: string | null) =>
   invoke<McpServerView>("approve_mcp_server", { id, fingerprint: fingerprint ?? null });
+/** Approve all at once: each server only for the fingerprint you were shown. */
+export const approveMcpServers = (fingerprints: Record<string, string>) =>
+  invoke<{ approved: string[]; skipped: { id: string; why: string }[] }>("approve_mcp_servers", { fingerprints });
+export const revokeMcpServer = (id: string) => invoke<McpServerView>("revoke_mcp_server", { id });
 export const disconnectMcpServer = (id: string) =>
   invoke<void>("disconnect_mcp_server", { id });
 export const setMcpToolDanger = (toolId: string, dangerLevel: number) =>
