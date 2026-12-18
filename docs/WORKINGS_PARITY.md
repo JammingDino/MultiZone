@@ -53,7 +53,7 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | Handle pad | touch 12, pen 6, mouse 3 px | 10 px at any pointer | ok |
 | Tap | 280 ms, slop touch 12 / pen 6 / mouse 4 px | Two-finger taps only | ok for what we have |
 | Double tap | 380 ms, slop touch 28 / pen 12; the two dots drawn are taken back | Browser dblclick; a pen's dots stay | closed: the dots are taken back (the browser's double-click timing stays) |
-| Palm | A finger within 1 s of the pen, or a contact over 70 px, is a palm | Second finger cancels the stroke | closed |
+| Palm | A finger within 1 s of the pen, or a contact over 120 px, is a palm | Second finger cancels the stroke | closed |
 | Finger on a selection with select | Drags it; elsewhere pans | Draws (finger draws by default) | ok with finger-draws; with Pans set: gap |
 | Selection made with another tool | Pen inside it drags it | Lets go | closed |
 | Escape | Drops selection; with none, back to select | Drops selection only | closed |
