@@ -760,8 +760,8 @@ fn srcs<'a>(text: &'a str, prefix: &str) -> impl Iterator<Item = (usize, usize)>
             let start = from + i + 1;
             from = start;
             if !after_src_key(b, start - 1) { continue; }
-            let n = text[start..].find(&['"', '\\'][..])?;
-            if b[start + n] != b'"' { continue; }
+            let n = text[start..].find('"')?; // memchr: a picture is megabytes
+            if b[start..start + n].contains(&b'\\') { from = start + n + 1; continue; }
             from = start + n + 1;
             return Some((start, start + n));
         }
@@ -866,7 +866,8 @@ pub(crate) async fn inflate(db: &SqlitePool, id: &str, text: String) -> AppResul
 /// there. A reference no board has is refused, as the save would lose that picture.
 pub(crate) async fn keep_pictures(c: &mut sqlx::SqliteConnection, id: &str, stored: &str, found: &[(String, String)]) -> AppResult<()> {
     for (h, d) in found {
-        sqlx::query("INSERT INTO board_blobs (board_id, hash, data) VALUES (?, ?, ?) ON CONFLICT(board_id, hash) DO UPDATE SET gone_at = NULL").bind(id).bind(h).bind(d).execute(&mut *c).await?;
+        // One kept already is not written again (a client that sends pictures inline sends them on every save).
+        sqlx::query("INSERT INTO board_blobs (board_id, hash, data) VALUES (?, ?, ?) ON CONFLICT(board_id, hash) DO UPDATE SET gone_at = NULL WHERE gone_at IS NOT NULL").bind(id).bind(h).bind(d).execute(&mut *c).await?;
     }
     let refs = refs_in(stored);
     for part in refs.chunks(400) {

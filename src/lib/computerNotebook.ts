@@ -21,7 +21,7 @@ async function call<T>(c: SavedConnection, method: string, path: string, body?: 
  * (boards sync), else on a board of its own. Answers the computer's notebook, already transcribing.
  */
 export async function sendRecordingToComputer(c: SavedConnection, boardId: string, title: string, src: string): Promise<Notebook> {
-  const has = await call(c, "GET", `/api/boards/${encodeURIComponent(boardId)}`).then(() => true, () => false);
+  const has = await call(c, "GET", `/api/boards/${encodeURIComponent(boardId)}?pictures=refs`).then(() => true, () => false);
   const nb = await call<Notebook>(c, "POST", "/api/notebooks", { title, new: true, ...(has ? { boardId } : {}) });
   return call<Notebook>(c, "PUT", `/api/notebooks/${nb.id}/audio`, { src, name: "phone-recording.wav" });
 }
