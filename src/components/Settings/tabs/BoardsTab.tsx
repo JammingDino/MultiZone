@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import { mb } from "@/lib/boardRoom";
 import { ToggleRow } from "@/components/common/Toggle";
 import { OptionCards, SliderRow } from "../controls";
 import { PEN_COLOURS } from "@/lib/ink";
@@ -161,7 +164,28 @@ export function BoardsTab() {
           />
         </div>
       </section>
+      <Limits />
     </div>
+  );
+}
+
+/** Settings → Boards → Limits: what a board may weigh, how many pages it has and how far undo goes (the 0 of each is no limit). */
+function Limits() {
+  const s = useApp((x) => x.appSettings);
+  const set = useApp((x) => x.setAppSettings);
+  const [biggest, setBiggest] = useState<number | null>(null);
+  useEffect(() => { void api.listBoards().then((l) => setBiggest(Math.max(0, ...l.map((b) => b.size?.bytes ?? 0)))).catch(() => setBiggest(null)); }, []);
+  const choice = (v: number, steps: number[]) => (steps.includes(v) ? steps : [...steps, v].sort((a, b) => (a || Infinity) - (b || Infinity)));
+  return (
+    <section data-search="limit|size|megabytes|pages|undo steps|full|raise">
+      <h3 className="mb-1 text-sm font-medium">Limits</h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Big boards open and save more slowly.{biggest ? ` Your biggest board is ${mb(biggest)} MB.` : ""} A board already over a limit you lower keeps what it has; it just stops growing.</p>
+      <div className="flex flex-col gap-3">
+        <OptionCards value={s.boardMaxMb} onChange={(boardMaxMb) => set({ boardMaxMb })} options={choice(s.boardMaxMb, [24, 48, 96, 200, 0]).map((n): [number, string] => [n, n ? `Board size ${n} MB` : "No size limit"])} />
+        <OptionCards value={s.boardMaxPages} onChange={(boardMaxPages) => set({ boardMaxPages })} options={choice(s.boardMaxPages, [100, 500, 0]).map((n): [number, string] => [n, n ? `${n} pages a board` : "No page limit"])} />
+        <OptionCards value={s.boardUndo} onChange={(boardUndo) => set({ boardUndo })} options={choice(s.boardUndo, [200, 1000]).map((n): [number, string] => [n, n ? `${n.toLocaleString()} undo steps` : "No undo limit"])} />
+      </div>
+    </section>
   );
 }
 

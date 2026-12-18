@@ -167,9 +167,9 @@ pub fn clean_items(items: &Value) -> Value {
 
 /// Write the local copy at the host's revision (no version kept, no event: the caller says).
 async fn mirror(db: &SqlitePool, board_id: &str, items: &Value, pages: Option<&Value>, title: Option<&str>, rev: i64) -> AppResult<()> {
-    let items = crate::commands::boards::items_text(&clean_items(items))?;
+    let items = crate::commands::boards::items_text_over(&clean_items(items), usize::MAX)?;
     let pages = match pages {
-        Some(p) => crate::commands::boards::pages_text(&json!({ "pages": p }))?,
+        Some(p) => crate::commands::boards::pages_text(&json!({ "pages": p }), usize::MAX)?,
         None => None,
     };
     let title = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| t.chars().take(200).collect::<String>());

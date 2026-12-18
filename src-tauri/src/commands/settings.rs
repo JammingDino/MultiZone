@@ -188,6 +188,7 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
         crate::tray::sync(&state.db).await;
         crate::quick::sync(app, &state.db).await;
         crate::chat_lock::sync_idle(&state.db).await;
+        crate::commands::boards::sync_limits(&state.db).await;
         // `apiTailnetHttps`, applied at once (a no-op unless it or the API's address changed).
         crate::remote::tailnet::sync(&state.db).await;
         crate::graphics::mirror(&state.db, &state.app_data_dir).await;
@@ -303,6 +304,9 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     if num("boardPressureAmount").is_some_and(|n| !(0.0..=0.95).contains(&n)) { bad.push("boardPressureAmount is between 0 and 0.95".into()); }
     for k in ["boardOpacity", "boardHighlighterOpacity"] {
         if num(k).is_some_and(|n| !(0.1..=1.0).contains(&n)) { bad.push(format!("{k} is between 0.1 and 1")); }
+    }
+    for (k, most) in [("boardMaxMb", 4096.0), ("boardMaxPages", 10000.0), ("boardUndo", 100000.0)] {
+        if num(k).is_some_and(|n| n.fract() != 0.0 || !(0.0..=most).contains(&n)) { bad.push(format!("{k} is a whole number from 0 to {most}; 0 is no limit")); }
     }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
     if num("boardHoldDelay").is_some_and(|n| !(200.0..=1500.0).contains(&n)) { bad.push("boardHoldDelay is between 200 and 1500".into()); }
@@ -479,10 +483,10 @@ mod merge_tests {
         assert!(err.contains("sendKey is one of enter, ctrl_enter, not \"s27\""), "{err}");
         assert!(check_kinds("app_settings", &m(json!({"sendKey": "ctrl_enter", "autoApproveLevel": null}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": "x"}))).is_err());
-        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardPressureAmount": 1}), json!({"boardOpacity": 0}), json!({"boardHighlighterOpacity": 2}), json!({"boardNotebookSide": "top"}), json!({"boardHoldMs": -1}), json!({"boardHoldDelay": 50}), json!({"boardControlSize": 0.5}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
+        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardPressureAmount": 1}), json!({"boardOpacity": 0}), json!({"boardHighlighterOpacity": 2}), json!({"boardNotebookSide": "top"}), json!({"boardHoldMs": -1}), json!({"boardMaxMb": -1}), json!({"boardMaxMb": 1.5}), json!({"boardMaxMb": "big"}), json!({"boardMaxPages": 99999}), json!({"boardUndo": -2}), json!({"boardHoldDelay": 50}), json!({"boardControlSize": 0.5}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
             assert!(check_kinds("app_settings", &m(bad.clone())).is_err(), "{bad}");
         }
-        assert!(check_kinds("app_settings", &m(json!({"boardSize": 2, "boardSmoothing": 0.5, "boardPressureAmount": 0.8, "boardOpacity": 0.5, "boardNotebookSide": "left", "boardHoldMs": 0, "boardColour": "ink", "boardPaperColor": "", "boardPaper": "grid"}))).is_ok());
+        assert!(check_kinds("app_settings", &m(json!({"boardSize": 2, "boardSmoothing": 0.5, "boardPressureAmount": 0.8, "boardOpacity": 0.5, "boardNotebookSide": "left", "boardHoldMs": 0, "boardMaxMb": 0, "boardMaxPages": 500, "boardUndo": 1000, "boardColour": "ink", "boardPaperColor": "", "boardPaper": "grid"}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"boardColour": "#2563eb", "boardPaperColor": "#fff"}))).is_ok());
         let err = check_kinds("app_settings", &m(json!({"quickShortcut": "Alt+Nope"}))).unwrap_err().to_string();
         assert!(err.contains("quickShortcut \"Alt+Nope\" is not a shortcut") && !err.contains("report"), "{err}");

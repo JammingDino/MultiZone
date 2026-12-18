@@ -2,14 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
+import { Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useApp } from "@/store/app";
 import { inkOn } from "@/lib/color";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
-import { plainError } from "@/lib/errors";
+import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
@@ -55,6 +55,8 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3 } from "@/lib/graph";
+import { PHONE_OPENS_BYTES, isFullError, mb, raiseTo, roomLine, slowSave, triedBytes } from "@/lib/boardRoom";
+import { BoardInfo } from "./BoardInfo";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
@@ -316,7 +318,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cur = useRef(0);
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
-  const [panel, setPanel] = useState<"history" | null>(null);
+  const [panel, setPanel] = useState<"history" | "info" | null>(null);
+  /** The room the items take against the limit (from the app on each read and save), and what a save the limit refused had. */
+  const [room, setRoom] = useState<Board["size"]>(), [refused, setRefused] = useState<number | null>(null), [slow, setSlow] = useState(false);
   /** The meeting notebook on this board (docs/NOTEBOOK.md). */
   const [notebookId, setNotebookId] = useState<string | null>(null);
   /** Joined from another app's share (live sharing phase 4): live with its host, read-only once it has ended. */
@@ -748,13 +752,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
         const b = await put(items, pages);
         agreed.current = { items, pages, rev: b.updatedAt, wire: items };
         saveMs.current = [...saveMs.current.slice(-4), performance.now() - t0]; // the last five: one slow save doesn't hold up the next
+        if (b.size) setRoom(b.size);
+        setRefused(null);
+        setSlow(slowSave(saveMs.current));
         landed();
         setState((s) => (s === "loading" ? s : "ready"));
       } catch (e0) {
         let e = e0;
         if (isStale(e)) try { await takeRef.current(); return await push(); } catch (e1) { e = e1; } // someone saved first: theirs with mine, then again
         const kept = keepHere();
-        setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open. ${kept ? "Until then it is kept on this device." : "This device has no room to keep it, so leave the board open."}`);
+        if (isFullError(rawError(e))) setRefused(triedBytes(rawError(e)));
+        setState(`Not saved yet. ${isFullError(rawError(e)) ? "This board is full: raise its limit in the page bar." : plainError(e)} It tries again every few seconds while the board is open. ${kept ? "Until then it is kept on this device." : "This device has no room to keep it, so leave the board open."}`);
         if (!saveTimer.current && !closed.current) saveTimer.current = window.setTimeout(save, 5000); // still only here: try again; not once the tab is closed, when what was drawn since is newer
       }
     };
@@ -782,6 +790,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A whole board as the app has it, in place of what is here. */
   const setBoardAs = (b: Board) => {
+    if (b.size) setRoom(b.size);
     setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
     agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt, wire: b.items };
   };
@@ -800,6 +809,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save. */
   const take = (b: Board) => {
+    if (b.size) setRoom(b.size);
     const theirs = cleanItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
@@ -847,7 +857,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     sel.current = [];
     setSelN(0);
-    undo.current = [...undo.current.slice(-199), { b: strokes.current, a: next }]; // 200 steps, as the original
+    { const keep = prefs.current.boardUndo ?? 200; undo.current = [...(keep > 0 ? undo.current.slice(1 - keep) : undo.current), { b: strokes.current, a: next }]; } // 200 steps as the original, or Settings → Boards
     redo.current = [];
     strokes.current = next;
     setHist({ u: undo.current.length, r: 0 });
@@ -884,6 +894,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const load = () =>
       api.getBoard(boardId).then((b) => {
         if (!alive) return;
+        if ((b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640) && !window.confirm(`This board is ${mb(b.size!.bytes)} MB; open it anyway? It may be slow on this device.`)) {
+          setState("Not opened: it is a big board for this device. Open the tab again to try.");
+          return;
+        }
         titleRef.current = b.title;
         noteJoined(b.joined);
         setBoardAs(b);
@@ -1065,6 +1079,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const idx = () => pagesRef.current.map((_, i) => i);
   const addPage = () => {
+    const most = prefs.current.boardMaxPages ?? 100;
+    if (most > 0 && pagesRef.current.length >= most) { setNote(`This board has ${most} pages, its limit. Raise it in Settings → Boards.`); return; }
     const order = [...idx()], ps = [...pagesRef.current], at = cur.current + 1;
     order.splice(at, 0, -1);
     ps.splice(at, 0, { id: newPageId(), name: "" });
@@ -2144,7 +2160,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("New page here", FileText, () => addPage()),
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
         A(shown.clear ? "Show the panels" : "Clear the board of panels", shown.clear ? PanelsTopLeft : Expand, () => setApp({ boardClear: !shown.clear }), { hint: `${MOD}\\` }),
-        A("Board history…", History, () => setPanel("history"), { hint: "Ctrl+Shift+H" }),
+        A("Board history…", History, () => setPanel("history"), { hint: "Ctrl+Shift+H" }), A("Board info…", Info, () => setPanel("info")),
         A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), A(notebookId ? "Notebook" : "Record a meeting (notebook)", Mic, () => void openNotebook()), A("Share as a pack…", Package, () => openPacks({ share: { boardIds: [boardId] } })), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), ...unlockAll] },
       redoUndo,
     ] };
@@ -3159,7 +3175,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const panelOpen = up && !(styleOver && tight) && (compact ? styleHere : shown.style);
   const foldPanel = (open: boolean) => (open && styleOver && tight ? setApp({ boardStyleShown: true, boardNotebookShown: false }) : compact ? setStyleHere(open) : setApp({ boardStyleShown: open }));
   const foldTop = <EdgeTab inline side="top" what="board actions" open onToggle={() => setApp({ boardTopShown: false })} className="" />;
-  const pageStrip = (down = false) => <PageStrip brief={narrow || (tight && !compact)} down={down} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} />;
+  const line = roomLine(room, refused);
+  /** Raise the size limit to the next step that holds the board (0: the next step above this limit) and save what was refused. */
+  const raiseNow = (to = line?.raise ?? 0) => {
+    const next = to || raiseTo(room?.limit ?? 24, room?.bytes ?? 0);
+    void useApp.getState().setAppSettings({ boardMaxMb: next }).then(() => { setRoom((r) => r && { ...r, limit: next }); setRefused(null); void save(); });
+  };
+  const roomBar = (line || slow) && (
+    <p role="status" data-board-room className="mz-ink pointer-events-auto mb-1 max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text-muted)]">
+      {line ? line.text : `Saving is slow: this board is ${mb(room?.bytes ?? 0)} MB.`}
+      {line && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={() => raiseNow()}>{line.full && line.raise ? `Raise to ${line.raise} MB` : "Raise limit"}</button>}
+      {!line && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={() => setPanel("info")}>Board info</button>}
+    </p>
+  );
+  const pageStrip = (down = false) => <div className="min-w-0 max-w-full">{roomBar}<PageStrip brief={narrow || (tight && !compact)} down={down} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} /></div>;
   const fewActions = narrow || (coarse && compact); // the top bar's less used buttons sit behind More
   const fingerWords = !narrow && (compact || !tight || !coarse);
   const head = (t: string) => <h4 className="mb-1.5 mt-3 text-2xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
@@ -3594,6 +3623,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {narrow && bottomOn && pageStrip(true)}
       {panel && ( // clear of the tools at the left and the fold tab above
       <div style={{ marginLeft: notebookTakes && shown.notebookSide === "left" ? NOTEBOOK_W : 0 }} className="flex flex-col">
+      {panel === "info" && <BoardInfo boardId={boardId} raise={raiseNow} />}
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
         setBoardAs(b);
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });

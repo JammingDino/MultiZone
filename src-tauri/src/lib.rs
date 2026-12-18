@@ -312,6 +312,7 @@ pub fn run() {
                 tray::sync(&handle.state::<AppState>().db).await;
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
+                commands::boards::sync_limits(&handle.state::<AppState>().db).await;
                 commands::pending::restore(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();

@@ -59,6 +59,8 @@
  "boardHoldMenu": "boolean",
  "boardHoldMs": "number",
  "boardHoldPen": "boolean",
+ "boardMaxMb": "number",
+ "boardMaxPages": "number",
  "boardNib": [
   "round",
   "chisel"
@@ -109,6 +111,7 @@
   "draw",
   "pan"
  ],
+ "boardUndo": "number",
  "boardWheel": [
   "pan",
   "zoom"

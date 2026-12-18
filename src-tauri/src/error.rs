@@ -55,6 +55,10 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
 
+    /// A board over its size limit (HTTP 413 with `{limit, size, raiseTo}`); the sizes are in MB, `raise_to` 0 for no limit.
+    #[error("this board is full: its items are {size:.1} MB and a board holds {limit} MB; raise the limit (Settings → Boards), move some to another board, or delete a picture")]
+    BoardFull { limit: u64, size: f64, raise_to: u64 },
+
     #[error("provider error: {0}")]
     Provider(String),
 

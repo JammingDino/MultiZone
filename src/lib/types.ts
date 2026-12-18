@@ -1507,6 +1507,12 @@ export interface AppSettings {
   boardSnapGrid: boolean;
   /** Two fingers tapped together undo and three redo, on touch. */
   boardTapUndo: boolean;
+  /** The most a board may weigh, in MB (pictures count); 0 is no limit. A board already over keeps saving at its size. */
+  boardMaxMb: number;
+  /** The most pages a board may have; 0 is no limit. */
+  boardMaxPages: number;
+  /** How many undo steps a board keeps; 0 is no limit. */
+  boardUndo: number;
   /** Paper for new boards. */
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
@@ -2236,6 +2242,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardZoomPad: "touch",
   boardSnapPoints: true,
   boardTapUndo: true,
+  boardMaxMb: 24,
+  boardMaxPages: 100,
+  boardUndo: 200,
   boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
   boardTouch: "auto",
@@ -3578,6 +3587,8 @@ export interface Board {
   joined?: { host: string; name: string; chatId: string | null; ended: boolean };
   /** Read `since` a revision: in place of `items`, how the list went from that revision's to this one's, one delta per write (lib/boardPages.ts applySteps). */
   itemsSince?: ([number, number] | BoardItem)[][];
+  /** The room the items take (bytes) and the limit in MB (0 for none); a whole read adds what takes it, in bytes. */
+  size?: { bytes: number; limit: number; pictures?: number; ink?: number; recordings?: number };
 }
 
 /** One stretch of a notebook's transcript: ms into the audio, the speaker (0 is "Speaker 1"). */
