@@ -40,6 +40,7 @@ import { byId } from "@/lib/byId";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { runParams, type SavedRun } from "@/lib/types";
 import { TABS } from "@/components/Workspace/WorkspacePanel";
+import { EmptyState } from "@/components/common/EmptyState";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
@@ -449,9 +450,9 @@ function Palette() {
         </div>
 
         {results.length === 0 ? (
-          <p className="px-4 py-8 text-center text-xs text-[var(--color-text-muted)]">
-            Nothing matches “{query.trim()}”.
-          </p>
+          <EmptyState icon={<Search size={16} />} title={`Nothing matches “${query.trim()}”`}>
+            Try another word.
+          </EmptyState>
         ) : (
           <ul ref={listRef} id="palette-results" role="listbox" aria-label="Results" className="flex-1 overflow-y-auto py-1">
             {results.map((it, i) => {

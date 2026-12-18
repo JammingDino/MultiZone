@@ -29,13 +29,13 @@ export function ConfirmDelete({
           <button
             onClick={onCancel}
             autoFocus
-            className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+            className="rounded px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
           >
             Cancel
           </button>
           <button
             onClick={onConfirm}
-            className="rounded border border-[var(--color-danger)]/50 px-3 py-1.5 text-xs text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"
+            className="rounded border border-[var(--color-danger)]/50 px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"
           >
             {action}
           </button>
@@ -96,7 +96,7 @@ export function DeleteProjectDialog({
             onClick={onCancel}
             // With nothing to keep, the first control is Delete: not where Enter should land.
             autoFocus={chatCount === 0}
-            className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+            className="rounded px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
           >
             Cancel
           </button>

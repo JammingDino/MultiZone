@@ -1030,7 +1030,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Each run sees that chat's latest messages.",
       "Enabled",
       "Save",
-      "Cancel"
+      "Cancel",
+      "No scheduled runs yet",
+      "Send a prompt on a clock: every day, on certain days, or once."
     ]
   },
   {
@@ -1116,7 +1118,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Not in the prompt:",
       "Zone",
       "— the chat's zone —",
-      "Cancel"
+      "Cancel",
+      "No saved runs yet",
+      "Save a prompt you use often, with blanks for what changes."
     ]
   },
   {

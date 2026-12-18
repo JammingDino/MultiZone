@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleHelp, ChevronRight, FileDown, Flag, PenLine, NotebookPen, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
+import { CircleHelp, ChevronRight, FileDown, Flag, PenLine, NotebookPen, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare } from "lucide-react";
 import { openEverything } from "@/lib/everything";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
@@ -395,15 +396,15 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         )}
 
         {chats.length === 0 && projects.length === 0 && (
-          <div className="px-3 py-8 text-center text-xs text-[var(--color-text-muted)]">
-            No chats yet
-          </div>
+          <EmptyState icon={<MessageSquare size={16} />} title="No chats yet">
+            Start one with New chat.
+          </EmptyState>
         )}
 
         {filtering && chatsByProject.size === 0 && (
-          <div className="px-3 py-8 text-center text-xs text-[var(--color-text-muted)]">
-            No chats match this tag filter.
-          </div>
+          <EmptyState icon={<Search size={16} />} title="No chats match">
+            Try another tag.
+          </EmptyState>
         )}
       </div>
 

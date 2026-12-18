@@ -1,7 +1,8 @@
 import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
-import { Plus, Trash2, RefreshCw, ChevronRight, Search } from "lucide-react";
+import { EmptyState } from "@/components/common/EmptyState";
+import { Plug, Plus, Trash2, RefreshCw, ChevronRight, Search } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -156,9 +157,9 @@ export function ProvidersTab() {
           );
         })}
         {providers.length === 0 && !adding && (
-          <div className="rounded border border-dashed border-[var(--color-border)] p-6 text-center text-xs text-[var(--color-text-muted)]">
-            No providers yet. Add one to get started.
-          </div>
+          <EmptyState icon={<Plug size={16} />} title="No providers yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
+            Add one to get started.
+          </EmptyState>
         )}
         {providers.length > 0 && shown.length === 0 && (
           <div className="p-4 text-center text-xs text-[var(--color-text-muted)]">

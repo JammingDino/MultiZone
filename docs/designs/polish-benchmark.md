@@ -213,6 +213,21 @@ tools. Best: the palette (7.5) and the guest page (7.4).
   laptop dark and light, 4K, phone; pane menu at laptop and 4K).
 - Not done: settings pages, empty states and dialogs were not re-shot or changed this round; the phone's pane menu was not shot.
 
+**Round 10 (settings pages, empty states, dialogs, the pane menu at 390 px).**
+- Looked at all 23 settings pages at laptop, 4K and 390 px: only Saved runs and Schedules had no empty state (a blank
+  page under the buttons), and Providers had a dashed grey sentence. All three now use the shared `EmptyState`.
+- Empty chat list ("No chats yet"), the sidebar's no-match line and the palette's "Nothing matches" use `EmptyState`
+  too (icon, title, "Try another word."). The sidebar's tag-filter empty line is the same.
+- Delete confirmations: buttons 44 px by touch and a visible focus ring (they were 28 px, no ring, on every device).
+- The no-boards hint in the sidebar is 44 px tall by touch.
+- Pane menu at 390 px: it fits (rows 40 px+, nothing cut); left as is. Rename is inline in the list, not a dialog;
+  the zone editor looked right at all three sizes and is unchanged.
+- Maker's marks (unchecked by anyone else): Sidebar 7.0 to 7.1, Command palette 7.6 to 7.7, Settings 7.7 to 7.8,
+  Automations unchanged. Pictures: `scratchpad/polish/round10/` (before/ and after/; 31 search, 32 palette,
+  33 confirm, 34 empty chats, 35 pane menu, 36 zone editor; settings 02, 10, 12). 4K "before" exists for settings only.
+- Not done: sentence-case headings and the 4K type size (both wait for the user); light theme not shot; the empty
+  chat list was shot by emptying the lists in the browser, not on a fresh profile; no blind marking.
+
 ## Question for the user
 
 **The type is small on a 4K screen at 100%.** Everything is drawn at the same size as on a laptop at 150%, so on a

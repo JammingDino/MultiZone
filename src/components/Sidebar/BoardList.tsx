@@ -88,7 +88,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
     <>
       {all.length === 0 && (
         <button type="button" onClick={() => void newBoard().then(() => undefined, () => undefined)}
-          className="w-full px-2 py-1 text-left text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+          className="w-full px-2 py-1 coarse:min-h-11 text-left text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
           Draw, sketch flowcharts, mark up PDFs. <span className="text-[var(--color-accent)]">New board</span>
         </button>
       )}
