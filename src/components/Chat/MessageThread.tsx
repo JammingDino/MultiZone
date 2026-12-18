@@ -123,7 +123,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     anchorRef.current = el?.dataset.key ? { key: el.dataset.key, top: el.getBoundingClientRect().top - top } : null;
   }, []);
   /** Measure the drawn turns, hold the reader's place, and draw what the view now needs. */
-  const layoutPass = useCallback((from: "commit" | "scroll" | "resize") => {
+  const layoutPass = useCallback((from: "commit" | "frame" | "scroll" | "resize") => {
     const c = containerRef.current, rows = rowsRef.current;
     if (!c || !rows || c.clientHeight === 0 || jumpingRef.current) return;
     // Reaching the bottom follows again before the turns drawn there change its height (the listener below says the same).
@@ -167,12 +167,27 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     const view = rangeIn(sizes, top, c.clientHeight, 0);
     // Only the margin is missing: it can wait behind a key or a click. The view itself is drawn before this frame.
     if (cur.start <= view.start && cur.end >= view.end) startTransition(set);
-    else if (from === "scroll") flushSync(set);
+    else if (from === "scroll" || from === "frame") flushSync(set);
     else set();
   }, [sizesNow, recordAnchor]);
   const layoutPassRef = useRef(layoutPass);
   layoutPassRef.current = layoutPass;
-  useLayoutEffect(() => layoutPassRef.current("commit"), [start, end, messagesLoaded, pageMounted]);
+  useLayoutEffect(() => {
+    if (heightsRef.current.size) return layoutPassRef.current("commit");
+    // Nothing measured yet (a thread just opened): its first turns are drawn held (`data-wait`, styles.css), so whatever
+    // reads the layout during the commit (a composer sizing itself, a focus, the tiles) does not style and lay them out
+    // inside it: at start-up that was most of the longest task (docs/PERFORMANCE.md). Let go and measured in the frame's
+    // own layout, which a resize observer reports before that frame is painted (in a hidden tab, once it is shown).
+    const rows = rowsRef.current;
+    if (!rows) return;
+    const ro = new ResizeObserver(() => {
+      ro.disconnect();
+      rows.removeAttribute("data-wait");
+      layoutPassRef.current("frame");
+    });
+    ro.observe(rows);
+    return () => ro.disconnect();
+  }, [start, end, messagesLoaded, pageMounted]);
   useEffect(() => {
     const c = containerRef.current;
     if (!c) return;
@@ -559,7 +574,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           <RemotePictures value={!guests}>
           <ActionsReady value={pageMounted}>
             {n > 0 && (
-              <div ref={rowsRef} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
+              <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
                 {units.slice(start, end).map((unit, j) => {
                   const i = start + j;
                   const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;

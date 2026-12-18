@@ -24,6 +24,7 @@
 //   --as      the test profile's name, and --port its port: runs by two people at once each need their own
 //   --steps   switch: only the steps that open and switch chats (quicker, for trying changes)
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
+//             MZ_TRACE_MORE=1 adds to the traces what forced each style and layout, with its stack, and why (far slower again)
 // Prints median / p95 per measure and writes everything to <out>/<label>-<seed>….json (--out, default $TMPDIR/mz-perf).
 // Run it on an otherwise idle Mac; without --screen the window must stay visible, as a covered one gets no frames.
 import { spawn, execFileSync } from "node:child_process";

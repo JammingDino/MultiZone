@@ -540,6 +540,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   content-visibility: auto;
   overflow-clip-margin: 3rem;
 }
+/* A thread's first turns, from its commit to the frame that measures them (MessageThread): never painted held. */
+.mz-thread [data-wait] {
+  content-visibility: hidden;
+}
 :where(.mz-thread[data-wide]) .mz-turn-row {
   margin-left: -2.5rem;
 }
