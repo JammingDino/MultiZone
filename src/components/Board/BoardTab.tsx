@@ -1427,7 +1427,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
     const to = readingView(it, cv.clientWidth, cv.clientHeight, view.current);
     if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
-    c.enter(key);
+    if (c.enter(key) && sel.current.length) { sel.current = []; setSelN(0); redraw(); } // the chat is open, not picked: no handles or style panel over it
   };
   /** Gives the keys back to the board; with `glide`, the view goes back to where it was before a small card was brought up. */
   const leaveCard = (glide: boolean) => {
@@ -1436,14 +1436,25 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (glide && backTo.current) go(backTo.current, 110);
     backTo.current = null;
   };
+  /** The dots a tap or two drew are taken back (they are the newest, after anything they landed on). */
+  const dropDots = (above: number, max = 2) => {
+    const z = view.current.z;
+    let n = strokes.current.length, k = 0;
+    while (k < max && n > above + 1) { const it = strokes.current[n - 1], b = it.t === "stroke" ? bounds(it) : null; if (!b || (b[2] - b[0]) * z > 6 || (b[3] - b[1]) * z > 6) break; n--; k++; }
+    if (k) { commit(strokes.current.slice(0, n)); redraw(); }
+  };
   /** A tap or click on a card (not a drag): into it, with the tools that pick things (and a finger that moves the board). */
   const tapCard = (p: Pt, kind: string, mod: boolean) => {
     if (mod || presenting.current || replay.current !== null) return;
-    if (!(tool === "select" || tool === "lasso" || (kind === "touch" && fingerPans()))) return;
+    if (tool === "chat" && kind === "touch" && fingerPans()) { const [bx, by] = board(p); setStarter({ bx, by }); return; } // a finger that moves the board starts one with a tap
+    const phone = kind === "touch" && window.matchMedia("(max-width: 640px)").matches; // too narrow to use a card in place: a finger's tap opens its chat, whatever is in hand
+    if (!(tool === "select" || tool === "lasso" || (kind === "touch" && fingerPans()) || phone)) return;
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
-    const card = hit?.t === "chat" ? hit : !hit ? [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0)) : undefined;
+    const card = hit?.t === "chat" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0)) : undefined; // ink on a card is the card's surface
     const key = card && cards.current?.keyOf(card);
-    if (key) enterKey(key);
+    if (!key) return;
+    if (phone && (tool === "pen" || tool === "highlighter")) dropDots(strokes.current.indexOf(card), 1);
+    enterKey(key);
   };
   /** The Chat tool's box was sent: a new chat in that zone, its card where you tapped, its first message on its way. */
   const startChat = async (text: string, zoneId: string | null, more: boolean, at: { bx: number; by: number }) => {
@@ -3105,16 +3116,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (performance.now() - dblAt.current < DOUBLE_GUARD) return;
     const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
     const card = [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0));
-    const writes = (tool === "pen" || tool === "highlighter") && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing
-    if (card?.t === "chat" && !writes) { dblAt.current = performance.now(); const key = cards.current?.keyOf(card); if (key && !cards.current?.inKey) enterKey(key); return; } // a card: into its chat
+    const writes = (tool === "pen" || tool === "highlighter") && kind !== "mouse" && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing; a pen writes on cards too
+    if (card?.t === "chat" && !writes) { // a card: into its chat (a mouse's double-click with the pen too, its dots taken back)
+      dblAt.current = performance.now();
+      if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(card));
+      const key = cards.current?.keyOf(card); if (key && !cards.current?.inKey) enterKey(key);
+      return;
+    }
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
     dblAt.current = performance.now();
-    if (tool === "pen" || tool === "highlighter") { // the two dots the taps drew are taken back (they are the newest, after anything they landed on)
-      let n = strokes.current.length, k = 0;
-      while (k < 2 && n > i + 1) { const it = strokes.current[n - 1], b = it.t === "stroke" ? bounds(it) : null; if (!b || (b[2] - b[0]) * z > 6 || (b[3] - b[1]) * z > 6) break; n--; k++; }
-      if (k) { commit(strokes.current.slice(0, n)); redraw(); }
-    }
+    if (tool === "pen" || tool === "highlighter") dropDots(i);
     if (i >= 0) startEdit(i);
     else { editIdx.current = -1; setEdit({ i: -1, kind: "text", x, y: y - textSize * 0.68, w: 160, h: 120, s: "" }); }
   };
@@ -3511,7 +3523,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         );
       })()}
       {starter && (() => { // the Chat tool: a zone, a message, Enter
-        const v = view.current, x = (starter.bx * v.z + v.x) / uiK, y = (starter.by * v.z + v.y) / uiK;
+        const v = view.current, cv = canvasRef.current, W = (cv?.clientWidth ?? 800) / uiK, H = (cv?.clientHeight ?? 600) / uiK;
+        const px = (starter.bx * v.z + v.x) / uiK, py = (starter.by * v.z + v.y) / uiK, x = Math.max(8, Math.min(px, W - 352));
+        const y = py + 230 > H - 110 ? Math.max(8, py - 230) : py; // below the tap, or above it near the tools at the bottom
         return <ChatStarter key={`${starter.bx},${starter.by}`} x={x} y={y} narrow={narrow} onClose={() => { setStarter(null); wrapRef.current?.focus({ preventScroll: true }); }}
           onStart={(text, zone, more) => { const at = starter; setStarter(null); void startChat(text, zone, more, at); }} />;
       })()}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
 
 const ZONE_KEY = "multizone.grid.zone";
@@ -9,9 +9,15 @@ const ZONE_KEY = "multizone.grid.zone";
  * is spent until you send.
  */
 export function ChatStarter({ x, y, narrow, onStart, onClose }: { x: number; y: number; narrow: boolean; onStart: (text: string, zoneId: string | null, more: boolean) => void; onClose: () => void }) {
-  const zones = useApp((s) => s.zones), sendKey = useApp((s) => s.appSettings.sendKey);
-  const [zone, setZone] = useState(() => { try { const z = localStorage.getItem(ZONE_KEY) ?? ""; return z === "" || zones.some((q) => q.id === z) ? z : ""; } catch { return ""; } });
+  const zones = useApp((s) => s.zones), sendKey = useApp((s) => s.appSettings.sendKey), quick = !!useApp((s) => s.appSettings.baseZoneId); // Quick needs a base zone to answer
+  const [zone, setZone] = useState(() => {
+    let z: string | null = null;
+    try { z = localStorage.getItem(ZONE_KEY); } catch { /* private window */ }
+    return z !== null && ((z === "" && quick) || zones.some((q) => q.id === z)) ? z : quick ? "" : zones[0]?.id ?? "";
+  });
   const [text, setText] = useState("");
+  const ta = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { const id = requestAnimationFrame(() => ta.current?.focus({ preventScroll: true })); return () => cancelAnimationFrame(id); }, []); // after the press that opened it has given the board the focus
   const go = (more: boolean) => {
     if (!text.trim()) return;
     try { localStorage.setItem(ZONE_KEY, zone); } catch { /* private window */ }
@@ -29,12 +35,12 @@ export function ChatStarter({ x, y, narrow, onStart, onClose }: { x: number; y: 
         if (ctrlSends ? mod : !e.shiftKey) { e.preventDefault(); go(ctrlSends ? e.shiftKey : mod); }
       }}>
       <select aria-label="Zone" value={zone} onChange={(e) => setZone(e.target.value)} className="mz-gc-start-zone">
-        <option value="">Quick chat</option>
+        {quick && <option value="">Quick chat</option>}
         {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
       </select>
-      <textarea autoFocus rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask anything" aria-label="Message" className="mz-gc-start-text" />
+      <textarea ref={ta} rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask anything" aria-label="Message" className="mz-gc-start-text" />
+      <span className="mz-gc-start-hint">{ctrlSends ? "Ctrl+Enter starts it · Ctrl+Shift+Enter starts it and another" : "Enter starts it · Ctrl+Enter starts it and another"}</span>
       <div className="mz-gc-start-row">
-        <span className="mz-gc-start-hint">{ctrlSends ? "Ctrl+Enter starts it · Ctrl+Shift+Enter, another" : "Enter starts it · Ctrl+Enter, another"}</span>
         <button type="button" className="mz-gc-btn" onClick={onClose}>Cancel</button>
         <button type="button" className="mz-gc-btn" disabled={!text.trim()} onClick={() => go(true)} title="Start it, then another beside it">And another</button>
         <button type="submit" className="mz-gc-btn yes" disabled={!text.trim()}>Start</button>

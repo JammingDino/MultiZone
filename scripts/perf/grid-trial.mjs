@@ -4,7 +4,7 @@
 // not the app (nothing of the feature is built); the chats behind them stream for real from the mock, so the app does that work too.
 //
 //   node scripts/perf/grid-trial.mjs <env.json> [--screen 4k|laptop] [--cpu 1] [--cards 30] [--writing 8] [--live 8]
-//                                    [--mode real|layers|canvas|none] [--every 100] [--stagger 0] [--paras 6] [--secs 8] [--no-cpu] [--quick] [--out file.json] [--shot file.png]
+//                                    [--mode real|layers|canvas|none] [--every 100] [--stagger 0] [--paras 6] [--secs 8] [--no-cpu] [--cpu-only] [--quick] [--out file.json] [--shot file.png]
 //
 // <env.json> is { api, token } of a test instance whose first zone answers from scripts/mock-provider.mjs (never the user's own).
 //   --mode     real: the app's own chat cards ({t: "chat"} items on the board, drawn by src/components/Board/chatCards.ts),
@@ -218,6 +218,7 @@ const zoom = async () => { for (let i = 0; i < 24; i++) { wheel(0, i < 8 ? 120 :
 const pinch = async () => { const at = (d) => [[cx - d, cy - d / 2], [cx + d, cy + d / 2]]; fingers("touchStart", at(300)); await pace(240, 8.3, (i) => fingers("touchMove", at(300 - 260 * Math.sin((i / 239) * Math.PI)))); fingers("touchEnd", []); await Promise.all(sent); sent = []; };
 
 console.log(`${CFG.mode}: ${CFG.n} cards, ${CFG.writing} writing, ${CFG.live} of them live; ${SCREEN} at ${CPU}x CPU, board ${Math.round(bx[2])}x${Math.round(bx[3])} px; pixels by ${gpu}`);
+if (!argv.includes("--cpu-only")) { // --cpu-only: only the processor share below, for repeated A/B runs
 await round("still, none writing", still);
 talk(); await sleep(1500); await writing(true); await sleep(1000);
 await round(`still, ${CFG.writing} writing`, still);
@@ -235,6 +236,7 @@ await round("pan zoomed to fit, writing", pan);
 await home(); await sleep(500);
 await round(`traced: still, ${CFG.writing} writing`, () => sleep(4000), { trace: true });
 await round("traced: pan with the wheel", pan, { trace: true });
+}
 await hush(); await b.close();
 
 // ── Processor, at 60 Hz with nothing else moving: the page and the process that draws, in % of one core ──
