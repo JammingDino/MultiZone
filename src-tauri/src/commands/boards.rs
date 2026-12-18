@@ -892,7 +892,7 @@ pub(crate) async fn keep_pictures(c: &mut sqlx::SqliteConnection, id: &str, stor
 }
 
 /// What the pictures beside the board weigh, each once.
-async fn pictures_beside(db: &SqlitePool, id: &str, stored: &str) -> AppResult<usize> {
+pub(crate) async fn pictures_beside(db: &SqlitePool, id: &str, stored: &str) -> AppResult<usize> {
     let refs = refs_in(stored);
     let mut n = 0i64;
     for part in refs.chunks(400) {
