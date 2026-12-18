@@ -762,7 +762,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (isStale(e)) try { await takeRef.current(); return await push(); } catch (e1) { e = e1; } // someone saved first: theirs with mine, then again
         const kept = keepHere();
         if (isFullError(rawError(e))) setRefused(triedBytes(rawError(e)));
-        setState(`Not saved yet. ${plainError(e)} It tries again every few seconds while the board is open. ${kept ? "Until then it is kept on this device." : "This device has no room to keep it, so leave the board open."}`);
+        setState(`Not saved yet. ${isFullError(rawError(e)) ? "This board is full: raise its limit in the page bar." : plainError(e)} It tries again every few seconds while the board is open. ${kept ? "Until then it is kept on this device." : "This device has no room to keep it, so leave the board open."}`);
         if (!saveTimer.current && !closed.current) saveTimer.current = window.setTimeout(save, 5000); // still only here: try again; not once the tab is closed, when what was drawn since is newer
       }
     };
@@ -3182,7 +3182,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     void useApp.getState().setAppSettings({ boardMaxMb: next }).then(() => { setRoom((r) => r && { ...r, limit: next }); setRefused(null); void save(); });
   };
   const roomBar = (line || slow) && (
-    <p role="status" data-board-room className="pointer-events-auto mb-1 max-w-full rounded-2xl text-xs text-[var(--color-text-muted)]">
+    <p role="status" data-board-room className="mz-ink pointer-events-auto mb-1 max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text-muted)]">
       {line ? line.text : `Saving is slow: this board is ${mb(room?.bytes ?? 0)} MB.`}
       {line && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={() => raiseNow()}>{line.full && line.raise ? `Raise to ${line.raise} MB` : "Raise limit"}</button>}
       {!line && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={() => setPanel("info")}>Board info</button>}
