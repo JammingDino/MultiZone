@@ -326,7 +326,17 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     });
     ro.observe(inner);
     ro.observe(c);
-    return () => ro.disconnect();
+    // Streamed words are drawn by the turn itself, outside this component's commits. The observer above only runs once the
+    // frame's layout is done, so a task landing in between saw the view a line short of the bottom: snap on the change itself
+    // (a microtask, still before the frame). Not before anything is measured: the first commit must not be laid out (above).
+    const mo = new MutationObserver(() => {
+      if (pinnedRef.current && heightsRef.current.size && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
+    });
+    mo.observe(inner, { childList: true, characterData: true, subtree: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
   }, [sync]);
 
   // Only the reader's own upward gesture unpins. Scroll events can't say who
