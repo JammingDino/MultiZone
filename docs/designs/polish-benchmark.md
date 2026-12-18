@@ -13,27 +13,27 @@ one failed), two boards, a paused goal, one project (two chats in it) and one pa
 
 | # | Surface | How it is shot |
 |---|---|---|
-| 01 | Home (new chat) | `@home` |
-| 02 | Sidebar | a chat's right-click menu; the drawer on the phone |
-| 03 | Chat: steps, code, table, maths, guests | the shared chat |
-| 04 | Chat: long answer with code and maths | |
-| 05 | Chat: tool steps | |
-| 06 | Composer: zone menu | **Quick** on home |
-| 07 | Composer: slash menu | `/` in a chat |
-| 08 | Tabs and panes | two chats side by side and a board tab |
-| 09 | First run | a fresh profile |
-| 10 | Settings, all 23 pages | `@settings:<page>`, Connections first |
-| 11 | Zone editor | Settings → Zones → a zone |
-| 12 | Goals | sidebar |
-| 13 | Automations | sidebar |
-| 14 | Everything (search) | `@everything` |
-| 15 | Command palette | Ctrl+K |
-| 16 | Projects | `@projects` |
+| 01 | Home (new chat) | `@home` | `@home` |
+| 02 | Sidebar | a chat's right-click menu; the drawer on the phone | a chat's right-click menu; the drawer on the phone |
+| 03 | Chat: steps, code, table, maths, guests | the shared chat | the shared chat |
+| 04 | Chat: long answer with code and maths | |  |
+| 05 | Chat: tool steps | |  |
+| 06 | Composer: zone menu | **Quick** on home | **Quick** on home |
+| 07 | Composer: slash menu | `/` in a chat | `/` in a chat |
+| 08 | Tabs and panes | two chats side by side and a board tab | two chats side by side and a board tab |
+| 09 | First run | a fresh profile | a fresh profile |
+| 10 | Settings, all 23 pages | `@settings:<page>`, Connections first | `@settings:<page>`, Connections first |
+| 11 | Zone editor | Settings → Zones → a zone | Settings → Zones → a zone |
+| 12 | Goals | sidebar | sidebar |
+| 13 | Automations | sidebar | sidebar |
+| 14 | Everything (search) | `@everything` | `@everything` |
+| 15 | Command palette | Ctrl+K | Ctrl+K |
+| 16 | Projects | `@projects` | `@projects` |
 | 17–20 | Boards: bars, pen panel, notebook, export | a board, then **Paper and pen**, **Notebook**, **Export** |
-| 21 | The agent's browser pane | `@ws:browser` in a chat |
-| 22 | Help | sidebar |
-| 23 | Notices | a chat whose answer failed |
-| 30 | Guest page | a shared chat's link |
+| 21 | The agent's browser pane | `@ws:browser` in a chat | `@ws:browser` in a chat |
+| 22 | Help | sidebar | sidebar |
+| 23 | Notices | a chat whose answer failed | a chat whose answer failed |
+| 30 | Guest page | a shared chat's link | a shared chat's link |
 
 ## Rubric
 
@@ -75,33 +75,33 @@ Marked by the worker who made the changes (w4, 17 Dec; round 6 is again the make
 fit. Each mark is the mean of the eight criteria. A second, blind marking of the same pictures is still to come; trust
 it over these where they differ.
 
-| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 (maker) |
-|---|---|---|---|---|---|---|---|
-| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 |
-| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
-| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 |
-| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 | 6.7 | 6.9 |
-| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 | 7.7 | 7.7 |
-| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 | 7.2 | 7.2 |
-| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 | 7.4 | 7.4 |
-| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.2 |
-| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 | 7.4 | 7.4 |
-| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 | 6.6 | 6.9 |
-| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 | 6.9 | 6.9 |
-| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 | 6.8 | 7.0 |
-| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 7.2 |
-| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 | 7.1 | 7.1 |
-| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** | **7.18** | **7.22** |
+| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 (maker) | Round 7 (maker) |
+|---|---|---|---|---|---|---|---|---|
+| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 |
+| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
+| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 |
+| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 | 6.7 | 6.9 | 7.3 |
+| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 | 7.7 | 7.7 | 7.7 |
+| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 | 7.2 | 7.2 | 7.2 |
+| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.2 | 7.2 |
+| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 | 6.6 | 6.9 | 7.0 |
+| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 | 6.9 | 6.9 | 6.9 |
+| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 | 6.8 | 7.0 | 7.2 |
+| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 |
+| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** | **7.18** | **7.22** | **7.23** |
 
 ## What each round changed
 
@@ -176,6 +176,17 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Shot with `w4p-sweep.mjs` on a fresh test profile; its chat title for 07 is not in the new seed, so 07 used
   "Explain Fourier series simply". Pictures: `scratchpad/polish/round6/`.
 
+**Round 7 (the blind marking's one worse pair, and the slash menu).**
+- Slash menu: descriptions run to two lines instead of one cut line, the menu is wider (up to 36 rem, was 28) and a
+  little taller; names may take 40% of a row, not 55%. Seen at laptop, 4K and 390 px.
+- Board: with the notebook (or the pen panel) open, the "Draw anywhere" hint was hidden under the panel's fold tab
+  ("ring o"). On a mouse screen it is now a narrow four-line block clear of the tab; touch keeps its wide one.
+- Phone board: the tool strip's fading end is 32 px (was 18), so the last tool no longer shows as a half icon.
+- Looked at the 4K pictures of round 6 for the first time: home, slash, board, notebook and export all fit, but the
+  type is small on every one and the 4K slash menu was cut to one narrow line (fixed above). Export on a laptop has a
+  large empty block under the page previews; left for the next round.
+- Pictures: `scratchpad/polish/round7/` (01, 07, 17, 19, 20 at all six variants).
+
 ## Not done, and why
 
 - **Round 3 marks** are the worker's own, from the laptop pictures of what changed and the phone board ones; the
@@ -203,3 +214,15 @@ Round 2 against round 3, marked blind the same way (57 pairs): **7.06 and 7.08**
 
 - Better: the Settings side list fits a laptop (most of the 25), the shorter Gmail drafts line, Goals' kind as the shared segmented choice.
 - Worse: on the phone board, the tool rail's fold tab now sits low beside the hand tool and looks out of place (3 pairs). It moved there to clear "Pressure"; the next round finds it a place that is clear of both.
+
+### Rounds 5 and 6 against round 4, marked blind (19 Dec)
+
+30 pairs (the surfaces round 5 and 6 changed: home, slash menu, board, notebook, export; laptop, 4K and phone, dark and
+light), sides in random order, a fresh Sonnet marker given only the rubric and the pair sheets. **Newer 7.03, older
+6.76.** Newer better in 20, older in 2, the same in 8.
+
+- Better: the full margin words in Export (6 of 6), the roomier slash rows by touch (2), the board's new look and
+  its dock (6). Home's 6 wins are mostly test data, since the two seeds differ (a "Carry on" list on one side).
+- Worse (2): the notebook open on a laptop, where the fold tab covers the end of the "Draw anywhere" hint. Round 7 fixes it.
+- Also named: the phone board's half-drawn last tool (fixed in round 7), the empty block under Export's previews on a
+  laptop, tiny type at 4K, slash rows cut off at the foot of the list.
