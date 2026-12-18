@@ -27,12 +27,12 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
 | R22 | The zoom panel and the page bar overlap (maybe only your setup) | Not seen on the Mac at any width from 700 to 1,700, with 1 to 12 pages, touch on or off. A photo or screenshot of it would let us fix it |
 | R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | To do |
-| R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | Design waiting for you: Q17 |
+| R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | Design okayed (Q17). Being built |
 | R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | Built for the phone, for the next release (0.23.10): opening the chat, tapping the notice or coming back to the app clears it. On Windows its toasts are grouped by chat and removed natively when the chat opens (untested on real Windows) |
-| R27 | Start the app with or without the graphics card, for battery life on laptops | Design waiting for you: Q16 |
+| R27 | Start the app with or without the graphics card, for battery life on laptops | Design okayed (Q16). Being built |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Traced: the 391 ms is React drawing a large part of the page at once (probably at start or on opening a board), 77 ms is opening a board or chat from a click, 73 ms is reading the main code at start. Next: virtual lists (Q15) and splitting the start-up drawing |
 | R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
-| R30 | Boards need generous limits that you can raise, not limits you hit | Part of Q6: 24 MB now. Design waiting for you: Q18 |
+| R30 | Boards need generous limits that you can raise, not limits you hit | Design okayed (Q18). Being built |
 
 Said earlier, still open:
 
@@ -49,9 +49,6 @@ Nothing here changes until you say.
 
 | # | Question | Claude suggests |
 |---|---|---|
-| Q16 | R27: how should the app start with or without the graphics card? (docs/designs/r27-gpu-optional.md) | A: a Graphics choice in Settings → Data (default as today) and taskbar entries to start on either chip |
-| Q17 | R24: how should MCP commands stop asking one by one? (docs/designs/r24-mcp-approve-once.md) | B: Approve all, Always allow a server's tools, and an optional "Claude checks them" mode; default stays Ask me |
-| Q18 | R30: how should board limits become yours to raise? (docs/designs/r30-board-limits.md) | A now: limits in Settings → Boards with a warning and Raise button; then B: pictures kept outside the board |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
@@ -143,6 +140,9 @@ All in 0.23.8 unless it says otherwise.
 
 | When | What | Your words |
 |---|---|---|
+| 18 Dec | Q16: a Graphics choice in Settings → Data (default as today), and taskbar entries to start with or without the graphics card | "Yes to all of these" |
+| 18 Dec | Q17: Approve all, Always allow a server's tools, and an optional "Claude checks them" mode; default stays Ask me | "Yes to all of these" |
+| 18 Dec | Q18: board limits in Settings → Boards with a warning and a Raise button now; pictures kept outside the board after | "Yes to all of these" |
 | 17 Dec | R26: the hold menu on a board already has Paste | "paste is there and works well!" |
 | 17 Dec | Q5: leave the app out of Android's Google backup (done for 0.23.10) | "q5 yes keep it out" |
 | 17 Dec | Q9: chats keep attach and folder where they are | "Q9 yes" |
