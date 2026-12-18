@@ -177,13 +177,13 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
   const PIC = "rounded-sm shadow-[0_1px_3px_#0003,0_8px_24px_-8px_#0006]";
   if (picking) return null; // out of the way while a region is drawn
   return (
-    <Modal onClose={onClose} className="min-[2000px]:h-[min(1100px,86vh)] min-[2000px]:w-[1600px]" header={<><ModalTitle>Export</ModalTitle><div className="ml-2 text-xs">{seg<Format>("Format", [["pdf", "PDF"], ["png", "PNG"], ["svg", "SVG"]], format, (f) => { setFormat(f); setName((n) => `${n.replace(EXT, "")}.${f}`); }, false)}</div></>}>
+    <Modal size="fit" onClose={onClose} className="min-[2000px]:h-[min(1100px,86vh)] min-[2000px]:w-[1600px]" header={<><ModalTitle>Export</ModalTitle><div className="ml-2 text-xs">{seg<Format>("Format", [["pdf", "PDF"], ["png", "PNG"], ["svg", "SVG"]], format, (f) => { setFormat(f); setName((n) => `${n.replace(EXT, "")}.${f}`); }, false)}</div></>}>
       <form className="flex min-h-0 flex-1 text-xs narrow:flex-col" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div aria-label="Preview" role="group" aria-busy={!shots} className={`min-w-0 flex-1 bg-[color-mix(in_srgb,var(--color-text-muted)_12%,var(--color-panel))] p-4 rounded-bl-xl narrow:rounded-none narrow:h-[38vh] narrow:flex-none ${grid ? "overflow-auto" : "flex items-center justify-center"}`}>
           {!sheets.length ? <p className="m-auto text-[var(--color-text-muted)]">{usable === "region" && !region ? "No region drawn yet" : "Nothing to export here"}</p>
             : failed ? <p className="m-auto text-[var(--color-text-muted)]">The preview could not be drawn. Saving may still work.</p>
             : !shots?.length ? <p className="m-auto text-[var(--color-text-muted)]">Drawing the preview…</p>
-            : !grid ? <img src={shots[0]} alt="What will be saved" style={sheet} className={`max-h-full min-w-0 max-w-full object-contain ${PIC}`} />
+            : !grid ? <img src={shots[0]} alt="What will be saved" style={sheet} className={`max-h-full min-w-0 max-w-full object-contain max-h-[min(60vh,640px)] narrow:max-h-full ${PIC}`} />
             : (
               <div className="flex flex-wrap items-end justify-center gap-5">
                 {shots.slice(0, sheets.length).map((src, i) => (
