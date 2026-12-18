@@ -159,6 +159,12 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Everything: browsing lists each chat and board once (one chat filled the page with one row per indexed part); a
   search still shows every matching part.
 
+**Round 5 (the blind marking's one worse pair).**
+- Phone board: the tool rail's fold tab stays at the pill's right end, outside the scrolling tools, so it is always in
+  view (it used to scroll away with the tools and sat low beside the hand tool). It lines up under the zoom bar's own
+  fold chevron, and clears "Pressure" in Paper and pen. Same on a laptop (checked at 390 px and 1600x1067 at 1.5x).
+- The marking left no other item; what remains is in "Not done" below and waits for decisions (boards' look, home).
+
 ## Not done, and why
 
 - **Round 3 marks** are the worker's own, from the laptop pictures of what changed and the phone board ones; the
