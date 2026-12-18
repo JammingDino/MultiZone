@@ -1323,10 +1323,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, [draw, redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest are refs
 
   // An open tab nobody is looking at: its pixels (up to 320 MB at 4K) go after a while, and are painted again when it is shown.
-  const inView = useInFront(), seen = useRef(false);
+  const inView = useInFront();
   useLayoutEffect(() => {
-    if (inView) { seen.current = true; if (asleep.current) wake.current(); return; }
-    if (!seen.current) { asleep.current = true; return; } // opened behind another tab: nothing to paint until it is shown
+    if (inView) { if (asleep.current) wake.current(); return; }
     const id = window.setTimeout(() => {
       asleep.current = true;
       scene.current?.clear();
