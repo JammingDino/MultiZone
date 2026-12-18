@@ -439,9 +439,54 @@ pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     let mut v = serde_json::to_value(goal)?;
     v["spentUsd"] = json!(spent);
     v["tokens"] = json!(tokens);
-    v["items"] = serde_json::to_value(items(db, &goal.id).await?)?;
+    v["items"] = items_with_spend(db, goal).await?;
+    v["leadSpentUsd"] = json!(chat_spend(db, goal.lead_chat_id.as_deref().unwrap_or("")).await);
     v["cards"] = serde_json::to_value(cards(db, &goal.id).await?)?;
     Ok(v)
+}
+
+/// What one chat has cost so far (USD).
+async fn chat_spend(db: &SqlitePool, chat: &str) -> f64 {
+    sqlx::query_scalar::<_, i64>("SELECT COALESCE(SUM(reported_cost_micros), 0) FROM chat_usage WHERE chat_id = ?1").bind(chat).fetch_one(db).await.map_or(0.0, |c| c as f64 / 1e6)
+}
+
+/// The plan's items, each with what its worker has cost (`spentUsd`): `GET /api/goals/:id/items`, and the goal's view.
+pub async fn items_with_spend(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
+    let mut out = Vec::new();
+    for it in items(db, &goal.id).await? {
+        let spent = match &it.chat_id { Some(c) => chat_spend(db, c).await, None => 0.0 };
+        let mut v = serde_json::to_value(&it)?;
+        v["spentUsd"] = json!(spent);
+        out.push(v);
+    }
+    Ok(Value::Array(out))
+}
+
+/// Retry: a failed item goes back to pending, to start again (on its own branch, as one more try) when a worker is free.
+/// Its "couldn't finish" question is closed, as the retry is the answer.
+pub async fn retry_item(app: &AppHandle, goal_id: &str, item_id: &str) -> AppResult<GoalItem> {
+    let db = app.state::<AppState>().db.clone();
+    retry_in(&db, goal_id, item_id).await?;
+    changed(app, goal_id, None);
+    kick(app, goal_id);
+    item(&db, item_id).await
+}
+
+async fn retry_in(db: &SqlitePool, goal_id: &str, item_id: &str) -> AppResult<()> {
+    let goal = get(db, goal_id).await?;
+    if matches!(goal.status.as_str(), "done" | "cancelled") {
+        return Err(AppError::Invalid(format!("the goal is {}, so its items can't run again", goal.status)));
+    }
+    let it = item(db, item_id).await?;
+    if it.goal_id != goal_id {
+        return Err(AppError::NotFound(format!("goal item {item_id}")));
+    }
+    if it.status != "failed" {
+        return Err(AppError::Invalid(format!("only an item that couldn't finish can be retried; this one is {}", it.status)));
+    }
+    sqlx::query("UPDATE goal_items SET status = 'pending', note = NULL, finished_at = NULL, updated_at = ?2 WHERE id = ?1").bind(item_id).bind(now_ts()).execute(db).await?;
+    sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = COALESCE(fed_back_at, ?2) WHERE item_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(item_id).bind(now_ts()).execute(db).await?;
+    Ok(())
 }
 
 /// The list row: the goal plus counts, without every card.
@@ -1901,6 +1946,29 @@ mod tests {
         assert!(note.contains("Spent $1.25 of a $5.00 cap"));
         assert!(note.contains("On \"Done: add\": rated 3/10, said \"use integers\""), "{note}");
         assert!(board_note(&goal(), &[], &[], 0.0).contains("No new feedback"));
+    }
+
+    #[tokio::test]
+    async fn retry_sends_only_a_failed_item_back_and_closes_its_question() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/t', 'running', 0, 0)")
+            .execute(&db).await.unwrap();
+        let its = apply_plan(&db, "g", &[json!("A"), json!("B")]).await.unwrap();
+        sqlx::query("UPDATE goal_items SET status = 'failed', note = 'tests failed', attempts = 1 WHERE id = ?1").bind(&its[0].id).execute(&db).await.unwrap();
+        add_card(&db, "g", Some(&its[0].id), "question", "Couldn't finish: A", "", Some("?")).await.unwrap();
+        assert!(retry_in(&db, "g", &its[1].id).await.is_err(), "a pending item is not retried");
+        assert!(retry_in(&db, "other", &its[0].id).await.is_err(), "nor through another goal");
+        retry_in(&db, "g", &its[0].id).await.unwrap();
+        let a = item(&db, &its[0].id).await.unwrap();
+        assert_eq!((a.status.as_str(), a.note.as_deref(), a.attempts), ("pending", None, 1), "back to pending; its tries are kept");
+        assert!(cards(&db, "g").await.unwrap().iter().all(|c| c.answered_at.is_some()), "its question is closed");
+        let g = get(&db, "g").await.unwrap();
+        let v = items_with_spend(&db, &g).await.unwrap();
+        assert_eq!(v[0]["spentUsd"], json!(0.0));
+        sqlx::query("UPDATE goals SET status = 'done' WHERE id = 'g'").execute(&db).await.unwrap();
+        sqlx::query("UPDATE goal_items SET status = 'failed' WHERE id = ?1").bind(&its[0].id).execute(&db).await.unwrap();
+        assert!(retry_in(&db, "g", &its[0].id).await.is_err(), "a finished goal's items stay as they are");
     }
 
     #[tokio::test]

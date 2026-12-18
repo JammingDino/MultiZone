@@ -15,9 +15,11 @@ import { useApp } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
-import type { BoardChat, BoardItem } from "@/lib/types";
-import { CARD_RADIUS, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, cardTone, charsFor, levelOf, stateOf, tailOf, toolWord, type Block, type CardState } from "@/lib/gridCards";
+import type { BoardChat, BoardGoal, BoardItem } from "@/lib/types";
+import { CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, money, stateOf, subState, tailOf, toolWord, type Block, type CardState } from "@/lib/gridCards";
+import { STATUS_LABEL, type GoalDetail } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
+import { openGoals } from "@/components/Goals/openGoals";
 
 type Layer = { el: HTMLDivElement; S: View };
 interface Card {
@@ -29,6 +31,7 @@ interface Card {
   word: HTMLDivElement;
   body: HTMLDivElement;
   ask: HTMLDivElement;
+  meta: HTMLDivElement;
   L: Layer | null;
   /** -1 not laid out (far off screen), else what its width on screen shows (gridCards levelOf). */
   lv: -1 | 0 | 1 | 2;
@@ -53,6 +56,9 @@ export interface Needing { key: string; chat: string; x: number; y: number; w: n
 export interface CardRow extends Needing { state: CardState; title: string; word: string }
 /** A card whose real chat is ready: the board puts the chat into `body`. */
 export interface LiveCard { key: string; chat: string; body: HTMLDivElement }
+/** A goal frame's own part over the board: its band (name, state, progress, spend), the goal's line and branches, the
+ * sub-agents not started yet, and the end. Its cards are chat cards like any other, laid out from the goal. */
+interface GoalEl { key: string; it: BoardGoal; z: number; el: HTMLDivElement; L: Layer | null; drawn: string }
 interface Live { key: string; chat: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string; mounted: boolean }
 
 const SETTLE_MS = 100;
@@ -78,6 +84,32 @@ function tailFor(chat: string, updatedAt: number, then: () => void): api.ChatTai
   const asked = api.getChatTail(chat, TAIL_CHARS).then((tail) => { tails.set(chat, { at: updatedAt, tail }); then(); }, () => { tails.set(chat, { at: updatedAt, tail: t?.tail ?? null }); });
   tails.set(chat, { at: t?.at ?? -1, tail: t?.tail ?? null, asked });
   return t?.tail ?? null;
+}
+
+// ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
+const goals = new Map<string, { g: GoalDetail | null; gone: boolean; asked: boolean }>();
+const goalWatch = new Set<() => void>();
+/** Goes up whenever a goal shown on a board changes: the frames' cards are laid out again. */
+let goalVer = 0;
+let goalOff: Promise<() => void> | null = null;
+const goalSoon = new Map<string, number>();
+function readGoal(id: string) {
+  const e = goals.get(id) ?? { g: null, gone: false, asked: false };
+  goals.set(id, e);
+  if (e.asked) return;
+  e.asked = true;
+  api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, () => { goals.set(id, { g: e.g, gone: !e.g, asked: false }); })
+    .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
+}
+/** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
+function goalFor(id: string): { g: GoalDetail | null; gone: boolean } {
+  goalOff ??= api.onGoalsChanged((e) => {
+    if (!goals.has(e.id) || goalSoon.has(e.id)) return;
+    goalSoon.set(e.id, window.setTimeout(() => { goalSoon.delete(e.id); readGoal(e.id); }, 150)); // a burst of changes reads it once
+  });
+  const e = goals.get(id);
+  if (!e) readGoal(id);
+  return e ?? { g: null, gone: false };
 }
 
 const same = (a: View | null, b: View | null) => !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z;
@@ -118,6 +150,10 @@ export class ChatCards {
   private soon: string | null = null;
   private pinch: { d: number; cx: number; cy: number } | null = null;
   private away = phoneStandalone(); // a phone on its own: a chat it doesn't have is on the computer, not deleted
+  private goalEls = new Map<string, GoalEl>();
+  private expanded = new WeakMap<BoardItem[], { v: number; out: BoardItem[] }>();
+  private subs = new WeakMap<BoardGoal, { v: number; cards: BoardChat[] }>();
+  private onGoal = () => this.opts.redraw?.();
 
   constructor(private host: HTMLDivElement, private opts: {
     open: (chat: string) => void;
@@ -132,12 +168,45 @@ export class ChatCards {
     pinch?: (cx0: number, cy0: number, cx: number, cy: number, k: number, start: boolean) => void;
     /** Ctrl and the wheel (or a trackpad pinch) over the chat you are in zoom the board, not the page. */
     wheel?: (e: WheelEvent) => void;
+    /** A goal on the board changed: draw the board again (its frames' cards are laid out anew through `expand`). */
+    redraw?: () => void;
   }) {
+    goalWatch.add(this.onGoal);
+    this.unsub.push(() => goalWatch.delete(this.onGoal));
     this.unsub.push(useApp.subscribe((s, p) => {
       if (s.streamingByChat !== p.streamingByChat || s.pendingApprovalByChat !== p.pendingApprovalByChat || s.questionsByChat !== p.questionsByChat || s.chats !== p.chats) this.changed();
       if (s.activeChatId !== p.activeChatId && s.activeChatId && this.has(s.activeChatId)) { markSeen(s.activeChatId); this.changed(); }
     }));
     this.unsub.push(useChatLocks.subscribe(() => this.changed()));
+  }
+
+  /**
+   * The items with each goal frame's cards after it (its lead and the sub-agents that have a chat), laid out from the goal:
+   * what the cards, the ink above them and a tap on the board go by. The same list back while nothing of it changed.
+   */
+  expand(items: BoardItem[]): BoardItem[] {
+    const m = this.expanded.get(items);
+    if (m && m.v === goalVer) return m.out;
+    let out = items;
+    if (items.some((it) => it.t === "goal")) {
+      out = [];
+      for (const it of items) { out.push(it); if (it.t === "goal") out.push(...this.subsOf(it)); }
+    }
+    this.expanded.set(items, { v: goalVer, out });
+    return out;
+  }
+
+  private subsOf(f: BoardGoal & { pg?: string }): BoardChat[] {
+    const m = this.subs.get(f);
+    if (m && m.v === goalVer) return m.cards;
+    const { g } = goalFor(f.goal), cards: BoardChat[] = [];
+    if (g && !this.away) {
+      const s = goalLayout(f, g), pg = f.pg ? { pg: f.pg } : {};
+      if (s.lead && g.leadChatId) cards.push({ t: "chat", chat: g.leadChatId, ...s.lead, ...pg, sub: { of: f, goal: f.goal, spent: g.leadSpentUsd ?? 0 } });
+      for (const t of s.slots) if (t.chat) cards.push({ t: "chat", chat: t.chat, x: t.x, y: t.y, w: t.w, h: t.h, ...pg, sub: { of: f, goal: f.goal, item: t.id, status: t.status, title: t.title, attempts: t.attempts, spent: t.spent, note: t.note } });
+    }
+    this.subs.set(f, { v: goalVer, cards });
+    return cards;
   }
 
   private has(chat: string) { for (const c of this.cards.values()) if (c.it.chat === chat) return true; return false; }
@@ -147,8 +216,9 @@ export class ChatCards {
     if (this.asleep) return;
     if (lightPaper !== this.light) { this.light = lightPaper; for (const c of this.cards.values()) { c.drawn = ""; this.tone(c); } }
     if (W !== this.W || H !== this.H) { this.W = W; this.H = H; this.moved = performance.now(); this.kick(); }
+    if (!this.L && items !== this.items && items.some((it) => it.t === "goal")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
     if (items !== this.items) this.setItems(items);
-    if (!this.cards.size) return;
+    if (!this.cards.size && !this.goalEls.size) return;
     if (!same(this.V, v)) {
       this.V = { ...v };
       this.moved = performance.now();
@@ -161,6 +231,7 @@ export class ChatCards {
       const to = where(c.it) as BoardChat;
       if (to !== c.it && (to.x !== c.it.x || to.y !== c.it.y || to.w !== c.it.w || to.h !== c.it.h)) { this.place({ ...c, it: to } as Card, c); this.held.set(c.key, to); }
     }
+    if (this.goalEls.size && (where || this.goalHeld)) { this.goalHeld = !!where; this.placeGoals(where); }
     if (this.live.length) this.placeLive(false);
   }
 
@@ -173,6 +244,7 @@ export class ChatCards {
 
   destroy() {
     this.unsub.forEach((u) => u());
+    this.goalEls.clear();
     this.live = []; this.entered = null;
     cancelAnimationFrame(this.raf); window.clearTimeout(this.timer);
     this.host.replaceChildren();
@@ -186,7 +258,18 @@ export class ChatCards {
     this.items = items;
     const nth = new Map<string, number>(), keep = new Set<string>(), fresh: string[] = [];
     let moved = 0;
+    const keepG = new Set<string>();
     items.forEach((it, z) => {
+      if (it.t === "goal") {
+        const n = nth.get("g:" + it.goal) ?? 0; nth.set("g:" + it.goal, n + 1);
+        const key = `g:${it.goal}|${n}`;
+        keepG.add(key);
+        const ge = this.goalEls.get(key) ?? { key, it, z, el: el("div", "mz-goal"), L: null, drawn: "" };
+        if (ge.it !== it) { ge.it = it; ge.drawn = ""; }
+        ge.z = z; ge.el.style.zIndex = String(z);
+        this.goalEls.set(key, ge);
+        return;
+      }
       if (it.t !== "chat") return;
       const n = nth.get(it.chat) ?? 0; nth.set(it.chat, n + 1);
       const key = `${it.chat}|${n}`;
@@ -203,6 +286,8 @@ export class ChatCards {
       if (geo) { if (++moved <= 3 && this.L) this.place(c); else if (!this.todo.includes(c)) this.todo.push(c); }
     });
     for (const [k, c] of this.cards) if (!keep.has(k)) { c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
+    for (const [k, g] of this.goalEls) if (!keepG.has(k)) { g.el.remove(); this.goalEls.delete(k); }
+    if (this.goalEls.size) this.placeGoals();
     if (this.live.some((l) => !keep.has(l.key))) { for (const l of this.live.filter((l) => !keep.has(l.key))) this.dropLive(l); this.emitLive(); }
     if (this.live.length) this.liveMoved = true;
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
@@ -229,9 +314,9 @@ export class ChatCards {
     open.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     open.addEventListener("click", (ev) => { ev.stopPropagation(); if (it.chat) { markSeen(c.it.chat); this.opts.open(c.it.chat); } });
     head.append(dot, title, open);
-    const word = el("div", "mz-gc-word"), body = el("div", "mz-gc-body"), ask = el("div", "mz-gc-ask");
-    e.append(head, word, body, ask);
-    const c: Card = { key, it, z, el: e, title, word, body, ask, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false, named: "" };
+    const word = el("div", "mz-gc-word"), meta = el("div", "mz-gc-meta"), body = el("div", "mz-gc-body"), ask = el("div", "mz-gc-ask");
+    e.append(head, word, meta, body, ask);
+    const c: Card = { key, it, z, el: e, title, word, meta, body, ask, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false, named: "" };
     e.dataset.chat = it.chat ? "1" : "";
     return c;
   }
@@ -307,7 +392,8 @@ export class ChatCards {
       if (st) c.last = st.content;
       const sn = seenOf();
       if (row && (sn[chat] === undefined || (this.entered?.chat === chat && sn[chat]! < row.updatedAt))) { sn[chat] = row.updatedAt; saveSeen(); } // the chat you are in is seen as it goes
-      const { state } = stateOf(chat, { exists: !!row || !s.chats.length, locked: !!row && isLockedNow(s.chats, chat, unlocked), streaming: st, approvals: s.pendingApprovalByChat[chat]?.length ?? 0, questions: s.questionsByChat[chat]?.length ?? 0, unseen: fresh.has(chat) || (!!row && row.updatedAt > (sn[chat] ?? row.updatedAt)) });
+      const said = stateOf(chat, { exists: !!row || !s.chats.length, locked: !!row && isLockedNow(s.chats, chat, unlocked), streaming: st, approvals: s.pendingApprovalByChat[chat]?.length ?? 0, questions: s.questionsByChat[chat]?.length ?? 0, unseen: fresh.has(chat) || (!!row && row.updatedAt > (sn[chat] ?? row.updatedAt)) });
+      const { state } = c.it.sub?.status ? subState(c.it.sub.status, said) : said;
       if (state !== c.state) { c.state = state; this.tone(c); c.want = true; if (c.L) this.place(c); listed = false; }
       if ((row?.title ?? "") !== c.named) { c.named = row?.title ?? ""; listed = false; }
       if (state === "needs") needing.push({ key: c.key, chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h });
@@ -316,7 +402,7 @@ export class ChatCards {
     }
     if (!listed) { // made only when a state, a name or the cards changed, not for every new word written
       this.listN = this.cards.size;
-      const rows: CardRow[] = [...this.cards.values()].map((c) => ({ key: c.key, chat: c.it.chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h, state: c.state, title: !c.it.chat ? "Private chat" : c.named || (c.state === "gone" ? (this.away ? "A chat" : "Deleted chat") : "Untitled chat"),
+      const rows: CardRow[] = [...this.cards.values()].map((c) => ({ key: c.key, chat: c.it.chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h, state: c.state, title: !c.it.chat ? "Private chat" : c.it.sub?.title || c.named || (c.state === "gone" ? (this.away ? "A chat" : "Deleted chat") : "Untitled chat"),
         word: c.state === "gone" && this.away ? "On your computer" : stateOf(c.it.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[c.it.chat] ?? null, approvals: s.pendingApprovalByChat[c.it.chat]?.length ?? 0, questions: s.questionsByChat[c.it.chat]?.length ?? 0, unseen: c.state === "done" }).word }));
       this.opts.needs?.(rows); this.frameBadges(needing);
     }
@@ -330,7 +416,8 @@ export class ChatCards {
   /** What a card's words would be drawn from now; the same as last time draws nothing. */
   private sigOf(c: Card, row: { title: string; updatedAt: number } | undefined, st: { content: string; runningTool: string | null } | null): string {
     const s = useApp.getState(), chat = c.it.chat;
-    return `${c.state}|${c.lv}|${row?.title ?? ""}|${row?.updatedAt ?? 0}|${c.lv > 0 && st ? st.content.length + "/" + (st.runningTool ?? "") : ""}|${s.pendingApprovalByChat[chat]?.length ?? 0}|${s.questionsByChat[chat]?.[0]?.id ?? ""}`;
+    const sub = c.it.sub, k = sub ? `${sub.status ?? "lead"}/${sub.attempts ?? 0}/${(sub.spent ?? 0).toFixed(2)}/${sub.title ?? ""}` : "";
+    return `${k}|${c.state}|${c.lv}|${row?.title ?? ""}|${row?.updatedAt ?? 0}|${c.lv > 0 && st ? st.content.length + "/" + (st.runningTool ?? "") : ""}|${s.pendingApprovalByChat[chat]?.length ?? 0}|${s.questionsByChat[chat]?.[0]?.id ?? ""}`;
   }
 
   /** Puts the card's words in: its name and state, and as its width allows, what it is doing and the end of the chat. */
@@ -340,19 +427,23 @@ export class ChatCards {
     const s = useApp.getState(), chat = c.it.chat, row = chat ? s.chats.find((x) => x.id === chat) : undefined, st = chat ? s.streamingByChat[chat] ?? null : null;
     c.drawn = this.sigOf(c, row, st);
     if (c.lv < 0) return;
-    const { word } = stateOf(chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: st, approvals: c.state === "needs" ? s.pendingApprovalByChat[chat]?.length ?? 0 : 0, questions: c.state === "needs" ? s.questionsByChat[chat]?.length ?? 0 : 0, unseen: c.state === "done" });
+    const said = stateOf(chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: st, approvals: c.state === "needs" ? s.pendingApprovalByChat[chat]?.length ?? 0 : 0, questions: c.state === "needs" ? s.questionsByChat[chat]?.length ?? 0 : 0, unseen: c.state === "done" });
+    const sub = c.it.sub, { word } = sub?.status ? subState(sub.status, said) : said;
     const away = c.state === "gone" && this.away; // a board from the computer, on a phone working on its own
-    c.title.textContent = !chat ? "Private chat" : row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
+    c.title.textContent = !chat ? "Private chat" : sub?.title || row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
     c.word.textContent = away ? "On your computer" : word;
-    c.el.setAttribute("aria-label", `${c.title.textContent}: ${word}`);
-    const words = c.lv > 0 && (c.state === "working" || c.state === "needs" || c.state === "done" || c.state === "idle");
+    // A goal's card: whose it is, its tries and what it has cost.
+    const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
+    if (c.meta.textContent !== meta) c.meta.textContent = meta;
+    c.el.setAttribute("aria-label", `${c.title.textContent}: ${word}${meta ? `, ${meta}` : ""}`);
+    const words = c.lv > 0 && (c.state === "working" || c.state === "needs" || c.state === "done" || c.state === "idle" || c.state === "failed");
     let blocks: Block[] = [];
     if (words && row) {
       const tail = tailFor(chat, row.updatedAt, () => { c.want = true; this.dirty.add(c); this.kick(); });
       const msgs = (tail?.messages ?? []).map((m) => ({ role: m.role, text: m.text }));
       const now = st?.content ?? c.last;
       if (now) msgs.push({ role: "assistant", text: now });
-      blocks = tailOf(msgs, c.lv === 1 ? Math.max(60, Math.round((c.sw - 28) / 6.5) * 2) : charsFor(c.sw, c.sh - (c.state === "needs" ? 90 : 0)));
+      blocks = tailOf(msgs, c.lv === 1 ? Math.max(60, Math.round((c.sw - 28) / 6.5) * 2) : charsFor(c.sw, c.sh - (c.state === "needs" || c.state === "failed" ? 90 : 0) - (sub ? 18 : 0)));
     }
     c.body.replaceChildren(...blocks.map((b) => el(b.k === "code" ? "pre" : "div", `mz-gc-${b.k}`, b.s)));
     this.drawAsk(c);
@@ -362,6 +453,14 @@ export class ChatCards {
   /** Answering on the card: the same buttons as in the chat. Only a press answers (a click, a tap, Tab and Enter). */
   private drawAsk(c: Card) {
     const s = useApp.getState(), chat = c.it.chat;
+    const sub = c.it.sub;
+    if (c.state === "failed" && sub?.item && c.lv >= 1) { // a sub-agent that couldn't finish: why, and Retry
+      const b = el("button", "mz-gc-btn yes", "Retry"); b.type = "button";
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); b.disabled = true; api.retryGoalItem(sub.goal, sub.item!).catch((e) => { b.disabled = false; b.title = String(e instanceof Error ? e.message : e); }); });
+      const row = el("div", "mz-gc-btns"); row.append(b);
+      c.ask.replaceChildren(...(sub.note ? [el("div", "mz-gc-what", sub.note.split("\n")[0]!)] : []), row);
+      return;
+    }
     if (c.state !== "needs" || c.lv < 1) { if (c.ask.childElementCount) c.ask.replaceChildren(); return; }
     const btn = (label: string, kind: string, run: () => Promise<unknown> | void) => {
       const b = el("button", `mz-gc-btn ${kind}`, label); b.type = "button";
@@ -395,6 +494,85 @@ export class ChatCards {
     }
   }
 
+  // ── Goal frames ──
+
+  /** Each goal frame over the board in the current layer: its band, its line and branches, those not started, its end. */
+  private goalHeld = false;
+  private placeGoals(where?: (it: BoardItem) => BoardItem) {
+    const L = this.L;
+    if (!L) return;
+    for (const ge of this.goalEls.values()) {
+      if (ge.L !== L) { L.el.append(ge.el); ge.L = L; }
+      const S = L.S, f = (where ? where(ge.it) : ge.it) as BoardGoal, sx = S.x + f.x * S.z, sy = S.y + f.y * S.z, sw = f.w * S.z, sh = f.h * S.z, st = ge.el.style;
+      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      st.display = near ? "" : "none";
+      if (!near) continue;
+      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
+      const sig = `${goalVer}|${Math.round(sw)}|${Math.round(sh)}|${this.light}`;
+      if (sig !== ge.drawn) { ge.drawn = sig; this.drawGoal(ge, S.z); }
+      this.probe.changed = true;
+    }
+  }
+
+  private drawGoal(ge: GoalEl, z: number) {
+    const f = ge.it, { g, gone } = goalFor(f.goal), e = ge.el;
+    e.replaceChildren();
+    e.dataset.light = this.light ? "1" : "0";
+    const hh = GOAL_HEAD * z, fs = Math.max(10, Math.min(22, hh * 0.26));
+    const head = el("div", "mz-goal-head");
+    head.style.height = `${hh}px`; head.style.fontSize = `${fs.toFixed(1)}px`;
+    head.dataset.lv = hh < 14 ? "0" : hh < 30 ? "1" : "2";
+    const flag = el("span", "mz-goal-flag");
+    flag.innerHTML = '<svg viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"><path d="M3.5 14V2.5M3.5 3h8l-1.6 2.6L11.5 8.2h-8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const title = el("span", "mz-goal-title", g?.title ?? (gone ? (this.away ? "A goal" : "Deleted goal") : "Goal"));
+    head.append(flag, title);
+    e.setAttribute("aria-label", `Goal: ${title.textContent}`);
+    if (!g) {
+      head.append(el("span", "mz-goal-meta", gone ? (this.away ? "On your computer" : "This goal was deleted") : "Reading the goal…"));
+      e.append(head);
+      return;
+    }
+    const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.items.filter((i) => i.status === "working").length;
+    const chip = el("span", "mz-goal-chip", g.status === "running" && working ? `${working} working` : STATUS_LABEL[g.status] ?? g.status);
+    chip.dataset.s = g.status;
+    const meta = el("span", "mz-goal-meta", [n ? `${inn} of ${n} in` : "No plan yet", `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`].join(" · "));
+    const open = el("button", "mz-goal-open", "Open goal"); open.type = "button";
+    open.addEventListener("click", (ev) => { ev.stopPropagation(); openGoals(f.goal); });
+    head.append(chip, meta, open);
+
+    // The goal's line, its branches and the end, in board units over the frame (lines stay as thin on screen at any zoom).
+    const s = goalLayout(f, g), L = goalLines(s), NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "mz-goal-lines");
+    svg.setAttribute("viewBox", `${f.x} ${f.y} ${f.w} ${f.h}`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    const path = (d: string, cls: string) => { if (!d) return; const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); p.setAttribute("class", cls); p.setAttribute("vector-effect", "non-scaling-stroke"); svg.append(p); };
+    path(L.trunk, "trunk");
+    path(L.done, "done");
+    for (const t of L.stems) if (t.kind !== "lit") path(t.d, t.kind);
+    for (const t of L.stems) if (t.kind === "lit") path(t.d, "lit"); // over the rest
+    // Where each branch leaves the line, and the end: dots drawn as short round strokes, so they keep their size on screen.
+    for (const t of s.slots) path(`M${t.jx} ${s.trunkY}h0.01`, `dot ${t.status === "working" ? "lit" : finishedStatus(t.status) ? "finished" : t.status === "failed" ? "failed" : "waiting"}`);
+    path(`M${s.end[0]} ${s.trunkY}h0.01`, `end${g.status === "done" ? " reached" : ""}`);
+    e.append(svg, head);
+
+    // Sub-agents not started yet (no chat to show): a quiet outline on the line, in order.
+    for (const t of s.slots) {
+      if (t.chat && !this.away) continue;
+      const box = el("div", "mz-goal-wait");
+      Object.assign(box.style, { left: `${(t.x - f.x) * z}px`, top: `${(t.y - f.y) * z}px`, width: `${t.w * z}px`, height: `${t.h * z}px` });
+      box.dataset.s = t.status;
+      box.dataset.lv = t.w * z < 90 || t.h * z < 30 ? "0" : "1";
+      box.append(el("span", "mz-goal-n", String(t.i + 1)), el("span", "mz-goal-wt", t.title), el("span", "mz-goal-ww", t.status === "pending" ? "Waiting to start" : this.away ? "On your computer" : t.status === "skipped" ? "Skipped" : "Not started"));
+      e.append(box);
+    }
+    const endN = el("div", "mz-goal-endw", g.status === "done" ? "Done" : n ? `${inn} of ${n}` : "");
+    Object.assign(endN.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z + Math.max(10, 30 * z)}px`, fontSize: `${Math.max(10, Math.min(15, 15 * z * 1.2)).toFixed(1)}px` });
+    if (z * 30 >= 8) e.append(endN);
+  }
+
   private kick() {
     if (this.raf || this.asleep) return;
     window.clearTimeout(this.timer); this.timer = 0;
@@ -417,6 +595,7 @@ export class ChatCards {
       this.todo = [...this.cards.values()].filter((c) => zoomed || this.box(c.it, this.L!.S).near !== c.near).sort((a, b) => mid(a) - mid(b));
       if (!zoomed) for (const c of this.cards.values()) if (!this.todo.includes(c)) c.L = this.L; // its place in the layer holds
       this.frameBadges(this.needsList());
+      this.placeGoals();
     }
     if (still && this.todo.length) {
       // One card a frame, nearest first; a few more when they are far (only a name), which cost next to nothing.

@@ -172,6 +172,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap; the user's to do, an agent's is refused)"),
     r("POST", "/api/goals/:id/cancel", "Cancel: workers stop, worktrees are removed, branches kept"),
     r("POST", "/api/goals/:id/checkin", "Check in now: the lead reads the board and the user's new card answers, may re-plan or ask, and writes a check-in card"),
+    r("GET", "/api/goals/:id/items", "The goal's sub-agents: its plan's items, each with status (pending|working|merged|done|failed|skipped), chatId (the worker's chat, once started), attempts (its tries), note and spentUsd (what its worker has cost)"),
+    r("POST", "/api/goals/:id/items/:itemId/retry", "Retry an item that couldn't finish (status failed): it goes back to pending and starts again, one more try, when a worker is free; its \"couldn't finish\" question is closed. 400 for an item in any other state or a goal that is done or cancelled"),
+    r("POST", "/api/goals/:id/board", "Show the goal on a board, in detail: {board? (its id, or "new" for a new board named after the goal; none: the goal's own results board, else a new board), x?, y?, w?, h? (sized to its sub-agents), page? (1-based)}. Puts the board item {t: \"goal\", goal, x, y, w, h}: a frame with the lead's chat on the left and a card for each sub-agent on the goal's line, showing what it is doing now, its spend and its tries; the line into one that works is lit, a finished one is grey and small with a tick, a failed one amber with Retry. Only the goal's id is stored; guests, public links, live sharing and the board's shared chat get it as an empty {t: \"chat\", chat: \"\"} box, and a guest's save can't add one or point one at a goal. POST /api/boards/:id/cards/open {chat} goes into a sub-agent's card as into any chat card. 201 {board, item, made (a new board)}; 404 for a goal or board that isn't there"),
     r("POST", "/api/goals/:id/items", "Replace the items not yet started ({items: [{title|step, detail?, acceptance?, model? (this item's own model; default the worker zone's)}]}); finished and working items stay"),
     r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}. It reaches the lead at the next check-in. The user's own review: an agent's is refused"),
 
@@ -420,7 +423,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list, except that items of a kind the sender doesn't know are kept: name every kind past the first twelve that you know in `knows` (e.g. [\"chat\"]) to delete one by leaving it out, as an app from before 0.23.10 drops chat cards it can't draw; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. `baseRev` (the board's updatedAt the change was made from) makes it conditional: 409 (an error starting stale:) when someone saved since, for clients that merge (a shared board's do, by each item's `u`). `itemsDelta` (with `baseRev`, not on a joined board) says only what changed: the new list in order, [start, count] for a run of the items at baseRev and an object for each other item (or a text holding several as JSON, commas between); `itemsOf` (how many items there were) has it refused when that isn't so; the answer then has no items. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 24 MB of items. A board may weigh what Settings → Boards allows (app settings `boardMaxMb`, default 24, 0 is no limit; `boardMaxPages`, default 100; `boardUndo`, default 200; set with PATCH /api/settings/app_settings): a save over it answers 413 with {error, limit (MB), size (MB), raiseTo (MB, 0 for no limit)} and saves nothing; a board already over a limit lowered since keeps saving at its size but may not grow. The request body cap follows it. A shared board stays at 8 MB, which no setting changes"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/:id/cards", "Put a chat on the board as a card: {chat (its id), x?, y?, w? (440), h? (320), page? (1-based)}. Without x and y it takes the next free place in a grid of cards, four across, beside what is on the page. A card is the board item {t: \"chat\", chat, x, y, w, h}: the board stores which chat, where and how big, never what it says; the window shows its name, state (working, needs you, done, idle) and the end of the conversation, sized by how wide it is on screen. Guests, public links, live sharing and the board's shared chat get every card as an empty {t: \"chat\", chat: \"\", x, y, w, h} box (\"Private chat\"), and a guest's save can't add one or change which chat one shows. 201 {board, item}; 404 for a chat that isn't there"),
-    r("POST", "/api/boards/:id/cards/open", "Go into a chat's card on the board, as a click does: {chat} → the window shows that chat's real conversation inside its card (scroll, type, answer, approve, stop), bringing a small card up to reading size first; {on: false} gives the keys back to the board. The last gridLiveWindows (4) cards you went into keep their chat ready. Nothing is sent to the chat. {ok: true}; 404 when no card of that chat is on the board; 409 when no window is open to show it"),
+    r("POST", "/api/boards/:id/cards/open", "Go into a chat's card on the board, as a click does: {chat} → the window shows that chat's real conversation inside its card (scroll, type, answer, approve, stop), bringing a small card up to reading size first; {on: false} gives the keys back to the board. The last gridLiveWindows (4) cards you went into keep their chat ready. Nothing is sent to the chat. A goal frame's lead and sub-agent cards count as cards of their chats. {ok: true}; 404 when no card of that chat is on the board; 409 when no window is open to show it"),
     r("GET", "/api/chats/:id/tail", "The end of a chat, as a board card shows it: {title, updatedAt, messages: [{role: user|assistant, text, cut (its start was left out)}]} with about `?chars=` (2000, most 4000) of the newest words, oldest first. {locked: true, title} for a locked chat; {gone: true} for one deleted"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (as frames: a named rectangle that Present steps through; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
     r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
@@ -665,6 +668,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("goals::check_in_goal", Route("POST /api/goals/:id/checkin")),
     ("goals::set_goal_items", Route("POST /api/goals/:id/items")),
     ("goals::answer_goal_card", Route("POST /api/goal-cards/:id")),
+    ("goals::retry_goal_item", Route("POST /api/goals/:id/items/:itemId/retry")),
     ("projects::setup_new_project", Route("POST /api/projects/:id/setup")),
     ("projects::draw_project_icon", Route("POST /api/projects/:id/draw-icon")),
     ("projects::list_generated_icons", Route("GET /api/icons")),
@@ -809,6 +813,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::update_board", Route("PATCH /api/boards/:id")),
     ("boards::update_board_json", Route("PATCH /api/boards/:id")),
     ("boards::add_board_card", Route("POST /api/boards/:id/cards")),
+    ("boards::add_board_goal", Route("POST /api/goals/:id/board")),
     ("boards::get_chat_tail", Route("GET /api/chats/:id/tail")),
     ("boards::delete_board", Route("DELETE /api/boards/:id")),
     ("boards::import_dpo_board", Route("POST /api/boards/import-dpo")),
@@ -3366,6 +3371,24 @@ pub async fn update_board(State(st): State<ApiState>, Path(id): Path<String>, Js
     Ok(Json(b).into_response())
 }
 
+pub async fn goal_items(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let g = crate::goals::get(&st.db, &id).await?;
+    Ok(Json(crate::goals::items_with_spend(&st.db, &g).await?).into_response())
+}
+
+pub async fn retry_goal_item(State(st): State<ApiState>, Path((id, item)): Path<(String, String)>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::retry_goal_item(st.app.clone(), id, item).await?).into_response())
+}
+
+pub async fn goal_to_board(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let body = body.map_or(json!({}), |b| b.0);
+    let board = body["board"].as_str().or_else(|| body["boardId"].as_str());
+    let (mut out, made) = commands::boards::show_goal(&st.db, &id, board, &body).await?;
+    out["made"] = json!(made);
+    commands::boards::announce(&st.app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok((StatusCode::CREATED, Json(out)).into_response())
+}
+
 pub async fn board_add_card(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let chat = body["chat"].as_str().or_else(|| body["chatId"].as_str()).unwrap_or("").to_string();
     let out = commands::boards::add_card(&st.db, &id, &chat, &body).await?;
@@ -3380,7 +3403,15 @@ pub async fn board_open_card(State(st): State<ApiState>, Path(id): Path<String>,
     let body = body.map_or(json!({}), |b| b.0);
     let on = body.get("on").and_then(Value::as_bool).unwrap_or(true);
     let chat = body["chat"].as_str().or_else(|| body["chatId"].as_str()).unwrap_or("").to_string();
-    if on && !b.items.as_ref().and_then(Value::as_array).is_some_and(|all| all.iter().any(|i| i["t"] == "chat" && i["chat"] == chat.as_str())) {
+    let all = b.items.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut has = all.iter().any(|i| i["t"] == "chat" && i["chat"] == chat.as_str());
+    for g in all.iter().filter(|i| i["t"] == "goal").filter_map(|i| i["goal"].as_str()) {
+        if has || chat.is_empty() { break; }
+        // A goal frame's cards: its lead's chat and each sub-agent's.
+        has = sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE id = ?1 AND lead_chat_id = ?2 UNION SELECT 1 FROM goal_items WHERE goal_id = ?1 AND chat_id = ?2")
+            .bind(g).bind(&chat).fetch_optional(&st.db).await.map_err(crate::error::AppError::from)?.is_some();
+    }
+    if on && !has {
         return Err(ApiError(crate::error::AppError::NotFound(format!("no card of chat {chat} on board {id}"))));
     }
     commands::layout::window_takes_it(&st.app)?;

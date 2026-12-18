@@ -1561,6 +1561,73 @@ html.glass .mz-splash-tile {
 /* Step 2: the real chat inside a card you clicked into. A layer over the still cards; while the view moves each slides and
    scales as a picture (one transform). Only the one you are in takes the pointer; the rest pass presses to the board, which
    goes into them on a tap. Its ink (drawn again above, faint) shows the chat is what you are using. */
+/* A goal's card: whose it is, its tries and spend. A finished sub-agent is a small grey card: its name and a tick. */
+.mz-gc-meta { font-size: 11.5px; color: var(--gc-word); opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.mz-gc-meta:empty, .mz-gc[data-lv="0"] .mz-gc-meta { display: none; }
+.mz-gc[data-state="finished"] .mz-gc-body, .mz-gc[data-state="finished"] .mz-gc-dot { display: none; }
+.mz-gc[data-state="finished"] { padding-top: 8px; padding-bottom: 8px; }
+.mz-gc[data-state="finished"] .mz-gc-title { font-weight: 550; }
+
+/* Step 3: a goal in detail. Over the frame's ground (drawn on the canvas): its band, the goal's line from the lead to the
+   end with a branch into each sub-agent, those not started yet, the end. Lines keep their width on screen at any zoom.
+   Nothing moves on its own: a line is lit (steady) while its sub-agent works, and only fades when that changes. */
+.mz-goal {
+  --goal-ink: var(--color-text); --goal-lit: #2bb3a3; --goal-amber: #e0a33a;
+  position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; contain: strict; will-change: transform;
+  font-family: var(--font-family, "Inter", system-ui, sans-serif); color: var(--goal-ink);
+}
+.mz-goal[data-light="1"] { --goal-lit: #0f9488; --goal-amber: #c27c0e; }
+.mz-goal-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mz-goal-lines path { fill: none; stroke-linecap: round; stroke-linejoin: round; transition: stroke .3s ease-out; }
+.mz-goal-lines .trunk { stroke: color-mix(in srgb, var(--goal-ink) 20%, transparent); stroke-width: 2px; stroke-dasharray: 2 7; }
+.mz-goal-lines .done { stroke: color-mix(in srgb, var(--goal-ink) 42%, transparent); stroke-width: 3px; }
+.mz-goal-lines .finished { stroke: color-mix(in srgb, var(--goal-ink) 30%, transparent); stroke-width: 1.75px; }
+.mz-goal-lines .waiting { stroke: color-mix(in srgb, var(--goal-ink) 20%, transparent); stroke-width: 1.5px; stroke-dasharray: 2 6; }
+.mz-goal-lines .failed { stroke: var(--goal-amber); stroke-width: 2px; stroke-dasharray: 5 5; }
+.mz-goal-lines .lit { stroke: var(--goal-lit); stroke-width: 2.5px; }
+.mz-goal-lines .dot { stroke-width: 11px; }
+.mz-goal-lines .dot.waiting { stroke: color-mix(in srgb, var(--goal-ink) 22%, transparent); stroke-width: 8px; stroke-dasharray: none; }
+.mz-goal-lines .dot.finished { stroke: color-mix(in srgb, var(--goal-ink) 45%, transparent); }
+.mz-goal-lines .end { stroke: color-mix(in srgb, var(--goal-ink) 24%, transparent); stroke-width: 20px; }
+.mz-goal-lines .end.reached { stroke: var(--goal-lit); }
+.mz-goal-head {
+  position: absolute; left: 0; right: 0; top: 0; box-sizing: border-box; display: flex; align-items: center; gap: .6em;
+  padding: 0 .9em 0 1.1em; white-space: nowrap; overflow: hidden;
+}
+.mz-goal-head[data-lv="0"] { visibility: hidden; }
+.mz-goal-head[data-lv="1"] :is(.mz-goal-chip, .mz-goal-meta, .mz-goal-open) { display: none; }
+.mz-goal-flag { display: inline-flex; color: var(--goal-lit); flex-shrink: 0; }
+.mz-goal-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 650; letter-spacing: -0.01em; }
+.mz-goal-chip {
+  flex-shrink: 0; font-size: .7em; font-weight: 600; line-height: 1; padding: .42em .75em; border-radius: 99px;
+  color: var(--goal-lit); background: color-mix(in srgb, var(--goal-lit) 15%, transparent);
+}
+.mz-goal-chip:is([data-s="paused"], [data-s="capped"]) { color: var(--goal-amber); background: color-mix(in srgb, var(--goal-amber) 15%, transparent); }
+.mz-goal-chip:is([data-s="done"], [data-s="cancelled"]) { color: color-mix(in srgb, var(--goal-ink) 70%, transparent); background: color-mix(in srgb, var(--goal-ink) 9%, transparent); }
+.mz-goal-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .74em; color: color-mix(in srgb, var(--goal-ink) 62%, transparent); font-variant-numeric: tabular-nums; }
+.mz-goal-open {
+  pointer-events: auto; margin-left: auto; flex-shrink: 0; font-size: .7em; font-weight: 550; padding: .5em 1em; border-radius: 99px;
+  color: var(--goal-ink); background: color-mix(in srgb, var(--goal-ink) 7%, transparent);
+}
+.mz-goal-open:hover { background: color-mix(in srgb, var(--goal-lit) 18%, transparent); color: var(--goal-lit); }
+.mz-goal-open:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+@media (pointer: coarse) { .mz-goal-open { min-height: 36px; } }
+.mz-goal-wait {
+  position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 12px 6px 40px;
+  border-radius: 12px; border: 1.5px dashed color-mix(in srgb, var(--goal-ink) 20%, transparent); font-size: 12.5px; overflow: hidden;
+  color: color-mix(in srgb, var(--goal-ink) 66%, transparent); background: color-mix(in srgb, var(--ink-paper, var(--color-bg)) 72%, transparent);
+}
+.mz-goal-n {
+  position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border-radius: 99px; display: grid; place-items: center;
+  font-size: 11px; font-weight: 600; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--goal-ink) 26%, transparent); font-variant-numeric: tabular-nums;
+}
+.mz-goal-wt { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--goal-ink) 80%, transparent); }
+.mz-goal-ww { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-goal-wait[data-lv="0"] { padding-left: 8px; }
+.mz-goal-wait[data-lv="0"] :is(.mz-goal-wt, .mz-goal-ww) { display: none; }
+.mz-goal-wait[data-lv="0"] .mz-goal-n { position: static; transform: none; }
+.mz-goal-endw { position: absolute; transform: translateX(-50%); font-weight: 600; white-space: nowrap; color: color-mix(in srgb, var(--goal-ink) 60%, transparent); font-variant-numeric: tabular-nums; }
+
 .mz-gc-live-host { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .mz-gc-live {
   position: absolute; left: 0; top: 0; box-sizing: border-box; overflow: hidden; transform-origin: 0 0; will-change: transform;

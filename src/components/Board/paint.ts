@@ -5,8 +5,8 @@ import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
-import { CARD_RADIUS, cardTone } from "@/lib/gridCards";
-import type { BoardAngle, BoardChat, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
+import { CARD_RADIUS, GOAL_HEAD, cardTone } from "@/lib/gridCards";
+import type { BoardAngle, BoardChat, BoardGoal, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 /** The original's five line styles (render.js dashFor), scaled by the line's weight. */
 export function dashFor(dash: number | undefined, w: number): number[] {
@@ -350,6 +350,20 @@ function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
   ctx.restore();
 }
 
+/**
+ * A goal frame's ground: a quiet panel with its band at the top. The window lays the goal's name, its line and its cards
+ * over it; a guest, an export or a picture only ever gets the frame as a private chat box (gridCards pictureItems).
+ */
+function paintGoal(ctx: CanvasRenderingContext2D, it: BoardGoal, ink: string) {
+  ctx.save();
+  ctx.fillStyle = ctx.strokeStyle = ink;
+  ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(18, it.w / 6, it.h / 6));
+  ctx.globalAlpha = 0.035; ctx.fill();
+  ctx.globalAlpha = 0.16; ctx.lineWidth = 1.25; ctx.stroke();
+  if (it.h > GOAL_HEAD * 1.5) { ctx.globalAlpha = 0.09; ctx.beginPath(); ctx.moveTo(it.x + 1, it.y + GOAL_HEAD); ctx.lineTo(it.x + it.w - 1, it.y + GOAL_HEAD); ctx.stroke(); }
+  ctx.restore();
+}
+
 /** The original's Hand font stack. */
 export const HAND_FONT = '"Segoe Print","Bradley Hand","Comic Sans MS",cursive';
 function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
@@ -644,6 +658,7 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "symbol") paintSymbol(ctx, it, ink);
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "chat") paintChat(ctx, it, ink);
+  else if (it.t === "goal") paintGoal(ctx, it, ink);
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }

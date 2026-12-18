@@ -1489,6 +1489,67 @@ pub async fn add_card(db: &SqlitePool, id: &str, chat: &str, at: &Value) -> AppR
     Err(AppError::Conflict(STALE.into()))
 }
 
+/// A goal frame's size when none is given, for `n` sub-agents: the lead on the left, then two cards (one above the goal's
+/// line, one below) for each column. Mirrors src/lib/gridCards.ts goalSize (which takes at least 4).
+pub fn goal_size(n: usize) -> (f64, f64) {
+    let cols = n.div_ceil(2).max(1) as f64;
+    ((420.0 + cols * 340.0 + 120.0).min(6000.0), 900.0)
+}
+
+/// Puts goal `goal` on the board as a frame of its lead and sub-agents (`{t: "goal", goal, x, y, w, h}`; the window lays
+/// out the cards inside it from the goal, nothing of it is stored on the board): at `x`, `y` when given, else below what is
+/// on the page. Answers {board, item}.
+pub async fn add_goal(db: &SqlitePool, id: &str, goal: &str, at: &Value) -> AppResult<Value> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_items WHERE goal_id = ?1").bind(goal).fetch_one(db).await?;
+    if sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE id = ?1").bind(goal).fetch_optional(db).await?.is_none() {
+        return Err(AppError::NotFound(format!("goal {goal}")));
+    }
+    let (dw, dh) = goal_size(n.max(4) as usize);
+    let size = |k: &str, d: f64| at[k].as_f64().filter(|v| v.is_finite() && *v >= 200.0 && *v <= 20_000.0).unwrap_or(d);
+    let (w, h) = (size("w", dw), size("h", dh));
+    for _ in 0..6 {
+        let b = get(db, id).await?;
+        let ids = crate::tools::boards::page_ids(&b.pages);
+        let page = at["page"].as_u64().map_or(0, |p| p.saturating_sub(1) as usize).min(ids.len().saturating_sub(1));
+        let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
+        let (x, y) = match (at["x"].as_f64().filter(|v| v.is_finite()), at["y"].as_f64().filter(|v| v.is_finite())) {
+            (Some(x), Some(y)) => (x, y),
+            _ => crate::tools::boards::extent(&here).map_or((40.0, 40.0), |e| (e[0], e[3] + 80.0)),
+        };
+        let mut item = json!({ "t": "goal", "goal": goal, "x": x, "y": y, "w": w, "h": h });
+        crate::tools::boards::tag_page(std::slice::from_mut(&mut item), &ids, page);
+        all.push(item.clone());
+        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal"] })).await {
+            Err(AppError::Conflict(_)) => continue,
+            r => return Ok(json!({ "board": r?, "item": item })),
+        }
+    }
+    Err(AppError::Conflict(STALE.into()))
+}
+
+/// "Show on a board": goal `goal` onto board `board` ("new": a new board named after it), or with none onto the goal's own
+/// results board, else a new board. Answers {board, item}, and whether a board was made.
+pub async fn show_goal(db: &SqlitePool, goal: &str, board: Option<&str>, at: &Value) -> AppResult<(Value, bool)> {
+    let g = crate::goals::get(db, goal).await?;
+    let (id, made) = match board.filter(|b| !b.is_empty()) {
+        Some("new") => (create(db, &json!({ "title": g.title })).await?.id, true),
+        Some(b) => (b.to_string(), false),
+        None => match g.board_id.clone() {
+            Some(b) if get(db, &b).await.is_ok() => (b, false),
+            _ => (create(db, &json!({ "title": g.title })).await?.id, true),
+        },
+    };
+    Ok((add_goal(db, &id, goal, at).await?, made))
+}
+
+#[tauri::command]
+pub async fn add_board_goal(app: AppHandle, state: State<'_, AppState>, goal_id: String, board_id: Option<String>, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>) -> AppResult<Value> {
+    let (out, _) = show_goal(&state.db, &goal_id, board_id.as_deref(), &json!({ "x": x, "y": y, "w": w, "h": h, "page": page })).await?;
+    announce(&app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok(out)
+}
+
 /// The end of a chat for its cards: its last words, newest last, cut to about `chars` (most 4000), for a card to show
 /// without reading the whole chat. `{locked: true}` and nothing else for a locked chat; `{gone: true}` for one deleted.
 pub async fn chat_tail(db: &SqlitePool, chat: &str, chars: usize) -> AppResult<Value> {

@@ -960,8 +960,12 @@ fn not_a_board() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": "this invite is for a chat, not a board" }))).into_response()
 }
 
-/// A chat card as anyone but the board's owner gets it: an empty box, "Private chat", where it is and how big. No chat id,
-/// name, state or cost: nothing of a chat reaches a guest, a public link, a joined app or the board's shared chat by way of a board.
+/// A card of the owner's own: a chat card, or a goal frame (its lead and sub-agents' chats).
+pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" }
+
+/// A chat card or a goal frame as anyone but the board's owner gets it: an empty box, "Private chat", where it is and how big.
+/// No chat or goal id, name, state or cost: nothing of a chat reaches a guest, a public link, a joined app or the board's
+/// shared chat by way of a board.
 pub fn private_card(i: &Value) -> Value {
     let mut o = serde_json::Map::new();
     o.insert("t".into(), json!("chat"));
@@ -982,7 +986,7 @@ pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
         .map(|a| {
             a.iter()
                 .map(|i| {
-                    if i["t"] == "chat" { return private_card(i); }
+                    if is_card(i) { return private_card(i); }
                     let mut i = i.clone();
                     if let Some(o) = i.as_object_mut() {
                         o.remove("pdf");
@@ -1019,17 +1023,24 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         .unwrap_or_default();
     let cards: HashMap<&str, &Value> = current
         .as_array()
-        .map(|a| a.iter().filter(|i| i["t"] == "chat").filter_map(|i| Some((i.get("u")?.as_str()?, i.get("chat")?))).collect())
+        .map(|a| a.iter().filter(|i| is_card(i)).filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect())
         .unwrap_or_default();
     incoming.retain_mut(|it| {
+        if it["t"] == "goal" { return false; } // a guest only ever sees a goal as a box
         if it["t"] != "chat" { return true; }
-        let Some(chat) = it["u"].as_str().and_then(|u| cards.get(u)).map(|c| (*c).clone()) else { return false };
-        *it = private_card(it);
-        it["chat"] = chat;
+        let Some(held) = it["u"].as_str().and_then(|u| cards.get(u)).copied() else { return false };
+        let mut kept = private_card(it); // where the guest put it, and nothing else of theirs
+        if held["t"] == "goal" {
+            if let Some(o) = kept.as_object_mut() { o.remove("chat"); o.insert("t".into(), json!("goal")); }
+            kept["goal"] = held["goal"].clone();
+        } else {
+            kept["chat"] = held["chat"].clone();
+        }
+        *it = kept;
         true
     });
     if let Some(a) = current.as_array() {
-        incoming.extend(a.iter().filter(|i| i["t"] == "chat" && i.get("u").is_none()).cloned());
+        incoming.extend(a.iter().filter(|i| is_card(i) && i.get("u").is_none()).cloned());
     }
     for it in incoming.iter_mut() {
         let Some(o) = it.as_object_mut() else { continue };
@@ -2063,6 +2074,39 @@ mod tests {
         let gone = put(save(notes), json!(["chat"])).await;
         assert!(!gone.items.unwrap().to_string().contains("\"other\""), "deleting the box takes the card off");
         assert!(sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = 'other'").fetch_optional(&db).await.unwrap().is_some(), "the chat stays");
+    }
+
+    #[tokio::test]
+    async fn a_goal_on_a_board_reaches_a_guest_only_as_an_empty_box() {
+        let db = board_db().await;
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, created_at, updated_at) VALUES ('g1', 'Secret plan', 'd', '/f', 'main', 'goal/secret', 'other', 0, 0)")
+            .execute(&db).await.unwrap();
+        crate::goals::apply_plan(&db, "g1", &[json!("Hidden step")]).await.unwrap();
+        let out = crate::commands::boards::add_goal(&db, "b", "g1", &json!({ "x": 10, "y": 20 })).await.unwrap();
+        assert_eq!((out["item"]["t"].as_str(), out["item"]["goal"].as_str()), (Some("goal"), Some("g1")));
+        assert!(crate::commands::boards::add_goal(&db, "b", "nope", &json!({})).await.is_err(), "a goal that isn't there");
+        start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        let held = b.items.clone().unwrap();
+        let frame = held.as_array().unwrap().iter().find(|i| i["t"] == "goal").cloned().unwrap();
+        let u = frame["u"].as_str().unwrap().to_string();
+        // Every path that isn't the owner's: the guest's view, a joined app, the board's own chat. No goal id, title or chat.
+        for text in [guest_board_view(&b).to_string(), crate::remote::joined::clean_items(&held).to_string()] {
+            assert!(!text.contains("g1") && !text.contains("Secret") && !text.contains("\"other\"") && !text.contains("\"goal\""), "{text}");
+        }
+        let boxed = guest_board_view(&b)["items"].as_array().unwrap().iter().find(|i| i["u"] == u.as_str()).cloned().unwrap();
+        assert_eq!((boxed["t"].as_str(), boxed["chat"].as_str()), (Some("chat"), Some("")), "the same box as a chat card");
+        // A guest moves the box: it stays the goal, where they put it. A goal they name themselves is dropped.
+        let save = |items: Vec<Value>| { let mut v = items; keep_hidden(&held, &mut v); v };
+        let mut moved = boxed.clone();
+        moved["x"] = json!(400);
+        moved["chat"] = json!("c");
+        let back = save(vec![moved, json!({ "t": "goal", "goal": "g1", "x": 0, "y": 0, "w": 10, "h": 10, "u": "planted" }), json!({ "t": "goal", "goal": "g1", "x": 0, "y": 0, "w": 10, "h": 10 })]);
+        assert_eq!(back.len(), 1, "a guest can't add a goal: {back:?}");
+        assert_eq!((back[0]["t"].as_str(), back[0]["goal"].as_str(), back[0]["x"].as_f64(), back[0].get("chat")), (Some("goal"), Some("g1"), Some(400.0), None));
+        // The board's own chat and its agent: the goal is a frame of nobody's chats.
+        let text = crate::tools::boards::read_text_named(&b, &HashMap::new());
+        assert!(!text.contains("Secret") && !text.contains("g1"), "{text}");
     }
 
     #[tokio::test]
