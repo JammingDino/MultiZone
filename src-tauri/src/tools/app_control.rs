@@ -126,6 +126,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p == "/api/google/connect" || p == "/api/google/disconnect" {
         return Some("signing in to or out of Google is the user's, in Settings → Automations → Google");
     }
+    if p == "/api/app/restart" {
+        return Some("restarting MultiZone would end this turn and every other one running; ask the user to restart it (Settings → Data, or the Restart now button)");
+    }
     if p.starts_with("/api/connections/") {
         return Some("looking for servers on this computer and trying a sign-in are the user's buttons, in Settings → Connections; tell them what to connect there");
     }
@@ -290,6 +293,7 @@ mod tests {
     #[test]
     fn turn_running_and_self_approval_are_refused() {
         assert!(refusal("POST", "/api/chats/abc/messages").is_some());
+        assert!(refusal("POST", "/api/app/restart").is_some());
         assert!(refusal("POST", "/api/chats/abc/messages?wait=true").is_some());
         assert!(refusal("POST", "/api/chats/abc/regenerate").is_some());
         assert!(refusal("POST", "/api/chats/abc/approval").is_some());
