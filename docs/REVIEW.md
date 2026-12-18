@@ -32,7 +32,7 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R27 | Start the app with or without the graphics card, for battery life on laptops | Built, for the next release (0.23.10): see T73 |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Traced: the 391 ms is React drawing a large part of the page at once (probably at start or on opening a board), 77 ms is opening a board or chat from a click, 73 ms is reading the main code at start. Next: virtual lists (Q15) and splitting the start-up drawing |
 | R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
-| R30 | Boards need generous limits that you can raise, not limits you hit | Design okayed (Q18). Being built |
+| R30 | Boards need generous limits that you can raise, not limits you hit | Built, option A, for the next release (0.23.10): see T75. Option B (pictures beside the board) next |
 
 Said earlier, still open:
 
@@ -122,6 +122,7 @@ All in 0.23.8 unless it says otherwise.
 - T72: Opening the app on a very long chat is quick again: the start-up work fell from about 130 to 110 ms (it was 106 before long chats changed), with scrolling and find in chat as before (0.23.10)
 - T73: A Graphics choice in Settings → Data (Windows only): let Windows choose, built-in, graphics card, or built-in on battery; taskbar starts with either, or safe mode; it falls back to the normal start if one fails (0.23.10)
 - T74: MCP commands: Approve all when several wait, Always allow or deny a server's tools, and an optional "Claude checks them" mode that asks you about anything odd; agents can't approve any of it (0.23.10)
+- T75: Board limits you can raise (Q18, option A): Settings → Boards → Limits sets board size (24 MB to no limit), pages and undo steps; at 80% the page bar says how full the board is with Raise limit, and a full board offers Raise to 48 MB at once, nothing lost; right-click → Board info shows what takes the room. Not yet tried: a 100 MB board on the phone, a slow save, Windows (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
