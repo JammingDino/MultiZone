@@ -322,6 +322,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     const ro = new ResizeObserver(() => {
       if (pinnedRef.current && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
       layoutPassRef.current("resize");
+      // The pass measured turns (a guess replaced by the real height): snap again to where the bottom now is.
+      if (pinnedRef.current && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
       sync();
     });
     ro.observe(inner);
@@ -333,6 +335,10 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       if (pinnedRef.current && heightsRef.current.size && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
     });
     mo.observe(inner, { childList: true, characterData: true, subtree: true });
+    // A tab shown again was skipped (not laid out) while behind another: snap in the task that shows it, so the first frame's
+    // scripts do not read the stale place; the observers above only run later in that frame.
+    const behind = c.closest("[data-trellis-part=surface]");
+    if (behind) mo.observe(behind, { attributes: true, attributeFilter: ["data-behind", "inert"] });
     return () => {
       ro.disconnect();
       mo.disconnect();
