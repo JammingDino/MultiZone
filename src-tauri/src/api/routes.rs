@@ -986,6 +986,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("attachments::write_export_bytes", GuiOnly("writes a picture or PDF to a path the user picked in a native save dialog")),
     ("share_intake::take_share_intake", GuiOnly("the phone reading what it was opened for: a share from another app, or a launcher shortcut; only the phone itself has it")),
     ("phone_notify::set_app_visible", GuiOnly("the phone telling its own backend whether the app is on screen, so the backend knows when to post a notification")),
+    ("win_toast::toast_show", GuiOnly("the window posting a Windows toast in its chat's group; an agent triggers notices through the runs themselves")),
+    ("win_toast::toast_clear", GuiOnly("the window removing a chat's Windows toasts when the chat is opened")),
     ("attachments::write_export_file", GuiOnly("writes to a path the user picked in a native save dialog")),
     ("attachments::get_attachment_images", GuiOnly("hands the window back image bytes it is about to render")),
     ("voice::list_voice_input_devices", GuiOnly("this machine's microphones")),
