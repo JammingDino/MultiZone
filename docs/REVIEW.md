@@ -32,7 +32,7 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 | R27 | Start the app with or without the graphics card, for battery life on laptops | Built, for the next release (0.23.10): see T73 |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Traced: the 391 ms is React drawing a large part of the page at once (probably at start or on opening a board), 77 ms is opening a board or chat from a click, 73 ms is reading the main code at start. Next: virtual lists (Q15) and splitting the start-up drawing |
 | R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Design first, after the speed trial |
-| R30 | Boards need generous limits that you can raise, not limits you hit | Built, option A, for the next release (0.23.10): see T75. Option B (pictures beside the board) next |
+| R30 | Boards need generous limits that you can raise, not limits you hit | Built, both options, for the next release (0.23.10): see T75 and T77 |
 
 Said earlier, still open:
 
@@ -124,6 +124,7 @@ All in 0.23.8 unless it says otherwise.
 - T74: MCP commands: Approve all when several wait, Always allow or deny a server's tools, and an optional "Claude checks them" mode that asks you about anything odd; agents can't approve any of it (0.23.10)
 - T75: Board limits you can raise (Q18, option A): Settings → Boards → Limits sets board size (24 MB to no limit), pages and undo steps; at 80% the page bar says how full the board is with Raise limit, and a full board offers Raise to 48 MB at once, nothing lost; right-click → Board info shows what takes the room. Not yet tried: a 100 MB board on the phone, a slow save, Windows (0.23.10)
 - T76: A streaming answer stays at the bottom on every frame (it fell a line behind about 1 frame in 6), and a long chat you switch to from another tab is at the bottom at once; reading above a stream still holds your place. Start-up unchanged. Not checked in the real Mac window, Windows or on a touch device (0.23.10)
+- T77: Pictures are kept beside the board, once each (Q18, option B): a board with 20 big pictures opens in 85 ms instead of 549 (85% faster), a stroke saves in 11 ms instead of 198 (94% faster), and the pictures no longer count towards the board's limit (33 MB of pictures now counts 0.4 MB). Older boards move over by themselves the first time they open, keeping the old copy until the new one reads back the same. Pictures nothing uses are removed a week later. Agents, older apps and friends still get pictures as before. Not tried live: pasting, export, a friend's share, recordings; not on Windows (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
