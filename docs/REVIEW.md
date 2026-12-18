@@ -117,6 +117,8 @@ All in 0.23.8 unless it says otherwise.
 - T67: Boards in the Ink look you picked (Q1): tools along the bottom, a ring when you hold the pen (Paste here on it), light bars on the paper, all pen settings beside a slim colour column, rounded frames and handles, "Draw anywhere" on an empty page (0.23.10)
 - T68: The new home screen (Q8): one box with five starts, what needs you and your latest work under it with each chat's last line, the day so far after picking Goal, a start for someone new; Everything in the open sidebar (0.23.10)
 - T69: Long chats draw only what is on screen: scrolling stays smooth about twice as often, sections you open stay open, and Ctrl+F (or the pane menu) finds words anywhere in the chat. Start-up with a very long chat open is a little slower, being looked at (0.23.10)
+- T70: On the phone board, the tool rail's fold tab stays at the end of the bar, always in view and clear of the hand tool and "Pressure" (polish round 5) (0.23.10)
+- T71: On Windows, opening a chat clears its notifications from Action Center (R25). Not yet run on real Windows (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
