@@ -150,6 +150,7 @@ All in 0.23.8 unless it says otherwise.
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
+- T86: You can put any chat on a board as a live card (right-click a chat, right-click the board, or drag it in) that shows what it is doing and the end of what it says, turns amber with Allow, Deny or answer buttons when it needs you, and a "1 needs you" button takes you to it; guests, shared boards, exports and the board agent only ever see "Private chat". 30 cards with 8 writing use 4.7% of a processor core at 4K (30.6% in the trial) and 7.4% on the laptop screen (16.6%), and the frames that lay the cards out after a zoom take at most 3.7 ms at 4K (one 12 to 16 ms frame in the trial). Not checked: Windows, the phone app, a real pen, and an approval from a real agent (shown with a stand-in) (0.23.10)
 
 ## 4. You okayed these
 
