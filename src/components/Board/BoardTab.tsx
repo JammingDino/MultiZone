@@ -3837,9 +3837,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {state === "ready" && up && !edit && !strokes.current.length && ( // a clean page says how to begin, and goes with the first stroke
         <div aria-hidden className="mz-ink-pop pointer-events-none absolute inset-0 grid place-items-center text-center">
-          <div className="flex flex-col items-center gap-1 px-6">
+          <div className="flex max-w-[17rem] flex-col items-center gap-1 px-2 text-balance">
             <p className="text-sm font-medium text-[var(--color-text-muted)]">{coarse ? "Write or draw anywhere" : "Draw anywhere"}</p>
-            <p className="text-xs text-[color-mix(in_srgb,var(--color-text-muted)_75%,transparent)]">Hold the pen or a finger still for the ring of tools; right-click for everything</p>
+            <p className="text-xs text-[color-mix(in_srgb,var(--color-text-muted)_75%,transparent)]">{coarse ? "Hold a finger or the pen still for the ring of tools" : "Hold the pen still for the ring of tools; right-click for everything"}</p>
           </div>
         </div>
       )}
@@ -3879,7 +3879,7 @@ function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon
   );
   return (
     <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
-      className={`mz-ink pointer-events-auto absolute z-10 grid place-items-center bg-[var(--color-panel)] text-[var(--color-text-muted)] after:absolute after:-inset-1.5 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : `h-12 ${!open && icon ? "w-6" : "w-4"}`} ${shape} ${className}`}>{!open && icon ? icon : <Icon size={13} />}</button>
+      className={`mz-ink pointer-events-auto absolute z-10 grid place-items-center bg-[var(--color-panel)] text-[var(--color-text-muted)] after:absolute after:-inset-1.5 coarse:after:-inset-3 after:content-[''] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] ${flat ? "h-4 w-12" : `h-12 ${!open && icon ? "w-6" : "w-4"}`} ${shape} ${className}`}>{!open && icon ? icon : <Icon size={13} />}</button>
   );
 }
 

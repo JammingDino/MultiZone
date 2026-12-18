@@ -71,37 +71,37 @@ answered with a "just a moment" check and was skipped, as was Raycast's manual (
 
 ## Marks
 
-Marked by the worker who made the changes (w4, 17 Dec), from the laptop pictures first and the 4K and phone ones for
+Marked by the worker who made the changes (w4, 17 Dec; round 6 is again the maker's own mark, from its pictures, and unchecked by anyone else; surfaces it did not touch carry round 4's), from the laptop pictures first and the 4K and phone ones for
 fit. Each mark is the mean of the eight criteria. A second, blind marking of the same pictures is still to come; trust
 it over these where they differ.
 
-| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 |
-|---|---|---|---|---|---|
-| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 |
-| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
-| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 |
-| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 |
-| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 |
-| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 |
-| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 |
-| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 |
-| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 |
-| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 |
-| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 |
-| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 |
-| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 |
-| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 |
-| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 |
-| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 |
-| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 |
-| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 |
-| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 |
-| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 |
-| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
-| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** |
+| Surface | Round 0 | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 (maker) |
+|---|---|---|---|---|---|---|---|
+| 01 Home | 6.6 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 | 6.8 |
+| 02 Sidebar | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 | 7.0 |
+| 03 Chat (steps, code, maths, guests) | 7.3 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 04 Chat (long answer) | 7.2 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 | 7.5 |
+| 05 Chat (tool steps) | 7.1 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| 06 Composer: zone menu | 6.8 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 07 Composer: slash menu | 6.6 | 6.7 | 6.7 | 6.7 | 6.7 | 6.7 | 6.9 |
+| 08 Tabs and panes | 6.3 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 09 First run | 6.6 | 6.7 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 10 Settings (23 pages) | 6.5 | 7.2 | 7.3 | 7.6 | 7.7 | 7.7 | 7.7 |
+| 11 Zone editor | 6.4 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 | 7.1 |
+| 12 Goals | 6.9 | 7.0 | 7.0 | 7.0 | 7.2 | 7.2 | 7.2 |
+| 13 Automations | 6.1 | 7.0 | 7.0 | 7.2 | 7.4 | 7.4 | 7.4 |
+| 14 Everything | 6.8 | 6.9 | 6.9 | 6.9 | 7.2 | 7.2 | 7.2 |
+| 15 Command palette | 7.5 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 | 7.6 |
+| 16 Projects | 6.0 | 6.7 | 7.1 | 7.1 | 7.4 | 7.4 | 7.4 |
+| 17 Board | 6.4 | 6.5 | 6.5 | 6.5 | 6.6 | 6.6 | 6.9 |
+| 18 Board: paper and pen | 6.4 | 6.5 | 6.5 | 6.7 | 6.9 | 6.9 | 6.9 |
+| 19 Board: notebook | 6.4 | 6.5 | 6.5 | 6.8 | 6.8 | 6.8 | 7.0 |
+| 20 Board: export | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 6.9 | 7.2 |
+| 21 Browser pane | 6.0 | 7.0 | 7.0 | 7.0 | 7.1 | 7.1 | 7.1 |
+| 22 Help | 6.8 | 6.8 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 23 Notices | 7.1 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 | 7.3 |
+| 30 Guest page | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 | 7.4 |
+| **Mean** | **6.71** | **7.01** | **7.08** | **7.12** | **7.18** | **7.18** | **7.22** |
 
 ## What each round changed
 
@@ -164,6 +164,17 @@ tools. Best: the palette (7.5) and the guest page (7.4).
   view (it used to scroll away with the tools and sat low beside the hand tool). It lines up under the zoom bar's own
   fold chevron, and clears "Pressure" in Paper and pen. Same on a laptop (checked at 390 px and 1600x1067 at 1.5x).
 - The marking left no other item; what remains is in "Not done" below and waits for decisions (boards' look, home).
+
+**Round 6 (the five weakest surfaces, a fresh look).**
+- Export: "What to export" lines up in a 3 + 2 grid instead of five buttons breaking unevenly; Margin reads None, Small,
+  Medium, Large (was None, S, M, L); every button, the file name and Cancel are 44 px by touch.
+- Board: the "Draw anywhere" hint stays narrow and balanced, so the pen panel and the notebook's fold tab no longer
+  cut it; on a touch screen it no longer tells you to right-click. The fold tabs' touch area is 40 px wide (was 28).
+- Slash menu: rows are a list of options for a screen reader, with the full description on hover; the sizes of 11.5,
+  12.5 and 10 px are 12, 13 and the 11 px floor; icons 14 px like the rest; rows are 44 px by touch.
+- Home and the Notebook panel looked right at all three sizes, so they are unchanged (the notebook gains the hint fix).
+- Shot with `w4p-sweep.mjs` on a fresh test profile; its chat title for 07 is not in the new seed, so 07 used
+  "Explain Fourier series simply". Pictures: `scratchpad/polish/round6/`.
 
 ## Not done, and why
 
