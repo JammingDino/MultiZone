@@ -284,12 +284,15 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at) VALUES ('s1', 'files', 'stdio', ?1, 1, 1, 1)")
+        // Its own id: the tests run at once, and a check of one id at a time is app-wide.
+        let id = crate::commands::new_id();
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at) VALUES (?2, 'files', 'stdio', ?1, 1, 1, 1)")
             .bind(cmd)
+            .bind(&id)
             .execute(&db)
             .await
             .unwrap();
-        let s = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = 's1'", super::super::SERVER_COLS)).fetch_one(&db).await.unwrap();
+        let s = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", super::super::SERVER_COLS)).bind(&id).fetch_one(&db).await.unwrap();
         (db, s)
     }
 
@@ -313,8 +316,8 @@ mod tests {
         let t = trust::describe(&db, &s).await;
         assert_eq!((t.state, t.reviewed_by), ("trusted", Some("claude")));
         assert!(t.reason.unwrap().contains("published npm package"));
-        sqlx::query("UPDATE mcp_servers SET command = 'npx -y srv --more' WHERE id = 's1'").execute(&db).await.unwrap();
-        let edited: McpServer = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = 's1'", super::super::SERVER_COLS)).fetch_one(&db).await.unwrap();
+        sqlx::query("UPDATE mcp_servers SET command = 'npx -y srv --more'").execute(&db).await.unwrap();
+        let edited: McpServer = sqlx::query_as(&format!("SELECT {} FROM mcp_servers", super::super::SERVER_COLS)).fetch_one(&db).await.unwrap();
         let t = trust::describe(&db, &edited).await;
         assert_eq!((t.state, t.reason), ("pending", None), "the old review says nothing about the new command");
         assert!(check(&db, &http, &edited).await, "a change is judged again");

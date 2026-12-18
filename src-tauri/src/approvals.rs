@@ -1386,6 +1386,8 @@ mod tests {
             shell_deny: deny.iter().map(|s| s.to_string()).collect(),
             edit_allow: Vec::new(),
             edit_deny: Vec::new(),
+            mcp_allow: Vec::new(),
+            mcp_deny: Vec::new(),
             protect_git: false,
             plan_entry: crate::plans::PlanEntry::Auto,
             granted: Vec::new(),
