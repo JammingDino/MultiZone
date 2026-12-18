@@ -1567,6 +1567,8 @@ html.glass .mz-splash-tile {
 .mz-gc[data-state="finished"] .mz-gc-body, .mz-gc[data-state="finished"] .mz-gc-dot { display: none; }
 .mz-gc[data-state="finished"] { padding-top: 8px; padding-bottom: 8px; }
 .mz-gc[data-state="finished"] .mz-gc-title { font-weight: 550; }
+/* The goal's lead stands a little above the board even while it waits: it is where the goal starts. */
+.mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]) { background: color-mix(in srgb, var(--gc-fill) 86%, var(--color-text) 6%); border-color: color-mix(in srgb, var(--gc-edge) 40%, #2bb3a3 35%); border-width: 1.5px; }
 
 /* Step 3: a goal in detail. Over the frame's ground (drawn on the canvas): its band, the goal's line from the lead to the
    end with a branch into each sub-agent, those not started yet, the end. Lines keep their width on screen at any zoom.
@@ -1623,6 +1625,7 @@ html.glass .mz-splash-tile {
 }
 .mz-goal-wt { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--goal-ink) 80%, transparent); }
 .mz-goal-ww { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-goal-wait[data-lv="1"] .mz-goal-ww { display: none; }
 .mz-goal-wait[data-lv="0"] { padding-left: 8px; }
 .mz-goal-wait[data-lv="0"] :is(.mz-goal-wt, .mz-goal-ww) { display: none; }
 .mz-goal-wait[data-lv="0"] .mz-goal-n { position: static; transform: none; }

@@ -318,6 +318,7 @@ export class ChatCards {
     e.append(head, word, meta, body, ask);
     const c: Card = { key, it, z, el: e, title, word, meta, body, ask, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false, named: "" };
     e.dataset.chat = it.chat ? "1" : "";
+    this.tone(c); // its colours from the start: a card that stays idle never changes state
     return c;
   }
 
@@ -341,7 +342,8 @@ export class ChatCards {
   /** Where item `it` is on screen in view S, and whether it is in sight or near it (half a screen round), ready for a pan. */
   private box(it: BoardChat, S: View) {
     const sx = S.x + it.x * S.z, sy = S.y + it.y * S.z, sw = it.w * S.z, sh = it.h * S.z, W = this.W, H = this.H, m = 0.5;
-    return { sx, sy, sw, sh, seen: sx < W && sy < H && sx + sw > 0 && sy + sh > 0, near: sx < W * (1 + m) && sy < H * (1 + m) && sx + sw > -W * m && sy + sh > -H * m };
+    const V = this.V ?? S, vx = V.x + it.x * V.z, vy = V.y + it.y * V.z, vw = it.w * V.z, vh = it.h * V.z; // where it is on screen now (the layer may be slid)
+    return { sx, sy, sw, sh, seen: vx < W && vy < H && vx + vw > 0 && vy + vh > 0, near: vx < W * (1 + m) && vy < H * (1 + m) && vx + vw > -W * m && vy + vh > -H * m };
   }
 
   /** Lays card `c` out in the current layer (as `into` when it is a moved copy, in the hand). */
@@ -428,13 +430,14 @@ export class ChatCards {
     c.drawn = this.sigOf(c, row, st);
     if (c.lv < 0) return;
     const said = stateOf(chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: st, approvals: c.state === "needs" ? s.pendingApprovalByChat[chat]?.length ?? 0 : 0, questions: c.state === "needs" ? s.questionsByChat[chat]?.length ?? 0 : 0, unseen: c.state === "done" });
-    const sub = c.it.sub, { word } = sub?.status ? subState(sub.status, said) : said;
+    const sub = c.it.sub, { word } = sub?.status ? subState(sub.status, said, sub.note) : said;
     const away = c.state === "gone" && this.away; // a board from the computer, on a phone working on its own
     c.title.textContent = !chat ? "Private chat" : sub?.title || row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
     c.word.textContent = away ? "On your computer" : word;
     // A goal's card: whose it is, its tries and what it has cost.
     const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
     if (c.meta.textContent !== meta) c.meta.textContent = meta;
+    if (sub) c.el.dataset.sub = sub.item ? "item" : "lead";
     c.el.setAttribute("aria-label", `${c.title.textContent}: ${word}${meta ? `, ${meta}` : ""}`);
     const words = c.lv > 0 && (c.state === "working" || c.state === "needs" || c.state === "done" || c.state === "idle" || c.state === "failed");
     let blocks: Block[] = [];
@@ -519,7 +522,7 @@ export class ChatCards {
     const f = ge.it, { g, gone } = goalFor(f.goal), e = ge.el;
     e.replaceChildren();
     e.dataset.light = this.light ? "1" : "0";
-    const hh = GOAL_HEAD * z, fs = Math.max(10, Math.min(22, hh * 0.26));
+    const hh = GOAL_HEAD * z, fs = Math.max(11, Math.min(24, hh * 0.3));
     const head = el("div", "mz-goal-head");
     head.style.height = `${hh}px`; head.style.fontSize = `${fs.toFixed(1)}px`;
     head.dataset.lv = hh < 14 ? "0" : hh < 30 ? "1" : "2";
@@ -564,7 +567,7 @@ export class ChatCards {
       const box = el("div", "mz-goal-wait");
       Object.assign(box.style, { left: `${(t.x - f.x) * z}px`, top: `${(t.y - f.y) * z}px`, width: `${t.w * z}px`, height: `${t.h * z}px` });
       box.dataset.s = t.status;
-      box.dataset.lv = t.w * z < 90 || t.h * z < 30 ? "0" : "1";
+      box.dataset.lv = t.w * z < 90 || t.h * z < 26 ? "0" : t.h * z < 54 ? "1" : "2";
       box.append(el("span", "mz-goal-n", String(t.i + 1)), el("span", "mz-goal-wt", t.title), el("span", "mz-goal-ww", t.status === "pending" ? "Waiting to start" : this.away ? "On your computer" : t.status === "skipped" ? "Skipped" : "Not started"));
       e.append(box);
     }
@@ -584,16 +587,17 @@ export class ChatCards {
     if (this.asleep || !this.V) return;
     const still = t - this.moved > SETTLE_MS;
     if (still && this.liveMoved) this.placeLive(true);
-    if (still && this.L && !same(this.L.S, this.V)) {
+    if (still && this.L && !same(this.laid, this.V)) {
       // Laid out again for this view: at a new zoom in a new layer (the old ones stay pictures until emptied); after a pan
-      // in the same one, only what came near or went far.
+      // the same layer stays slid where the view went (its cards keep their places in it), and only what came near or went
+      // far is laid out.
       const zoomed = this.L.S.z !== this.V.z || this.W !== this.lastW || this.H !== this.lastH;
       if (zoomed) this.L = this.layer(this.V);
-      else { this.L.S = { ...this.V }; this.slide(); }
+      this.laid = { ...this.V };
       this.lastW = this.W; this.lastH = this.H;
       const mid = (c: Card) => { const b = this.box(c.it, this.L!.S); return Math.hypot(b.sx + b.sw / 2 - this.W / 2, b.sy + b.sh / 2 - this.H / 2); };
-      this.todo = [...this.cards.values()].filter((c) => zoomed || this.box(c.it, this.L!.S).near !== c.near).sort((a, b) => mid(a) - mid(b));
-      if (!zoomed) for (const c of this.cards.values()) if (!this.todo.includes(c)) c.L = this.L; // its place in the layer holds
+      // After a pan, a card already in this layer keeps its place; one not yet in it (new, or left in an older layer) goes in.
+      this.todo = [...this.cards.values()].filter((c) => zoomed || c.L !== this.L || this.box(c.it, this.L!.S).near !== c.near).sort((a, b) => mid(a) - mid(b));
       this.frameBadges(this.needsList());
       this.placeGoals();
     }
@@ -617,6 +621,7 @@ export class ChatCards {
     if (!still || this.todo.length || (this.dirty.size && !this.timer)) this.kick();
   };
   private lastW = 0; private lastH = 0;
+  private laid: View | null = null;
 
   // ── The real chat in a card ──
 

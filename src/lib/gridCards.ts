@@ -208,7 +208,7 @@ export interface GoalSlot extends Box { id: string; i: number; chat: string; tit
 export interface GoalShape { head: Box; lead: Box | null; trunkY: number; x0: number; end: [number, number]; slots: GoalSlot[] }
 
 /** The goal frame's band at its top (name, state, progress, spend), and the room round what is in it, in board units. */
-export const GOAL_HEAD = 76;
+export const GOAL_HEAD = 96;
 const PAD = 28, STEM = 44, GAP = 28, END_R = 22;
 export const finishedStatus = (s: ItemStatus) => s === "merged" || s === "done" || s === "skipped";
 
@@ -232,7 +232,7 @@ export function goalLayout(f: Box, g: GoalFacts): GoalShape {
 }
 
 /** How a sub-agent's card reads: its state by the item first (finished, failed), then by its chat while it works. */
-export function subState(status: ItemStatus, chat: { state: CardState; word: string }): { state: CardState; word: string } {
+export function subState(status: ItemStatus, chat: { state: CardState; word: string }, note = ""): { state: CardState; word: string } {
   if (chat.state === "needs" || chat.state === "locked") return chat; // waiting on you comes first, whatever the item is at
   switch (status) {
     case "merged": return { state: "finished", word: "✓ Merged" };
@@ -240,7 +240,7 @@ export function subState(status: ItemStatus, chat: { state: CardState; word: str
     case "skipped": return { state: "finished", word: "Skipped" };
     case "failed": return { state: "failed", word: "Couldn't finish" };
     case "pending": return { state: "idle", word: "Waiting to start" };
-    default: return chat.state === "working" ? chat : { state: "working", word: "Checking the work" }; // between turns: the merge and the tests
+    default: return chat.state === "working" ? chat : { state: "working", word: note.split("\n")[0]!.slice(0, 80) || "Checking the work" }; // between turns: waiting its turn, the merge, the tests
   }
 }
 

@@ -1433,7 +1433,7 @@ async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &s
     let y = items
         .iter()
         .filter(|i| i["t"] != "note" || (num(i, "x") - x).abs() < 1.0)
-        .map(|i| if i["t"] == "note" { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 })
+        .map(|i| if matches!(i["t"].as_str(), Some("note" | "goal" | "frame" | "chat")) { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 }) // a goal frame shown here: below it, never on it
         .fold(40.0f64, f64::max)
         + 30.0;
     let h = note_height(text, W);
