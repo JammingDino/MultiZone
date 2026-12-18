@@ -319,7 +319,19 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     const c = containerRef.current;
     const inner = innerRef.current;
     if (!c || !inner) return;
+    // Streamed words are drawn by the turn itself, outside this component's commits, and the observer below only runs once
+    // the frame's layout is done: a task landing in between saw the view a line short of the bottom. So snap on the change
+    // itself (a microtask, still before the frame). Not before anything is measured: the first commit must not be laid out.
+    let watching = false;
+    const mo = new MutationObserver(() => {
+      if (pinnedRef.current && heightsRef.current.size && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
+    });
     const ro = new ResizeObserver(() => {
+      if (!watching) {
+        // Only once the first frame is out: recording every node the first commit adds was a cost of its own.
+        watching = true;
+        mo.observe(inner, { childList: true, characterData: true, subtree: true });
+      }
       if (pinnedRef.current && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
       layoutPassRef.current("resize");
       // The pass measured turns (a guess replaced by the real height): snap again to where the bottom now is.
@@ -328,13 +340,6 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     });
     ro.observe(inner);
     ro.observe(c);
-    // Streamed words are drawn by the turn itself, outside this component's commits. The observer above only runs once the
-    // frame's layout is done, so a task landing in between saw the view a line short of the bottom: snap on the change itself
-    // (a microtask, still before the frame). Not before anything is measured: the first commit must not be laid out (above).
-    const mo = new MutationObserver(() => {
-      if (pinnedRef.current && heightsRef.current.size && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
-    });
-    mo.observe(inner, { childList: true, characterData: true, subtree: true });
     // A tab shown again was skipped (not laid out) while behind another: snap in the task that shows it, so the first frame's
     // scripts do not read the stale place; the observers above only run later in that frame.
     const behind = c.closest("[data-trellis-part=surface]");
