@@ -8,6 +8,8 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **Since then (16 December, 0.23.8): changing chat takes a third of the time.** See [Switching chats](#switching-chats-16-december); the tables below it are from before that.
 
+**19 December (R28):** the start draws the tab in focus first and the rest after: its long tasks fell from about 250 to 80 ms slowed 4 times, and the chat shows 16% sooner. Frames over 50 ms remain. See [Frames over 50 ms](#frames-over-50-ms-r28-19-december).
+
 **17 December:** a second try took a new chat from 64 to 57 ms and fixed a search hit that jumped; a seen chat stayed at 14 to 18 ms. See [the second try](#switching-chats-second-try-17-december).
 
 **18 December:** a long chat draws only the turns on screen and a screen around them. Scrolling the 2,000-message chat misses the 4.17 ms frame about half as often, the page holds 11,300 elements instead of 35,000, and a chat has its own find bar. See [Long chats draw only what is on screen](#long-chats-draw-only-what-is-on-screen-18-december).
@@ -115,6 +117,35 @@ Every in-use step of `perf.mjs --use 1` stayed within its spread (scrolling the 
 **What changed.** A thread with nothing measured yet draws its turns held (`data-wait`, `content-visibility: hidden`), so the commit's layout reads skip them. A resize observer, which reports after the frame's layout and before it is painted, lets them go and measures them; a search hit or the find bar landing in that commit lets them go first. No frame is painted with them held (`src/components/Chat/MessageThread.tsx`, `src/styles.css`).
 
 **Not reached.** Start-up is still about 4 ms (4%) over the page before the virtual list; the rest is in the commit's script, not found. The chat is seen about 9 ms later than before the virtual list, unchanged by this. Seen while checking, also on the page before this change: showing a long chat that was opened behind another tab sometimes sits 87 px above the bottom for three or four frames before it settles.
+
+## Frames over 50 ms (R28, 19 December)
+
+w1, branch `work/w1-r28-long-frames` against `4c097840`. The 0.23.9 speed report counted 11 frames over 50 ms (worst 484) and every click over 16 ms (worst 112). To find them: `node scripts/perf/perf.mjs <binary> --seed heavy --screen laptop --cpu 4 --steps long --capped --runs 4 --use 1 --rep 3 --dist <built page>` (and `--screen 4k`). `--steps long` adds three busy boards (1,500 written words, highlighter, 40 notes, 40 tied boxes, type, 12 formulas, 12 pictures and 8 PDF pages), opens on three panes with a board and a chat behind the long chat and a busy board beside, then opens chats and boards from the sidebar, switches every tab in the strips, opens home, Settings and the palette. Each step says its frames over 50 ms the way the speed report counts them (long animation frames), with what ran in each. `--capped` runs frames at the screen's 60 Hz: flat out, frames that only wait for the compositor are counted long too (most "switch tab" frames before were that). The same debug binary served both pages; before and after taken in turns, load 2.7 to 4.8, no compiler. Laptop: two rounds a side; 4K: one.
+
+| CPU slowed 4x, ms | laptop before | laptop after | 4K before | 4K after |
+|---|---|---|---|---|
+| Start-up, main thread busy (long tasks) | 271, 227 | **85, 79** (-67%) | 305 | **135** (-56%) |
+| Start-up, longest frame | 122, 113 | **99, 98** (-17%) | 138 | **116** (-16%) |
+| Start-up, the chat seen | 600, 596 | **505, 502** (-16%) | 659 | **520** (-21%) |
+| Start-up, frames over 50 ms | 6, 6 | 6, 6 | 6 | 6 |
+| Frames over 50 ms in all the steps (94 steps) | 2, 3 | 3, 3 | 14 | 10 |
+| Longest frame in the steps | 91, 104 | 60, 95 | 93 | 108 |
+| Open a chat not seen yet, first frame | 46, 51 | 43, 48 | 49 | 44 |
+| Back to a chat seen, first frame | 15, 14 | 14, 15 | 15 | 16 |
+| Switch tab by its tab, first frame | 23, 23 | 22, 22 | 25 | 24 |
+| Open home / Settings / palette, first frame | 29 / 25 / 38 | 30 / 25 / 39 | 32 / 33 / 39 | 36 / 28 / 39 |
+
+"First frame" is from the press until the frame with the result is out, at 60 Hz, so up to 16.7 ms of it is waiting for the screen.
+
+**Where the frames went (traced).** The start's longest task was React's first commit, drawing every open tab at once: the three panes, the board and the chat behind the long chat, and both busy boards painting their 1,500 words in the same second. Opening a board laid the page out once for each formula on it (12 formulas, 12 layouts of 300 elements: 121 of a 167 ms frame). Switching tabs by their tab cost 1 to 15 ms of script and under 1 ms of style here; the long frames counted there before were the compositor, not the page.
+
+**What changed.**
+- **The first frame draws the shell, the sidebar and the tab in focus.** The other panes come in the frames just after, each in a transition of its own; tabs behind others come in spare moments after that, one at a time, and so does a tab opened behind later (`src/components/Chat/Tiles.tsx`). A tab once drawn stays drawn, as before.
+- **A board measures its new formulas in one pass**, after they are all in, and typesets those out of view three a frame (`src/components/Board/BoardTab.tsx`).
+
+**Not reached.** No frame over 50 ms was the goal; it is not met. What is left over 50 ms, slowed 4 times: React's first commit at start (about 85 to 115 ms: the DOM of the shell, the sidebar and the chat in focus, and an autofocus that styles all of it), the busy board's first paint (about 60 to 110 ms of drawing 1,500 words), the long chat's first measuring pass, and opening a board or a chat in place of another (50 to 60 ms: its whole DOM styled and laid out; Trellis focuses it in the next frame, which is where the style shows). Clicks are 12 to 15 ms only for a chat or board seen before; a new chat is 43 to 48 ms and the palette 39. Opening a board not seen yet still waits about 400 ms for its data from this debug build's backend (not a frame).
+
+**Tried and dropped.** Letting a board opened behind sleep until shown took its paint out of the start, but its first showing then took 119 ms instead of 30 at 4K; it now paints in a spare moment after the start, as it did at the start before.
 
 ## How it is measured
 

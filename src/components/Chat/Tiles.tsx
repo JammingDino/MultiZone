@@ -1,7 +1,8 @@
 import { openConnections } from "@/lib/connections";
 import { openFind } from "@/lib/chatFind";
 import "@danfessler/trellis/style.css";
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { afterPaint } from "@/lib/afterPaint";
 import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
 import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
@@ -652,19 +653,50 @@ function revealSelected(list: HTMLElement) {
 }
 
 /** One view's content, with its tab's name kept current. */
+// The first frame of a start draws the shell, the sidebar and the tab in focus; the other panes come in the frames just after,
+// and tabs behind others in spare moments, one at a time (so does a tab opened behind later). Drawn once, a tab stays drawn.
+let starting = true, ending = false;
+const waiting: { draw: () => void; soon: boolean }[] = [];
+let drawing = false;
+function drawLater(draw: () => void, soon: boolean) {
+  waiting.splice(soon ? waiting.filter((w) => w.soon).length : waiting.length, 0, { draw, soon });
+  if (drawing) return;
+  drawing = true;
+  const idle = (f: () => void) => (window.requestIdleCallback ?? ((g: () => void) => window.setTimeout(g, 50)))(f);
+  const next = () => {
+    starting = false;
+    const w = waiting.shift();
+    if (!w) { drawing = false; return; }
+    startTransition(w.draw);
+    if (waiting[0]?.soon) window.setTimeout(next); else idle(next);
+  };
+  afterPaint(() => (waiting[0]?.soon ? next() : idle(next)));
+}
+const firstFrame = (tab: string) => tab === SIDEBAR_TAB || tab === focusedGroup(useApp.getState().tabLayout).active;
+
 function Tile({ render }: { render: (tab: string) => ReactNode }) {
   const view = useView();
   const name = useApp((s) => nameOf(view.id, s));
   useViewTitle(name);
-  return <TileBody tab={view.id} render={render} />;
+  if (!ending) { ending = true; afterPaint(() => { starting = false; }); }
+  const [drawn, setDrawn] = useState(() => view.visible && (!starting || firstFrame(view.id)));
+  const now = drawn || (view.visible && !starting);
+  useEffect(() => {
+    if (drawn) return;
+    if (now) return void setDrawn(true);
+    let live = true;
+    drawLater(() => { if (live) setDrawn(true); }, view.visible);
+    return () => { live = false; };
+  }, [drawn, now, view.visible]);
+  return <TileBody tab={view.id} render={render} drawn={now} />;
 }
 
 /** On its own so that picking a tab (which changes the view) does not draw its content again. */
-const TileBody = memo(function TileBody({ tab, render }: { tab: string; render: (tab: string) => ReactNode }) {
+const TileBody = memo(function TileBody({ tab, render, drawn }: { tab: string; render: (tab: string) => ReactNode; drawn: boolean }) {
   const section = sectionOf(tab);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      {tab === SIDEBAR_TAB ? <Sidebar docked />
+      {!drawn ? null : tab === SIDEBAR_TAB ? <Sidebar docked />
         : tab === SETTINGS_TAB ? <SettingsView />
         : tab === EVERYTHING_TAB ? <EverythingView />
         : section ? <SectionView section={section} />

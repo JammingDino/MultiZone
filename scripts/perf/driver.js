@@ -26,6 +26,12 @@
   // Long tasks exist only in Chromium; everywhere, frames over the screen's budget count what they overran by.
   const longTasks = [];
   try { new PerformanceObserver((l) => l.getEntries().forEach((e) => longTasks.push([e.startTime, e.duration]))).observe({ type: "longtask", buffered: true }); } catch { /* WebKit */ }
+  // Frames over 50 ms, as the speed report counts them (lib/speed.ts): when, how long, and the script that ran longest in each.
+  const loafs = [];
+  try { new PerformanceObserver((l) => l.getEntries().forEach((e) => { const top = [...(e.scripts ?? [])].sort((x, y) => y.duration - x.duration)[0]; const end = e.startTime + e.duration, js = (e.scripts ?? []).reduce((n, x) => n + x.duration, 0);
+    // where it went: script, then the frame's own style and layout, the rest of its rendering, and the longest script with what it forced
+    loafs.push([e.startTime, e.duration, `script ${Math.round(js)}, style+layout ${Math.round(end - (e.styleAndLayoutStart || end))}, render ${Math.round((e.styleAndLayoutStart || end) - (e.renderStart || end))}${top ? `; ${(top.sourceURL ?? "").split("/").pop()}:${top.sourceCharPosition} ${top.invoker ?? ""} ${Math.round(top.duration)}${top.forcedStyleAndLayoutDuration ? ` forced ${Math.round(top.forcedStyleAndLayoutDuration)}` : ""}` : ""}`]); })).observe({ type: "long-animation-frame", buffered: true }); } catch { /* not Chromium */ }
+  const loafsIn = (t0, t1 = Infinity) => loafs.filter(([s]) => s >= t0 - 1 && s < t1);
   const frames = () => {
     const t = []; let on = true, last = now();
     const tick = () => { if (!on) return; const n = now(); t.push(n - last); last = n; requestAnimationFrame(tick); };
@@ -47,8 +53,8 @@
     performance.mark("mz:" + name + ":end");
     // What still runs once it looks done (a second render, late diagrams) is felt too: the next 400 ms count as blocked.
     await sleep(400);
-    const gaps = stop(), long = longTasks.filter(([s]) => s >= t0 - 1).reduce((n, [, d]) => n + d, 0);
-    send({ k: "step", name, ms: +t.toFixed(1), sync: +sync.toFixed(1), blocked: blocked(gaps), long: Math.round(long) });
+    const gaps = stop(), long = longTasks.filter(([s]) => s >= t0 - 1).reduce((n, [, d]) => n + d, 0), lf = loafsIn(t0);
+    send({ k: "step", name, ms: +t.toFixed(1), sync: +sync.toFixed(1), blocked: blocked(gaps), long: Math.round(long), loaf: lf.length ? Math.round(Math.max(...lf.map(([, d]) => d))) : 0, loafs: lf.map(([, d, w]) => [Math.round(d), w]) });
     if (first) send({ k: "step", name: name + ": first frame", ms: +seen.toFixed(1), blocked: 0 });
   }
   const gapsOut = (name, gaps, extra = {}) => { performance.mark("mz:" + name + ":end"); send({ k: "frames", name, gaps: gaps.map((g) => +g.toFixed(1)), blocked: blocked(gaps), nodes: $$("*").length, ...extra }); };
@@ -96,7 +102,8 @@
     if (paint) at.fcp = paint.startTime;
     const res = performance.getEntriesByType("resource").map((r) => [r.name.split("/").pop().slice(0, 40), Math.round(r.startTime), Math.round(r.responseEnd)]);
     const nav = performance.getEntriesByType("navigation")[0];
-    send({ k: "startup", origin: performance.timeOrigin, at, res, dom: nav && Math.round(nav.domContentLoadedEventEnd), long: longTasks.map(([s, d]) => [Math.round(s), Math.round(d)]), nodes: $$("*").length });
+    await sleep(2000); // what start-up does after the chat is in counts too
+    send({ k: "startup", loafs: loafs.map(([s, d, w]) => [Math.round(s), Math.round(d), w]), origin: performance.timeOrigin, at, res, dom: nav && Math.round(nav.domContentLoadedEventEnd), long: longTasks.map(([s, d]) => [Math.round(s), Math.round(d)]), nodes: $$("*").length });
   }
 
   const type = (ch) => document.execCommand("insertText", false, ch);
@@ -164,8 +171,53 @@
     if (wrong || !a.msg((n % 2 ? x : y).last)) send({ k: "fail", name, why: `${wrong} of ${n} frames without the chat picked` });
   }
 
+  // A press as a hand makes it, on any element: down for 80 ms, timed from when it comes up.
+  const press = async (el) => {
+    const p = (type, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, buttons }));
+    const m = (type, buttons) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons }));
+    p("pointerdown", 1); m("mousedown", 1); await sleep(80);
+    return () => { p("pointerup", 0); m("mouseup", 0); el.click(); };
+  };
+  const boardShown = (title) => $$("[data-board-tab]").some((b) => shown(b) && b.getAttribute("aria-label")?.startsWith(`Board ${title}.`) && shown(b.querySelector("canvas")));
+  const tabs = () => $$('[data-trellis-part="tab"]').filter((t) => t.getClientRects().length > 0);
+
+  /** R28's steps (perf.mjs --steps long): what a speed report showed frames over 50 ms in. Each step says its longest frame. */
+  async function long() {
+    const a = A(), rep = cfg.rep ?? 5;
+    await until(() => a.sidebar() && a.composer() && !a.covered());
+    await sleep(2500);
+    for (const c of (cfg.fresh ?? []).filter((c) => a.row(c.title) && !$(`[data-msg~="${c.last}"]`)).slice(0, cfg.freshEach ?? 8)) { await openStep("open new chat", c.title, () => a.msg(c.last)); await sleep(350); }
+    for (let r = 0; r < rep; r++) for (const c of cfg.small.slice(0, 2)) { await openStep("back to small chat", c.title, () => a.msg(c.last)); await sleep(250); }
+    for (const [i, b] of (cfg.busy ?? []).entries()) { if (!a.row(b)) { send({ k: "fail", name: "open busy board", why: `no row ${b}` }); continue; } await openStep(i ? "open busy board" : "open busy board (first)", b, () => boardShown(b)); await sleep(1500); }
+    for (let r = 0; r < rep; r++) {
+      await openStep("busy board to chat", cfg.small[0].title, () => a.msg(cfg.small[0].last)); await sleep(300);
+      await openStep("back to busy board", cfg.busy[0], () => boardShown(cfg.busy[0])); await sleep(600);
+    }
+    // Every tab in the strips in turn, by its own tab.
+    for (let r = 0; r < rep; r++) for (const t of tabs()) {
+      if (t.getAttribute("aria-selected") === "true") continue;
+      const id = t.dataset.view;
+      await step("switch tab", await press(t), () => $$('[data-trellis-part="tab"]').some((x) => x.dataset.view === id && x.getAttribute("aria-selected") === "true"), true); await sleep(400);
+    }
+    for (let r = 0; r <= rep; r++) {
+      const b = $$('button[aria-label="New chat"]').find(shown);
+      if (!b) { send({ k: "fail", name: "open home", why: "no New chat button" }); break; }
+      await step(r ? "open home" : "open home (first)", await press(b), () => $$('[data-trellis-part="tab"]').some((t) => t.dataset.view === "@home" && t.getAttribute("aria-selected") === "true") && $$("h1").some(shown), true); await sleep(500);
+      await openStep("home to chat", cfg.small[r % 2].title, () => a.msg(cfg.small[r % 2].last)); await sleep(300);
+    }
+    const mac = /Mac/.test(navigator.platform);
+    for (let r = 0; r <= rep; r++) {
+      await step(r ? "open Settings" : "open Settings (first)", await press(a.button("Settings")), () => a.dialog()?.querySelector("button, input"), true); await sleep(500);
+      await step("close Settings", () => a.dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), () => !a.dialog()); await sleep(250);
+      await step(r ? "open palette" : "open palette (first)", () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })), () => $('[role="dialog"] [role="option"]'), true); await sleep(250);
+      await step("close palette", () => a.dialog().querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), () => !a.dialog()); await sleep(200);
+    }
+    send({ k: "heap", used: performance.memory?.usedJSHeapSize ?? null, nodes: $$("*").length, loafs: loafs.map(([s, d, w]) => [Math.round(s), Math.round(d), w]) });
+  }
+
   async function use() {
     const a = A();
+    if (cfg.steps === "long") return long();
     await until(() => a.sidebar() && a.composer() && !a.covered());
     await sleep(2500);
     const rep = cfg.rep ?? 5;
