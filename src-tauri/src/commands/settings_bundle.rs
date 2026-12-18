@@ -34,7 +34,7 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 pub const BUNDLE_VERSION: i64 = 2;
 
 /// App-settings keys an export never writes and an import never takes.
-pub const LOCAL_ONLY_SETTINGS: [&str; 25] = [
+pub const LOCAL_ONLY_SETTINGS: [&str; 26] = [
     // How this machine is reached and opened (5 Dec): an import must not turn
     // its API off, change its token or move it to another port or address.
     "apiEnabled",
@@ -47,6 +47,8 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 25] = [
     "apiTailnetHttps",
     "openIn",
     "restoreWindow",
+    // Which chip draws the app: this computer's own.
+    "graphics",
     "defaultDirectory",
     "markdownMirrorDir",
     // A program on this machine, which a file must not choose.

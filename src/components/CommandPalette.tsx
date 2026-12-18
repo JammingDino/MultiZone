@@ -46,6 +46,9 @@ import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
 import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
+import { isTauri } from "@tauri-apps/api/core";
+import { isRemote } from "@/lib/remote/transport";
+import { restartApp } from "@/components/Settings/GraphicsSection";
 import { boardOf, focusedGroup } from "@/lib/tabLayout";
 import { openConnections } from "@/lib/connections";
 import { JOIN } from "@/components/Chat/ShareChat";
@@ -173,6 +176,15 @@ function Palette() {
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },
+      ...(/Windows/.test(navigator.userAgent) && isTauri() && !isRemote()
+        ? ([["builtIn", "built-in"], ["card", "graphics card"]] as const).map(([id, name]) => ({
+            id: `act:graphics:${id}`, label: `Graphics: ${name}`, detail: "Which chip draws the app, from the next start", group: "Actions" as const, icon: <SettingsIcon size={14} />,
+            run: go(() => {
+              s.setAppSettings({ graphics: id });
+              if (window.confirm(`MultiZone will draw with the ${name} from the next start. Restart now?`)) void restartApp().catch(reportError("Couldn't restart"));
+            }),
+          }))
+        : []),
       { id: "act:connections", label: "Connections", detail: "Connect models, tools, Gmail, GitHub, search, voice or a phone", group: "Actions", icon: <Cable size={14} />, run: go(() => openConnections()) },
       ...(phoneNow() ? [] : [{ id: "act:settings-tab", label: "Show Settings as a tab", detail: "Dock it beside a chat", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.showSettingsTab) }]),
       { id: "act:import-chats", label: "Import chats…", detail: "From ChatGPT, Claude.ai, Claude Code or Codex", group: "Actions", icon: <Download size={14} />,

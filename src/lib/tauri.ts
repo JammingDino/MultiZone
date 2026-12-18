@@ -1099,6 +1099,9 @@ export const onBoardSnapshotRequest = (handler: (req: BoardSnapshotRequest) => v
 
 // The speed report (lib/speed.ts).
 export const speedReport = (check: boolean) => invoke<string>("speed_report", { check });
+/** Windows: which graphics switch this start used, why the last start fell back (or null), and the chips Windows lists. */
+export interface GraphicsStatus { supported: boolean; startedWith: string; failure: string | null; chips: string[] }
+export const graphicsStatus = () => invoke<GraphicsStatus>("graphics_status");
 export const speedLaunch = (at: Record<string, number>) => invoke<void>("speed_launch", { at });
 export const appUsage = () => invoke<ProcessUse[]>("app_usage");
 /** Windows only: another window came to lie over all of this one, or went. */

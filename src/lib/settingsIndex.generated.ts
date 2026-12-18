@@ -1842,6 +1842,23 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
+    "heading": "Graphics",
+    "description": "Which chip draws the app. Takes effect next time it starts.",
+    "keywords": [
+      "graphics",
+      "gpu",
+      "battery",
+      "card",
+      "intel",
+      "nvidia",
+      "Drawing with:",
+      "To start once on a chosen chip, right-click MultiZone on the taskbar or in the Start menu. Plugging in while it is open changes nothing until the next start.",
+      "Restart now"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
     "heading": "Database",
     "description": "Gives deleted chats' space back to the disk. Runs only while no chat is working.",
     "keywords": [

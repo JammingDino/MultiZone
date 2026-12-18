@@ -204,7 +204,7 @@ async fn machine() -> String {
     let out = tokio::time::timeout(Duration::from_secs(TIMEOUT_SECS), c.output()).await;
     let text = out.ok().and_then(Result::ok).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let lines: String = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("  {l}\n")).collect();
-    format!("  System: {} {}\n{lines}", std::env::consts::OS, std::env::consts::ARCH)
+    format!("  System: {} {}\n{lines}{}", std::env::consts::OS, std::env::consts::ARCH, crate::graphics::report_line())
 }
 
 #[cfg(windows)]

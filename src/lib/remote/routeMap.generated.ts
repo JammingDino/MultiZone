@@ -173,6 +173,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   google_disconnect: { method: "POST", path: "/api/google/disconnect" },
   google_status: { method: "GET", path: "/api/google" },
   grant_chat_path: { method: "POST", path: "/api/chats/:id/paths" },
+  graphics_status: { method: "GET", path: "/api/graphics" },
   help_topics: { method: "GET", path: "/api/help" },
   home_chats: { method: "GET", path: "/api/home/chats" },
   import_chat_from_markdown: { method: "POST", path: "/api/mirror/import" },

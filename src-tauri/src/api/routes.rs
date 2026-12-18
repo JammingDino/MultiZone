@@ -454,6 +454,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/boards/:id/snapshot", "A picture of a board as image/png, drawn as the board looks (maths typeset): {page?: 1-based, items?: [\"#3\", \"#7\"] (the numbers board_read prints), around?: text (frames the first item containing it), rect?: {x, y, w, h} in board units (kept to the drawing plus 200), maxPx?: 64-4096, default 1568 on the long edge}. Frame by one of items, around, rect; none frames the whole page. The window draws it, so 409 when none is open (or none answers in 30s); 400 for a frame that matches nothing or an empty page"),
     r("POST", "/api/board-snapshots/:id", "A browser tab or phone answers a board picture the backend asked it to draw (the `board-snapshot-request` event): {image?: PNG data URL, error?: string}. Not for agents; they use POST /api/boards/:id/snapshot"),
     r("GET", "/api/speed-report", "How fast MultiZone runs on this computer, as {text}: the last launches step by step, the processor, graphics cards, disk and power, each screen's size and scaling, which graphics card draws the window, the screen's measured refresh rate, frame times, how long common actions took, and how boards felt (frames while drawing, panning and zooming, and the time from the pen to its ink). ?check=1 also scrolls the open chat for two seconds to time its frames. No chat content, names or file paths, and nothing is sent anywhere. The window's half is missing, and says so, when none is on screen"),
+    r("GET", "/api/graphics", "Which graphics chip the app starts on (R27): {supported (Windows only), startedWith (the switch this start used, or \"default\"), failure (why the last start fell back to the default, or null), chips (the graphics chips Windows lists)}. The choice itself is the `graphics` field of app_settings (\"auto\", \"builtIn\", \"card\" or \"battery\"; PATCH /api/settings/app_settings) and takes effect on the next start"),
+    r("POST", "/api/app/restart", "Restarts MultiZone (about half a second after the answer), as after a setting that takes effect on the next start. Unsaved drafts in the window are kept as they are for any quit"),
     r("POST", "/api/speed-report/:id", "A browser tab answers a speed report the backend asked it to add to (the `speed-report-request` event): {text}. Not for agents; they use GET /api/speed-report"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
@@ -968,6 +970,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     )),
     ("board_snapshot::resolve_board_snapshot", Route("POST /api/board-snapshots/:id")),
     ("speed::speed_report", Route("GET /api/speed-report -> text")),
+    ("graphics::graphics_status", Route("GET /api/graphics")),
     ("speed::resolve_speed_report", Route("POST /api/speed-report/:id")),
     ("speed::app_usage", GuiOnly("the desktop window adding up what it uses while open; read it with GET /api/speed-report")),
     ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
@@ -3520,6 +3523,22 @@ pub async fn board_snapshot_answer(Path(id): Path<String>, Json(body): Json<Valu
 pub async fn speed_report(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
     let check = q.get("check").is_some_and(|v| v != "0" && v != "false");
     Ok(Json(json!({ "text": crate::speed::speed_report(st.app.clone(), check).await? })).into_response())
+}
+
+pub async fn graphics(State(st): State<ApiState>) -> ApiResult<Response> {
+    use tauri::Manager;
+    let dir = st.app.state::<crate::state::AppState>().app_data_dir.clone();
+    Ok(Json(crate::graphics::status(&dir).await).into_response())
+}
+
+pub async fn app_restart(State(st): State<ApiState>) -> ApiResult<Response> {
+    let app = st.app.clone();
+    // After the answer has gone out.
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        app.restart();
+    });
+    Ok(Json(json!({ "restarting": true })).into_response())
 }
 
 pub async fn speed_report_answer(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {

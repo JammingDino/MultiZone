@@ -122,7 +122,7 @@ async function gaps(n: number, each?: (i: number) => void): Promise<number[]> {
 }
 
 /** The card drawing the page: WebGL runs on the same one as everything else here. */
-function graphics(): string {
+export function graphics(): string {
   const gl = document.createElement("canvas").getContext("webgl");
   if (!gl) return "no graphics card (drawn by the processor)";
   const info = gl.getExtension("WEBGL_debug_renderer_info");

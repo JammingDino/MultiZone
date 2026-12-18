@@ -145,6 +145,12 @@
  "fontSizeLinked": "boolean",
  "googleDrafts": "boolean",
  "googleOAuthClient": "string",
+ "graphics": [
+  "auto",
+  "builtIn",
+  "card",
+  "battery"
+ ],
  "guestTools": "array",
  "homeLastLines": "boolean",
  "homeRows": "number",

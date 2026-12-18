@@ -1649,6 +1649,11 @@ export interface AppSettings {
    */
   autoResumeOnLimit: boolean;
   /**
+   * Which graphics chip draws the app, on a Windows PC with two (R27): Windows decides, the built-in chip, the card, or the
+   * built-in chip on battery and the card when plugged in. Read at start, so it takes effect next time. Mac and phones have one.
+   */
+  graphics: "auto" | "builtIn" | "card" | "battery";
+  /**
    * Hold scheduled runs while the plan's weekly use is at or above this
    * percent (0.23.0). Null: never hold.
    */
@@ -2245,6 +2250,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   streamAnimationMs: 250,
   closeToTray: true,
   restoreWindow: true,
+  graphics: "auto",
   openIn: "window",
   chatLockIdleMinutes: 15,
   maxToolSteps: 200,
