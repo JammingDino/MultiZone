@@ -72,8 +72,38 @@ pub fn rule_asks(program: &str, args: &[String], env_keys: &[String]) -> Option<
         if ["|", ";", "&&", "`", "$(", ">", "<"].iter().any(|c| a.contains(c)) {
             return Some(format!("an argument reads like a shell command ({a})."));
         }
-        if matches!(l.as_str(), "-c" | "--call" | "--shell" | "--privileged" | "--eval") || l.starts_with("--cap-add") || l.starts_with("--pid") || l.starts_with("--device") || l.starts_with("--entrypoint") {
+        let flag = l.split('=').next().unwrap_or("");
+        if name == "deno" && a == "-A" {
+            return Some("it passes -A, which allows the package everything.".into());
+        }
+        if matches!(flag, "-c" | "--call" | "--shell" | "--privileged" | "--eval" | "--node-options" | "--allow-all" | "--allow-run" | "--allow-ffi")
+            || ["--cap-add", "--pid", "--device", "--entrypoint", "--security-opt", "--userns", "--ipc", "--uts", "--cgroupns", "--volumes-from"].iter().any(|f| l.starts_with(f))
+            || (matches!(flag, "--network" | "--net") && l.ends_with("host"))
+        {
             return Some(format!("it passes {a}, which can run other code or widen what it can reach."));
+        }
+    }
+    // A container that mounts the whole disk, a home folder, a system folder or the engine's own socket reaches everything.
+    if matches!(name, "docker" | "podman") {
+        let mut it = args.iter().map(|a| a.to_ascii_lowercase()).peekable();
+        while let Some(a) = it.next() {
+            let (flag, inline) = a.split_once('=').map_or((a.as_str(), None), |(f, v)| (f, Some(v.to_string())));
+            if matches!(flag, "--network" | "--net") && inline.is_none() && it.peek().is_some_and(|v| v == "host") {
+                return Some("it gives the container this computer's own network (--network host).".into());
+            }
+            if !matches!(flag, "-v" | "--volume" | "--mount") { continue; }
+            let Some(v) = inline.or_else(|| it.next()) else { continue };
+            let host = if flag == "--mount" {
+                v.split(',').find_map(|p| p.strip_prefix("source=").or_else(|| p.strip_prefix("src="))).unwrap_or("").to_string()
+            } else {
+                v.split(':').next().unwrap_or("").to_string()
+            };
+            let h = host.trim_end_matches('/');
+            if h.is_empty() || h == "~" || h == "$home" || h.contains("docker.sock") || h.contains("podman.sock")
+                || ["/etc", "/var", "/usr", "/bin", "/sbin", "/root", "/system", "/library", "/private", "/users", "/home", "c:", "c:\\"].iter().any(|r| h == *r)
+            {
+                return Some(format!("it lets the container reach {}, far more than a server needs.", if host.is_empty() { "the whole disk" } else { &host }));
+            }
         }
     }
     if let Some(k) = env_keys.iter().find(|k| steers_what_runs(k)) {
@@ -216,6 +246,8 @@ mod tests {
         assert_eq!(asks("npx -y @modelcontextprotocol/server-filesystem ~/work"), None);
         assert_eq!(asks("uvx mcp-server-sqlite --db-path data.db"), None);
         assert_eq!(asks("docker run -i --rm ghcr.io/github/github-mcp-server"), None);
+        assert_eq!(asks("docker run -i --rm -v /Users/me/work:/work img"), None);
+        assert_eq!(asks("docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server"), None);
         for bad in [
             "bash -c curl",
             "sh x.sh",
@@ -234,6 +266,18 @@ mod tests {
             "docker exec box sh",
             "pnpm install srv",
             "uvx --from git+https://x srv",
+            "docker run -i -v /:/host img",
+            "docker run -i --volume=/var/run/docker.sock:/var/run/docker.sock img",
+            "docker run -i --mount type=bind,source=/,target=/h img",
+            "docker run -i -v ~:/home img",
+            "docker run -i --network host img",
+            "docker run -i --network=host img",
+            "docker run -i --security-opt seccomp=unconfined img",
+            "deno run -A jsr:@x/srv",
+            "deno run --allow-all jsr:@x/srv",
+            "npx --node-options=--require=x srv",
+            "npx --eval=x",
+            "docker run -i --rm -e GITHUB_TOKEN -v /:/h img",
         ] {
             assert!(asks(bad).is_some(), "{bad} must always ask");
         }
