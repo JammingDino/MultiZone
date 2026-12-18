@@ -2988,7 +2988,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (performance.now() - dblAt.current < DOUBLE_GUARD) return;
     const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
     const card = [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0));
-    if (card?.t === "chat" && tool !== "pen" && tool !== "highlighter") { dblAt.current = performance.now(); if (card.chat) openChat(card.chat); return; } // a card opens its chat
+    const writes = (tool === "pen" || tool === "highlighter") && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing
+    if (card?.t === "chat" && !writes) { dblAt.current = performance.now(); if (card.chat) openChat(card.chat); return; } // a card opens its chat
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
     dblAt.current = performance.now();

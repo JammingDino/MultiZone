@@ -145,7 +145,7 @@ export class ChatCards {
 
   private setItems(items: BoardItem[]) {
     this.items = items;
-    const nth = new Map<string, number>(), keep = new Set<string>();
+    const nth = new Map<string, number>(), keep = new Set<string>(), fresh: string[] = [];
     let moved = 0;
     items.forEach((it, z) => {
       if (it.t !== "chat") return;
@@ -153,7 +153,7 @@ export class ChatCards {
       const key = `${it.chat}|${n}`;
       keep.add(key);
       const c = this.cards.get(key);
-      if (!c) { const nc = this.make(key, it, z); this.cards.set(key, nc); this.todo.push(nc); return; }
+      if (!c) { const nc = this.make(key, it, z); this.cards.set(key, nc); this.todo.push(nc); if (it.chat) fresh.push(it.chat); return; }
       const geo = c.it.x !== it.x || c.it.y !== it.y || c.it.w !== it.w || c.it.h !== it.h;
       c.it = it;
       if (c.z !== z) { c.z = z; c.el.style.zIndex = String(z); }
@@ -161,8 +161,18 @@ export class ChatCards {
     });
     for (const [k, c] of this.cards) if (!keep.has(k)) { c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
+    if (fresh.length) this.askedBefore(fresh);
     this.changed();
     this.kick();
+  }
+
+  /** A question asked before this window loaded arrives as no event: read it back once for the new cards' chats. */
+  private askedBefore(chats: string[]) {
+    void api.pendingQuestions().then((list) => {
+      const cur = useApp.getState().questionsByChat, add: typeof cur = {};
+      for (const q of list) if (chats.includes(q.chatId) && !cur[q.chatId]?.some((x) => x.id === q.id)) (add[q.chatId] ??= [...(cur[q.chatId] ?? [])]).push(q);
+      if (Object.keys(add).length) useApp.setState({ questionsByChat: { ...cur, ...add } });
+    }).catch(() => {});
   }
 
   private make(key: string, it: BoardChat, z: number): Card {
@@ -220,6 +230,7 @@ export class ChatCards {
     s.display = "";
     s.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
     s.width = `${Math.round(sw)}px`; s.height = `${Math.round(sh)}px`;
+    s.borderRadius = `${Math.min(CARD_RADIUS * L.S.z, sw / 4, sh / 4).toFixed(1)}px`; // the box drawn under it has the same corners at every zoom
     const lv = levelOf(sw), bigger = Math.abs(sw - t.sw) > 8 || Math.abs(sh - t.sh) > 8;
     t.sw = sw; t.sh = sh;
     if (lv !== t.lv) { t.lv = lv; t.el.dataset.lv = String(lv); t.want = true; }
@@ -230,7 +241,6 @@ export class ChatCards {
   private tone(c: Card) {
     const k = cardTone(c.state, this.light), s = c.el.style;
     s.setProperty("--gc-fill", k.fill); s.setProperty("--gc-edge", k.edge); s.setProperty("--gc-edge-w", `${k.edgeW}px`); s.setProperty("--gc-text", k.text); s.setProperty("--gc-word", k.word);
-    s.borderRadius = `${CARD_RADIUS}px`;
     c.el.dataset.state = c.state;
   }
 
