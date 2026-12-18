@@ -51,12 +51,13 @@ type Phase = "move" | "drop" | "cancel";
  * so a quick flick that leaves the element before it counts as a drag is still
  * followed; the pointer is captured once it does count. Pointer events rather
  * than HTML drag-and-drop (which this window has off, for file drops).
- * `dragged` is set once it became a drag, for the click that follows to skip.
+ * `dragged` is set once it became a drag, for the click that follows to skip; `onStart` runs then.
  */
 export function followDrag(
   e: React.PointerEvent<HTMLElement>,
   onDrag: (x: number, y: number, phase: Phase) => void,
   dragged: { current: boolean },
+  onStart?: () => void,
 ) {
   const el = e.currentTarget;
   const id = e.pointerId;
@@ -69,6 +70,7 @@ export function followDrag(
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
       moved = dragged.current = true;
       try { el.setPointerCapture(id); } catch { /* released already */ }
+      onStart?.();
     }
     onDrag(ev.clientX, ev.clientY, "move");
   };
@@ -91,8 +93,8 @@ let tilesDrag: ((tab: string, x: number, y: number, phase: Phase) => void) | nul
  * Drag a tab in from outside the tiles — a chat from the sidebar — onto a
  * pane: into it, or onto an edge to open it beside what is there.
  */
-export function dragIntoTiles(e: React.PointerEvent<HTMLElement>, tab: string, dragged: { current: boolean }) {
-  followDrag(e, (x, y, phase) => tilesDrag?.(tab, x, y, phase), dragged);
+export function dragIntoTiles(e: React.PointerEvent<HTMLElement>, tab: string, dragged: { current: boolean }, onStart?: () => void) {
+  followDrag(e, (x, y, phase) => tilesDrag?.(tab, x, y, phase), dragged, onStart);
 }
 
 export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): string {

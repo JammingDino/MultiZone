@@ -29,9 +29,11 @@ export function isPhone(width: number, height: number, coarse: boolean): boolean
  *  variant in styles.css spells it out again and must not drift. */
 export const NARROW_QUERY = `(max-width: ${PHONE_MAX_WIDTH}px), (max-height: ${PHONE_MAX_HEIGHT}px) and (pointer: coarse)`;
 
+let coarse: MediaQueryList | undefined;
 export function phoneNow(): boolean {
   if (typeof window === "undefined") return false;
-  return isPhone(window.innerWidth, window.innerHeight, window.matchMedia("(pointer: coarse)").matches);
+  // One query kept: asking matchMedia afresh was a measurable part of every click on a chat.
+  return isPhone(window.innerWidth, window.innerHeight, (coarse ??= window.matchMedia("(pointer: coarse)")).matches);
 }
 
 /**

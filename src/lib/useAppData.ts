@@ -9,6 +9,7 @@ import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { clearChatNotices, notifyWaiting } from "@/lib/notify";
+import { afterPaint } from "@/lib/afterPaint";
 
 let primed = false;
 
@@ -139,7 +140,8 @@ export function useAppData() {
   // Opening a chat (or coming back to the app showing it) takes its notices out of the shade.
   useEffect(() => {
     const clear = () => { const id = useApp.getState().activeChatId; if (id && !document.hidden) void clearChatNotices(id); };
-    const off = useApp.subscribe((s, p) => { if (s.activeChatId !== p.activeChatId) clear(); });
+    // After the frame that shows it: the calls out to the system were part of every switch.
+    const off = useApp.subscribe((s, p) => { if (s.activeChatId !== p.activeChatId) afterPaint(clear); });
     document.addEventListener("visibilitychange", clear);
     window.addEventListener("focus", clear);
     clear();
