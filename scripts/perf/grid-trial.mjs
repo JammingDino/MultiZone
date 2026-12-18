@@ -4,10 +4,11 @@
 // not the app (nothing of the feature is built); the chats behind them stream for real from the mock, so the app does that work too.
 //
 //   node scripts/perf/grid-trial.mjs <env.json> [--screen 4k|laptop] [--cpu 1] [--cards 30] [--writing 8] [--live 8]
-//                                    [--mode layers|canvas|none] [--every 100] [--stagger 0] [--paras 6] [--secs 8] [--no-cpu] [--out file.json] [--shot file.png]
+//                                    [--mode real|layers|canvas|none] [--every 100] [--stagger 0] [--paras 6] [--secs 8] [--no-cpu] [--quick] [--out file.json] [--shot file.png]
 //
 // <env.json> is { api, token } of a test instance whose first zone answers from scripts/mock-provider.mjs (never the user's own).
-//   --mode     layers: each card its own still layer, words in the page (the design); canvas: every card drawn into one picture
+//   --mode     real: the app's own chat cards ({t: "chat"} items on the board, drawn by src/components/Board/chatCards.ts),
+//              the writing ones on the chats that stream; layers: each card its own still layer, words in the page (the design); canvas: every card drawn into one picture
 //              over the board, a changed card repainting only its own rectangle (the "words in the tiles" fallback); none: the
 //              board alone, for comparison
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
@@ -25,7 +26,8 @@ import { prose, rng } from "../seed-content.mjs";
 const argv = process.argv.slice(2), opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
 const ENV = JSON.parse(readFileSync(argv[0], "utf8")), SCREEN = opt("screen", "4k"), CPU = +opt("cpu", 1), SECS = +opt("secs", 8);
 const CFG = { n: +opt("cards", 30), writing: +opt("writing", 8), live: +opt("live", opt("writing", 8)), mode: opt("mode", "layers"), every: +opt("every", 100), stagger: +opt("stagger", 0) };
-if (!["layers", "canvas", "none"].includes(CFG.mode)) { console.error("--mode is layers, canvas or none"); process.exit(2); }
+if (!["real", "layers", "canvas", "none"].includes(CFG.mode)) { console.error("--mode is real, layers, canvas or none"); process.exit(2); }
+const REAL = CFG.mode === "real";
 const BUDGET = 1000 / 240;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const api = async (path, method = "GET", body) => {
@@ -36,9 +38,23 @@ const api = async (path, method = "GET", body) => {
 
 // ── What is there: a full board, and one chat per writing card streaming from the mock (40 words a second, a quick model) ──
 const zone = (await api("/zones"))[0];
-const board = (await api("/boards")).find((b) => b.title === "Grid trial board") ?? (await api("/boards", "POST", { title: "Grid trial board", items: BOARDS.full.items() }));
-const chats = [];
-for (let i = 0; i < CFG.writing; i++) chats.push((await api("/chats")).find((c) => c.title === `Grid card ${i}`) ?? (await api("/chats", "POST", { title: `Grid card ${i}`, zoneId: zone.id })));
+const chats = [], all = await api("/chats");
+for (let i = 0; i < CFG.writing; i++) chats.push(all.find((c) => c.title === `Grid card ${i}`) ?? (await api("/chats", "POST", { title: `Grid card ${i}`, zoneId: zone.id })));
+// The real cards sit where the stand-ins did (six across, 500 by 380 apart), the writing ones at the same places; the quiet ones
+// are chats with one answer each.
+const realItems = async () => {
+  const writingAt = Array.from({ length: CFG.writing }, (_, i) => Math.floor((i + 0.5) * CFG.n / CFG.writing)), items = [];
+  for (let i = 0, q = 0; i < CFG.n; i++) {
+    const w = writingAt.indexOf(i);
+    let chat = w >= 0 ? chats[w] : all.find((c) => c.title === `Grid quiet ${q}`);
+    if (!chat) { chat = await api("/chats", "POST", { title: `Grid quiet ${q}`, zoneId: zone.id }); await api(`/chats/${chat.id}/messages?wait=true`, "POST", { text: `mix=${2 + (q % 4)} tokens=${300 + (q % 5) * 80} delay=0 Card ${q}` }); }
+    if (w < 0) q++;
+    items.push({ t: "chat", chat: chat.id, x: (i % 6) * 500, y: Math.floor(i / 6) * 380, w: 440, h: 320 });
+  }
+  return [...BOARDS.full.items(), ...items];
+};
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards` : "Grid trial board";
+const board = (await api("/boards")).find((b) => b.title === TITLE) ?? (await api("/boards", "POST", { title: TITLE, items: REAL ? await realItems() : BOARDS.full.items() }));
 const talk = () => chats.forEach((c) => void api(`/chats/${c.id}/messages?wait=true`, "POST", { text: "tokens=20000 delay=25 go" }).catch(() => {}));
 const hush = () => Promise.all(chats.map((c) => api(`/chats/${c.id}/cancel`, "POST").catch(() => {})));
 
@@ -165,7 +181,8 @@ async function open(capped, cpu = CPU) {
   return b;
 }
 /** Puts the cards in, or says why it couldn't: a silent failure would time the bare board. */
-const addCards = async (b) => { const r = await b.cdp("Runtime.evaluate", { expression: CARDS }); if (r.exceptionDetails || !(await b.evaluate("!!window.__grid"))) throw new Error("the cards didn't go in: " + JSON.stringify(r.exceptionDetails?.exception?.description ?? r.exceptionDetails ?? "no __grid")); };
+const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") !== CFG.n) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n); return; }
+  const r = await b.cdp("Runtime.evaluate", { expression: CARDS }); if (r.exceptionDetails || !(await b.evaluate("!!window.__grid"))) throw new Error("the cards didn't go in: " + JSON.stringify(r.exceptionDetails?.exception?.description ?? r.exceptionDetails ?? "no __grid")); };
 const keys = (b) => async (k, code = k, modifiers = 0) => { const o = { key: k, code, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : undefined }; await b.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...o }); await b.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...o }); };
 
 // ── Frames ──
@@ -181,7 +198,7 @@ const send = (m, p) => sent.push(b.cdp(m, p).catch((e) => console.error("  " + e
 const pace = async (n, every, f) => { const t0 = performance.now(); for (let i = 0; i < n; i++) { const w = t0 + i * every - performance.now(); if (w > 1) await sleep(w); f(i); } await Promise.all(sent); sent = []; };
 const wheel = (dx, dy, modifiers = 0) => send("Input.dispatchMouseEvent", { type: "mouseWheel", x: cx, y: cy, deltaX: dx, deltaY: dy, modifiers });
 const fingers = (type, pts) => send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id, radiusX: 5, radiusY: 5 })) });
-const writing = (on) => b.evaluate(`window.__grid && (window.__grid.paused = ${!on}, window.__grid.kick())`);
+const writing = (on) => REAL ? null : b.evaluate(`window.__grid && (window.__grid.paused = ${!on}, window.__grid.kick())`);
 
 const rows = [];
 const round = async (name, run, { trace = false } = {}) => {
@@ -205,8 +222,10 @@ await round("still, none writing", still);
 talk(); await sleep(1500); await writing(true); await sleep(1000);
 await round(`still, ${CFG.writing} writing`, still);
 if (opt("shot")) writeFileSync(opt("shot"), await b.shot());
+if (argv.includes("--quick")) { await hush(); await b.close(); console.log(JSON.stringify(rows.map((r) => ({ name: r.name, overPerSec: +((r.all.frames * r.all.over) / 100 / SECS).toFixed(1) })))); process.exit(0); } // the still rounds only
 await round("pan with the wheel, writing", pan);
 await round("wheel zoom far to near, writing", zoom);
+await round("a zoom, then the cards laid out again", async () => { await zoom(); await sleep(1500); }); // the frames after it stops, when each card is laid out for its new size
 await home();
 await round("pinch out and in, writing", pinch);
 await home();
@@ -227,10 +246,17 @@ if (!argv.includes("--no-cpu")) {
   const measure = async (name) => { await sleep(1500); const a = await use(); await sleep(SECS * 1000); const z = await use(), s = (z.at - a.at) / 1000;
     const r = { name, page: +((100 * (z.page - a.page)) / s).toFixed(1), gpu: +((100 * (z.gpu - a.gpu)) / s).toFixed(1) }; cpuRows.push(r);
     console.log(`cpu ${name.padEnd(30)} page ${String(r.page).padStart(5)}%  drawing ${String(r.gpu).padStart(5)}%  together ${(r.page + r.gpu).toFixed(1)}%`); };
+  if (REAL) { // the cards are part of the board: still, then with their chats writing
+    await addCards(c);
+    await measure(`board with ${CFG.n} cards, still`);
+    talk(); await sleep(1500);
+    await measure(`cards, ${CFG.writing} writing`);
+  } else {
   await measure("board alone, still");
   talk(); await sleep(1500);
   await measure(`board alone, ${CFG.writing} chats streaming`);
-  if (CFG.mode !== "none") {
+  }
+  if (CFG.mode !== "none" && !REAL) {
     await addCards(c); await sleep(500);
     await measure("cards, streaming, none shown");
     await c.evaluate("window.__grid.paused = false; window.__grid.kick()");
