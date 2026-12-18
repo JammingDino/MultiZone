@@ -3106,8 +3106,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {railGap}
         {railTool("laser", "Laser pointer (Q): a red dot to point with, nothing is drawn", Crosshair)}
         {railTool("pan", "Pan (hold Space)", Hand)}
-        <EdgeTab inline side="bottom" what="tools" open onToggle={() => setApp({ boardToolsShown: false })} className="h-11 w-7 rounded-full" />
       </div>
+        <EdgeTab inline side="bottom" what="tools" open onToggle={() => setApp({ boardToolsShown: false })} className="h-11 w-7 rounded-full" /> {/* outside the scroll: always in view, under the zoom bar's own fold chevron */}
     </div>
   );
   const picked = selN ? chosen() : [];
