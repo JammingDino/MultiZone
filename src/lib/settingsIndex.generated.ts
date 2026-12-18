@@ -1431,6 +1431,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "mcp",
+    "tabLabel": "MCP",
+    "heading": "New and changed commands",
+    "description": "No model is set up for Claude to check with, so each one asks you.",
+    "keywords": [
+      "Ask me",
+      "Each one waits for your approval.",
+      "Claude checks them, and asks me only about odd ones",
+      "Ordinary published packages start without asking. A shell, a file by its path, a web address or a package from git always asks."
+    ]
+  },
+  {
     "tab": "secrets",
     "tabLabel": "Secrets",
     "heading": "Secrets",

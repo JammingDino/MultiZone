@@ -23,6 +23,11 @@ pub struct Trust {
     pub args: Vec<String>,
     /// Names only: values may be secrets (they are still part of the fingerprint).
     pub env_keys: Vec<String>,
+    /// Who approved the command as it is now: "you" or "claude" (trusted only).
+    pub reviewed_by: Option<&'static str>,
+    /// Claude's one-line reason about the command as it is now: why it approved,
+    /// or why it asks you. None when Claude has not checked this command.
+    pub reason: Option<String>,
 }
 
 /// Hash of what would run: command line plus every env name and value. None for
@@ -42,6 +47,30 @@ pub fn fingerprint(s: &McpServer) -> Option<String> {
         h.update(v.as_bytes());
     }
     Some(format!("{:x}", h.finalize()))
+}
+
+/// The `approvals.mcpAllow` entry that lets this server's tools run unasked:
+/// `<id>@<pin>`, the pin hashing everything that says what the server is (its
+/// command, address, environment and headers). Any edit changes the pin, so an
+/// allowance holds only for the server as it was when the user allowed it.
+pub fn tool_rule(s: &McpServer) -> String {
+    let mut h = Sha256::new();
+    for part in [Some(s.transport.as_str()), s.command.as_deref(), s.url.as_deref()] {
+        h.update(part.unwrap_or("").trim().as_bytes());
+        h.update(b"\0");
+    }
+    for raw in [s.env.as_deref(), s.headers.as_deref()] {
+        let mut kv = super::json_string_map(raw);
+        kv.sort();
+        for (k, v) in kv {
+            h.update(k.as_bytes());
+            h.update(b"=");
+            h.update(v.as_bytes());
+            h.update(b"\0");
+        }
+        h.update(b"\x01");
+    }
+    format!("{}@{}", s.id, &format!("{:x}", h.finalize())[..16])
 }
 
 /// Whether this server can only run on a computer: it starts a program, and this is a phone.
@@ -76,14 +105,63 @@ pub async fn is_trusted(db: &SqlitePool, s: &McpServer) -> bool {
     }
 }
 
-/// Pin approval to this server's current command.
+/// Pin the user's approval to this server's current command.
 pub async fn approve(db: &SqlitePool, s: &McpServer) -> AppResult<()> {
+    approve_as(db, s, "you", None).await
+}
+
+/// Pin approval to exactly the command, arguments and environment in `s`: the
+/// row is changed only while it still holds those, so an edit that lands while
+/// someone (or Claude) was looking at the old one approves nothing.
+pub async fn approve_as(db: &SqlitePool, s: &McpServer, by: &'static str, reason: Option<&str>) -> AppResult<()> {
     if needs_computer(s) {
         return Err(AppError::Other(needs_computer_text(s)));
     }
     let fp = fingerprint(s).ok_or_else(|| AppError::Invalid("a hosted server starts nothing here, so there is nothing to approve".into()))?;
-    sqlx::query("UPDATE mcp_servers SET trusted_fp = ?2 WHERE id = ?1").bind(&s.id).bind(fp).execute(db).await?;
+    let done = sqlx::query(
+        "UPDATE mcp_servers SET trusted_fp = ?2, trusted_by = ?3,
+           review_fp = CASE WHEN ?4 IS NULL THEN review_fp ELSE ?2 END, review_reason = COALESCE(?4, review_reason)
+         WHERE id = ?1 AND transport = 'stdio' AND command IS ?5 AND env IS ?6",
+    )
+    .bind(&s.id)
+    .bind(&fp)
+    .bind(by)
+    .bind(reason)
+    .bind(&s.command)
+    .bind(&s.env)
+    .execute(db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::Invalid("this server changed since it was looked at; check it again".into()));
+    }
     Ok(())
+}
+
+/// Take an approval back: the server waits again, and Claude's check (when it is
+/// on) does not approve this same command again by itself.
+pub async fn revoke(db: &SqlitePool, s: &McpServer) -> AppResult<()> {
+    let Some(fp) = fingerprint(s) else { return Ok(()) };
+    sqlx::query("UPDATE mcp_servers SET trusted_fp = NULL, trusted_by = NULL, review_fp = ?2, review_reason = ?3 WHERE id = ?1")
+        .bind(&s.id)
+        .bind(fp)
+        .bind(TAKEN_BACK)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The reason stored when the user takes an approval back.
+pub const TAKEN_BACK: &str = "you took back its approval.";
+
+/// Who approved, and Claude's last check: (trusted_by, review_fp, review_reason).
+pub(crate) async fn review_row(db: &SqlitePool, id: &str) -> (Option<String>, Option<String>, Option<String>) {
+    sqlx::query_as("SELECT trusted_by, review_fp, review_reason FROM mcp_servers WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or((None, None, None))
 }
 
 /// Turn every migrated `legacy` row into its real fingerprint (called at launch).
@@ -102,7 +180,7 @@ pub async fn grandfather(db: &SqlitePool) {
 
 pub async fn describe(db: &SqlitePool, s: &McpServer) -> Trust {
     let Some(fingerprint) = fingerprint(s) else {
-        return Trust { state: "notNeeded", fingerprint: None, program: None, args: vec![], env_keys: vec![] };
+        return Trust { state: "notNeeded", fingerprint: None, program: None, args: vec![], env_keys: vec![], reviewed_by: None, reason: None };
     };
     let mut parts = super::shell_split(s.command.as_deref().unwrap_or(""));
     let program = (!parts.is_empty()).then(|| parts.remove(0));
@@ -115,7 +193,11 @@ pub async fn describe(db: &SqlitePool, s: &McpServer) -> Trust {
     } else {
         "pending"
     };
-    Trust { state, fingerprint: Some(fingerprint), program, args: parts, env_keys }
+    let (by, review_fp, reason) = review_row(db, &s.id).await;
+    let reviewed_by = (state == "trusted").then(|| if by.as_deref() == Some("claude") { "claude" } else { "you" });
+    // A reason about an older command, or Claude's approval of one the user then approved, says nothing now.
+    let reason = reason.filter(|_| review_fp.as_deref() == Some(fingerprint.as_str()) && (state != "trusted" || reviewed_by == Some("claude")));
+    Trust { state, fingerprint: Some(fingerprint), program, args: parts, env_keys, reviewed_by, reason }
 }
 
 /// Why a call to this MCP tool was not offered, when its stdio server waits for approval:

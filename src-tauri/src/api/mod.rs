@@ -595,6 +595,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/mcp/servers/:id/prompts", get(h::list_mcp_prompts))
         .route("/api/mcp/servers/:id/prompts/get", post(h::get_mcp_prompt))
         .route("/api/mcp/servers/:id/approve", post(h::approve_mcp_server))
+        .route("/api/mcp/servers/approve-all", post(h::approve_mcp_servers))
+        .route("/api/mcp/servers/:id/revoke", post(h::revoke_mcp_server))
         .route("/api/mcp/servers/:id/disconnect", post(h::disconnect_mcp_server))
         .route("/api/mcp/tools/:toolId/danger", post(h::set_mcp_tool_danger))
         .route("/api/mcp/servers/:id/diagnose", get(h::diagnose_mcp_server))

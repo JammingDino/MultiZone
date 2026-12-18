@@ -897,6 +897,8 @@ export interface McpServerView extends McpServer {
   status: McpServerStatus;
   /** Whether its command may run: "pending" until approved, and again after any edit. */
   trust: McpServerTrust;
+  /** Its `approvals.mcpAllow` entry, `<id>@<pin>`: any edit to the server changes it. */
+  toolRule: string;
 }
 
 export interface McpServerTrust {
@@ -907,6 +909,10 @@ export interface McpServerTrust {
   args: string[];
   /** Names only; the values are part of what is approved but never shown. */
   envKeys: string[];
+  /** Who approved the command as it is now (trusted only). */
+  reviewedBy: "you" | "claude" | null;
+  /** Claude's one-line reason about this exact command: why it approved, or why it asks. */
+  reason: string | null;
 }
 
 /**
@@ -1072,6 +1078,11 @@ export interface ApprovalPolicy {
   planEntry?: PlanEntry;
   /** Overrides the global `competeAutoPick` (0.23.3). Absent = inherit. */
   competeAutoPick?: boolean;
+  /** MCP servers whose tools run without asking, as `McpServerView.toolRule`
+   *  (`<id>@<pin>`): an edit to the server asks again. Global settings only. */
+  mcpAllow?: string[];
+  /** MCP server ids whose tools are refused. */
+  mcpDeny?: string[];
 }
 
 export type PlanEntry = "auto" | "ask" | "manual";
@@ -1821,6 +1832,12 @@ export interface AppSettings {
    */
   zoneLayout: "chronological" | "stacked" | "columns";
   /**
+   * New and changed MCP commands (R24): "ask" waits for your approval (the
+   * default); "claude" has Claude check each one first and approve only the
+   * ordinary ones, the rest still waiting with its reason.
+   */
+  mcpCommandReview: "ask" | "claude";
+  /**
   /**
    * The zone that answers a Quick Chat — the app-wide default assistant, and
    * the single answer to "what runs when no zone is chosen?" (0.9.9; the old
@@ -2292,6 +2309,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   reviewDefault: { enabled: false },
   brain: { enabled: true, extract: true, quietMinutes: 10, perHour: 20, extractOlder: false },
   zoneLayout: "chronological",
+  mcpCommandReview: "ask",
   baseZoneId: null,
   memoryScopeLimit: 50,
   memoryBudgetTokens: 400,

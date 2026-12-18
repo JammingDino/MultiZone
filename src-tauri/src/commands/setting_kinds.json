@@ -161,6 +161,10 @@
  "markdownMirrorEnabled": "boolean",
  "maxSessionTokens": "number",
  "maxToolSteps": "number",
+ "mcpCommandReview": [
+  "ask",
+  "claude"
+ ],
  "memoryAutoSave": "boolean",
  "memoryBudgetTokens": "number",
  "memoryMap": "boolean",

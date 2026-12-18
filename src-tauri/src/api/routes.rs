@@ -341,6 +341,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/mcp/servers/:id/prompts", "Every prompt template the server offers"),
     r("POST", "/api/mcp/servers/:id/prompts/get", "Expand a prompt. Body: { \"name\", \"arguments\"? }"),
     r("POST", "/api/mcp/servers/:id/approve", "Approve a stdio server's command as it is now (a new server, or one whose command, arguments or environment changed, does not start until this). Body: { \"fingerprint\"? } from the server's `trust` — if it no longer matches, nothing is approved. Connects it → the server view. Not for app_control: the user approves it in Settings > MCP"),
+    r("POST", "/api/mcp/servers/approve-all", "Approve several waiting stdio servers at once. Body: { \"fingerprints\": { serverId: fingerprint } }, each fingerprint from that server's `trust` as shown: only those exact commands are approved, and one that changed since (or isn't waiting) is skipped → { approved: [id], skipped: [{id, why}] }. Not for app_control"),
+    r("POST", "/api/mcp/servers/:id/revoke", "Take back a stdio server's approval (the user's or Claude's): it disconnects and waits for approval again, and Claude's check does not approve that same command again by itself → the server view"),
     r("POST", "/api/mcp/servers/:id/disconnect", "Drop the live connection"),
     r("POST", "/api/mcp/tools/:toolId/danger", "Set an MCP tool's danger level ({dangerLevel: 0 safe, 1 moderate (the default), 2 dangerous}; clamped to 0-2)"),
     r("GET", "/api/mcp/servers/:id/diagnose", "Why a server isn't working: the first check that fails, and what to do"),
@@ -892,6 +894,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("mcp::list_mcp_prompts", Route("GET /api/mcp/servers/:id/prompts")),
     ("mcp::get_mcp_prompt", Route("POST /api/mcp/servers/:id/prompts/get -> text")),
     ("mcp::approve_mcp_server", Route("POST /api/mcp/servers/:id/approve")),
+    ("mcp::approve_mcp_servers", Route("POST /api/mcp/servers/approve-all")),
+    ("mcp::revoke_mcp_server", Route("POST /api/mcp/servers/:id/revoke")),
     ("mcp::disconnect_mcp_server", Route("POST /api/mcp/servers/:id/disconnect")),
     ("mcp::set_mcp_tool_danger", Route("POST /api/mcp/tools/:toolId/danger")),
     ("connectors::list_connectors", Route("GET /api/connectors")),
@@ -2904,13 +2908,44 @@ pub async fn get_mcp_prompt(
     Ok(Json(serde_json::json!({ "text": text })).into_response())
 }
 
+/// A command's approval is the user's yes: refused to app_control here as well as in its path rules.
+fn agent_approval_refused() -> ApiError {
+    ApiError(crate::error::AppError::Invalid(
+        "an MCP server's command runs on the user's computer, so only they approve it, in Settings → MCP".into(),
+    ))
+}
+
 pub async fn approve_mcp_server(
     State(st): State<ApiState>,
     Path(id): Path<String>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     body: Option<Json<Value>>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        return Err(agent_approval_refused());
+    }
     let fingerprint = body.and_then(|Json(b)| b.get("fingerprint").and_then(Value::as_str).map(str::to_string));
     Ok(Json(commands::mcp::approve_mcp_server(st.app.clone(), app_state(&st), id, fingerprint).await?).into_response())
+}
+
+pub async fn approve_mcp_servers(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    if agent.is_some() {
+        return Err(agent_approval_refused());
+    }
+    let fingerprints: std::collections::HashMap<String, String> = body
+        .get("fingerprints")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| ApiError(crate::error::AppError::Invalid("fingerprints must be an object of server id → fingerprint".into())))?;
+    Ok(Json(commands::mcp::approve_mcp_servers(st.app.clone(), app_state(&st), fingerprints).await?).into_response())
+}
+
+pub async fn revoke_mcp_server(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::mcp::revoke_mcp_server(app_state(&st), id).await?).into_response())
 }
 
 pub async fn disconnect_mcp_server(
@@ -3972,11 +4007,20 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     if RULE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k) != Some(v))) {
         return Err(agent_rules_refused("Approval settings"));
     }
+    // An agent may switch Claude's check of MCP commands back to "Ask me", never on.
+    if review_loosened(incoming, &current) {
+        return Err(agent_rules_refused("Claude's checks of new MCP commands"));
+    }
     if let Some(what) = spending_loosened(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
     }
     tailnet_on_refused(incoming, &current)?;
     Ok(())
+}
+
+/// Whether an agent's write would change `mcpCommandReview` to anything but "Ask me" (R24).
+fn review_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) -> bool {
+    incoming.get("mcpCommandReview").is_some_and(|v| current.get("mcpCommandReview") != Some(v) && v.as_str() != Some("ask"))
 }
 
 const SPEND_KEYS: [&str; 3] = ["modelPrices", "shareGuestDailyCapUsd", "planUsagePauseAt"];
@@ -4826,6 +4870,18 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_may_turn_claudes_mcp_check_off_never_on() {
+        use serde_json::json;
+        let w = |new: Value, now: Value| super::review_loosened(new.as_object().unwrap(), &now);
+        assert!(w(json!({ "mcpCommandReview": "claude" }), json!({})));
+        assert!(w(json!({ "mcpCommandReview": "all" }), json!({ "mcpCommandReview": "claude" })));
+        assert!(w(json!({ "mcpCommandReview": null }), json!({ "mcpCommandReview": "ask" })));
+        assert!(!w(json!({ "mcpCommandReview": "ask" }), json!({ "mcpCommandReview": "claude" })), "back to Ask me");
+        assert!(!w(json!({ "mcpCommandReview": "claude" }), json!({ "mcpCommandReview": "claude" })), "a whole-settings save that leaves it");
+        assert!(!w(json!({ "fontSize": 15 }), json!({ "mcpCommandReview": "claude" })));
+    }
+
     use super::*;
 
     #[test]

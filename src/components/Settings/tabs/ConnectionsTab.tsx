@@ -20,7 +20,7 @@ import { ZonePick } from "../connections/ZonePick";
 import { ProblemNote } from "../ProblemNote";
 import { Field } from "../controls";
 import { GoogleSection, newAutomation } from "./AutomationsTab";
-import { ApproveCommand, ConnectorCatalogPanel, McpServerEditor } from "./McpTab";
+import { ApproveAllWaiting, ApproveCommand, ConnectorCatalogPanel, McpServerEditor } from "./McpTab";
 import { ProviderForm } from "./ProvidersTab";
 
 /** A phone on its own: nothing runs beside it, and automations are the computer's. */
@@ -483,6 +483,7 @@ function List({ go }: { go: (s: Step) => void }) {
         <section data-connected>
           <h3 className="mb-2 text-sm font-medium">Connected</h3>
           {left > 0 && <div className={`-mt-1 mb-2 text-xs ${MUTED}`}>{left} {left === 1 ? "needs" : "need"} you.</div>}
+          <ApproveAllWaiting servers={servers} className="mb-2" />
           <ul className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]">
             {rows.map((r) => <RowView key={r.id} row={r} />)}
           </ul>

@@ -31,6 +31,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{oneshot, Mutex};
 
+pub mod review;
 pub mod trust;
 
 const PROTOCOL_VERSION: &str = "2024-11-05";

@@ -24,6 +24,21 @@ pub struct McpServerView {
     pub status: ServerStatus,
     /// Whether its command may run: pending until approved, and again after any edit.
     pub trust: mcp::trust::Trust,
+    /// Its `approvals.mcpAllow` entry ([`mcp::trust::tool_rule`]), for "Tools: always allow".
+    pub tool_rule: String,
+}
+
+impl McpServerView {
+    async fn of(db: &SqlitePool, server: McpServer) -> AppResult<Self> {
+        let tools = sqlx::query_as::<_, McpTool>(&format!("SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name"))
+            .bind(&server.id)
+            .fetch_all(db)
+            .await?;
+        let status = mcp::manager().status(&server.id).await;
+        let trust = mcp::trust::describe(db, &server).await;
+        let tool_rule = mcp::trust::tool_rule(&server);
+        Ok(McpServerView { server, tools, status, trust, tool_rule })
+    }
 }
 
 #[tauri::command]
@@ -36,15 +51,7 @@ pub async fn list_mcp_servers(state: State<'_, AppState>) -> AppResult<Vec<McpSe
 
     let mut views = Vec::with_capacity(servers.len());
     for server in servers {
-        let tools = sqlx::query_as::<_, McpTool>(&format!(
-            "SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name"
-        ))
-        .bind(&server.id)
-        .fetch_all(&state.db)
-        .await?;
-        let status = mcp::manager().status(&server.id).await;
-        let trust = mcp::trust::describe(&state.db, &server).await;
-        views.push(McpServerView { server, tools, status, trust });
+        views.push(McpServerView::of(&state.db, server).await?);
     }
     Ok(views)
 }
@@ -174,18 +181,11 @@ pub async fn connect_mcp_server(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("MCP server {id}")))?;
 
+    // With "Claude checks them" on, a waiting command is judged first.
+    mcp::review::check(&state.db, &state.http, &server).await;
     let discovered = mcp::manager().connect(&server).await?;
     sync_tools(&state.db, &server.id, &discovered).await?;
-
-    let tools = sqlx::query_as::<_, McpTool>(&format!(
-        "SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name"
-    ))
-    .bind(&server.id)
-    .fetch_all(&state.db)
-    .await?;
-    let status = mcp::manager().status(&server.id).await;
-    let trust = mcp::trust::describe(&state.db, &server).await;
-    Ok(McpServerView { server, tools, status, trust })
+    McpServerView::of(&state.db, server).await
 }
 
 /// Approve this server's command as it is now. `fingerprint` (from the view the
@@ -198,28 +198,59 @@ pub async fn approve_mcp_server(
     id: String,
     fingerprint: Option<String>,
 ) -> AppResult<McpServerView> {
+    let server = approve_one(&app, &state.db, &id, fingerprint.as_deref()).await?;
+    McpServerView::of(&state.db, server).await
+}
+
+async fn approve_one(app: &AppHandle, db: &SqlitePool, id: &str, fingerprint: Option<&str>) -> AppResult<McpServer> {
+    let server = sqlx::query_as::<_, McpServer>(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("MCP server {id}")))?;
+    if let Some(f) = fingerprint {
+        if mcp::trust::fingerprint(&server).as_deref() != Some(f) {
+            return Err(AppError::Invalid("this server changed since you looked at it; check it again".into()));
+        }
+    }
+    mcp::trust::approve(db, &server).await?;
+    if server.enabled {
+        mcp::manager().mark_connecting(id).await;
+        connect_in_background(app.clone(), db.clone(), server.clone());
+    }
+    Ok(server)
+}
+
+/// Approve all at once (R24): each server only for the exact command the user
+/// was shown, `fingerprints` being server id → the fingerprint on screen. One
+/// that changed since, or is not waiting, is left as it is and named in `skipped`.
+#[tauri::command]
+pub async fn approve_mcp_servers(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    fingerprints: std::collections::HashMap<String, String>,
+) -> AppResult<serde_json::Value> {
+    let (mut approved, mut skipped) = (Vec::new(), Vec::new());
+    for (id, fp) in fingerprints {
+        match approve_one(&app, &state.db, &id, Some(&fp)).await {
+            Ok(_) => approved.push(id),
+            Err(e) => skipped.push(serde_json::json!({ "id": id, "why": e.to_string() })),
+        }
+    }
+    Ok(serde_json::json!({ "approved": approved, "skipped": skipped }))
+}
+
+/// Take back a command's approval (yours or Claude's): the server stops and waits again.
+#[tauri::command]
+pub async fn revoke_mcp_server(state: State<'_, AppState>, id: String) -> AppResult<McpServerView> {
     let server = sqlx::query_as::<_, McpServer>(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"))
         .bind(&id)
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("MCP server {id}")))?;
-    if let Some(f) = fingerprint {
-        if mcp::trust::fingerprint(&server).as_deref() != Some(f.as_str()) {
-            return Err(AppError::Invalid("this server changed since you looked at it; check it again".into()));
-        }
-    }
-    mcp::trust::approve(&state.db, &server).await?;
-    if server.enabled {
-        mcp::manager().mark_connecting(&id).await;
-        connect_in_background(app, state.db.clone(), server.clone());
-    }
-    let tools = sqlx::query_as::<_, McpTool>(&format!("SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name"))
-        .bind(&id)
-        .fetch_all(&state.db)
-        .await?;
-    let status = mcp::manager().status(&id).await;
-    let trust = mcp::trust::describe(&state.db, &server).await;
-    Ok(McpServerView { server, tools, status, trust })
+    mcp::trust::revoke(&state.db, &server).await?;
+    mcp::manager().disconnect(&id).await;
+    McpServerView::of(&state.db, server).await
 }
 
 /// Reconcile the persisted `mcp_tools` rows for a server against the tool list
@@ -331,8 +362,10 @@ pub async fn start_enabled(app: &AppHandle) {
     };
 
     let mut trusted = Vec::new();
+    let claude_checks = mcp::review::claude_checks(&db).await;
     for s in servers {
-        if mcp::trust::is_trusted(&db, &s).await {
+        // A waiting one goes too when Claude checks them: the connect judges it first.
+        if claude_checks || mcp::trust::is_trusted(&db, &s).await {
             trusted.push(s);
         } else {
             tracing::warn!("MCP autostart: {} waits for approval", s.name);
@@ -354,8 +387,10 @@ pub async fn start_enabled(app: &AppHandle) {
 fn connect_in_background(app: AppHandle, db: SqlitePool, server: McpServer) {
     tauri::async_runtime::spawn(async move {
         let mut server = server;
+        let http = app.state::<AppState>().http.clone();
         loop {
             let name = server.name.clone();
+            mcp::review::check(&db, &http, &server).await;
             match mcp::manager().connect(&server).await {
                 Ok(discovered) => {
                     let count = discovered.len();

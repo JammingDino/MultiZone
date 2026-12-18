@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { serverOfTool, withMcpToolRule } from "@/lib/mcpToolRule";
 import { closeFind, openFind } from "@/lib/chatFind";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
@@ -920,6 +921,16 @@ function ToolApprovalBanner({
     ? (["editAllow", "editDeny"] as const)
     : (["shellAllow", "shellDeny"] as const);
 
+  // An MCP tool is answered for its whole server (R24), pinned to the server as it is now.
+  const mcpServers = useApp((s) => s.mcpServers);
+  const mcpServer = !chosenPrefix ? serverOfTool(toolName, mcpServers) : undefined;
+  function addServerRule(rule: "allow" | "deny") {
+    if (!mcpServer) return;
+    setAppSettings({ approvals: withMcpToolRule(appSettings.approvals, mcpServer, rule) });
+    if (rule === "allow") onApprove();
+    else onDeny();
+  }
+
   /** Add a prefix to the global allow or deny list, then answer this call. */
   function addRule(list: "shellAllow" | "shellDeny" | "editAllow" | "editDeny") {
     if (!chosenPrefix) return;
@@ -1066,6 +1077,26 @@ function ToolApprovalBanner({
                 Never allow
               </button>
               <span className="text-[var(--color-text-muted)] narrow:hidden">— saved to Settings → Approvals</span>
+            </div>
+          )}
+          {mcpServer && (
+            <div data-testid="mcp-server-rule" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-border)] pt-2 text-2xs">
+              <span className="text-[var(--color-text-muted)]">Rule for all of <span className="font-medium text-[var(--color-text)]">{mcpServer.name}</span>'s tools</span>
+              <button
+                onClick={() => addServerRule("allow")}
+                title={`Run ${mcpServer.name}'s tools without asking, until the server is changed`}
+                className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+              >
+                Always allow
+              </button>
+              <button
+                onClick={() => addServerRule("deny")}
+                title={`Refuse every one of ${mcpServer.name}'s tools, from now on`}
+                className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+              >
+                Never allow
+              </button>
+              <span className="text-[var(--color-text-muted)] narrow:hidden">— saved to Settings → MCP</span>
             </div>
           )}
     </div>
