@@ -286,6 +286,9 @@ export function McpTab() {
   );
 }
 
+/** Why a command waits: Claude's reason, or the user's own take-back (`trust::TAKEN_BACK`). */
+const whyWaiting = (reason: string) => (reason.startsWith("you took back") ? "You took back its approval." : `Claude asks you: ${reason}`);
+
 /** "New and changed commands": ask me (the default), or Claude checks them first (R24). */
 function CommandReview() {
   const mode = useApp((s) => s.appSettings.mcpCommandReview ?? "ask");
@@ -348,7 +351,7 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
             <span className="text-[var(--color-text)]">{s.name}</span>:{" "}
             <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
             {s.trust.envKeys.length > 0 && <> (uses <span className="font-mono">{s.trust.envKeys.join(", ")}</span>)</>}
-            {s.trust.reason && <div className="text-2xs">Claude asks you: {s.trust.reason}</div>}
+            {s.trust.reason && <div className="text-2xs">{whyWaiting(s.trust.reason)}</div>}
           </li>
         ))}
       </ul>
@@ -401,7 +404,7 @@ export function ApproveCommand({ server: s, onApprove }: { server: McpServerView
   return (
     <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-2xs">
       <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
-      {s.trust.reason && <div className="mt-1">Claude asks you: {s.trust.reason}</div>}
+      {s.trust.reason && <div className="mt-1">{whyWaiting(s.trust.reason)}</div>}
       <div className="mt-1 text-[var(--color-text-muted)]">
         Runs: <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
         {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
