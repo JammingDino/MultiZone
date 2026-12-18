@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { UpdateSection } from "@/components/Settings/UpdateSection";
+import { GraphicsSection } from "@/components/Settings/GraphicsSection";
 import { SpeedSection } from "@/components/Settings/SpeedSection";
 import { ToggleRow } from "@/components/common/Toggle";
 import { PrivacyStatementLink } from "@/components/common/PrivacyStatement";
@@ -161,6 +162,8 @@ export function DataTab() {
       <UpdateSection />
 
       <SpeedSection />
+
+      <GraphicsSection />
 
       {/* Stats */}
       <section data-search="vacuum|sqlite|compact">

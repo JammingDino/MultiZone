@@ -22,6 +22,9 @@ mod keep_alive;
 mod share_intake;
 mod phone_notify;
 mod win_toast;
+mod graphics;
+#[cfg(windows)]
+mod jumplist;
 mod audio;
 mod checkpoints;
 mod checks;
@@ -194,6 +197,10 @@ pub fn run() {
     #[cfg(debug_assertions)]
     tracing_subscriber::fmt().with_env_filter(filter()).init();
 
+    // Before any window: the web engine reads its graphics switch now (Windows; R27).
+    graphics::apply_at_start();
+    #[cfg(windows)]
+    jumplist::install();
     perf::mark("main");
     tracing::info!("MultiZone {} starting", env!("CARGO_PKG_VERSION"));
     // A path on the command line (0.19.3) is parked for the window to pull once
@@ -339,6 +346,7 @@ pub fn run() {
                     tray::show_main(&handle);
                 }
                 perf::mark("shown");
+                graphics::started_ok(&handle.state::<AppState>().db, &handle.state::<AppState>().app_data_dir).await;
                 // Nothing below is needed to draw the window, and the page cannot load while this thread is busy (its
                 // own files are served from here), so the rest starts alongside it.
                 tauri::async_runtime::spawn(async move {
@@ -870,6 +878,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         speed::speed_launch,
         speed::app_usage,
         speed::speed_report,
+        graphics::graphics_status,
         speed::resolve_speed_report,
         #[cfg(desktop)]
         dropbridge::drop_paths,
