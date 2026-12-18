@@ -1513,6 +1513,8 @@ export interface AppSettings {
   boardMaxPages: number;
   /** How many undo steps a board keeps; 0 is no limit. */
   boardUndo: number;
+  /** How many times a second a chat card on a board shows new words (1 to 60; the chat you are in stays live at full speed). */
+  gridCardUpdatesPerSecond: number;
   /** Paper for new boards. */
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
@@ -2245,6 +2247,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardMaxMb: 24,
   boardMaxPages: 100,
   boardUndo: 200,
+  gridCardUpdatesPerSecond: 4,
   boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
   boardTouch: "auto",
@@ -3551,8 +3554,12 @@ export interface BoardGraph {
 export interface BoardMath { t: "math"; c: string; x: number; y: number; s: string; size: number }
 /** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */
 export interface BoardFrame { t: "frame"; id?: string; /** the sheet's own ruling, drawn inside it */ rule?: "lined" | "grid" | "dots"; x: number; y: number; w: number; h: number; s?: string }
+/** A chat shown on the board as a live card (The Grid): which chat, where and how big; never what it says. `chat` is "" in
+ * the box a guest, a public link or a joined app gets ("Private chat"). `title`, `state` and `words` are set only on the
+ * copy an export draws when the chats are to be included, never saved. */
+export interface BoardChat { t: "chat"; id?: string; chat: string; x: number; y: number; w: number; h: number; title?: string; state?: string; words?: string }
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
-export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame | BoardChat) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
 /** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
 export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thinnest to 4 thickest (the first three were thin, medium, thick) */ size: 0 | 1 | 2 | 3 | 4; /** An amount, 0 to 0.95; true is 0.6 and false none (pens kept before it was one). */ pressure?: boolean | number; opacity?: number; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";

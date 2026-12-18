@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { type Box, type Units } from "@/lib/board";
 import { inkBox, printBox } from "./paint";
-import type { BoardItem, BoardPaper } from "@/lib/types";
+import type { BoardChat, BoardItem, BoardPaper } from "@/lib/types";
 import { saveBytesFile } from "@/lib/saveFile";
 import { useApp } from "@/store/app";
 import { isLight } from "@/lib/ink";
@@ -26,6 +26,8 @@ export interface ExportHost {
   paper: BoardPaper; background: string; ink: string; units: Units;
   /** drag out a box on the board; null when let go of */
   pickRegion?: () => Promise<Box | null>;
+  /** a chat card with its name, state and the end that shows, for an export that includes the chats (else each is "Private chat") */
+  dress?: (it: BoardChat) => BoardChat;
 }
 const MARGINS: [number, string][] = [[0, "None"], [24, "Small"], [48, "Medium"], [96, "Large"]];
 const PAPERS: [Paper, string][] = [["actual", "Actual size"], ["a4", "A4"], ["a3", "A3"], ["letter", "Letter"]];
@@ -109,7 +111,15 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const usable = (area === "board" || area === "frames") && format !== "pdf" ? "page" : area; // one picture is one page
-  const sheets = useMemo(() => sheetsOf(host, usable, margin, region), [usable, margin, region]); // eslint-disable-line react-hooks/exhaustive-deps -- the board does not change under the open dialog
+  // Chat cards go out as "Private chat" unless you choose to include what they show.
+  const hasChats = useMemo(() => host.pages.some((p) => p.some((it) => it.t === "chat")), [host]);
+  const [withChats, setWithChats] = useState(false);
+  const chatHost = useMemo<ExportHost>(() => {
+    if (!hasChats || !withChats || !host.dress) return host;
+    const dress = (it: BoardItem) => (it.t === "chat" && it.chat ? host.dress!(it) : it);
+    return { ...host, pages: host.pages.map((p) => p.map(dress)), selection: host.selection.map(dress) };
+  }, [host, hasChats, withChats]);
+  const sheets = useMemo(() => sheetsOf(chatHost, usable, margin, region), [chatHost, usable, margin, region]); // eslint-disable-line react-hooks/exhaustive-deps -- the board does not change under the open dialog
   // a PDF's pages are light, as they print; a picture takes the theme chosen
   const look = format === "pdf" ? LOOKS.light : theme === "auto" ? { background: host.background, ink: host.ink } : LOOKS[theme];
   const bg = clear && format !== "pdf" ? "transparent" : look.background;
@@ -206,6 +216,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
             {format === "png" && row("Scale", seg("Scale", SCALES, scale, (boardExportScale) => set({ boardExportScale })))}
             {!pdf && row("Theme", seg("Theme", THEMES, theme, (boardExportTheme) => set({ boardExportTheme })))}
             {!pdf && row("Background", seg("Background", [["clear", "Transparent"], ["paper", "Paper"]], clear ? "clear" : "paper", (v) => set({ boardExportClear: v === "clear" })))}
+            {hasChats && host.dress && row("Chat cards", seg("Chat cards", [["private", "Private"], ["shown", "Include what they say"]], withChats ? "shown" : "private", (v) => setWithChats(v === "shown")))}
             {pdf && <p className="leading-relaxed text-[var(--color-text-muted)]">Light pages, as they print. Ink, lines and words stay sharp at any zoom.</p>}
             <p aria-live="polite" className="font-medium tabular-nums leading-relaxed">{sizeOf(format, sheets, scale, paper)}</p>
             <label className="mt-auto flex flex-col gap-1.5"><span className="text-[var(--color-text-muted)]">File name</span>

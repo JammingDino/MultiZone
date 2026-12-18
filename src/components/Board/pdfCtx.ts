@@ -1,6 +1,7 @@
 // A board as a vector PDF (the original's exportpdf.js): the same painting code draws into this stand-in for a canvas,
 // which writes PDF path, text and image operators. Paths come from SvgCtx (curves as short lines); words are set in the
 // PDF's own Helvetica or Times, so they stay sharp and can be selected; pictures and typeset maths are embedded images.
+import { pictureItems } from "@/lib/gridCards";
 import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { mathImage } from "./mathImage";
@@ -111,6 +112,7 @@ export function pageFit({ box, paper }: Pick<PdfSheet, "box" | "paper">) {
 
 /** The sheets as one vector PDF: each its own page, the drawing at actual size (1 px = 0.75 pt) or fitted to `paper`, centred. */
 export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; background: string; ink: string; units: Units; dpi?: number }): Promise<Uint8Array> {
+  sheets = sheets.map((s) => ({ ...s, items: pictureItems(s.items) }));
   const enc = new TextEncoder(), objs: (string | Uint8Array[])[] = [], add = (o: string | Uint8Array[]) => (objs.push(o), objs.length);
   const pagesId = 2, kids: number[] = [];
   objs.push("<< /Type /Catalog /Pages 2 0 R >>", ""); // 1, and 2 filled in at the end

@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus } from "lucide-react";
+import { MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -10,11 +10,12 @@ import { Popover, pointRect } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
-import { chatTab } from "@/lib/tabLayout";
+import { boardTab, chatTab, openTab } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
 import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
+const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
 interface Props {
   chats: Chat[];
@@ -69,6 +70,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   const interruptedByChat = useApp((s) => s.interruptedByChat);
   const chatTagLinks = useApp((s) => s.chatTagLinks);
   const [movingTo, setMovingTo] = useState(false);
+  const [boarding, setBoarding] = useState(false);
   const [exporting, setExporting] = useState(false);
   // The lock dialogs outlive the menu that opened them.
   const [lockDialog, setLockDialog] = useState<{ chatId: string; remove: boolean } | null>(null);
@@ -123,6 +125,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   function openMenu(e: React.MouseEvent, chatId: string, anchor?: HTMLElement) {
     e.preventDefault();
     setMovingTo(false);
+    setBoarding(false);
     setExporting(false);
     // From the "..." button the menu hangs off the button, not off wherever the finger landed.
     const r = anchor?.getBoundingClientRect();
@@ -339,6 +342,19 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
                   onClick: () => onRegenerate(menu.chatId),
                 }]
               : []),
+            // On a board as a live card (The Grid): the board stores which chat, never its words.
+            {
+              label: boarding ? "Put on the board:" : "Put on a board…",
+              icon: <LayoutDashboard size={14} />,
+              onClick: () => { setMovingTo(false); setBoarding((v) => !v); },
+              submenu: boarding ? [
+                ...useApp.getState().boards.filter((b) => !b.joined).slice(0, 12).map((b) => ({
+                  label: b.title || "Untitled board",
+                  onClick: () => { const id = menu.chatId; setMenu(null); void api.addBoardCard(b.id, id).then(() => openBoard(b.id), reportError("Couldn't put the chat on the board")); },
+                })),
+                { label: "A new board", onClick: () => { const id = menu.chatId, t = useApp.getState().chats.find((c) => c.id === id)?.title; setMenu(null); void api.createBoard(t ? `${t}: board` : "Chats").then((b) => api.addBoardCard(b.id, id).then(() => { void useApp.getState().loadBoards(); openBoard(b.id); })).catch(reportError("Couldn't make the board")); } },
+              ] : undefined,
+            },
             ...(moveItems.length > 0
               ? [{
                   label: movingTo ? "Move to:" : "Move to project…",

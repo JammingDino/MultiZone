@@ -1,6 +1,7 @@
 // A board as SVG (the original's SVG export): the same painting code that draws the canvas draws into this stand-in for a
 // canvas 2D context, which writes each filled or stroked path, word and picture as an SVG element. Points are taken
 // through the current transform, so curves come out as many short lines, not as SVG arcs.
+import { pictureItems } from "@/lib/gridCards";
 import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem } from "@/lib/types";
 import { mathImage } from "./mathImage";
@@ -114,6 +115,7 @@ export class SvgCtx {
 
 /** The items as an SVG document, `margin` round them (or exactly `box`); null when there is nothing to draw. */
 export async function boardSvg(items: BoardItem[], background: string | null, ink: string, units: Units, box?: [number, number, number, number], margin = 24): Promise<string | null> {
+  items = pictureItems(items);
   const b = box ?? printBox(items);
   if (!b) return null;
   await picturesIn(items);

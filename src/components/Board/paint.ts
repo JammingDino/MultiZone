@@ -5,7 +5,8 @@ import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
-import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
+import { CARD_RADIUS, cardTone } from "@/lib/gridCards";
+import type { BoardAngle, BoardChat, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 /** The original's five line styles (render.js dashFor), scaled by the line's weight. */
 export function dashFor(dash: number | undefined, w: number): number[] {
@@ -325,6 +326,30 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.restore();
 }
 
+/**
+ * A chat card as a picture: what a guest, an export and the board's own tiles draw. It says "Private chat" unless the copy
+ * being drawn was given the chat's name (an export that includes the chats); the window lays the live card over it.
+ */
+function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
+  const light = isLight(ink) === false, tone = cardTone(it.state ?? "", light), pad = 14;
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(CARD_RADIUS, it.w / 4, it.h / 4));
+  ctx.fillStyle = tone.fill; ctx.fill();
+  ctx.lineWidth = tone.edgeW; ctx.strokeStyle = tone.edge; ctx.stroke();
+  ctx.clip();
+  ctx.textBaseline = "top"; ctx.fillStyle = tone.text;
+  ctx.font = "600 15px Inter, system-ui, sans-serif";
+  const name = it.title ?? (it.chat ? "" : "Private chat"); // the owner's own board: the live card lies over this box
+  if (name) ctx.fillText(name, it.x + pad, it.y + pad, Math.max(10, it.w - 2 * pad));
+  if (it.state) { ctx.globalAlpha = 0.7; ctx.font = "12px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.word; ctx.fillText(it.state, it.x + pad, it.y + pad + 22, Math.max(10, it.w - 2 * pad)); ctx.globalAlpha = 1; }
+  if (it.words) { // the end that fits, as the card shows it
+    ctx.font = "13px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.text;
+    const top = it.y + pad + 46, lines = it.words.split(/\n+/).flatMap((p) => wrap(ctx, p, it.w - 2 * pad)), fit = Math.max(0, Math.floor((it.y + it.h - pad - top) / 19));
+    lines.slice(-fit).forEach((l, i) => ctx.fillText(l, it.x + pad, top + i * 19));
+  }
+  ctx.restore();
+}
+
 /** The original's Hand font stack. */
 export const HAND_FONT = '"Segoe Print","Bradley Hand","Comic Sans MS",cursive';
 function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
@@ -618,6 +643,7 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "angle") paintAngle(ctx, it, ink);
   else if (it.t === "symbol") paintSymbol(ctx, it, ink);
   else if (it.t === "graph") paintGraph(ctx, it, ink);
+  else if (it.t === "chat") paintChat(ctx, it, ink);
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }
