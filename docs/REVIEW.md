@@ -123,6 +123,7 @@ All in 0.23.8 unless it says otherwise.
 - T73: A Graphics choice in Settings → Data (Windows only): let Windows choose, built-in, graphics card, or built-in on battery; taskbar starts with either, or safe mode; it falls back to the normal start if one fails (0.23.10)
 - T74: MCP commands: Approve all when several wait, Always allow or deny a server's tools, and an optional "Claude checks them" mode that asks you about anything odd; agents can't approve any of it (0.23.10)
 - T75: Board limits you can raise (Q18, option A): Settings → Boards → Limits sets board size (24 MB to no limit), pages and undo steps; at 80% the page bar says how full the board is with Raise limit, and a full board offers Raise to 48 MB at once, nothing lost; right-click → Board info shows what takes the room. Not yet tried: a 100 MB board on the phone, a slow save, Windows (0.23.10)
+- T76: A streaming answer stays at the bottom on every frame (it fell a line behind about 1 frame in 6), and a long chat you switch to from another tab is at the bottom at once; reading above a stream still holds your place. Start-up unchanged. Not checked in the real Mac window, Windows or on a touch device (0.23.10)
 
 **Choices Claude made while you were away.** Say if any is wrong:
 
