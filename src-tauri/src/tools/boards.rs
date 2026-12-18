@@ -72,7 +72,7 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
             "graph" => {
                 need(m, &["x", "y"])?;
                 let fns: Vec<String> = m["functions"].as_array().into_iter().flatten().filter_map(|f| f.as_str()).map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect();
-                if fns.is_empty() || fns.len() > 6 || fns.iter().any(|f| f.chars().count() > 200) { return Err("a graph mark needs 1 to 6 functions of x in `functions`, e.g. [\"sin(x)\"]".into()); }
+                if fns.is_empty() || fns.len() > 6 || fns.iter().any(|f| f.chars().count() > 200) { return Err("a graph mark needs 1 to 6 functions of x (or arcs, \"arc(cx, cy, r, from_deg, to_deg)\") in `functions`, e.g. [\"sin(x)\"]".into()); }
                 let range = |k: &str| -> Option<(f64, f64)> { let a = m[k].as_array()?; let (lo, hi) = (a.first()?.as_f64()?, a.get(1)?.as_f64()?); (hi > lo).then_some((lo, hi)) };
                 let (x0, x1) = range("x_range").unwrap_or((-10.0, 10.0));
                 let mut g = json!({ "t": "graph", "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "w": m["w"].as_f64().unwrap_or(420.0), "h": m["h"].as_f64().unwrap_or(280.0), "fns": fns, "x0": x0, "x1": x1 });
@@ -179,7 +179,7 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Board units. line{x1,y1,x2,y2,arrow?,bend? -1..1} dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (deg clockwise)} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: a sum a line}",
+                            "description": "Board units. line{x1,y1,x2,y2,arrow?,bend? -1..1} dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (deg clockwise)} graph{x,y,w?,h?,functions[] (each y=f(x), or an arc: \"arc(cx, cy, radius, from_deg, to_deg)\" counter-clockwise),x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: a sum a line}",
                             "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["line", "dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
+import { Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useApp } from "@/store/app";
@@ -54,7 +54,7 @@ import { Camera, notched } from "@/lib/boardCamera";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
-import { VIEW3 } from "@/lib/graph";
+import { VIEW3, GRAPH_PAD, sampleGraph, arcThrough3 } from "@/lib/graph";
 import { PHONE_OPENS_BYTES, isFullError, mb, raiseTo, roomLine, slowSave, triedBytes } from "@/lib/boardRoom";
 import { BoardInfo } from "./BoardInfo";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
@@ -251,6 +251,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cropSide = useRef<0 | 1 | 2 | 3>(0);
   const cropRef = useRef(false);
   const barRef = useRef<HTMLDivElement>(null);
+  const winRef = useRef<HTMLDivElement>(null), winOff = useRef({ dx: 0, dy: 0 }); // the graph's window, and how far it was dragged from its place beside the graph
+  const arcPts = useRef<[number, number][]>([]); // an arc being drawn on the selected graph: its points so far, in graph units
+  const [arcStep, setArcStep] = useState(0); // 0 off, else how many points are set
   const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
   const [stripOn, setStripOn] = useState(false); // the zoom pad: a strip to write large in, landing small on the board
@@ -366,6 +369,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
     el.style.transform = `translate(${Math.round(x / k)}px,${Math.round(y / k)}px)`;
     el.style.visibility = "visible";
   };
+  /** The graph's window sits beside the selected graph (left, then under it, when there is no room) plus where it was dragged to; moved with a transform on every redraw, so it follows pan, zoom and move. */
+  const placeWin = (sb: Box | null, v: View, cv: HTMLCanvasElement) => {
+    const el = winRef.current;
+    if (!el) return;
+    const g = gesture.current, busy = g === "move" || g === "resize" || g === "marquee" || g === "pinch" || g === "draw" || ctxOpen.current;
+    if (!sb || busy) { el.style.visibility = "hidden"; return; }
+    const k = ui.current, w = el.offsetWidth * k, h = el.offsetHeight * k, W = cv.clientWidth, H = cv.clientHeight;
+    const l = sb[0] * v.z + v.x, r = sb[2] * v.z + v.x, top = sb[1] * v.z + v.y, bottom = sb[3] * v.z + v.y;
+    if (bottom < 0 || top > H || r < 0 || l > W) { el.style.visibility = "hidden"; return; }
+    let [x, y] = [r + 12, top];
+    if (x + w > W - 8) [x, y] = l - 12 - w >= 8 ? [l - 12 - w, top] : [l, bottom + 12];
+    x = Math.max(8, Math.min(W - w - 8, x + winOff.current.dx)); y = Math.max(56, Math.min(H - h - 8, y + winOff.current.dy));
+    el.style.transform = `translate(${Math.round(x / k)}px,${Math.round(y / k)}px)`;
+    el.style.visibility = "visible";
+  };
   const paced = useRef<{ v: View; kind: "Zooming" | "Panning" | null; at: number }>({ v: { x: 0, y: 0, z: 0 }, kind: null, at: 0 });
   const asleep = useRef(false), wake = useRef(() => {}); // behind another tab for a while: no pixels are kept
   const draw = useCallback(() => {
@@ -445,6 +463,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!inHand && (held.items !== at0 || held.sel !== sel.current)) selBox.current = { items: at0, sel: sel.current, box: boxOf(sel.current.map((i) => at0[i]).filter(Boolean)) };
     const b0 = selBox.current.box, sb: Box | null = inHand ?? (b0 && carry ? [b0[0] + carry.dx, b0[1] + carry.dy, b0[2] + carry.dx, b0[3] + carry.dy] : b0);
     placeBar(sb, v, cv);
+    placeWin(sel.current.length === 1 && at0[sel.current[0]!]?.t === "graph" ? sb : null, v, cv);
     const fh = findRef.current; // words found inside a PDF page: every one on this page in yellow, the current one stronger
     if (fh?.hits.length) {
       ctx.setLineDash([]); ctx.fillStyle = "#facc15";
@@ -2374,6 +2393,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (d && d[3] > 0) onColour("#" + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join(""), true);
       return;
     }
+    if (arcStep > 0 && e.button === 0 && sel.current.length === 1) { // drawing an arc on the selected graph: each tap sets a point (pen, finger or mouse)
+      const g = strokes.current[sel.current[0]!];
+      if (g?.t === "graph" && g.dim !== 3) {
+        const [bx, by] = board(at(e)), P = GRAPH_PAD, [px, py, pw, ph] = [g.x + P.l, g.y + P.t, Math.max(10, g.w - P.l - P.r), Math.max(10, g.h - P.t - P.b)], { y0, y1 } = sampleGraph(g);
+        if (bx < px || bx > px + pw || by < py || by > py + ph) { setNote("Tap inside the graph"); return; }
+        arcPts.current = [...arcPts.current, [g.x0 + ((bx - px) / pw) * (g.x1 - g.x0), y1 - ((by - py) / ph) * (y1 - y0)]];
+        if (arcPts.current.length < 3) { setArcStep(arcPts.current.length); setNote(arcPts.current.length === 1 ? "Tap a point the arc passes through" : "Tap where the arc ends"); return; }
+        const fn = arcThrough3(...(arcPts.current as [[number, number], [number, number], [number, number]]));
+        arcPts.current = []; setArcStep(0);
+        if (!fn) { setNote("Those three points are in a line: an arc needs a bend"); return; }
+        if (g.fns.length >= 6) { setNote("A graph holds 6 lines: remove one first"); return; }
+        const keep = sel.current, next = [...strokes.current]; // the y range is pinned so the new arc does not shift the view
+        next[keep[0]!] = { ...g, fns: [...g.fns, fn], y0, y1 }; commit(next); sel.current = keep; setSelN(1); setNote(null); redraw();
+        return;
+      }
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     wrapRef.current?.focus({ preventScroll: true });
     pointers.current.set(e.pointerId, at(e));
@@ -2865,8 +2900,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
           const all = [...strokes.current, s];
           const link = s.t === "shape" && (s.k === "arrow" || s.k === "line") && tool !== "moment"; // a moment is an arc about its centre, free as the original's
           commit(link ? bindEnds(all, all.length - 1, 8 / view.current.z) : s.t === "dim" ? attachDim(all, all.length - 1, 8 / view.current.z) : all); // a dimension's ends stay on what they measure
-          // The original keeps the tool in hand and selects nothing ("Keep drawing tool after each shape"); off, the new item is selected under the select tool.
-          if (prefs.current.boardStickyTools === false && !(tool === "connector" || tool === "elbow")) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
+          // A graph is always selected, so its window opens at once. The original keeps the tool in hand and selects nothing ("Keep drawing tool after each shape"); off, the new item is selected under the select tool.
+          if (s.t === "graph" || (prefs.current.boardStickyTools === false && !(tool === "connector" || tool === "elbow"))) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
         }
       }
       redraw();
@@ -3637,9 +3672,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }} onCopied={(b) => { useApp.getState().updateTabLayout((l) => openTab(l, boardTab(b.id), true)); setNote(`Made "${b.title}", in a tab beside this one`); }} />}
       </div>
       )}
-      {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph}
-        onPreview={(g) => { const next = [...strokes.current]; graphBase.current ??= strokes.current; next[sel.current[0]!] = g; strokes.current = next; redraw(); }}
-        onApply={(g) => { if (graphBase.current) { strokes.current = graphBase.current; graphBase.current = null; } const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
+      {selN === 1 && chosen()[0]?.t === "graph" && layerRef.current && createPortal(
+        <div ref={(el) => { winRef.current = el; if (el) requestAnimationFrame(() => draw()); }} role="dialog" aria-label="Graph window" onPointerDown={(e) => e.stopPropagation()}
+          style={{ position: "absolute", left: 0, top: 0, visibility: "hidden" }} className="pointer-events-auto z-30 flex max-w-[calc(100%-16px)] flex-col">
+          <div data-graph-grip title="Drag to move this window" className="mz-ink flex cursor-grab touch-none items-center justify-center rounded-t-2xl bg-[var(--color-panel)] py-1 text-[var(--color-text-muted)] active:cursor-grabbing"
+            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerMove={(e) => { if (e.buttons) { winOff.current = { dx: winOff.current.dx + e.movementX, dy: winOff.current.dy + e.movementY }; redraw(); } }}>
+            <GripHorizontal size={16} aria-hidden />
+          </div>
+          <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph} arcStep={arcStep}
+            onArc={() => { arcPts.current = []; const on = arcStep === 0; setArcStep(on ? 1 : 0); setNote(on ? "Tap where the arc starts, on the graph" : null); }}
+            onPreview={(g) => { const next = [...strokes.current]; graphBase.current ??= strokes.current; next[sel.current[0]!] = g; strokes.current = next; redraw(); }}
+            onApply={(g) => { if (graphBase.current) { strokes.current = graphBase.current; graphBase.current = null; } const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />
+        </div>
+      , layerRef.current)}
       {regionPick && canvasRef.current && wrapRef.current && createPortal(<RegionPick canvas={canvasRef.current} view={view} redraw={redraw} done={regionPick} />, wrapRef.current)}
       {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); canvasRef.current?.focus(); }} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
@@ -4021,7 +4067,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
 }
 
 /** What a selected graph plots: its functions, one a line, and its ranges (a blank y range follows the curves). */
-function GraphPanel({ g, onApply, onPreview }: { g: BoardGraph; onApply: (g: BoardGraph) => void; onPreview: (g: BoardGraph) => void }) {
+function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; onApply: (g: BoardGraph) => void; onPreview: (g: BoardGraph) => void; onArc: () => void; arcStep: number }) {
   const three = g.dim === 3, rad = Math.PI / 180;
   // The original's 2D / 3D switch: a 3D graph starts on a square floor, with z following the surface.
   const setDim = (d: 2 | 3) => {
@@ -4044,7 +4090,7 @@ function GraphPanel({ g, onApply, onPreview }: { g: BoardGraph; onApply: (g: Boa
   const num = (v: FormDataEntryValue | null) => { const n = typeof v === "string" && v.trim() !== "" ? Number(v) : NaN; return Number.isFinite(n) ? n : undefined; };
   const field = "w-16 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 outline-none focus:border-[var(--color-accent)]";
   return (
-    <form role="group" aria-label="Graph" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs"
+    <form role="group" aria-label="Graph" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 mz-ink rounded-b-2xl bg-[var(--color-panel)] p-2 pt-0 text-xs"
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
@@ -4057,7 +4103,7 @@ function GraphPanel({ g, onApply, onPreview }: { g: BoardGraph; onApply: (g: Boa
         {([[2, "2D", "y = f(x), a curve"], [3, "3D", "z = f(x, y), a surface"]] as const).map(([d, l, t]) => <button key={d} type="button" role="radio" aria-checked={(d === 3) === three} title={t} onClick={() => setDim(d)}
           className={`rounded px-2 py-0.5 ${(d === 3) === three ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{l}</button>)}
       </div>
-      <label className="flex flex-col gap-0.5">{three ? "z = (one function of x and y a line)" : "y = (one function a line)"}
+      <label className="flex flex-col gap-0.5">{three ? "z = (one function of x and y a line)" : "y = (one a line; arcs: arc(x, y, r, from°, to°))"}
         <textarea name="fns" aria-label="Functions" defaultValue={g.fns.join("\n")} rows={Math.min(5, g.fns.length + 1)} spellCheck={false} onKeyDown={(e) => e.stopPropagation()}
           className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
       </label>
@@ -4068,7 +4114,11 @@ function GraphPanel({ g, onApply, onPreview }: { g: BoardGraph; onApply: (g: Boa
       </div>
       {three && <>{turn("az", "Turn", -180, 180)}{turn("el", "Tilt", 0, 90)}</>}
       <label className="flex items-center gap-1.5"><input name="deg" type="checkbox" defaultChecked={!!g.deg} /> sin, cos and tan take degrees</label>
-      <button type="submit" className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Plot</button>
+      <div className="flex items-center justify-end gap-1.5">
+        {!three && <button type="button" aria-pressed={arcStep > 0} title="Tap three points on the graph: where the arc starts, one it passes through, where it ends. Or type arc(centre x, centre y, radius, from°, to°)" onClick={onArc}
+          className={`rounded px-2.5 py-1 ${arcStep > 0 ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "bg-[var(--color-bg)] hover:bg-[var(--color-panel-hover)]"}`}>{arcStep > 0 ? `Arc: tap point ${arcStep} of 3` : "Draw an arc"}</button>}
+        <button type="submit" className="rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Plot</button>
+      </div>
     </form>
   );
 }
