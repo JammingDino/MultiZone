@@ -151,7 +151,7 @@ pub async fn revoke(db: &SqlitePool, s: &McpServer) -> AppResult<()> {
 }
 
 /// The reason stored when the user takes an approval back.
-pub const TAKEN_BACK: &str = "You took back the approval, so it asks you.";
+pub const TAKEN_BACK: &str = "you took back its approval.";
 
 /// Who approved, and Claude's last check: (trusted_by, review_fp, review_reason).
 pub(crate) async fn review_row(db: &SqlitePool, id: &str) -> (Option<String>, Option<String>, Option<String>) {

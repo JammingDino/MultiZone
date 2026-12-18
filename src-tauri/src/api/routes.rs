@@ -3990,7 +3990,7 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     }
     // An agent may switch Claude's check of MCP commands back to "Ask me", never on.
     if review_loosened(incoming, &current) {
-        return Err(agent_rules_refused("Who checks new MCP commands"));
+        return Err(agent_rules_refused("Claude's checks of new MCP commands"));
     }
     if let Some(what) = spending_loosened(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));

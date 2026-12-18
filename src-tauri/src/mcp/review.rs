@@ -93,7 +93,7 @@ Reply with JSON only: {\"verdict\": \"ordinary\" | \"ask\", \"reason\": \"one sh
 
 /// Claude's answer: Some(reason) to approve, Err(reason) to ask.
 fn read_answer(text: &str) -> Result<String, String> {
-    let unsure = || "Claude wasn't sure about it, so it asks you.".to_string();
+    let unsure = || "it couldn't tell whether this one is ordinary.".to_string();
     let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) else { return Err(unsure()) };
     let v: Value = serde_json::from_str(text.get(a..=b).unwrap_or("")).map_err(|_| unsure())?;
     let reason: String = v.get("reason").and_then(Value::as_str).map(str::trim).unwrap_or("").chars().take(200).collect();
@@ -117,12 +117,10 @@ async fn model(db: &SqlitePool) -> Option<(String, String)> {
 /// Judge one stdio server's command: Ok(reason) means ordinary.
 async fn judge(db: &SqlitePool, http: &reqwest::Client, s: &McpServer, t: &trust::Trust) -> Result<String, String> {
     if let Some(why) = rule_asks(t.program.as_deref().unwrap_or(""), &t.args, &t.env_keys) {
-        let mut why = why;
-        why.get_mut(0..1).map(|c| c.make_ascii_uppercase());
-        return Err(format!("{why} So it asks you."));
+        return Err(why);
     }
     let Some((provider, model)) = model(db).await else {
-        return Err("No model is set up for Claude to check with, so it asks you.".into());
+        return Err("no model is set up for it to check with.".into());
     };
     let clip = |x: &str| x.chars().take(300).collect::<String>();
     let input = json!({
@@ -136,7 +134,7 @@ async fn judge(db: &SqlitePool, http: &reqwest::Client, s: &McpServer, t: &trust
     let call = crate::brain::complete(db, http, &provider, &model, SYSTEM, input.to_string());
     match tokio::time::timeout(std::time::Duration::from_secs(90), call).await {
         Ok(Ok(text)) => read_answer(&text),
-        _ => Err("Claude couldn't be reached to check it, so it asks you.".into()),
+        _ => Err("it couldn't reach a model to check with.".into()),
     }
 }
 
@@ -352,11 +350,11 @@ mod tests {
     async fn no_model_or_a_dead_one_asks() {
         let (db, s) = setup("http://127.0.0.1:9", "claude", "npx -y srv").await;
         assert!(!check(&db, &reqwest::Client::new(), &s).await);
-        assert!(trust::describe(&db, &s).await.reason.unwrap().contains("couldn't be reached"));
+        assert!(trust::describe(&db, &s).await.reason.unwrap().contains("couldn't reach"));
         let (db, s) = setup("http://127.0.0.1:9", "claude", "npx -y srv").await;
         sqlx::query("DELETE FROM zones").execute(&db).await.unwrap();
         assert!(!check(&db, &reqwest::Client::new(), &s).await);
-        assert!(trust::describe(&db, &s).await.reason.unwrap().contains("No model"));
+        assert!(trust::describe(&db, &s).await.reason.unwrap().contains("no model"));
     }
 
     #[tokio::test]

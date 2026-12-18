@@ -383,11 +383,14 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs" data-testid="mcp-tools-rule">
       <span className="text-[var(--color-text-muted)]">Tools:</span>
+      {/* Small, as the card's other lines are: the page's own setting switches are text-sm. */}
+      <span className="contents [&_[role=radio]]:px-2 [&_[role=radio]]:py-0.5 [&_[role=radio]]:text-2xs [&_[role=radiogroup]]:text-2xs">
       <OptionCards<McpToolRule>
         value={rule}
         onChange={(v) => void setAppSettings({ approvals: withMcpToolRule(approvals, s, v) })}
         options={[["ask", "Ask me"], ["allow", "Always allow"], ["deny", "Always deny"]]}
       />
+      </span>
       {changed && <span className="text-amber-500">Changed since you allowed its tools, so they ask again.</span>}
     </div>
   );
