@@ -58,7 +58,7 @@ export async function browser({ width, height, scale, cpu = 3, capped = false })
     evaluate: async (expression) => (await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.value,
     shot: async () => Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64"),
     /** Record a trace until the returned function is called; resolves its events. */
-    trace: async (profile = false, categories = ["devtools.timeline", "blink.user_timing", "v8.execute", "viz", "disabled-by-default-devtools.timeline", ...(profile ? ["disabled-by-default-v8.cpu_profiler"] : [])]) => {
+    trace: async (profile = false, categories = ["devtools.timeline", "blink.user_timing", "v8.execute", "viz", "disabled-by-default-devtools.timeline", ...(profile ? ["disabled-by-default-v8.cpu_profiler"] : []), ...(process.env.MZ_TRACE_MORE ? ["disabled-by-default-devtools.timeline.stack", "disabled-by-default-devtools.timeline.invalidationTracking"] : [])]) => {
       const events = []; let recording = true; on("Tracing.dataCollected", (d) => { if (recording) events.push(...d.value); });
       // Room for the whole round: the default buffer fills after the first few steps and drops the rest without a word.
       await cdp("Tracing.start", { transferMode: "ReportEvents", traceConfig: { traceBufferSizeInKb: 800000, includedCategories: categories } });
