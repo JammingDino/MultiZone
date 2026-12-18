@@ -27,13 +27,38 @@ export function fitY(ys: number[]): [number, number] {
   return [lo - pad, hi + pad];
 }
 
+/** `arc(cx, cy, r, from, to)`: a circle's arc in graph units, angles in degrees, counter-clockwise; else null. */
+export function parseArc(src: string): [number, number, number, number, number] | null {
+  const m = /^\s*arc\s*\((.*)\)\s*$/i.exec(src);
+  if (!m) return null;
+  const args: string[] = []; let depth = 0, from = 0;
+  for (let i = 0; i < m[1]!.length; i++) { const c = m[1]![i]; if (c === "(") depth++; else if (c === ")") depth--; else if (c === "," && !depth) { args.push(m[1]!.slice(from, i)); from = i + 1; } }
+  args.push(m[1]!.slice(from));
+  const v = args.map((a) => compile(a)());
+  return v.length === 5 && v.every(Number.isFinite) && v[2]! > 0 ? (v as [number, number, number, number, number]) : null;
+}
+
+/** The arc through three points in graph units (start, a point on it, end) as an `arc(…)` function, or null when they are in a line. */
+export function arcThrough3(a: [number, number], b: [number, number], c: [number, number]): string | null {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  if (Math.abs(d) < 1e-12) return null;
+  const sq = (p: [number, number]) => p[0] * p[0] + p[1] * p[1];
+  const cx = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d, cy = (sq(a) * (c[0] - b[0]) + sq(b) * (a[0] - c[0]) + sq(c) * (b[0] - a[0])) / d;
+  const ang = (p: [number, number]) => (Math.atan2(p[1] - cy, p[0] - cx) * 180) / Math.PI, up = (x: number, from: number) => ((((x - from) % 360) + 360) % 360);
+  let [s, e] = [ang(a), ang(c)];
+  if (up(ang(b), s) > up(e, s)) [s, e] = [e, s]; // the middle point is not on the counter-clockwise way: go the other way round
+  const r = (n: number) => +n.toPrecision(5);
+  return `arc(${r(cx)}, ${r(cy)}, ${r(Math.hypot(a[0] - cx, a[1] - cy))}, ${r(s)}, ${r(s + up(e, s))})`;
+}
+
 /**
  * The curves of a graph, sampled over its x range: one array of x, y pairs per
- * function (NaN where it is not a number), and the y range, as set or fitted.
+ * function or arc (NaN where it is not a number), and the y range, as set or fitted.
  */
 export function sampleGraph(g: Pick<BoardGraph, "fns" | "x0" | "x1" | "y0" | "y1" | "deg">): { curves: number[][]; y0: number; y1: number } {
   const curves = g.fns.map((src) => {
-    const f = compile(src, !!g.deg), out: number[] = [];
+    const arc = parseArc(src), f = compile(src, !!g.deg), out: number[] = [];
+    if (arc) { const [cx, cy, r, a0, a1] = arc; for (let i = 0; i <= 120; i++) { const t = ((a0 + ((a1 - a0) * i) / 120) * Math.PI) / 180; out.push(cx + r * Math.cos(t), cy + r * Math.sin(t)); } return out; }
     for (let i = 0; i <= SAMPLES; i++) { const x = g.x0 + ((g.x1 - g.x0) * i) / SAMPLES; out.push(x, f({ x })); }
     return out;
   });

@@ -257,7 +257,7 @@ test("ruler ticks are 1, 2 or 5 of a power of ten and keep their gap; measuring 
   assert.equal(cleanItems(items).length, 4, "an unknown symbol and a half dimension are left out");
 });
 
-import { fitY, niceTicks, sampleGraph } from "../src/lib/graph.ts";
+import { arcThrough3, parseArc, fitY, niceTicks, sampleGraph } from "../src/lib/graph.ts";
 import { bounds, mathKey, mathSizes } from "../src/lib/board.ts";
 
 test("a graph samples its functions over x and fits y to the curves, not the asymptotes", () => {
@@ -274,6 +274,19 @@ test("a graph samples its functions over x and fits y to the curves, not the asy
   const [lo, hi] = sampleGraph({ fns: ["tan(x)"], x0: -3, x1: 3 }).curves.length ? fitY(Array.from({ length: 200 }, (_, i) => Math.tan(-3 + i * 0.03))) : [0, 0];
   assert.ok(hi < 1e4 && lo > -1e4 === true, "an asymptote does not set the range");
   assert.deepEqual(sampleGraph({ fns: ["x"], x0: 0, x1: 1, y0: 5, y1: 2 }).y0 !== 5, true, "an upside-down range is ignored");
+});
+
+test("an arc is a graph line: parsed, sampled as a circle, and built from three points", () => {
+  assert.deepEqual(parseArc("arc(1, 2, 3, 0, pi*0+180)"), [1, 2, 3, 0, 180]);
+  assert.equal(parseArc("arc(0,0,-1,0,90)"), null, "a radius must be above 0");
+  assert.equal(parseArc("sin(x)"), null);
+  const { curves } = sampleGraph({ fns: ["arc(0,0,2,0,180)"], x0: -3, x1: 3 });
+  assert.equal(curves[0].length, 2 * 121);
+  assert.ok(Math.abs(curves[0][0] - 2) < 1e-9 && Math.abs(curves[0][240] + 2) < 1e-9 && Math.abs(curves[0][121]) > 0.5, "from (2,0) up over the top to (-2,0)");
+  const top = arcThrough3([2, 0], [0, 2], [-2, 0]);
+  assert.deepEqual(parseArc(top), [0, 0, 2, 0, 180], "through the top, going the counter-clockwise way");
+  assert.deepEqual(parseArc(arcThrough3([2, 0], [0, -2], [-2, 0])), [0, 0, 2, 180, 360], "through the bottom: the same ends, the other half");
+  assert.equal(arcThrough3([0, 0], [1, 1], [2, 2]), null, "three points in a line have no arc");
 });
 
 test("typeset maths has the size the page measured, else an estimate; graphs and maths load and are targets for connectors", () => {
