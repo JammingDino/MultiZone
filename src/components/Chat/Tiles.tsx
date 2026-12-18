@@ -290,7 +290,9 @@ export function Tiles({ renderTab, renderBar }: {
           .filter((e) => e === "separator" || e.id !== "hide")
           .map((e) =>
             e === "separator" ? e
-            : e.id === "close" ? { ...e, shortcut: "Ctrl+W" }
+            // Trellis puts the tab's title in these labels ("Move New chat to"); a plain word reads better.
+            : e.id === "close" ? { ...e, label: "Close tab", shortcut: "Ctrl+W" }
+            : e.id === "move" ? { ...e, label: "Move tab to" }
             // The keymap entry is off (paneKeys has it), which took its hint with it.
             : e.id === "maximize" ? { ...e, shortcut: formatCombo("Mod+Shift+Enter") }
             : e), ...windowEntries(ctx.panelId, ctx.view.id)]}

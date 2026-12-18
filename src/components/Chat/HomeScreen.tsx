@@ -957,7 +957,7 @@ export function HomeScreen() {
                         className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                         title="Uses the base zone (Settings → Chat) for every message — fast and consistent"
                       >
-                        <Zap size={13} className="text-[var(--color-accent)]" />
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]"><Zap size={11} className="text-[var(--color-accent)]" /></span>
                         <div className="flex-1">
                           <div>Quick</div>
                           <div className="text-xs text-[var(--color-text-muted)]">
@@ -977,7 +977,7 @@ export function HomeScreen() {
                         className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                         title="A router model picks the best zone for each individual message"
                       >
-                        <Brain size={13} className="text-[var(--color-accent)]" />
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]"><Brain size={11} className="text-[var(--color-accent)]" /></span>
                         <div className="flex-1">
                           <div>Smart</div>
                           <div className="text-xs text-[var(--color-text-muted)]">
@@ -998,13 +998,13 @@ export function HomeScreen() {
                             : "Create a Response Leader zone to enable Multizone"
                         }
                       >
-                        <Users size={13} className="text-[var(--color-accent)]" />
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]"><Users size={11} className="text-[var(--color-accent)]" /></span>
                         <div className="flex-1">
                           <div>Multizone</div>
                           <div className="text-xs text-[var(--color-text-muted)]">
                             {multizoneAvailable
                               ? "A leader coordinates a panel of sub-agents"
-                              : "No Response Leader zone yet"}
+                              : "Needs a Response Leader zone"}
                           </div>
                         </div>
                         {mode.type === "multizone" && <Check size={12} className="text-[var(--color-accent)]" />}
@@ -1043,7 +1043,7 @@ export function HomeScreen() {
                         onClick={() => { setMenuOpen(false); openZoneEditor(null); }}
                         className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                       >
-                        <Layers size={12} /> New zone…
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Layers size={12} /></span> New zone…
                       </button>
                   </div>
                 </Popover>

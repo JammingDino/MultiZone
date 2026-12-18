@@ -190,3 +190,4 @@ All in 0.23.8 unless it says otherwise.
 | 15 Dec | Web app plan: phase 1, full power on Tailscale only, sign out after 30 days | Your four answers |
 | 12 Dec | Plans for the seven big goals, with your changes | Your ticks (docs/designs/DECISIONS.md). The plans, not what was built from them |
 | 3 and 7 Dec | Everything you ticked on the old review page | Recorded in docs/RELEASE_PLAN.md |
+- T82: Polish, round 9: the composer's zone menu lines Quick, Smart and Multizone up with the zones and says "Needs a Response Leader zone" when Multizone is off; the pane menu says "Close tab" and "Move tab to" instead of repeating the tab's name. Blind marking of rounds 7+8 against round 6: newer better in 8 of 38 pairs, older in 0, the rest the same (0.23.10)
