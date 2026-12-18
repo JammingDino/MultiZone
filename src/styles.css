@@ -1575,7 +1575,7 @@ html.glass .mz-splash-tile {
    Nothing moves on its own: a line is lit (steady) while its sub-agent works, and only fades when that changes. */
 .mz-goal {
   --goal-ink: var(--color-text); --goal-lit: #2bb3a3; --goal-amber: #e0a33a;
-  position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; contain: strict; will-change: transform;
+  position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; contain: size layout style; /* not paint: the far-out title sits above the box */ will-change: transform;
   font-family: var(--font-family, "Inter", system-ui, sans-serif); color: var(--goal-ink);
 }
 .mz-goal[data-light="1"] { --goal-lit: #0f9488; --goal-amber: #c27c0e; }
@@ -1596,8 +1596,9 @@ html.glass .mz-splash-tile {
   position: absolute; left: 0; right: 0; top: 0; box-sizing: border-box; display: flex; align-items: center; gap: .6em;
   padding: 0 .9em 0 1.1em; white-space: nowrap; overflow: hidden;
 }
-.mz-goal-head[data-lv="0"] { visibility: hidden; }
-.mz-goal-head[data-lv="1"] :is(.mz-goal-chip, .mz-goal-meta, .mz-goal-open) { display: none; }
+/* Far out the band is too thin to read: the title sits on top of the frame instead, like a frame's label. */
+.mz-goal-head[data-lv="0"] { height: auto !important; transform: translateY(-100%); padding: 0 0 4px; }
+.mz-goal-head:is([data-lv="0"], [data-lv="1"]) :is(.mz-goal-chip, .mz-goal-meta, .mz-goal-open) { display: none; }
 .mz-goal-flag { display: inline-flex; color: var(--goal-lit); flex-shrink: 0; }
 .mz-goal-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 650; letter-spacing: -0.01em; }
 .mz-goal-chip {
