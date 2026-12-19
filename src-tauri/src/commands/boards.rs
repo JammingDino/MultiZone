@@ -1497,12 +1497,53 @@ pub async fn add_widget(db: &SqlitePool, id: &str, kind: &str, filter: &Value, a
     add_box(db, id, item, at, size).await
 }
 
-/// Puts `item` (a chat card or a widget, without its place) on the board at `at`'s x, y, w, h, else in the next free place
+/// The workspace sections a window card can show (src/lib/tabLayout.ts `Section`): each is about one chat, named in `chat`.
+pub const WINDOW_SECTIONS: &[&str] = &["browser", "terminals", "files", "plan", "context", "research", "review", "study", "chat"];
+/// A window card's size when none is given (src/lib/gridCards.ts WINDOW_SIZE).
+const WINDOW: (f64, f64) = (560.0, 420.0);
+
+/// Whether tab `tab` (a tab id, as GET /api/layout names them) can sit on a board as a window, and the chat it needs: a
+/// workspace section (`@ws:terminals`, `@ws:browser`, `@ws:files`, …) is about the chat in `chat`; a goal (`goal:<id>`), the
+/// goals list (`goal:all`), the Automations list (`@settings:automations`), Everything, a chat's plan, a study tab or a file
+/// (its absolute path) stand alone. A board (no board in a board), the new-chat screen, the sidebar and Settings can't.
+/// Err says why. A chat's tab is a chat card, not a window: add_window makes one.
+pub fn window_tab(tab: &str, chat: &str) -> Result<(), String> {
+    if tab.is_empty() || tab.chars().count() > 1000 { return Err("a window's tab is a tab id, as GET /api/layout names them".into()); }
+    if let Some(s) = tab.strip_prefix("@ws:") {
+        if !WINDOW_SECTIONS.contains(&s) { return Err(format!("a workspace window is one of {}", WINDOW_SECTIONS.iter().map(|s| format!("@ws:{s}")).collect::<Vec<_>>().join(", "))); }
+        return if chat.is_empty() { Err(format!("{tab} shows one chat's {s}: give the chat's id in `chat`")) } else { Ok(()) };
+    }
+    if tab.starts_with("board:") { return Err("a board can't sit on a board as a window".into()); }
+    if tab == "@settings:automations" || tab == "@everything" || (tab.starts_with("goal:") && tab.len() > 5) || (tab.starts_with("plan:") && tab.len() > 5) || tab.starts_with("study:") { return Ok(()); }
+    if tab.starts_with('@') || tab.starts_with("chat:") { return Err(format!("{tab} can't sit on a board as a window")); }
+    let b = tab.as_bytes();
+    let absolute = tab.starts_with('/') || tab.starts_with("\\\\") || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'));
+    if absolute { Ok(()) } else { Err(format!("{tab} is not a tab: a file's tab is its absolute path")) }
+}
+
+/// Puts tab `tab` on the board as a window card (`{t: "window", tab, chat?, x, y, w, h}`, The Grid step 7): where `at` says,
+/// else in the next free place among the cards. Only the tab (and the chat a workspace section is about) is stored; the
+/// window shows it. A chat's tab (`chat:<id>`) goes on as a chat card. Answers {board, item}.
+pub async fn add_window(db: &SqlitePool, id: &str, tab: &str, chat: &str, at: &Value) -> AppResult<Value> {
+    if let Some(c) = tab.strip_prefix("chat:") { return add_card(db, id, c, at).await; }
+    window_tab(tab, chat).map_err(AppError::Invalid)?;
+    let section = tab.starts_with("@ws:");
+    let of = if section { chat } else { tab.strip_prefix("plan:").unwrap_or("") };
+    if !of.is_empty() && sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1").bind(of).fetch_optional(db).await?.is_none() { return Err(AppError::NotFound(format!("chat {of}"))); }
+    if let Some(g) = tab.strip_prefix("goal:").filter(|g| *g != "all") {
+        if sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE id = ?1").bind(g).fetch_optional(db).await?.is_none() { return Err(AppError::NotFound(format!("goal {g}"))); }
+    }
+    let mut item = json!({ "t": "window", "tab": tab });
+    if section { item["chat"] = json!(chat); }
+    add_box(db, id, item, at, WINDOW).await
+}
+
+/// Puts `item` (a chat card, a widget or a window, without its place) on the board at `at`'s x, y, w, h, else in the next free place
 /// of a grid of cards (four across) beside what is on the page.
 async fn add_box(db: &SqlitePool, id: &str, item: Value, at: &Value, size_of: (f64, f64)) -> AppResult<Value> {
     let size = |k: &str, d: f64| at[k].as_f64().filter(|v| v.is_finite() && *v >= 40.0 && *v <= 10_000.0).unwrap_or(d);
     let (w, h) = (size("w", size_of.0), size("h", size_of.1));
-    let boxed = |i: &Value| i["t"] == "chat" || i["t"] == "widget";
+    let boxed = |i: &Value| i["t"] == "chat" || i["t"] == "widget" || i["t"] == "window";
     for _ in 0..6 {
         let b = get(db, id).await?;
         let ids = crate::tools::boards::page_ids(&b.pages);
@@ -1524,7 +1565,7 @@ async fn add_box(db: &SqlitePool, id: &str, item: Value, at: &Value, size_of: (f
         for (k, v) in [("x", x), ("y", y), ("w", w), ("h", h)] { item[k] = json!(v); }
         crate::tools::boards::tag_page(std::slice::from_mut(&mut item), &ids, page);
         all.push(item.clone());
-        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal", "widget"] })).await {
+        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal", "widget", "window"] })).await {
             Err(AppError::Conflict(_)) => continue,
             r => return Ok(json!({ "board": r?, "item": item })),
         }
@@ -1736,8 +1777,10 @@ pub async fn chat_tail(db: &SqlitePool, chat: &str, chars: usize) -> AppResult<V
 }
 
 #[tauri::command]
-pub async fn add_board_card(app: AppHandle, state: State<'_, AppState>, board_id: String, chat_id: String, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>) -> AppResult<Value> {
-    let out = add_card(&state.db, &board_id, &chat_id, &json!({ "x": x, "y": y, "w": w, "h": h, "page": page })).await?;
+pub async fn add_board_card(app: AppHandle, state: State<'_, AppState>, board_id: String, chat_id: String, tab: Option<String>, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>) -> AppResult<Value> {
+    let at = json!({ "x": x, "y": y, "w": w, "h": h, "page": page });
+    // With `tab`, a window card of that tab (`chat_id` the chat a workspace section is about, else "").
+    let out = match tab.as_deref() { Some(t) => add_window(&state.db, &board_id, t, &chat_id, &at).await?, None => add_card(&state.db, &board_id, &chat_id, &at).await? };
     announce(&app, &board_id, false, None);
     Ok(out)
 }
@@ -1782,6 +1825,19 @@ pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_names_a_tab_that_can_sit_on_a_board() {
+        let ok = |t: &str, c: &str| super::window_tab(t, c).is_ok();
+        assert!(ok("@ws:terminals", "c1") && ok("@ws:browser", "c1") && ok("@ws:files", "c1"));
+        assert!(!ok("@ws:terminals", ""), "a section is about one chat");
+        assert!(!ok("@ws:sidebar", "c1"));
+        assert!(ok("goal:g1", "") && ok("goal:all", "") && ok("@settings:automations", "") && ok("plan:c1", "") && ok("/Users/me/notes.md", "") && ok("C:\\notes.md", ""));
+        for bad in ["", "board:b1", "@home", "@sidebar", "@settings", "@settings:secrets", "chat:c1", "goal:", "notes.md", "../x"] { assert!(!ok(bad, ""), "{bad}"); }
+        assert!(!ok(&"/x".repeat(600), ""), "a short text");
+        let had = r#"[{"t":"window","tab":"@ws:terminals","chat":"c1","x":0,"y":0,"w":560,"h":420}]"#;
+        assert!(super::keep_unknown(had, "[]".into(), &serde_json::json!(["chat", "goal", "widget"])).contains("window"), "an app from before windows keeps them");
+    }
+
     #[test]
     fn a_save_from_an_app_before_widgets_keeps_them_and_a_widget_filter_is_checked() {
         use serde_json::{json, Value};

@@ -34,6 +34,7 @@ import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
+import { windowOf } from "@/lib/gridCards";
 import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
@@ -310,7 +311,7 @@ export function Tiles({ renderTab, renderBar }: {
             : e.id === "move" ? { ...e, label: "Move tab to" }
             // The keymap entry is off (paneKeys has it), which took its hint with it.
             : e.id === "maximize" ? { ...e, shortcut: formatCombo("Mod+Shift+Enter") }
-            : e), ...windowEntries(ctx.panelId, ctx.view.id)]}
+            : e), ...windowEntries(ctx.panelId, ctx.view.id), ...boardPutEntries(ctx.view.id)]}
         // F6 and the zoom toggle go through paneKeys instead, which stands
         // down while a dialog or a list is open; Trellis's own binding does not.
         keymap={{ "navigation.stepOut": null, "panel.next": null, "panel.previous": null, "frame.toggle": null }}
@@ -499,6 +500,24 @@ function windowEntries(panelId: string, tab: string): MenuEntry[] {
     { id: "window-tab", label: "Move tab to new window", run: () => void api.openWindow([tab]).catch(warn) },
     ...(tabs.length > 1 ? [{ id: "window-pane", label: "Move pane to new window", run: () => void api.openWindow(tabs).catch(warn) }] : []),
     ...(api.WINDOW !== "main" ? [{ id: "window-main", label: "Move tab to main window", run: () => void api.moveTab(tab, "main").catch(warn) }] : []),
+  ];
+}
+
+/**
+ * "Put on a board" (The Grid, step 7): this tab as a window on a board, far out a picture and zoomed in the real thing (a
+ * chat's tab goes on as its live card). A workspace section goes on about the chat it shows now.
+ */
+function boardPutEntries(tab: string): MenuEntry[] {
+  const s = useApp.getState(), chat = chatOf(tab), of = sectionOf(tab) ? s.activeChatId : null;
+  if (!chat && (!windowOf(tab) || (sectionOf(tab) && !of) || phoneStandalone())) return [];
+  const put = (boardId: string) => (chat ? api.addBoardCard(boardId, chat) : api.addBoardWindow(boardId, tab, of ?? "")).then(() => openBoard(boardId));
+  const fail = reportError("Couldn't put it on the board");
+  return [
+    "separator",
+    { id: "board-put", label: "Put on a board", items: [
+      ...s.boards.filter((b) => !b.joined).slice(0, 10).map((b): MenuItem => ({ label: b.title || "Untitled board", run: () => void put(b.id).catch(fail) })),
+      { label: "A new board", run: () => void api.createBoard(`${nameOf(tab, s)}: board`).then((b) => put(b.id).then(() => s.loadBoards())).catch(fail) },
+    ] },
   ];
 }
 

@@ -446,7 +446,7 @@ export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: 
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** The item kinds past the first twelve this app draws, sent with every save: a save that leaves one of them out deletes it,
  * where an older app's (which can't draw it, so never sends it) keeps it. */
-export const BOARD_KNOWS = ["chat", "goal", "widget"];
+export const BOARD_KNOWS = ["chat", "goal", "widget", "window"];
 /** Put a chat on a board as a live card: at x, y (board units), else in the next free place of a grid of cards. */
 /** Shows goal `goalId` on a board in detail: on `boardId`, else its own results board, else a new board named after it. */
 export const addBoardGoal = (goalId: string, boardId: string | null, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
@@ -459,7 +459,10 @@ export const fillBoardFrame = (boardId: string, rule: "project" | "running" | "g
 export const makeTheGrid = () => invoke<{ board: Board; made: boolean }>("make_the_grid");
 export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
-  invoke<{ board: Board; item: import("./types").BoardChat }>("add_board_card", { boardId, chatId, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
+  invoke<{ board: Board; item: import("./types").BoardChat }>("add_board_card", { boardId, chatId, tab: null, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
+/** Put tab `tab` on a board as a window (The Grid, step 7): `chatId` is the chat a workspace section is about, else "". */
+export const addBoardWindow = (boardId: string, tab: string, chatId = "", at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
+  invoke<{ board: Board; item: import("./types").BoardItem }>("add_board_card", { boardId, chatId, tab, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
 /** The end of a chat as its cards show it: its newest words (about `chars`), oldest first. */
 export interface ChatTail { title?: string; updatedAt?: number; messages?: { role: string; text: string; cut: boolean }[]; locked?: boolean; gone?: boolean }
 export const getChatTail = (chatId: string, chars = 2000) => invoke<ChatTail>("get_chat_tail", { chatId, chars });
@@ -494,8 +497,8 @@ export const deleteBoardAudio = (boardId: string) => invoke<Board>("delete_board
 export const importDpoBoard = (path: string, projectId?: string) =>
   invoke<{ board: Board; imported: number; dropped: Record<string, number> }>("import_dpo_board", { path, projectId });
 /** The API asked to go into a chat card on a board (its real chat, in place), or to give the keys back to the board. */
-export function onBoardCard(handler: (e: { id: string; chat: string | null; on: boolean }) => void) {
-  return listen<{ id: string; chat: string | null; on: boolean }>("board-card", (e) => handler(e.payload));
+export function onBoardCard(handler: (e: { id: string; chat: string | null; tab?: string | null; on: boolean }) => void) {
+  return listen<{ id: string; chat: string | null; tab?: string | null; on: boolean }>("board-card", (e) => handler(e.payload));
 }
 /** The API asked for a board to go into, or out of, Present mode. */
 export function onBoardPresent(handler: (e: { id: string; on: boolean; page: number | null }) => void) {
