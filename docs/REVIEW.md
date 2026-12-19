@@ -170,6 +170,7 @@ All in 0.23.8 unless it says otherwise.
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
+- T105: Goals now record each item's real start, working time, cost and model when it ends (and for older items, once, roughly), ready for estimates and a weekly summary. Nothing new shows yet
 
 ## 4. You okayed these
 
