@@ -216,7 +216,7 @@ fn one_line(t: &str) -> String {
     t.replace('\n', " / ")
 }
 
-fn rect_of(it: &Value) -> Option<[f64; 4]> {
+pub(crate) fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
         "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" | "math" => {
@@ -343,7 +343,8 @@ pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> St
                 let words = if s(it, "s").is_empty() { String::new() } else { format!(": {}", one_line(&s(it, "s"))) };
                 if k == "arrow" || k == "line" {
                     let route = if it["r"] == "elbow" { " (elbow)".to_string() } else if let Some(b) = it["cv"][1].as_f64().filter(|b| b.abs() > 1e-6) { format!(" (bent {b:.2})") } else { String::new() };
-                    out += &format!("#{i} {k} {} -> {}{route}{words}\n", end("a", "x1", "y1"), end("b", "x2", "y2"));
+                    let cn = if it["cn"] == true { " (connected: hands it to the chat)" } else { "" }; // the owner's; an agent's arrow into a chat card stays a line
+                    out += &format!("#{i} {k} {} -> {}{route}{cn}{words}\n", end("a", "x1", "y1"), end("b", "x2", "y2"));
                 } else {
                     let fill = if s(it, "f").is_empty() { String::new() } else { format!(" [{}]", s(it, "f")) };
                     out += &format!("#{i} {k}{fill}{} {}{words}\n", if it["lk"] == true { " (locked)" } else { "" }, r0(&rect_of(it).unwrap()));
@@ -945,6 +946,7 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
         let n = added.len();
         all.extend(added);
         if !edits.is_empty() { drop_items(&mut all, &gone); } // after the edges above named items by number; relinks moved items' arrows
+        crate::handover::gate(b.items.as_ref().unwrap_or(&Value::Null), &mut all); // an agent's arrow is a line until the owner connects it
         match boards::update(db, board_id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat"] })).await {
             Err(AppError::Conflict(_)) => continue,
             r => return Ok((r?, n, edits.len())),

@@ -32,6 +32,7 @@ import { resolveVisionCapable } from "@/lib/vision";
 import { useVisionDetected } from "@/lib/useVisionDetected";
 import { resolveBaseModel, resolveBaseProvider, resolveZoneRun } from "@/lib/baseZone";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
+import { HandoverRow, handoverParts, useHandover } from "./Handover";
 import {
   AddFolderButton,
   GrantedStrip,
@@ -296,6 +297,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   // edit and send (0.12.0) — which is what lets a text-only model take spoken
   // input at all. In "context" injection mode `onTranscript` is never called and
   // the transcript rides along as a hidden attachment part instead.
+  const handover = useHandover(chatId); // what arrows on boards hand this chat with the next message
   const tray = useAttachments({
     pdfAsText: ocrFallback,
     onTranscript: (t) => appendTranscript(setText, t),
@@ -442,7 +444,9 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       setTeamOv(null);
     }
     const hasText = sourceText.trim().length > 0;
-    if (!hasText && pending.length === 0) {
+    // Read fresh at the send: what arrows hand over now (no card on any board: nothing to ask).
+    const given = handover.h && !handover.h.boards.length ? { parts: [], sent: [] } : await handoverParts(chatId).catch(() => ({ parts: [], sent: [] }));
+    if (!hasText && pending.length === 0 && given.parts.length === 0) {
       if (planned) setText("");
       return;
     }
@@ -475,6 +479,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         }
       }
 
+      parts.push(...given.parts);
+
       const overrideZoneId =
         ovZone === undefined ? null
         : ovZone === null ? SIMPLE_ZONE_ID
@@ -489,6 +495,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
 
       sentParts = parts;
       sentOpts = { zoneId: overrideZoneId, model: overrideModel, clientId: crypto.randomUUID() };
+      // Remembered as it leaves (shortcut: a send that fails before reaching the chat doesn't hand them over again; the message keeps them if it is held to resend)
+      if (given.sent.length) void api.markChatHandoverSent(chatId, given.sent).then(handover.reload, console.error);
       await api.sendMessage(chatId, parts, sentOpts);
       refreshChats();
     } catch (e) {
@@ -608,6 +616,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         <AttachError tray={tray} />
         <AudioModeRow tray={tray} />
         <AttachmentRow tray={tray} />
+        <HandoverRow h={handover.h} onTakeOff={handover.takeOff} />
         <GrantedStrip chatId={chatId} notice={dropNotice} onDismissNotice={() => setDropNotice(null)} />
         <PathOffers offers={pasteOffers.offers} actions={offerActions} onDismiss={pasteOffers.dismiss} />
         {ocrFallback && hasVisualAttachment && (
@@ -774,6 +783,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               tokens.changed(e.target.value, e.target.selectionStart ?? e.target.value.length);
             }}
             {...tokens.textareaProps}
+            onFocus={handover.reload}
             onPaste={onPaste}
             onKeyDown={(e) => {
               // The slash menu took this key (a pick), so it is not a send.
@@ -968,7 +978,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               onClick={() => onSend()}
               disabled={
                 disabled || sending || tray.transcribing ||
-                (text.trim() === "" && pending.length === 0 && !dictation.voiceRecording)
+                (text.trim() === "" && pending.length === 0 && !dictation.voiceRecording && !handover.h?.items.some((i) => i.state === "ready"))
               }
               className={`rounded p-1.5 ${PRIMARY_ACTION}`}
               title={tray.transcribing ? "Waiting for the transcript…" : "Send"}

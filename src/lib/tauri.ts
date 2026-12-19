@@ -457,6 +457,14 @@ export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; 
 /** The end of a chat as its cards show it: its newest words (about `chars`), oldest first. */
 export interface ChatTail { title?: string; updatedAt?: number; messages?: { role: string; text: string; cut: boolean }[]; locked?: boolean; gone?: boolean }
 export const getChatTail = (chatId: string, chars = 2000) => invoke<ChatTail>("get_chat_tail", { chatId, chars });
+/** What arrows into this chat's cards hand it with its next message (The Grid, step 4; src/lib/handover.ts). */
+export const getChatHandover = (chatId: string) => invoke<import("./handover").Handover>("get_chat_handover", { chatId });
+/** What went with a message, each as the list gave it: it goes again only once it changes. */
+export const markChatHandoverSent = (chatId: string, items: { key: string; hash: string }[]) => invoke<void>("mark_chat_handover_sent", { chatId, items });
+/** Takes one off the next message, as it is now (it comes back when it changes). */
+export const takeOffChatHandover = (chatId: string, key: string) => invoke<import("./handover").Handover>("take_off_chat_handover", { chatId, key });
+/** Connect (the owner's yes) or disconnect an arrow into a chat card: `item` is "#n" or its id. */
+export const connectBoardArrow = (boardId: string, item: string, on = true) => invoke<{ arrow: string; id: string; key: string; chat: string; connected: boolean }>("connect_board_arrow", { boardId, item, on });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
 export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; /** instead of `items`, with `baseRev`: what changed (lib/boardPages.ts deltaOf); the answer then has no items */ itemsDelta?: ([number, number] | BoardItem | string)[]; /** how many items it counts from: refused when the app has another number */ itemsOf?: number; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[]; /** the updatedAt this was made from: refused as "stale:" if the board changed since */ baseRev?: number }, source?: string) =>
   invoke<Board>("update_board", { boardId, ...patch, knows: BOARD_KNOWS, source });

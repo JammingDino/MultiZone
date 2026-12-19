@@ -65,6 +65,7 @@ mod own_data;
 mod secret_store;
 mod secrets;
 mod goals;
+mod handover;
 mod limit_resume;
 mod provider_queue;
 mod sync;
@@ -773,6 +774,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::boards::add_board_card,
         commands::boards::add_board_goal,
         commands::boards::get_chat_tail,
+        commands::boards::get_chat_handover,
+        commands::boards::mark_chat_handover_sent,
+        commands::boards::take_off_chat_handover,
+        commands::boards::connect_board_arrow,
         commands::boards::delete_board,
         commands::boards::add_flowchart,
         commands::boards::calc_text,

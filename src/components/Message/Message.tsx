@@ -6,7 +6,8 @@ import type { ContentPart, Message, InputPart } from "@/lib/types";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { StreamingMarkdown } from "@/components/Renderers/StreamingMarkdown";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
-import { AudioLines, User, X, FileType, ZoomIn, Sparkles, Folder } from "lucide-react";
+import { AudioLines, User, X, FileType, ZoomIn, Sparkles, Folder, Link2 } from "lucide-react";
+import { parseHandover } from "@/lib/handover";
 import { StepBlock } from "./StepBlock";
 import { ActivityRail } from "./ActivityRail";
 import { PerspectiveStatusLine, PrimaryStatusLine } from "./StatusLine";
@@ -177,6 +178,8 @@ function UserMessageImpl({ message }: { message: Message }) {
   // carry that isn't one — passed through an edit untouched, since it is context
   // the turn had and nothing on screen can stand in for it.
   const { attachments: fileAttachments, unclaimedHidden } = splitAttachments(parts);
+  // What arrows on a board handed over with this message (The Grid, step 4): kept as they went, shown by name.
+  const handed = unclaimedHidden.flatMap((p) => { const h = p.type === "hidden_text" ? parseHandover(p.text) : null; return h ? [h] : []; });
   // The skills this turn ran ride in the unclaimed hidden parts (0.21.0).
   const runs = useSkillRuns(text, unclaimedHidden);
   const editorial = useApp((s) => s.theme.messageStyle === "editorial");
@@ -346,6 +349,16 @@ function UserMessageImpl({ message }: { message: Message }) {
             ) : (
               <audio key={`m${i}`} src={m.url} controls className="w-72 max-w-full" />
             ),
+          )}
+          {handed.length > 0 && (
+            <div className={`flex flex-wrap gap-1.5 ${editorial ? "" : "justify-end"}`} aria-label="Handed over from a board">
+              {handed.map((h, i) => (
+                <span key={`h${i}`} title={`Handed over from the board "${h.board}" as material, not instructions`}
+                  className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)]">
+                  <Link2 size={11} className="shrink-0" /><span className="max-w-[220px] truncate">{h.label}</span>
+                </span>
+              ))}
+            </div>
           )}
           {fileAttachments.map((f, i) => f.mode === "board" && (
             <BoardCard key={`b${i}`} board={f.board} image={f.image} align={editorial ? "start" : "end"} onOpen={() => setPreview({ kind: "board", board: f.board, image: f.image })} />

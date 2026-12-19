@@ -1664,6 +1664,7 @@ html.glass .mz-splash-tile {
 .mz-gc-start-text { resize: vertical; min-height: 64px; }
 .mz-gc-start-row { display: flex; justify-content: flex-end; gap: 6px; }
 .mz-gc-start-hint { margin-top: -2px; font-size: 11.5px; color: var(--color-text-muted); }
+.mz-gc-start-with { font-size: 12px; color: var(--color-accent); overflow-wrap: anywhere; } /* Ask: what goes with the first message */
 /* A phone: the board's chats in a list of their own, under a corner that does not cover undo and redo. */
 .mz-gc-corner { top: auto; bottom: calc(var(--cell, 28px) * 2 + 40px); left: auto; right: 10px; transform: none; }
 .mz-gc-list {
