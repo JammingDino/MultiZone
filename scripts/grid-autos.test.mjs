@@ -3,7 +3,7 @@
 // joined apps, agents) is in src-tauri's remote/share.rs and api/routes.rs tests.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoLayout, autoLines, autoNodes, autoSize, autoStates, pictureItems } from "../src/lib/gridCards.ts";
+import { autoAnchor, followNode, autoLayout, autoLines, autoNodes, autoSize, autoStates, pictureItems } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const t = { kind: "folder", config: { path: "/scans", globs: ["*.pdf"] }, prompt: "Summarise {{name}}", zoneId: "z1",
@@ -46,4 +46,12 @@ test("an automation frame is kept, isn't rubbed out, and never goes out in a pic
   const pic = JSON.stringify(pictureItems([it])), text = itemsText([it]);
   assert.ok(!pic.includes("secret") && !pic.includes("auto"), pic);
   assert.ok(text.includes("automation frame") && !text.includes("secret"), text);
+});
+
+test("an arrow that starts from a node follows it when the node is dragged", () => {
+  const f = { x: 100, y: 50, w: 1000, h: 440 };
+  assert.deepEqual(autoAnchor(f, { x: 600, y: 170, w: 200, h: 100 }), [0.6, 0.5], "the middle of the lower edge, as fractions of the frame");
+  const items = [{ t: "shape", a: "F", ap: "s1", af: [0, 0] }, { t: "shape", a: "F", ap: "s2", af: [0, 0] }, { t: "shape", a: "G", ap: "s1", af: [0, 0] }, { t: "text" }];
+  const out = followNode(items, "F", "s1", [0.5, 0.5]);
+  assert.deepEqual(out.map((x) => x.af), [[0.5, 0.5], [0, 0], [0, 0], undefined], "only the arrows from that node of that frame");
 });

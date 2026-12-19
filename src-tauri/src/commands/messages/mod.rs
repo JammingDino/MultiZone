@@ -251,6 +251,9 @@ pub struct TurnOverride {
     pub journal: Option<String>,
     /// Begin with the calls the last turn left unanswered, exactly as they were, instead of a new request.
     pub replay: bool,
+    /// An automation's handed-on turn: (this chat's cost before it, micros it may still spend today). The turn stops
+    /// between steps once it has spent that (`triggers::over_budget`).
+    pub cost_stop: Option<(i64, i64)>,
 }
 
 impl TurnOverride {
@@ -2302,6 +2305,7 @@ struct TurnParticipant {
     /// Carried from [`TurnOverride::journal`] and [`TurnOverride::replay`].
     journal: Option<String>,
     replay: bool,
+    cost_stop: Option<(i64, i64)>,
 }
 
 /// Primary-zone wrapper: resolves the turn's mode (override → chat state →
@@ -2353,6 +2357,7 @@ async fn run_agentic_loop(
         consult_note: ov.note.clone(),
         journal: ov.journal.clone(),
         replay: ov.replay,
+        cost_stop: ov.cost_stop,
     };
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
     // An unattended run's browser goes with it, profile and all (docs/BROWSER.md).
@@ -2938,6 +2943,7 @@ async fn run_participant_turn_inner(
         consult_note,
         journal,
         replay,
+        cost_stop,
     } = participant;
     let persp = persp_zone_id.as_deref();
     // A sub-agent follows the run that started it; a perspective or consult, its chat's turn.
@@ -3349,6 +3355,15 @@ async fn run_participant_turn_inner(
                 // A limit that cannot be read must not end the turn — a failed
                 // count is our problem, not the user's run.
                 Err(e) => tracing::warn!("spend limit check failed: {e}"),
+            }
+        }
+
+        // An automation's handed-on turn stops at its daily cap, between steps like the session limit above.
+        if let Some((before, room)) = cost_stop {
+            if crate::triggers::over_budget(&ctx.db, chat_id, before, room).await {
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the automation's daily cap was reached", None).await;
+                sink.emit_for(chat_id, persp, StreamPayload::Done);
+                return Ok(());
             }
         }
 
@@ -5239,6 +5254,7 @@ async fn run_perspective(
         consult_note: None,
         journal: None,
         replay: false,
+        cost_stop: None,
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
 }
@@ -5268,6 +5284,7 @@ pub fn run_consult<'a>(
             consult_note: Some(note),
             journal: None,
             replay: false,
+        cost_stop: None,
         };
         run_participant_turn(ctx, sink, chat_id, participant, cancel).await
     })
