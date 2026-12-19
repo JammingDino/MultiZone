@@ -12,7 +12,7 @@ export interface Given {
   board: string;
   boardTitle: string;
   arrow: string;
-  kind: "note" | "text" | "maths" | "picture" | "pdf" | "sketch" | "answer" | "goal";
+  kind: "note" | "text" | "maths" | "picture" | "pdf" | "sketch" | "answer" | "goal" | "step";
   label: string;
   /** ready: goes with the next message; sent / off: went, or was taken off, unchanged since; waiting: not connected; blocked: `why`. */
   state: "ready" | "sent" | "off" | "waiting" | "blocked";
@@ -115,7 +115,7 @@ export const HANDOVER_TAG = "[Handed over from a board]";
 
 const WHAT: Record<Given["kind"], string> = {
   note: "a sticky note", text: "a text box", maths: "typeset maths (TeX)", picture: "a picture", pdf: "a PDF page",
-  sketch: "a sketch", answer: "another chat's last answer", goal: "a goal",
+  sketch: "a sketch", answer: "another chat's last answer", goal: "a goal", step: "a step of an automation (its latest answer)",
 };
 
 /**

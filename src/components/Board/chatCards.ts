@@ -1028,6 +1028,21 @@ export class ChatCards {
     }
   }
 
+  /** The step node of automation frame `it` at board point (x, y), or the nearest within reach, and where on the frame an
+   * arrow from it starts (its right side, as fractions of the frame): where an arrow from the frame starts. */
+  autoNodeAt(it: BoardAuto, x: number, y: number): { key: string; af: [number, number] } | null {
+    const { t } = autoFor(it.trigger);
+    if (!t) return null;
+    let best: { key: string; af: [number, number] } | null = null, d = 40;
+    for (const b of autoLayout(it, autoNodes(t))) {
+      const dx = Math.max(b.x - x, 0, x - b.x - b.w), dy = Math.max(b.y - y, 0, y - b.y - b.h), dd = Math.hypot(dx, dy);
+      if (dd <= d && /^s\d+$/.test(b.key)) { d = dd; best = { key: b.key, af: [(b.x + b.w / 2 - it.x) / it.w, (b.y + b.h - it.y) / it.h] }; }
+    }
+    return best;
+  }
+  /** Whether automation `id` is on, as last read. */
+  autoOn(id: string): boolean { return !!autoFor(id).t?.enabled; }
+
   /** A node is moved by its head: where it is let go is stored on the frame (`np`), nothing in the automation. */
   private nodeDrag(ae: AutoEl, f: BoardAuto, key: string, grip: HTMLElement, box: HTMLElement, b: Box, z: number) {
     grip.addEventListener("pointerdown", (ev) => {

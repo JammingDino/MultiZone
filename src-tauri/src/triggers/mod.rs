@@ -1051,6 +1051,7 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
         if let Some(e) = failed {
             return Err(AppError::Other(e));
         }
+        hand_on(app, t, &run.id, step + 1, &cut).await;
         if stopped && step < steps.len() {
             return Err(AppError::Other("Stopped: this automation reached its daily spend cap and was paused.".into()));
         }
@@ -1085,6 +1086,48 @@ const ZONE_GONE: &str = "The zone this step runs was deleted. Choose another zon
 /// A step's turn: nobody is watching, and with `carry_on` its calls are noted on the run (`restart`).
 fn step_turn(t: &Row, run: &RunRow) -> TurnOverride {
     TurnOverride { unattended: true, autonomous: true, journal: t.carry_on.then(|| run.id.clone()), ..Default::default() }
+}
+
+/// Arrows on a board from step `n` into chats (The Grid, step 8): while the automation is on and inside its daily cap, the
+/// step's answer goes into each such chat as a turn of its own, marked as material, not instructions. What those turns
+/// cost counts as the run's, so towards the cap. A Run now of an automation that is off hands nothing on.
+async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str) {
+    let db = app.state::<AppState>().db.clone();
+    if answer.trim().is_empty() {
+        return;
+    }
+    let targets = match crate::handover::step_targets(&db, &t.id, n).await {
+        Ok(v) if !v.is_empty() => v,
+        _ => return,
+    };
+    // shortcut: the cap is checked once before the turns start, not between them; their cost lands after they end
+    let on = get_row(&db, &t.id).await.ok().flatten().is_some_and(|r| r.enabled);
+    if !on || cap_reached(&db, t).await {
+        return;
+    }
+    for (chat, key) in targets {
+        let (app, db, run_id, trigger, name, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), answer.to_string());
+        tauri::async_runtime::spawn(async move {
+            let before = chat_cost_micros(&db, &chat).await;
+            let parts = vec![
+                InputPart::HiddenText { text: crate::handover::step_material(&name, n, &text) },
+                InputPart::Text { text: format!("\"{name}\" handed over step {n}'s answer.") },
+            ];
+            let state = app.state::<AppState>();
+            let ov = TurnOverride { unattended: true, autonomous: true, ..Default::default() };
+            if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
+                tracing::warn!("automation {trigger}: handing step {n} to chat {chat} failed: {e}");
+            }
+            let spent = (chat_cost_micros(&db, &chat).await - before).max(0);
+            let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(spent).bind(&run_id).execute(&db).await;
+            // It went: it doesn't go again with the chat's next message unless it changes.
+            if let Ok(all) = crate::handover::list(&db, &chat).await {
+                let went: Vec<Value> = all["items"].as_array().into_iter().flatten().filter(|i| i["key"] == key.as_str()).cloned().collect();
+                let _ = crate::handover::mark(&db, &chat, &went, "sent").await;
+            }
+            changed(&app, json!({ "id": trigger, "runId": run_id }));
+        });
+    }
 }
 
 /// Go on with the try a close cut off, in its own chat.

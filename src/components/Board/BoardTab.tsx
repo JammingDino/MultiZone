@@ -1449,6 +1449,34 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
   /** The board's items with each goal frame's cards (its lead and sub-agents) after it, as the cards lay them out. */
   const withCards = () => cards.current?.expand(strokes.current) ?? strokes.current;
+  /**
+   * Arrow `i` drawn or an end moved by the owner: its ends tied to what they land on, connected when its head is on a chat
+   * card. One from an automation frame starts on the step under its tail (`ap`); while that automation is on it would run
+   * on its own with each run, so it asks first, and stays a line if the answer is no.
+   */
+  const tie = (items: BoardItem[], i: number, moved?: "a" | "b"): BoardItem[] => {
+    let out = bindEnds(items, i, 8 / view.current.z);
+    const s = out[i];
+    const from = s?.t === "shape" && s.a ? out.find((it) => it.t === "auto" && it.id === s.a) : undefined;
+    const raw = items[i];
+    if (s?.t === "shape" && from?.t === "auto" && raw?.t === "shape") {
+      // shortcut: the arrow leaves from where the step's node was when it was drawn; a node moved later leaves it there
+      const at = cards.current?.autoNodeAt(from, raw.x1, raw.y1);
+      out = [...out]; const { ap: _p, af: _f, ...rest } = s;
+      out[i] = at ? { ...rest, ap: at.key, af: at.af } : rest;
+      out = relink(out);
+    }
+    const was = items[i]?.t === "shape" && !!(items[i] as BoardShape).cn;
+    out = ownArrow(out, i, moved);
+    const now = out[i];
+    if (from?.t === "auto" && now?.t === "shape" && now.cn && !was && cards.current?.autoOn(from.trigger)) {
+      const into = useApp.getState().chats.find((c) => c.id === (out.find((it) => it.t === "chat" && it.id === now.b) as BoardChat | undefined)?.chat)?.title || "this chat";
+      if (!window.confirm(`This automation is on. With every run, ${now.ap ? `step ${now.ap.slice(1)}'s` : "its"} answer will go into "${into}" and that chat will answer it, which spends. Connect it?`)) {
+        const { cn: _c, ...rest } = now; out = [...out]; out[i] = rest;
+      }
+    }
+    return out;
+  };
   /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
   const openChat = (chat: string) => { markSeen(chat); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
   /** Opens a window's tab: beside the board, or full screen on a phone. A workspace section opens about its chat. */
@@ -1744,7 +1772,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (pts && pts.length >= 4) { // its ends tied to what they touch, as the original's
       const all: BoardItem[] = [...strokes.current, { t: "shape", k: "arrow", he: "closed", c: colour, w: shapeW, x1: pts[0], y1: pts[1], x2: pts[pts.length - 2], y2: pts[pts.length - 1], ...(pts.length > 4 ? { pts } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) }];
-      commit(ownArrow(bindEnds(all, all.length - 1, 8 / view.current.z), all.length - 1));
+      commit(tie(all, all.length - 1));
     }
     redraw();
   };
@@ -3132,7 +3160,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
       if (shape) {
         const all = [...strokes.current, shape];
-        commit(ownArrow(bindEnds(all, all.length - 1, 8 / view.current.z), all.length - 1)); // an arrow drawn into a chat card hands it over
+        commit(tie(all, all.length - 1)); // an arrow drawn into a chat card hands it over
         if (shape.t === "shape") toast(`Snapped to ${shape.k === "poly" ? (shape.n === 3 ? "a triangle" : "a polygon") : shape.k === "rect" ? "a rectangle" : shape.k === "ellipse" ? "an ellipse" : `a${shape.k === "arrow" ? "n" : ""} ${shape.k}`}.`); // what it recognised
       }
       else if (!s.e && prefs.current.boardScribbleErase !== false && isScribble(s.p)) {
@@ -3164,7 +3192,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       guides.current = []; gaps.current = [];
       if (e.type === "pointercancel" || !drag.current.moved) { if (dup) { sel.current = []; setSelN(0); } redraw(); return; }
       const ix = keep[0];
-      commit(drag.current.end && drag.current.end !== 3 && keep.length === 1 ? ownArrow(bindEnds(after, ix, 8 / view.current.z), ix, drag.current.end === 1 ? "a" : "b") : after); // an end let go lands on what it was dropped on
+      commit(drag.current.end && drag.current.end !== 3 && keep.length === 1 ? tie(after, ix, drag.current.end === 1 ? "a" : "b") : after); // an end let go lands on what it was dropped on
       sel.current = keep; // the same items, moved or resized: still selected
       setSelN(keep.length);
       redraw();
@@ -3200,7 +3228,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (s.t === "frame") { commit([s, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); return; } // under what it frames
           const all = [...strokes.current, s];
           const link = s.t === "shape" && (s.k === "arrow" || s.k === "line") && tool !== "moment"; // a moment is an arc about its centre, free as the original's
-          commit(link ? ownArrow(bindEnds(all, all.length - 1, 8 / view.current.z), all.length - 1) : s.t === "dim" ? attachDim(all, all.length - 1, 8 / view.current.z) : all); // a dimension's ends stay on what they measure
+          commit(link ? tie(all, all.length - 1) : s.t === "dim" ? attachDim(all, all.length - 1, 8 / view.current.z) : all); // a dimension's ends stay on what they measure
           // A graph is always selected, so its window opens at once. The original keeps the tool in hand and selects nothing ("Keep drawing tool after each shape"); off, the new item is selected under the select tool.
           if (s.t === "graph" || (prefs.current.boardStickyTools === false && !(tool === "connector" || tool === "elbow"))) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
         }
