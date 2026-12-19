@@ -66,6 +66,12 @@ pub async fn answer_trigger_approval(app: AppHandle, id: String, approve: bool, 
     triggers::answer(&app, &id, approve, note, again.unwrap_or(false)).await
 }
 
+/// Retry a failed run from the step that failed (an automation frame's Retry).
+#[tauri::command]
+pub async fn retry_trigger_run(app: AppHandle, id: String) -> AppResult<TriggerRun> {
+    triggers::retry(&app, &id).await
+}
+
 #[tauri::command]
 pub async fn google_status(state: State<'_, AppState>) -> AppResult<Value> {
     crate::google::status(&state.db).await

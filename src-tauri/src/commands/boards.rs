@@ -1689,7 +1689,47 @@ pub async fn add_goal(db: &SqlitePool, id: &str, goal: &str, at: &Value) -> AppR
     if sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE id = ?1").bind(goal).fetch_optional(db).await?.is_none() {
         return Err(AppError::NotFound(format!("goal {goal}")));
     }
-    let (dw, dh) = goal_size(n.max(4) as usize);
+    add_frame(db, id, json!({ "t": "goal", "goal": goal }), goal_size(n.max(4) as usize), at).await
+}
+
+/// An automation frame's size when none is given, for `n` nodes in a row (what sets it off, each step, each "only if").
+/// Mirrors src/lib/gridCards.ts autoSize.
+pub fn auto_size(n: usize) -> (f64, f64) {
+    let n = n.max(2) as f64;
+    ((190.0 + n * 260.0 + (n - 1.0) * 70.0).min(6000.0), 440.0)
+}
+
+/// Puts automation `trigger` on the board as a frame of its nodes (`{t: "auto", trigger, x, y, w, h}`, The Grid step 8): the
+/// window lays the nodes out from the automation, which stays the one source of what it does; the frame keeps only the
+/// trigger's id and, once a node is moved, its place (`np`). Answers {board, item}.
+pub async fn add_auto(db: &SqlitePool, id: &str, trigger: &str, at: &Value) -> AppResult<Value> {
+    let Some(t) = crate::triggers::get_row(db, trigger).await? else { return Err(AppError::NotFound(format!("automation {trigger}"))) };
+    let steps = t.steps();
+    let n = 2 + steps.len() + steps.iter().filter(|s| !s["if"].is_null()).count();
+    add_frame(db, id, json!({ "t": "auto", "trigger": trigger }), auto_size(n), at).await
+}
+
+/// "Show on a board" from the Automations list: automation `trigger` onto board `board`, or ("new" or none) a new board
+/// named after it. Answers {board, item}, and whether a board was made.
+pub async fn show_auto(db: &SqlitePool, trigger: &str, board: Option<&str>, at: &Value) -> AppResult<(Value, bool)> {
+    let Some(t) = crate::triggers::get_row(db, trigger).await? else { return Err(AppError::NotFound(format!("automation {trigger}"))) };
+    let (id, made) = match board.filter(|b| !b.is_empty() && *b != "new") {
+        Some(b) => (b.to_string(), false),
+        None => (create(db, &json!({ "title": t.name })).await?.id, true),
+    };
+    Ok((add_auto(db, &id, trigger, at).await?, made))
+}
+
+#[tauri::command]
+pub async fn add_board_auto(app: AppHandle, state: State<'_, AppState>, trigger_id: String, board_id: Option<String>, x: Option<f64>, y: Option<f64>, page: Option<u64>) -> AppResult<Value> {
+    let (out, _) = show_auto(&state.db, &trigger_id, board_id.as_deref(), &json!({ "x": x, "y": y, "page": page })).await?;
+    announce(&app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok(out)
+}
+
+/// Puts frame `item` (a goal or an automation, without its place) on the board: at `at`'s x, y when given, else below what
+/// is on the page; `at`'s w, h, else `size`.
+async fn add_frame(db: &SqlitePool, id: &str, item: Value, (dw, dh): (f64, f64), at: &Value) -> AppResult<Value> {
     let size = |k: &str, d: f64| at[k].as_f64().filter(|v| v.is_finite() && *v >= 200.0 && *v <= 20_000.0).unwrap_or(d);
     let (w, h) = (size("w", dw), size("h", dh));
     for _ in 0..6 {
@@ -1702,10 +1742,11 @@ pub async fn add_goal(db: &SqlitePool, id: &str, goal: &str, at: &Value) -> AppR
             (Some(x), Some(y)) => (x, y),
             _ => crate::tools::boards::extent(&here).map_or((40.0, 40.0), |e| (e[0], e[3] + 80.0)),
         };
-        let mut item = json!({ "t": "goal", "goal": goal, "x": x, "y": y, "w": w, "h": h });
+        let mut item = item.clone();
+        for (k, v) in [("x", x), ("y", y), ("w", w), ("h", h)] { item[k] = json!(v); }
         crate::tools::boards::tag_page(std::slice::from_mut(&mut item), &ids, page);
         all.push(item.clone());
-        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal"] })).await {
+        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal", "auto"] })).await {
             Err(AppError::Conflict(_)) => continue,
             r => return Ok(json!({ "board": r?, "item": item })),
         }

@@ -120,9 +120,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar|github, zoneId, projectId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, carryOn, catchUp, dailyCapUsd (null: no cap), spentTodayUsd, hookPath (webhooks: POST there, token included), hasPassword (imap, github), nextRunAt (schedule), lastFiredAt, lastError}"),
     r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step), config (a key its kind does not read, like intervalMinute, is refused with 400 naming it and the closest valid one; one an automation already stores is kept, and listed in configWarnings), steps?, enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), carryOn? (default false: a run that a quit, crash or restart cuts off is failed; true: it goes on from its last finished step when MultiZone starts again, and waits and asks first where something with an effect was half done), catchUp? (default 0: off; n, at most 50: when MultiZone starts again it runs for the newest n of what came while it was closed, the rest is one skipped line in the history; for folder, imap, gmail, github and calendar new; a schedule whose time passed always runs once, and webhook calls are never caught up), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default. An agent's write names only these fields, and may lower a daily cap but never raise or remove one. Example: {\"name\":\"New scans\",\"kind\":\"folder\",\"zoneId\":\"<zone id>\",\"prompt\":\"Summarise {{name}}\",\"config\":{\"path\":\"/abs/folder\",\"globs\":[\"*.pdf\"]},\"dailyCapUsd\":2,\"steps\":[{\"type\":\"approval\",\"message\":\"Carry on?\"}]}"),
     r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password"),
-    r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger"),
+    r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger. Turning one on is the user's: app_control may pause one, never turn one on"),
+    r("POST", "/api/triggers/:id/board", "Show an automation on a board (The Grid, step 8): {board? (its id; \"new\" or none: a new board named after it), x?, y?, page? (1-based)}. Puts the board item {t: \"auto\", trigger, x, y, w, h, np?}: a frame of nodes read left to right (what sets it off, the first run, each step as its zone and prompt, approvals, \"only if\" checks), the order as arrows. Only the trigger's id is stored, and once a node is moved its place in `np` ({node: [x, y]} inside the frame; nodes are on, s1 (the first run), s2… (the steps), if2… (a step's \"only if\")): the trigger stays what it does, so this board and the Automations list never disagree. The latest run shows on it: the working node teal with the line into it lit, done ones grey, a failed one amber with Retry (POST /api/trigger-runs/:id/retry); the last runs are dots. An arrow from a step node (`a` the frame's id, `ap` the node) into a chat card, connected, hands that step's latest answer to the chat's next message; while the automation is on, each run sends that step's answer into the chat as it finishes, inside the automation's daily cap. Guests, public links, live sharing, joined apps and the board's own chat get the frame as an empty {t: \"chat\", chat: \"\"} box. 201 {board, item, made (a new board)}; 404 for an automation or board that isn't there"),
     r("POST", "/api/triggers/:id/fire", "Fire a trigger now, never capped: {event?} fills the prompt's fields → {runId}"),
     r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped|stopped, step, chatId (the run's chat), output (the last answer, cut), error, costMicros (the run's chats), steps: [{type, status: done|failed|skipped|retrying|waiting|approved|rejected|cut_off, carried? (times it went on after MultiZone closed), canRepeat? (cut_off), chatId?, output?, message?, condition?: {type, text|question, result}, attempts?: [{chatId, error, costMicros}], costMicros?, at}], waitingFor (an approval's message, or what was cut off), queuedFor (\"Waiting for <provider>\" while the run is queued behind other runs on its provider), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
+    r("POST", "/api/trigger-runs/:id/retry", "Retry a run that failed: it goes on from the step that failed, a fresh try of it, inside today's spend cap (400 when it is reached) → the run. 409 for a run that didn't fail. Not for app_control: retrying spends, which is the user's to say"),
     r("POST", "/api/trigger-runs/:id/answer", "Answer what a run waits on: {approve: true|false, note?} → the run. A step with status cut_off (MultiZone closed in the middle of something that can't simply be repeated; waitingFor says what): approve true goes on without repeating it, with again: true (only where the step says canRepeat) that one call is run again, after its approval if it needs one, and false stops the run. 409 when it isn't waiting. Not for app_control: the answer is the user's"),
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
@@ -641,6 +643,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::fire_trigger", Route("POST /api/triggers/:id/fire")),
     ("triggers::list_trigger_runs", Route("GET /api/trigger-runs")),
     ("triggers::answer_trigger_approval", Route("POST /api/trigger-runs/:id/answer")),
+    ("triggers::retry_trigger_run", Route("POST /api/trigger-runs/:id/retry")),
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
@@ -820,6 +823,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::update_board_json", Route("PATCH /api/boards/:id")),
     ("boards::add_board_card", Route("POST /api/boards/:id/cards")),
     ("boards::add_board_goal", Route("POST /api/goals/:id/board")),
+    ("boards::add_board_auto", Route("POST /api/triggers/:id/board")),
     ("boards::fill_board_frame", Route("POST /api/boards/:id/grid")),
     ("boards::make_the_grid", Route("POST /api/boards/grid")),
     ("boards::get_chat_tail", Route("GET /api/chats/:id/tail")),
@@ -5491,9 +5495,12 @@ pub async fn upsert_trigger(
     if agent.is_some() {
         crate::api::credentials::known_fields(&body, "the automation", crate::api::credentials::TRIGGER_FIELDS, crate::api::credentials::TRIGGER_ECHOED)?;
     }
-    let t = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
+    let mut t: crate::triggers::TriggerInput = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
     if agent.is_some() {
         crate::api::credentials::trigger_input(&st.db, &t).await?;
+        // Turning an automation on is the user's (it spends while it runs): an agent's new one is saved off, and its write never turns one on.
+        let old = crate::triggers::get_row(&st.db, t.id.as_deref().unwrap_or("")).await?.map(|o| o.enabled);
+        t.enabled = agent_enabled(old, t.enabled).map_err(|e| invalid(e.into()))?;
     }
     Ok(Json(commands::triggers::upsert_trigger(st.app.clone(), app_state(&st), t).await?).into_response())
 }
@@ -5503,13 +5510,52 @@ pub async fn delete_trigger(State(st): State<ApiState>, Path(id): Path<String>) 
     Ok(NO_CONTENT)
 }
 
-pub async fn set_trigger_enabled(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn set_trigger_enabled(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let enabled = body["enabled"].as_bool().ok_or_else(|| invalid("'enabled' (true or false) is required".into()))?;
+    if enabled && agent.is_some() {
+        return Err(invalid(AGENT_TURNS_ON.into()));
+    }
     Ok(Json(commands::triggers::set_trigger_enabled(st.app.clone(), app_state(&st), id, enabled).await?).into_response())
 }
 
 pub async fn fire_trigger(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     Ok(Json(commands::triggers::fire_trigger(st.app.clone(), id, body.get("event").cloned()).await?).into_response())
+}
+
+/// What an agent's automation write may do to its on switch, `old` the switch now (None: a new one): never turn it on.
+fn agent_enabled(old: Option<bool>, asked: Option<bool>) -> Result<Option<bool>, &'static str> {
+    match (old, asked) {
+        (Some(false), Some(true)) => Err(AGENT_TURNS_ON),
+        (None, _) => Ok(Some(false)),
+        _ => Ok(asked),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn an_agent_never_turns_an_automation_on() {
+    assert_eq!(agent_enabled(None, Some(true)), Ok(Some(false)), "a new one is saved off");
+    assert_eq!(agent_enabled(None, None), Ok(Some(false)));
+    assert!(agent_enabled(Some(false), Some(true)).is_err());
+    assert_eq!(agent_enabled(Some(true), Some(false)), Ok(Some(false)), "pausing is fine");
+    assert_eq!(agent_enabled(Some(false), None), Ok(None), "left out: kept as it is");
+    assert_eq!(agent_enabled(Some(true), Some(true)), Ok(Some(true)));
+}
+
+/// Why an agent's write that would turn an automation on is refused.
+const AGENT_TURNS_ON: &str = "nothing was turned on: turning an automation on is the user's, since it spends while it runs. It stays off (one an agent makes is saved off); tell them to switch it on in Settings → Automations or on its board frame";
+
+pub async fn trigger_to_board(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let body = body.map_or(json!({}), |b| b.0);
+    let board = body["board"].as_str().or_else(|| body["boardId"].as_str());
+    let (mut out, made) = commands::boards::show_auto(&st.db, &id, board, &body).await?;
+    out["made"] = json!(made);
+    commands::boards::announce(&st.app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok((StatusCode::CREATED, Json(out)).into_response())
+}
+
+pub async fn retry_trigger_run(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::retry_trigger_run(st.app.clone(), id).await?).into_response())
 }
 
 pub async fn list_trigger_runs(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {

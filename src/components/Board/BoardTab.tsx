@@ -62,7 +62,7 @@ import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handove
 import { handoverParts } from "@/components/Chat/Handover";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { ChatInCard, WindowInCard } from "@/components/Chat/ChatPanel";
@@ -70,7 +70,7 @@ import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, allGroups, boardTab, chatTab, goalOf, openTab, sectionOf, showBeside, type Section } from "@/lib/tabLayout";
-import type { AppSettings, Board, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, WidgetFilter, WidgetKind } from "@/lib/types";
+import type { AppSettings, Board, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, Trigger, WidgetFilter, WidgetKind } from "@/lib/types";
 const ReviewBody = part(() => import("./ReviewCards").then((m) => m.ReviewBody)); // what waits for your yes, beside its card (The Grid, step 5)
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
@@ -199,6 +199,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
   const [cardRows, setCardRows] = useState<CardRow[]>([]);
   const goalRows = useRef<GoalSummary[]>([]); // for "Put a goal here…"
+  const autoRows = useRef<Trigger[]>([]); // for "Put an automation here…"
+  useEffect(() => {
+    let t = 0;
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; }, () => {}), autoRows.current.length ? 2000 : 0); };
+    load();
+    const off = api.onTriggersChanged(load);
+    return () => { window.clearTimeout(t); void off.then((f) => f()); };
+  }, []);
   useEffect(() => {
     let t = 0;
     const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listGoals().then((g) => { goalRows.current = g; }, () => {}), goalRows.current.length ? 2000 : 0); };
@@ -1429,6 +1437,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       reviews: setReviewCards,
       look: (b) => { const cv = canvasRef.current, to = cv && readingView(b, cv.clientWidth, cv.clientHeight, view.current); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
+      autoMove: (it, key, to) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, np: { ...it.np, [key]: to } } : x))); },
       openTab: (tab, chat) => openWindowTab(tab, chat),
     });
     cards.current = c;
@@ -1440,6 +1449,34 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
   /** The board's items with each goal frame's cards (its lead and sub-agents) after it, as the cards lay them out. */
   const withCards = () => cards.current?.expand(strokes.current) ?? strokes.current;
+  /**
+   * Arrow `i` drawn or an end moved by the owner: its ends tied to what they land on, connected when its head is on a chat
+   * card. One from an automation frame starts on the step under its tail (`ap`); while that automation is on it would run
+   * on its own with each run, so it asks first, and stays a line if the answer is no.
+   */
+  const tie = (items: BoardItem[], i: number, moved?: "a" | "b"): BoardItem[] => {
+    let out = bindEnds(items, i, 8 / view.current.z);
+    const s = out[i];
+    const from = s?.t === "shape" && s.a ? out.find((it) => it.t === "auto" && it.id === s.a) : undefined;
+    const raw = items[i];
+    if (s?.t === "shape" && from?.t === "auto" && raw?.t === "shape") {
+      // shortcut: the arrow leaves from where the step's node was when it was drawn; a node moved later leaves it there
+      const at = cards.current?.autoNodeAt(from, raw.x1, raw.y1);
+      out = [...out]; const { ap: _p, af: _f, ...rest } = s;
+      out[i] = at ? { ...rest, ap: at.key, af: at.af } : rest;
+      out = relink(out);
+    }
+    const was = items[i]?.t === "shape" && !!(items[i] as BoardShape).cn;
+    out = ownArrow(out, i, moved);
+    const now = out[i];
+    if (from?.t === "auto" && now?.t === "shape" && now.cn && !was && cards.current?.autoOn(from.trigger)) {
+      const into = useApp.getState().chats.find((c) => c.id === (out.find((it) => it.t === "chat" && it.id === now.b) as BoardChat | undefined)?.chat)?.title || "this chat";
+      if (!window.confirm(`This automation is on. With every run, ${now.ap ? `step ${now.ap.slice(1)}'s` : "its"} answer will go into "${into}" and that chat will answer it, which spends. Connect it?`)) {
+        const { cn: _c, ...rest } = now; out = [...out]; out[i] = rest;
+      }
+    }
+    return out;
+  };
   /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
   const openChat = (chat: string) => { markSeen(chat); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
   /** Opens a window's tab: beside the board, or full screen on a phone. A workspace section opens about its chat. */
@@ -1545,6 +1582,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     commit([...strokes.current, { t: "goal", goal: g.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     setNote(`Put "${g.title}" on the board`);
+  };
+  /** Puts automation `t` on the board with its top-left at (x, y): a frame of its nodes, read left to right. */
+  const putAuto = (t: Trigger, x: number, y: number) => {
+    const [w, h] = autoSize(2 + t.steps.length + t.steps.filter((st) => st.if).length);
+    commit([...strokes.current, { t: "auto", trigger: t.id, x: Math.round(x), y: Math.round(y), w, h }]);
+    sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
+    setNote(`Put "${t.name}" on the board`);
   };
   /** Puts a widget on the board with its top-left at (x, y): a list of chats, what needs you, today's spend or a goal's progress. */
   const putWidget = (kind: WidgetKind, filter: WidgetFilter | undefined, x: number, y: number) => {
@@ -1728,7 +1772,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (pts && pts.length >= 4) { // its ends tied to what they touch, as the original's
       const all: BoardItem[] = [...strokes.current, { t: "shape", k: "arrow", he: "closed", c: colour, w: shapeW, x1: pts[0], y1: pts[1], x2: pts[pts.length - 2], y2: pts[pts.length - 1], ...(pts.length > 4 ? { pts } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) }];
-      commit(ownArrow(bindEnds(all, all.length - 1, 8 / view.current.z), all.length - 1));
+      commit(tie(all, all.length - 1));
     }
     redraw();
   };
@@ -2444,6 +2488,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(phoneStandalone() ? [] : [A("Automations", Zap, () => putWindow("@settings:automations", null, c.bx, c.by))]),
         ] }, ...(open.length ? [{ k: "title", text: "A tab that is open" } as const, { k: "rows", items: open.slice(0, 10).map((t) => A(label(t), AppWindow, () => putWindow(t, null, c.bx, c.by))) } as const] : []), { k: "title", text: "Zoomed in, it works as the real thing; click into it for the keys" }];
       })(),
+      autos: [{ k: "title", text: "Put an automation here" }, { k: "rows", items: autoRows.current.length ? autoRows.current.slice(0, 12).map((t) => A(t.name || "Untitled automation", Zap, () => putAuto(t, c.bx, c.by), { hint: t.enabled ? "On" : "Off" })) : [A("No automations yet", Zap, () => undefined, { off: true })] }],
       goals: [{ k: "title", text: "Show a goal here, in detail" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 12).map((g) => A(g.title || "Untitled goal", Flag, () => putGoal(g, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
@@ -2460,7 +2505,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
         A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
         A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
-        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem, { label: "A frame that fills itself…", Icon: LayoutGrid, sub: "fills" } as MenuItem, { label: "Put a widget here…", Icon: LayoutDashboard, sub: "widgets" } as MenuItem, { label: "Put a window here…", Icon: AppWindow, sub: "windows" } as MenuItem]),
+        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem, { label: "Put an automation here…", Icon: Zap, sub: "autos" } as MenuItem, { label: "A frame that fills itself…", Icon: LayoutGrid, sub: "fills" } as MenuItem, { label: "Put a widget here…", Icon: LayoutDashboard, sub: "widgets" } as MenuItem, { label: "Put a window here…", Icon: AppWindow, sub: "windows" } as MenuItem]),
         A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
         A("New page here", FileText, () => addPage()),
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
@@ -3115,7 +3160,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
       if (shape) {
         const all = [...strokes.current, shape];
-        commit(ownArrow(bindEnds(all, all.length - 1, 8 / view.current.z), all.length - 1)); // an arrow drawn into a chat card hands it over
+        commit(tie(all, all.length - 1)); // an arrow drawn into a chat card hands it over
         if (shape.t === "shape") toast(`Snapped to ${shape.k === "poly" ? (shape.n === 3 ? "a triangle" : "a polygon") : shape.k === "rect" ? "a rectangle" : shape.k === "ellipse" ? "an ellipse" : `a${shape.k === "arrow" ? "n" : ""} ${shape.k}`}.`); // what it recognised
       }
       else if (!s.e && prefs.current.boardScribbleErase !== false && isScribble(s.p)) {
@@ -3147,7 +3192,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       guides.current = []; gaps.current = [];
       if (e.type === "pointercancel" || !drag.current.moved) { if (dup) { sel.current = []; setSelN(0); } redraw(); return; }
       const ix = keep[0];
-      commit(drag.current.end && drag.current.end !== 3 && keep.length === 1 ? ownArrow(bindEnds(after, ix, 8 / view.current.z), ix, drag.current.end === 1 ? "a" : "b") : after); // an end let go lands on what it was dropped on
+      commit(drag.current.end && drag.current.end !== 3 && keep.length === 1 ? tie(after, ix, drag.current.end === 1 ? "a" : "b") : after); // an end let go lands on what it was dropped on
       sel.current = keep; // the same items, moved or resized: still selected
       setSelN(keep.length);
       redraw();
@@ -3183,7 +3228,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (s.t === "frame") { commit([s, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); return; } // under what it frames
           const all = [...strokes.current, s];
           const link = s.t === "shape" && (s.k === "arrow" || s.k === "line") && tool !== "moment"; // a moment is an arc about its centre, free as the original's
-          commit(link ? ownArrow(bindEnds(all, all.length - 1, 8 / view.current.z), all.length - 1) : s.t === "dim" ? attachDim(all, all.length - 1, 8 / view.current.z) : all); // a dimension's ends stay on what they measure
+          commit(link ? tie(all, all.length - 1) : s.t === "dim" ? attachDim(all, all.length - 1, 8 / view.current.z) : all); // a dimension's ends stay on what they measure
           // A graph is always selected, so its window opens at once. The original keeps the tool in hand and selects nothing ("Keep drawing tool after each shape"); off, the new item is selected under the select tool.
           if (s.t === "graph" || (prefs.current.boardStickyTools === false && !(tool === "connector" || tool === "elbow"))) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
         }

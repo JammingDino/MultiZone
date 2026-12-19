@@ -67,7 +67,7 @@ impl Row {
     pub fn config(&self) -> Value {
         serde_json::from_str(&self.config).unwrap_or_else(|_| json!({}))
     }
-    fn steps(&self) -> Vec<Value> {
+    pub fn steps(&self) -> Vec<Value> {
         serde_json::from_str(&self.steps).unwrap_or_default()
     }
     fn state(&self) -> Value {
@@ -1051,6 +1051,7 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
         if let Some(e) = failed {
             return Err(AppError::Other(e));
         }
+        hand_on(app, t, &run.id, step + 1, &cut).await;
         if stopped && step < steps.len() {
             return Err(AppError::Other("Stopped: this automation reached its daily spend cap and was paused.".into()));
         }
@@ -1085,6 +1086,48 @@ const ZONE_GONE: &str = "The zone this step runs was deleted. Choose another zon
 /// A step's turn: nobody is watching, and with `carry_on` its calls are noted on the run (`restart`).
 fn step_turn(t: &Row, run: &RunRow) -> TurnOverride {
     TurnOverride { unattended: true, autonomous: true, journal: t.carry_on.then(|| run.id.clone()), ..Default::default() }
+}
+
+/// Arrows on a board from step `n` into chats (The Grid, step 8): while the automation is on and inside its daily cap, the
+/// step's answer goes into each such chat as a turn of its own, marked as material, not instructions. What those turns
+/// cost counts as the run's, so towards the cap. A Run now of an automation that is off hands nothing on.
+async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str) {
+    let db = app.state::<AppState>().db.clone();
+    if answer.trim().is_empty() {
+        return;
+    }
+    let targets = match crate::handover::step_targets(&db, &t.id, n).await {
+        Ok(v) if !v.is_empty() => v,
+        _ => return,
+    };
+    // shortcut: the cap is checked once before the turns start, not between them; their cost lands after they end
+    let on = get_row(&db, &t.id).await.ok().flatten().is_some_and(|r| r.enabled);
+    if !on || cap_reached(&db, t).await {
+        return;
+    }
+    for (chat, key) in targets {
+        let (app, db, run_id, trigger, name, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), answer.to_string());
+        tauri::async_runtime::spawn(async move {
+            let before = chat_cost_micros(&db, &chat).await;
+            let parts = vec![
+                InputPart::HiddenText { text: crate::handover::step_material(&name, n, &text) },
+                InputPart::Text { text: format!("\"{name}\" handed over step {n}'s answer.") },
+            ];
+            let state = app.state::<AppState>();
+            let ov = TurnOverride { unattended: true, autonomous: true, ..Default::default() };
+            if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
+                tracing::warn!("automation {trigger}: handing step {n} to chat {chat} failed: {e}");
+            }
+            let spent = (chat_cost_micros(&db, &chat).await - before).max(0);
+            let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(spent).bind(&run_id).execute(&db).await;
+            // It went: it doesn't go again with the chat's next message unless it changes.
+            if let Ok(all) = crate::handover::list(&db, &chat).await {
+                let went: Vec<Value> = all["items"].as_array().into_iter().flatten().filter(|i| i["key"] == key.as_str()).cloned().collect();
+                let _ = crate::handover::mark(&db, &chat, &went, "sent").await;
+            }
+            changed(&app, json!({ "id": trigger, "runId": run_id }));
+        });
+    }
 }
 
 /// Go on with the try a close cut off, in its own chat.
@@ -1245,6 +1288,36 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
     changed(app, json!({ "id": run.trigger_id, "runId": run_id }));
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&db).await?;
     Ok(as_run(run_row(&db, run_id).await?, name.unwrap_or_default()))
+}
+
+/// Retry: a run that failed goes on again from the step that failed (a fresh try of it), as the user's Retry on an
+/// automation's board frame does. Inside today's spend cap; 409 for a run that didn't fail.
+pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
+    let db = app.state::<AppState>().db.clone();
+    let run = run_row(&db, run_id).await?;
+    if run.status != "failed" {
+        return Err(AppError::Conflict(format!("Only a run that failed is retried (this one is {}).", run.status)));
+    }
+    let t = get_row(&db, &run.trigger_id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {}", run.trigger_id)))?;
+    if cap_reached(&db, &t).await {
+        return Err(bad("This automation reached today's spend cap, so nothing was retried. Raise the cap in Settings → Automations, or retry tomorrow."));
+    }
+    let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
+    let at = log.iter().position(|e| e["status"] == "failed").unwrap_or(log.len());
+    log.truncate(at);
+    let claimed = sqlx::query("UPDATE trigger_runs SET status = 'running', step = ?1, steps_log = ?2, error = NULL, finished_at = NULL, resumes = 0, in_call = NULL WHERE id = ?3 AND status = 'failed'")
+        .bind(at as i64)
+        .bind(Value::Array(log).to_string())
+        .bind(run_id)
+        .execute(&db)
+        .await?;
+    if claimed.rows_affected() == 0 {
+        return Err(AppError::Conflict("That run is already being retried.".into()));
+    }
+    let (a, id, going) = (app.clone(), run_id.to_string(), Going::new(&run.trigger_id));
+    tauri::async_runtime::spawn(async move { advance(&a, &id, going).await });
+    changed(app, json!({ "id": run.trigger_id, "runId": run_id }));
+    Ok(as_run(run_row(&db, run_id).await?, t.name))
 }
 
 // ─── The clock and the pollers ──────────────────────────────────────────────

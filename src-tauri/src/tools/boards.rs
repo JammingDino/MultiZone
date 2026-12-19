@@ -263,7 +263,7 @@ fn window_word(tab: &str) -> &'static str {
 
 pub(crate) fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" | "auto" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" | "math" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
@@ -359,6 +359,7 @@ pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> St
             "image" => out += &format!("#{i} image {}\n", r0(&rect_of(it).unwrap())),
             "chat" => out += &format!("#{i} chat card {}: {}\n", r0(&rect_of(it).unwrap()), it["chat"].as_str().and_then(|c| cards.get(c)).map_or("a private chat", String::as_str)),
             "goal" => out += &format!("#{i} goal frame {}: a goal's lead and sub-agents, laid out by the app\n", r0(&rect_of(it).unwrap())),
+            "auto" => out += &format!("#{i} automation frame {}: an automation's steps, laid out by the app\n", r0(&rect_of(it).unwrap())),
             "widget" => out += &format!("#{i} widget {}: {}, filled in by the app\n", r0(&rect_of(it).unwrap()), match it["kind"].as_str() { Some("chats") => "a list of chats", Some("needs") => "the chats that need the user", Some("spend") => "today's spend", Some("goal") => "a goal's progress", _ => "a kind this app doesn't know" }),
             "window" => out += &format!("#{i} window {}: {} window, shown by the app\n", r0(&rect_of(it).unwrap()), window_word(&s(it, "tab"))),
             "dim" => {
@@ -919,7 +920,7 @@ pub fn apply_edits(all: &mut [Value], edits: &[Value]) -> Result<Vec<usize>, Str
         if w.is_some() || h.is_some() {
             if w.is_some_and(|w| !(w > 0.0 && w <= 10_000.0)) || h.is_some_and(|h| !(h > 0.0 && h <= 10_000.0)) { return Err("w and h are between 0 and 10000".into()) }
             match kind.as_str() {
-                "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
+                "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" | "auto" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
                 "shape" if matches!(s(it, "k").as_str(), "rect" | "ellipse" | "diamond") => {
                     let (x, y) = (num(it, "x1").min(num(it, "x2")), num(it, "y1").min(num(it, "y2")));
                     let (ow, oh) = ((num(it, "x2") - num(it, "x1")).abs(), (num(it, "y2") - num(it, "y1")).abs());

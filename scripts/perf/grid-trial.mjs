@@ -24,6 +24,8 @@
 //              a line every 2 s), its files, its browser, the goals list and Automations, in turn. The processor is then
 //              also taken with the view on them (into the first, Esc, zoomed out --winzoom steps): at most 4 real, the rest
 //              pictures, as the page counts them
+//   --autos    (with --mode real) this many automation frames under the cards (The Grid, step 8), of one automation (made
+//              once: a run, a tick and an "only if" step), each its five nodes and the arrows between them
 //   --goal     (with --mode real) a goal frame of that goal under the cards, its sub-agents working as they are (The Grid, step 3)
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
 //   --paras    paragraphs already in each card (6, about 400 words; fewer: a card keeps only the end that shows)
@@ -81,10 +83,14 @@ const realItems = async () => {
   for (let i = 0; i < WINDOWS; i++) { const [tab, of] = WINDOW_TABS[i % WINDOW_TABS.length]; items.push({ t: "window", tab, ...(of ? { chat: winChat.id } : {}), x: (i % 2) * 600, y: winY + Math.floor(i / 2) * 460, w: 560, h: 420 }); }
   const goal = opt("goal");
   if (goal) items.push({ t: "goal", goal, x: 0, y: Math.ceil(CFG.n / 6) * 380 + 100, w: 2260, h: 900 });
+  if (+opt("autos", 0)) { // automation frames under the cards (The Grid, step 8), of one automation with an approval and a step
+    const name = "Grid trial automation", t = (await api("/triggers")).find((x) => x.name === name) ?? await api("/triggers", "POST", { name, kind: "webhook", zoneId: zone.id, prompt: "mix=2 tokens=200 delay=0 Digest", config: {}, steps: [{ type: "approval", message: "On?" }, { type: "run", prompt: "mix=2 tokens=200 delay=0 Again", if: { type: "contains", text: "a" } }] });
+    for (let i = 0; i < +opt("autos", 0); i++) items.push({ t: "auto", trigger: t.id, x: 0, y: winY + Math.ceil(WINDOWS / 2) * 460 + i * 480, w: 1950, h: 440 });
+  }
   return [...BOARDS.full.items(), ...items];
 };
 const FRAMES = REAL && argv.includes("--frames"), RUNNING = !argv.includes("--no-running");
-const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${FRAMES ? (RUNNING ? " in frames" : " in a frame") : ""}${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}${+opt("widgets", 0) ? `, ${opt("widgets")} widgets` : ""}${WINDOWS ? `, ${WINDOWS} windows` : ""}` : "Grid trial board";
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${FRAMES ? (RUNNING ? " in frames" : " in a frame") : ""}${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}${+opt("widgets", 0) ? `, ${opt("widgets")} widgets` : ""}${WINDOWS ? `, ${WINDOWS} windows` : ""}${+opt("autos", 0) ? `, ${opt("autos")} automations` : ""}` : "Grid trial board";
 const framed = async () => { // the cards realItems would place, but by a project frame's rule, and a frame of what is running
   const cards = (await realItems()).filter((i) => i.t === "chat");
   const project = (await api("/projects")).find((p) => p.name === "Grid trial") ?? (await api("/projects", "POST", { name: "Grid trial" }));
