@@ -24,6 +24,7 @@
 //              a line every 2 s), its files, its browser, the goals list and Automations, in turn. The processor is then
 //              also taken with the view on them (into the first, Esc, zoomed out --winzoom steps): at most 4 real, the rest
 //              pictures, as the page counts them
+//   --wintab   (with --windows) make every window one kind: terminals, files, goal, automations or browser
 //   --autos    (with --mode real) this many automation frames under the cards (The Grid, step 8), of one automation (made
 //              once: a run, a tick and an "only if" step), each its five nodes and the arrows between them
 //   --goal     (with --mode real) a goal frame of that goal under the cards, its sub-agents working as they are (The Grid, step 3)
@@ -65,6 +66,7 @@ if (REVIEWS) {
 }
 // Windows (step 7): one chat with a terminal that writes a line every 2 s, shown as a terminal, its files and its browser.
 const WINDOWS = REAL ? +opt("windows", 0) : 0, WINDOW_TABS = [["@ws:terminals", 1], ["@ws:files", 1], ["goal:all", 0], ["@settings:automations", 0], ["@ws:browser", 1]];
+if (opt("wintab")) { const k = WINDOW_TABS.find(([t]) => t.includes(opt("wintab"))); if (!k) throw new Error("--wintab is terminals, files, goal, automations or browser"); WINDOW_TABS.splice(0, WINDOW_TABS.length, k); } // every window of one kind
 const winChat = WINDOWS ? all.find((c) => c.title === "Grid window chat") ?? (await api("/chats", "POST", { title: "Grid window chat", zoneId: zone.id })) : null;
 if (winChat && !(await api(`/chats/${winChat.id}/terminals`)).some((t) => t.running)) await api(`/chats/${winChat.id}/terminals`, "POST", { name: "build", command: "i=0; while true; do i=$((i+1)); echo \"build step $i: compiled 12 files, 0 warnings\"; sleep 2; done" });
 const realItems = async () => {
@@ -90,7 +92,7 @@ const realItems = async () => {
   return [...BOARDS.full.items(), ...items];
 };
 const FRAMES = REAL && argv.includes("--frames"), RUNNING = !argv.includes("--no-running");
-const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${FRAMES ? (RUNNING ? " in frames" : " in a frame") : ""}${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}${+opt("widgets", 0) ? `, ${opt("widgets")} widgets` : ""}${WINDOWS ? `, ${WINDOWS} windows` : ""}${+opt("autos", 0) ? `, ${opt("autos")} automations` : ""}` : "Grid trial board";
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${FRAMES ? (RUNNING ? " in frames" : " in a frame") : ""}${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}${+opt("widgets", 0) ? `, ${opt("widgets")} widgets` : ""}${WINDOWS ? `, ${WINDOWS} windows${opt("wintab") ? " " + opt("wintab") : ""}` : ""}${+opt("autos", 0) ? `, ${opt("autos")} automations` : ""}` : "Grid trial board";
 const framed = async () => { // the cards realItems would place, but by a project frame's rule, and a frame of what is running
   const cards = (await realItems()).filter((i) => i.t === "chat");
   const project = (await api("/projects")).find((p) => p.name === "Grid trial") ?? (await api("/projects", "POST", { name: "Grid trial" }));
@@ -219,10 +221,22 @@ const pct = (v, p) => [...v].sort((a, b) => a - b)[Math.max(0, Math.ceil(p * v.l
 const stats = (v) => v.length ? { frames: v.length, p50: pct(v, 0.5), p95: pct(v, 0.95), p99: pct(v, 0.99), max: Math.max(...v), over: +((100 * v.filter((g) => g > BUDGET).length) / v.length).toFixed(1) } : null;
 const show = (s) => (s ? `${String(s.frames).padStart(5)} frames  p50 ${s.p50.toFixed(2)}  p95 ${s.p95.toFixed(2)}  p99 ${s.p99.toFixed(2)}  max ${s.max.toFixed(1)}  over 4.17 ms ${s.over}%` : "none");
 
+// The page's busy time over a still stretch, from a trace: tasks, timers and the functions that ran, by their own and nested time.
+const traced = async (c, name) => {
+  await c.evaluate(`(() => { const n = (window.__mut = {}), d = (e) => { let o = ""; for (let i = 0; e && e.nodeType && i < 3; i++, e = e.parentElement) o += (e.tagName || "#") + "." + String(e.className?.baseVal ?? e.className ?? "").split(" ").slice(0, 2).join(".") + " < "; return o; };
+    window.__mo?.disconnect(); window.__mo = new MutationObserver((l) => { for (const m of l) { const k = m.type + (m.attributeName ? " " + m.attributeName : "") + " " + d(m.target); n[k] = (n[k] ?? 0) + 1; } }); window.__mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); })()`);
+  const stop = await c.trace(false, ["devtools.timeline"]); await sleep(8000); const ev = await stop(), by = new Map(), fns = new Map(), add = (m, k, us) => { const r = m.get(k) ?? { ms: 0, n: 0 }; r.ms += us / 1000; r.n++; m.set(k, r); };
+  for (const e of ev) if (e.ph === "X" && e.dur) { add(by, e.name, e.dur); if (e.name === "FunctionCall") { const d = e.args?.data ?? {}; add(fns, `${d.functionName || "(anon)"} ${String(d.url ?? "").split("/").slice(-2).join("/")}:${d.lineNumber}`, e.dur); } }
+  const mut = JSON.parse(await c.evaluate("window.__mo.disconnect(), JSON.stringify(window.__mut)")); console.log(`DOM changes in 8 s, ${name}:`);
+  for (const [k, v] of Object.entries(mut).sort((a, b) => b[1] - a[1]).slice(0, 8)) console.log(`  ${String(v).padStart(5)}  ${k.slice(0, 200)}`);
+  console.log(`trace, ${name}, 8 s (busy ms, count):`);
+  for (const k of ["RunTask", "TimerFire", "FunctionCall", "FireAnimationFrame", "UpdateLayoutTree", "Layout", "PrePaint", "Paint", "XHRReadyStateChange", "ResourceReceiveResponse", "EventDispatch", "RunMicrotasks"]) if (by.has(k)) console.log(`  ${by.get(k).ms.toFixed(1).padStart(8)} ms x${String(by.get(k).n).padStart(5)}  ${k}`);
+  for (const [k, v] of [...fns].sort((a, b) => b[1].ms - a[1].ms).slice(0, 10)) console.log(`  ${v.ms.toFixed(1).padStart(8)} ms x${String(v.n).padStart(5)}  fn ${k}`);
+};
 async function open(capped, cpu = CPU) {
   const b = await browser({ ...SCREENS[SCREEN], cpu, capped });
   await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: ENV.api, token: ENV.token }))})}catch{}` });
-  await b.cdp("Page.navigate", { url: ENV.api + "/" }); await sleep(3000);
+  await b.cdp("Page.navigate", { url: (opt("ui") ?? ENV.api) + "/" }); await sleep(3000);
   await api("/layout/show", "POST", { tab: `board:${board.id}`, show: "tab" });
   for (let i = 0; i < 100 && !(await b.evaluate(`!!document.querySelector('[data-board-tab="${board.id}"] canvas')?.width`)); i++) await sleep(100);
   await sleep(2000);
@@ -302,16 +316,18 @@ if (!argv.includes("--no-cpu")) {
   if (REAL) { // the cards are part of the board: still, then with their chats writing
     await addCards(c);
     await measure(`board with ${CFG.n} cards, still`);
+    if (argv.includes("--prof")) await traced(c, "board, still");
     talk(); await sleep(1500);
     await measure(`cards, ${CFG.writing} writing`);
     if (WINDOWS) { // the view on the windows: into the first (it glides up), Esc, then out a little so several are in sight
       await hush(); await sleep(1500);
-      await api(`/boards/${board.id}/cards/open`, "POST", { tab: "@ws:terminals", chat: winChat.id }); await sleep(1500);
+      await api(`/boards/${board.id}/cards/open`, "POST", { tab: WINDOW_TABS[0][0], ...(WINDOW_TABS[0][1] ? { chat: winChat.id } : {}) }); await sleep(1500);
       await ck("Escape"); await sleep(300);
       for (let i = 0; i < +opt("winzoom", 2); i++) { await ck("-", "Minus", 2); await sleep(200); }
       await sleep(7000); // the first seconds after a zoom take pictures and drop what left the view: measure once it is still
       const seen = await c.evaluate(`JSON.stringify({ real: document.querySelectorAll('.mz-gc-live[data-tab="1"][data-shown="1"]').length, pictures: [...document.querySelectorAll('.mz-wn')].filter((e) => e.style.display !== "none" && e.style.visibility !== "hidden" && e.querySelector('.mz-wn-shot')).length, waiting: [...document.querySelectorAll('.mz-wn')].filter((e) => e.style.display !== "none" && e.style.visibility !== "hidden" && !e.querySelector('.mz-wn-shot')).length, moving: document.getAnimations().filter((a) => a.playState === "running").length, movingInPictures: document.getAnimations().filter((a) => a.playState === "running" && a.effect?.target?.closest?.('.mz-wn-shot')).length })`);
       console.log("windows in the view:", seen);
+      if (argv.includes("--prof")) await traced(c, "windows in view, first 8 s"); // what the page does while they sit still
       await measure("windows in view, still");
       talk(); await sleep(1500);
       await measure(`windows in view, ${CFG.writing} writing`);
