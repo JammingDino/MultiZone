@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Flag, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
+import { Flag, List, Bell, CircleDollarSign, LayoutDashboard, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useApp } from "@/store/app";
@@ -62,7 +62,7 @@ import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handove
 import { handoverParts } from "@/components/Chat/Handover";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, chatsByState, goalSize, needsOrder, onCards, overCards, readingView } from "@/lib/gridCards";
+import { CARD_RADIUS, WIDGET_SIZE, chatsByState, goalSize, needsOrder, onCards, overCards, readingView } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { ChatInCard } from "@/components/Chat/ChatPanel";
@@ -70,7 +70,7 @@ import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
-import type { AppSettings, Board, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
+import type { AppSettings, Board, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, WidgetFilter, WidgetKind } from "@/lib/types";
 const ReviewBody = part(() => import("./ReviewCards").then((m) => m.ReviewBody)); // what waits for your yes, beside its card (The Grid, step 5)
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
@@ -1428,6 +1428,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw: () => redraw(),
       reviews: setReviewCards,
       look: (b) => { const cv = canvasRef.current, to = cv && readingView(b, cv.clientWidth, cv.clientHeight, view.current); if (to) go(to, 110); },
+      widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
     });
     cards.current = c;
     redraw();
@@ -1529,6 +1530,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     commit([...strokes.current, { t: "goal", goal: g.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     setNote(`Put "${g.title}" on the board`);
+  };
+  /** Puts a widget on the board with its top-left at (x, y): a list of chats, what needs you, today's spend or a goal's progress. */
+  const putWidget = (kind: WidgetKind, filter: WidgetFilter | undefined, x: number, y: number) => {
+    const [w, h] = WIDGET_SIZE[kind] ?? [380, 320];
+    commit([...strokes.current, { t: "widget", kind, ...(filter ? { filter } : {}), x: Math.round(x), y: Math.round(y), w, h }]);
+    sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number) => {
@@ -2399,6 +2406,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("What's running now", Activity, () => fillHere("running", null, c.bx, c.by)),
         ...[...useApp.getState().projects].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12).map((p) => A(p.name || "Untitled project", Folder, () => fillHere("project", p.id, c.bx, c.by))),
       ] }, { k: "title", text: "New chats join it; cards you move or remove stay as you left them" }],
+      widgets: [{ k: "title", text: "Put a widget here" }, { k: "rows", items: [
+        A("Chats", List, () => putWidget("chats", undefined, c.bx, c.by), { hint: "Filter it on the widget" }),
+        A("Needs you", Bell, () => putWidget("needs", undefined, c.bx, c.by)),
+        A("Today's spend", CircleDollarSign, () => putWidget("spend", undefined, c.bx, c.by)),
+      ] }, { k: "title", text: "A goal's progress" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 8).map((g) => A(g.title || "Untitled goal", Flag, () => putWidget("goal", { goal: g.id }, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }],
       goals: [{ k: "title", text: "Show a goal here, in detail" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 12).map((g) => A(g.title || "Untitled goal", Flag, () => putGoal(g, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
@@ -2415,7 +2427,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
         A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
         A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
-        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem, { label: "A frame that fills itself…", Icon: LayoutGrid, sub: "fills" } as MenuItem]),
+        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem, { label: "A frame that fills itself…", Icon: LayoutGrid, sub: "fills" } as MenuItem, { label: "Put a widget here…", Icon: LayoutDashboard, sub: "widgets" } as MenuItem]),
         A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
         A("New page here", FileText, () => addPage()),
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),

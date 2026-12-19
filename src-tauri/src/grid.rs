@@ -292,6 +292,18 @@ pub async fn make(db: &SqlitePool, running: &HashSet<String>) -> AppResult<Value
         fill(db, running, &id, &json!({ "rule": rule, "id": key, "x": x, "y": y })).await?;
         x += COLUMN_W + 60.0;
     }
+    // Its widgets (step 7): what needs you and today's spend, in a column left of the rest. Asked again, the ones there stay.
+    let all = boards::get(db, &id).await?.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let ours = |i: &&Value| i["t"] == "widget" && (i["kind"] == "needs" || i["kind"] == "spend");
+    let wx = all.iter().find(ours).map(|i| n(i, "x")).unwrap_or_else(|| crate::tools::boards::extent(&all).map_or(40.0, |e| e[0]) - 380.0 - 80.0);
+    let mut wy = 40.0;
+    for kind in ["needs", "spend"] {
+        let h = boards::WIDGETS.iter().find(|(k, _)| *k == kind).map_or(300.0, |(_, s)| s.1);
+        if !all.iter().any(|i| i["t"] == "widget" && i["kind"] == kind) {
+            boards::add_widget(db, &id, kind, &Value::Null, &json!({ "x": wx, "y": wy, "w": 380.0 })).await?;
+        }
+        wy += h + 40.0;
+    }
     Ok(json!({ "board": boards::get(db, &id).await?, "made": made }))
 }
 
@@ -442,6 +454,11 @@ mod tests {
         assert_eq!(again["made"], false);
         assert_eq!(again["board"]["id"], out["board"]["id"]);
         assert_eq!(again["board"]["items"].as_array().unwrap().iter().filter(|i| rule_of(i).is_some()).count(), 3);
+        // With what needs you and today's spend, left of the frames, once.
+        let widgets: Vec<&Value> = again["board"]["items"].as_array().unwrap().iter().filter(|i| i["t"] == "widget").collect();
+        assert_eq!(widgets.iter().map(|w| w["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["needs", "spend"]);
+        let frames_x = out["board"]["items"].as_array().unwrap().iter().filter(|i| i["t"] != "widget").map(|i| n(i, "x")).fold(f64::MAX, f64::min);
+        assert!(widgets.iter().all(|w| n(w, "x") + n(w, "w") < frames_x), "never over a frame");
         // The agent's tool makes the same, and never starts a chat to do it.
         let chats: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats").fetch_one(&db).await.unwrap();
         let (res, board) = tool(&json!({ "rule": "project", "id": "house", "title": "House work" }), &db, &HashSet::new(), "free").await.unwrap();

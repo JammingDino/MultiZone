@@ -1,4 +1,4 @@
-import type { BoardChat, BoardItem } from "./types";
+import type { BoardChat, BoardItem, BoardWidget, UsageDay, WidgetFilter } from "./types";
 import { bounds } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
@@ -131,10 +131,10 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
  * chat card an empty "Private chat" box, unless it was given its name to show (an export that includes the chats).
  */
 export function pictureItems(items: BoardItem[]): BoardItem[] {
-  if (!items.some((it) => it.t === "chat" || it.t === "goal" || (it.t === "image" && it.from))) return items;
+  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || (it.t === "image" && it.from))) return items;
   // shortcut: a goal frame is always a private box in a picture, even when the chats are included; draw its cards once asked
   const shown = new Set(items.flatMap((it) => (it.t === "chat" && it.title !== undefined ? [it.chat] : []))); // an agent's picture shows when its chat does
-  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
 }
 
 // ── Step 2: cards you use (the real chat inside a card) ──
@@ -166,7 +166,7 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
 export function overCards(items: BoardItem[]): { items: number[]; cards: number[] } {
   const cards: number[] = [], out: number[] = [];
   items.forEach((it, i) => {
-    if (it.t === "chat") { cards.push(i); return; }
+    if (it.t === "chat" || it.t === "widget") { cards.push(i); return; }
     if (!cards.length || it.t === "frame" || it.t === "goal") return;
     const b = bounds(it);
     if (cards.some((k) => { const c = items[k] as BoardChat; return b[0] < c.x + c.w && b[2] > c.x && b[1] < c.y + c.h && b[3] > c.y; })) out.push(i);
@@ -312,3 +312,67 @@ export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box
   }
   return out;
 }
+
+// ── Step 7: widgets ──
+// A widget on a board ({t: "widget", kind, filter}) is a card the window fills in from the app: a list of chats filtered by
+// zone, project, state and words; the chats that need you; today's spend; a goal's progress. Nothing of what it shows is
+// stored. components/Board/chatCards.ts puts it on screen, at most `gridCardUpdatesPerSecond` times a second.
+
+/** A widget's size when none is given, by kind: tall enough for the rows it lists. */
+export const WIDGET_SIZE: Record<string, [number, number]> = { chats: [380, 460], needs: [380, 320], spend: [320, 200], goal: [380, 210] };
+/** Its name in its head. */
+export function widgetTitle(w: Pick<BoardWidget, "kind" | "filter">, names: { zone?: string; project?: string; goal?: string } = {}): string {
+  const f = w.filter ?? {};
+  switch (w.kind) {
+    case "needs": return "Needs you";
+    case "spend": return "Today's spend";
+    case "goal": return names.goal || "A goal";
+    case "chats": {
+      const of = names.project || names.zone;
+      const st = f.state === "needs" ? "Needing you" : f.state === "working" ? "Working" : f.state === "done" ? "Done" : "";
+      return [st || "Chats", of ? `in ${of}` : "", f.q ? `with "${f.q}"` : ""].filter(Boolean).join(" ");
+    }
+    default: return "Widget";
+  }
+}
+
+/** A chat as a widget's list has it: its name, where it is and how it is doing (gridCards stateOf). */
+export interface WidgetChat { id: string; title: string; zoneId: string | null; projectId: string | null; updatedAt: number; state: CardState; word: string }
+/** Which of a widget's three states a chat is in: needs you, working, or done (anything else that is there to open). */
+export const stateGroup = (s: CardState): "needs" | "working" | "done" | null => (s === "needs" ? "needs" : s === "working" ? "working" : s === "done" || s === "idle" || s === "finished" || s === "failed" ? "done" : null);
+
+/**
+ * The chats a list widget shows, by its filter: in the zone and project, in the state, with every word in the name (any
+ * case). Those that need you first, then those working, then the rest; newest first in each. Deleted, locked and guests'
+ * private chats never show (a locked chat's name stays behind its lock).
+ */
+export function widgetRows(f: WidgetFilter | undefined, chats: WidgetChat[]): WidgetChat[] {
+  const words = (f?.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const rank = (c: WidgetChat) => (c.state === "needs" ? 0 : c.state === "working" ? 1 : 2);
+  return chats.filter((c) => {
+    const g = stateGroup(c.state);
+    if (!g || (f?.state && g !== f.state)) return false;
+    if (f?.zone && c.zoneId !== f.zone) return false;
+    if (f?.project && c.projectId !== f.project) return false;
+    const name = c.title.toLowerCase();
+    return words.every((w) => name.includes(w));
+  }).sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
+}
+
+/** Today's spend from the usage history's days: the total, how many requests, and the zones that spent most (at most 3). */
+export function spendToday(days: UsageDay[], today: string): { total: number; requests: number; priced: boolean; zones: { name: string; cost: number }[] } {
+  const rows = days.filter((d) => d.day === today);
+  const by = new Map<string, number>();
+  let total = 0, requests = 0, priced = false;
+  for (const d of rows) {
+    requests += d.requests;
+    if (d.cost == null) continue;
+    priced = true; total += d.cost;
+    const k = d.zoneName || "Other";
+    by.set(k, (by.get(k) ?? 0) + d.cost);
+  }
+  const zones = [...by].map(([name, cost]) => ({ name, cost })).filter((z) => z.cost > 0).sort((a, b) => b.cost - a.cost).slice(0, 3);
+  return { total, requests, priced, zones };
+}
+/** The local day as the usage history names it (YYYY-MM-DD). */
+export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

@@ -1564,6 +1564,59 @@ html.glass .mz-splash-tile {
 /* A goal's card: whose it is, its tries and spend. A finished sub-agent is a small grey card: its name and a tick. */
 .mz-gc-meta { font-size: 11.5px; color: var(--gc-word); opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .mz-gc-meta:empty, .mz-gc[data-lv="0"] .mz-gc-meta { display: none; }
+/* Step 7: widgets. The same card as a chat's (its colours, corners and type), holding a list, a figure or a goal's progress.
+   Rows are 30 px on screen at any zoom (the widget lists fewer as it gets smaller); far out, only its name. */
+.mz-wg { padding: 10px 10px 8px 12px; }
+.mz-wg-icon { display: inline-flex; color: var(--gc-word); flex-shrink: 0; }
+.mz-wg-count { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--gc-word); font-variant-numeric: tabular-nums; padding-right: 2px; }
+.mz-wg-count:empty { display: none; }
+.mz-wg-list { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin-top: 6px; }
+.mz-wg[data-lv="0"] { padding: 4px 8px; justify-content: center; }
+.mz-wg[data-lv="0"] .mz-wg-list { display: none; }
+.mz-wg[data-lv="0"] .mz-gc-title { font-size: 12px; }
+.mz-wg[data-lv="0"] .mz-wg-icon, .mz-wg[data-lv="0"]:not([data-kind="needs"]) .mz-wg-count { display: none; } /* far out: its name first */
+.mz-wg[data-lv="1"] .mz-wg-big { font-size: 20px; }
+.mz-wg[data-lv="1"] .mz-wg-line { font-size: 11.5px; }
+.mz-wg-row {
+  pointer-events: auto; flex-shrink: 0; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 6px; margin: 0 -6px;
+  border-radius: 7px; color: var(--gc-text); background: transparent; text-align: left; font: inherit; min-width: 0;
+}
+.mz-wg-row:hover { background: color-mix(in srgb, var(--gc-edge) 22%, transparent); }
+.mz-wg-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.mz-wg-name { flex: 1 1 auto; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg-word { flex: 0 1 auto; max-width: 52%; font-size: 12px; color: var(--gc-word); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg[data-lv="1"] .mz-wg-word { display: none; }
+.mz-wg[data-kind="needs"] .mz-wg-row { height: 30px; }
+.mz-wg-row[data-state="needs"] .mz-wg-word { color: #f0b45a; }
+.mz-wg[data-tone="needs"] .mz-wg-row[data-state="needs"] .mz-wg-word { color: var(--gc-word); }
+.mz-wg-more, .mz-wg-empty { flex-shrink: 0; font-size: 12px; color: var(--gc-word); opacity: .8; padding: 6px 0 0; }
+.mz-wg-empty { padding: 10px 0; }
+.mz-wg-big { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; margin: 2px 0 2px; }
+.mz-wg-line { display: flex; gap: 8px; font-size: 12.5px; color: var(--gc-word); padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
+.mz-wg-big + .mz-wg-line { margin-bottom: 6px; }
+.mz-wg-num { margin-left: auto; color: var(--gc-text); font-variant-numeric: tabular-nums; }
+.mz-wg-bar { flex-shrink: 0; height: 6px; border-radius: 99px; margin: 4px 0 10px; background: color-mix(in srgb, var(--gc-edge) 35%, transparent); overflow: hidden; }
+.mz-wg-fill { height: 100%; border-radius: inherit; background: var(--gc-word); }
+.mz-wg .mz-gc-btn { align-self: flex-start; margin-top: auto; }
+.mz-wg-filter { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.mz-wg-states { display: flex; gap: 4px; flex-wrap: nowrap; overflow: hidden; }
+.mz-wg-chip {
+  pointer-events: auto; flex-shrink: 0; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 12px; font-weight: 500;
+  color: var(--gc-word); background: transparent; border: 1px solid color-mix(in srgb, var(--gc-edge) 60%, transparent);
+}
+.mz-wg-chip[aria-pressed="true"] { color: var(--gc-fill); background: var(--gc-text); border-color: var(--gc-text); }
+.mz-wg-chip:hover:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--gc-edge) 22%, transparent); }
+.mz-wg-picks { display: flex; gap: 4px; min-width: 0; }
+.mz-wg-q, .mz-wg-pick {
+  pointer-events: auto; min-width: 0; height: 26px; border-radius: 7px; font: 12px var(--font-family, system-ui, sans-serif); color: var(--gc-text);
+  background: color-mix(in srgb, var(--gc-edge) 14%, transparent); border: 1px solid color-mix(in srgb, var(--gc-edge) 55%, transparent); outline: none;
+}
+.mz-wg-q { flex: 1.4 1 0; padding: 0 8px; user-select: text; }
+.mz-wg-q::placeholder { color: var(--gc-word); opacity: .8; }
+.mz-wg-pick { flex: 1 1 0; padding: 0 4px; text-overflow: ellipsis; }
+.mz-wg-pick option { color: initial; background: initial; }
+.mz-wg-q:focus, .mz-wg-pick:focus-visible, .mz-wg-chip:focus-visible { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
+@media (pointer: coarse) { .mz-wg-row { height: 40px; } .mz-wg-chip { height: 32px; padding: 0 12px; } .mz-wg-q, .mz-wg-pick { height: 34px; } }
 .mz-gc[data-state="finished"] .mz-gc-body, .mz-gc[data-state="finished"] .mz-gc-dot { display: none; }
 .mz-gc[data-state="finished"] { padding-top: 8px; padding-bottom: 8px; }
 .mz-gc[data-state="finished"] .mz-gc-title { font-weight: 550; }

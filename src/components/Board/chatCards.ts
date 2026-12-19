@@ -15,8 +15,8 @@ import { useApp } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
-import type { BoardChat, BoardGoal, BoardItem } from "@/lib/types";
-import { CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, money, stateOf, subState, tailOf, toolWord, type Block, type CardState } from "@/lib/gridCards";
+import type { BoardChat, BoardGoal, BoardItem, BoardWidget, WidgetFilter } from "@/lib/types";
+import { CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, localDay, money, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, type Block, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { STATUS_LABEL, cardOpen, type GoalCard, type GoalDetail } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -66,6 +66,8 @@ type Box = { x: number; y: number; w: number; h: number };
 interface Rev extends Box { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1 }
 /** A review card big enough to answer on: the board puts the chat's own approval, question, review queue or goal card into `body`. */
 export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; body: HTMLDivElement }
+/** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`. */
+interface WidgetEl { key: string; it: BoardWidget; z: number; el: HTMLDivElement; title: HTMLSpanElement; count: HTMLSpanElement; bar: HTMLDivElement | null; list: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1 | 2; sw: number; sh: number; drawn: string }
 interface Live { key: string; chat: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string; mounted: boolean }
 
 const SETTLE_MS = 100;
@@ -138,6 +140,30 @@ function goalFor(id: string): { g: GoalDetail | null; gone: boolean } {
   return e ?? { g: null, gone: false };
 }
 
+// ── Today's spend (step 7), read once for every board that shows it and again a moment after a chat stops writing ──
+let spend: { day: string; v: ReturnType<typeof spendToday> | null; asked: boolean; stale: boolean } | null = null;
+const spendWatch = new Set<() => void>();
+function spendNow(): ReturnType<typeof spendToday> | null {
+  const day = localDay();
+  if (spend && spend.day === day && (!spend.stale || spend.asked)) return spend.v;
+  // shortcut: the day turns over only when something else redraws the widget after midnight; add a timer if that matters
+  const was = spend?.v ?? null;
+  spend = { day, v: was, asked: true, stale: false };
+  api.usageHistory(1).then((h) => { spend = { day, v: spendToday(h.daily, day), asked: false, stale: false }; spendWatch.forEach((f) => f()); }, () => { if (spend) spend.asked = false; });
+  return was;
+}
+let spendSoon = 0;
+/** A chat stopped writing: what it spent is in the history a moment later. */
+function spendStale() { window.clearTimeout(spendSoon); spendSoon = window.setTimeout(() => { if (spend) { spend.stale = true; spendWatch.forEach((f) => f()); } }, 1500); }
+
+const COARSE = window.matchMedia("(pointer: coarse)");
+/** Each widget's mark in its head (paths in a 16 px box): a list, a bell, a coin, a flag. */
+const WIDGET_ICON: Record<string, string> = {
+  chats: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>',
+  needs: '<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3z"/><path d="M6.8 14.2a1.4 1.4 0 0 0 2.4 0"/>',
+  spend: '<circle cx="8" cy="8" r="5.8"/><path d="M9.8 6.2c-.3-.6-1-1-1.8-1-1 0-1.8.6-1.8 1.4 0 1.9 3.7 1 3.7 2.9 0 .8-.8 1.4-1.9 1.4-.8 0-1.6-.4-1.9-1M8 4v1.2M8 10.9V12"/>',
+  goal: '<path d="M3.5 14V2.5M3.5 3h8l-1.6 2.6L11.5 8.2h-8"/>',
+};
 const same = (a: View | null, b: View | null) => !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
@@ -188,7 +214,12 @@ export class ChatCards {
   private goalEls = new Map<string, GoalEl>();
   private expanded = new WeakMap<BoardItem[], { v: number; out: BoardItem[] }>();
   private subs = new WeakMap<BoardGoal, { v: number; cards: BoardChat[] }>();
-  private onGoal = () => this.opts.redraw?.();
+  private onGoal = () => { this.opts.redraw?.(); if (this.widgets.size) { this.wDirty = true; this.kick(); } };
+  private widgets = new Map<string, WidgetEl>();
+  /** The store moved on in a way a widget shows since the widgets were last drawn; drawn at most `gridCardUpdatesPerSecond`. */
+  private wDirty = false; private wAt = -1e9;
+  private wSeen: unknown[] = [];
+  private wStreaming = new Set<string>();
 
   constructor(private host: HTMLDivElement, private opts: {
     open: (chat: string) => void;
@@ -209,9 +240,14 @@ export class ChatCards {
     reviews?: (cards: ReviewCard[]) => void;
     /** A review card too small to read was pressed: bring box `b` (board units) up to reading size. */
     look?: (b: Box) => void;
+    /** A widget's filter was changed on it: the board saves `filter` into item `it`. */
+    widget?: (it: BoardWidget, filter: WidgetFilter) => void;
   }) {
     goalWatch.add(this.onGoal);
     this.unsub.push(() => goalWatch.delete(this.onGoal));
+    const onSpend = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
+    spendWatch.add(onSpend);
+    this.unsub.push(() => spendWatch.delete(onSpend));
     const onStaged = () => { this.revSig = ""; this.changed(); };
     stagedWatch.add(onStaged);
     this.unsub.push(() => stagedWatch.delete(onStaged));
@@ -220,6 +256,7 @@ export class ChatCards {
       if (s.activeChatId !== p.activeChatId && s.activeChatId && this.has(s.activeChatId)) { markSeen(s.activeChatId); this.changed(); }
     }));
     this.unsub.push(useChatLocks.subscribe(() => this.changed()));
+    this.unsub.push(useApp.subscribe((s, p) => { if (this.widgets.size && (s.zones !== p.zones || s.projects !== p.projects)) { this.wDirty = true; this.kick(); } }));
   }
 
   /**
@@ -258,9 +295,9 @@ export class ChatCards {
     if (this.asleep) return;
     if (lightPaper !== this.light) { this.light = lightPaper; for (const c of this.cards.values()) { c.drawn = ""; this.tone(c); } }
     if (W !== this.W || H !== this.H) { this.W = W; this.H = H; this.moved = performance.now(); this.kick(); }
-    if (!this.L && items !== this.items && items.some((it) => it.t === "goal")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
+    if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
     if (items !== this.items) this.setItems(items);
-    if (!this.cards.size && !this.goalEls.size) return;
+    if (!this.cards.size && !this.goalEls.size && !this.widgets.size) return;
     if (!same(this.V, v)) {
       this.V = { ...v };
       this.moved = performance.now();
@@ -275,6 +312,7 @@ export class ChatCards {
     }
     if (this.goalEls.size && (where || this.goalHeld)) { this.goalHeld = !!where; this.placeGoals(where); }
     if (this.revs.size && (where || this.revHeld)) { this.revHeld = !!where; this.placeReviews(where); }
+    if (this.widgets.size && (where || this.wHeld)) { this.wHeld = !!where; this.placeWidgets(where); }
     if (this.live.length) this.placeLive(false);
   }
 
@@ -288,6 +326,7 @@ export class ChatCards {
   destroy() {
     this.unsub.forEach((u) => u());
     this.goalEls.clear();
+    this.widgets.clear();
     this.revs.clear();
     this.live = []; this.entered = null;
     cancelAnimationFrame(this.raf); window.clearTimeout(this.timer);
@@ -315,8 +354,17 @@ export class ChatCards {
     this.items = items;
     const nth = new Map<string, number>(), keep = new Set<string>(), fresh: string[] = [];
     let moved = 0;
-    const keepG = new Set<string>();
+    const keepG = new Set<string>(), keepW = new Set<string>();
     items.forEach((it, z) => {
+      if (it.t === "widget") {
+        const key = `w|${keepW.size}`;
+        keepW.add(key);
+        const w = this.widgets.get(key) ?? this.makeWidget(key, it, z);
+        if (w.it !== it) { w.it = it; w.drawn = ""; this.wDirty = true; this.wAt = -1e9; } // its filter changed: shown at once
+        if (w.z !== z) { w.z = z; w.el.style.zIndex = String(z); }
+        this.widgets.set(key, w);
+        return;
+      }
       if (it.t === "goal") {
         const n = nth.get("g:" + it.goal) ?? 0; nth.set("g:" + it.goal, n + 1);
         const key = `g:${it.goal}|${n}`;
@@ -344,7 +392,9 @@ export class ChatCards {
     });
     for (const [k, c] of this.cards) if (!keep.has(k)) { c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
     for (const [k, g] of this.goalEls) if (!keepG.has(k)) { g.el.remove(); this.goalEls.delete(k); }
+    for (const [k, w] of this.widgets) if (!keepW.has(k)) { w.el.remove(); this.widgets.delete(k); }
     if (this.goalEls.size) this.placeGoals();
+    if (this.widgets.size) this.placeWidgets();
     if (this.live.some((l) => !keep.has(l.key))) { for (const l of this.live.filter((l) => !keep.has(l.key))) this.dropLive(l); this.emitLive(); }
     if (this.live.length) this.liveMoved = true;
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
@@ -436,6 +486,7 @@ export class ChatCards {
 
   /** The store moved on: each card whose chat changed is drawn again, within its rate. */
   private changed() {
+    if (this.widgets.size) this.widgetsChanged();
     if (!this.cards.size) { this.syncReviews(); return; }
     const s = useApp.getState(), unlocked = useChatLocks.getState().unlocked, byId = new Map(s.chats.map((c) => [c.id, c]));
     const needing: Needing[] = [];
@@ -727,6 +778,177 @@ export class ChatCards {
     if (z * 30 >= 8) e.append(endN);
   }
 
+  // ── Widgets (step 7) ──
+
+  private wHeld = false;
+
+  /** What of the store a widget shows moved on (not every new word written: only a chat starting, stopping or changing
+   * tool, a name, an approval or question, a lock): the widgets are drawn again, within the rate. */
+  private widgetsChanged() {
+    const s = useApp.getState(), now = new Set<string>();
+    let sig = "";
+    for (const [id, st] of Object.entries(s.streamingByChat)) if (st) { now.add(id); sig += `${id}:${st.runningTool ?? st.pendingTools?.at(-1)?.name ?? ""}:${st.content ? 1 : 0},`; }
+    for (const id of this.wStreaming) if (!now.has(id)) { spendStale(); break; } // a turn ended: today's spend moved
+    this.wStreaming = now;
+    const seen = [s.chats, s.pendingApprovalByChat, s.questionsByChat, useChatLocks.getState().unlocked, sig, s.activeChatId];
+    if (seen.every((v, i) => v === this.wSeen[i])) return;
+    this.wSeen = seen;
+    this.wDirty = true;
+    this.kick();
+  }
+
+  private makeWidget(key: string, it: BoardWidget, z: number): WidgetEl {
+    const e = el("div", "mz-gc mz-wg"), head = el("div", "mz-gc-head"), icon = el("span", "mz-wg-icon"), title = el("span", "mz-gc-title"), count = el("span", "mz-wg-count"), list = el("div", "mz-wg-list");
+    icon.setAttribute("aria-hidden", "true");
+    head.append(icon, title, count);
+    e.append(head, list);
+    e.style.zIndex = String(z);
+    e.style.display = "none"; // until it is placed near the view
+    e.setAttribute("role", "region");
+    // The wheel moves the board (a widget lists only what fits); two fingers too, never the page.
+    e.addEventListener("wheel", (ev) => { ev.preventDefault(); this.opts.wheel?.(ev); }, { passive: false });
+    for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) e.addEventListener(t, this.twoFingers, { passive: false });
+    return { key, it, z, el: e, title, count, bar: null, list, L: null, lv: -1, sw: 0, sh: 0, drawn: "" };
+  }
+
+  /** Each widget over the board in the current layer; drawn again when its size on screen changed much. */
+  private placeWidgets(where?: (it: BoardItem) => BoardItem) {
+    const L = this.L;
+    if (!L) return;
+    for (const w of this.widgets.values()) {
+      if (w.L !== L) { L.el.append(w.el); w.L = L; }
+      const S = L.S, f = (where ? where(w.it) : w.it) as BoardWidget, st = w.el.style;
+      const sx = S.x + f.x * S.z, sy = S.y + f.y * S.z, sw = f.w * S.z, sh = f.h * S.z;
+      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
+      st.display = "";
+      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
+      st.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4).toFixed(1)}px`;
+      const lv = sw < 120 || sh < 60 ? 0 : sw >= 260 && sh >= 200 ? 2 : 1;
+      if (lv !== w.lv || Math.abs(sw - w.sw) > 8 || Math.abs(sh - w.sh) > 8) { w.lv = lv; w.el.dataset.lv = String(lv); w.sw = sw; w.sh = sh; this.drawWidget(w); }
+      this.probe.changed = true;
+    }
+  }
+
+  /** The chats as a widget lists them: every chat you'd find in the sidebar (not sub-agents'), with its state in a word. */
+  private widgetChats(): WidgetChat[] {
+    const s = useApp.getState(), unlocked = useChatLocks.getState().unlocked, sn = seenOf();
+    return s.chats.filter((c) => !c.initiatedByZoneId).map((c) => {
+      const { state, word } = stateOf(c.id, { exists: true, locked: isLockedNow(s.chats, c.id, unlocked), streaming: s.streamingByChat[c.id] ?? null, approvals: yesOf(c.id), questions: s.questionsByChat[c.id]?.length ?? 0, unseen: fresh.has(c.id) || c.updatedAt > (sn[c.id] ?? c.updatedAt) });
+      return { id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, state, word };
+    });
+  }
+
+  /** Puts in what a widget shows now; the same as last time changes nothing on the page. */
+  private drawWidget(w: WidgetEl) {
+    const s = useApp.getState(), f = w.it.filter ?? {}, kind = w.it.kind;
+    const names = { zone: s.zones.find((z) => z.id === f.zone)?.name, project: s.projects.find((p) => p.id === f.project)?.name, goal: "" };
+    type Row = { chat: string; title: string; word: string; state: string };
+    let rows: Row[] = [], count = "", tone = "done", lines: string[] = [], bar = -1, empty = "";
+    const away = this.away && kind !== "spend";
+    if (away) empty = "On your computer";
+    else if (kind === "chats" || kind === "needs") {
+      const all = widgetRows(kind === "needs" ? { state: "needs" } : f, this.widgetChats());
+      rows = all.map((c) => {
+        if (kind !== "needs") return { chat: c.id, title: c.title, word: c.word, state: c.state };
+        const a = s.pendingApprovalByChat[c.id]?.[0], q = s.questionsByChat[c.id]?.[0], ch = staged.get(c.id)?.n ?? 0;
+        return { chat: c.id, title: c.title, word: a ? approvalLine(a.name, a.arguments) : q ? q.questions[0]?.question ?? "Needs your answer" : ch ? reviewWord("changes", ch) : c.word, state: c.state };
+      });
+      count = String(all.length);
+      if (kind === "needs" && all.length) tone = "needs";
+      empty = kind === "needs" ? "Nothing needs you" : f.q || f.zone || f.project || f.state ? "No chats like that" : "No chats yet";
+    } else if (kind === "spend") {
+      const v = spendNow();
+      lines = v ? [v.priced ? money(v.total) : "$0.00", `${v.requests} request${v.requests === 1 ? "" : "s"} today${v.requests && !v.priced ? ", not priced" : ""}`, ...v.zones.map((z) => `${z.name}\t${money(z.cost)}`)] : ["…", "Reading today's use"];
+    } else if (kind === "goal") {
+      const { g, gone } = f.goal ? goalFor(f.goal) : { g: null, gone: true };
+      names.goal = g?.title ?? (gone ? "A goal" : "");
+      if (!g) empty = gone ? (f.goal ? "This goal was deleted" : "No goal picked") : "Reading the goal…";
+      else {
+        const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.items.filter((i) => i.status === "working").length;
+        bar = n ? inn / n : g.status === "done" ? 1 : 0;
+        count = n ? `${inn} of ${n}` : "";
+        tone = g.status === "running" && working ? "working" : g.cards.some(cardOpen) ? "needs" : g.status === "done" ? "finished" : "done";
+        lines = [g.status === "running" && working ? `${working} working` : STATUS_LABEL[g.status] ?? g.status, `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`];
+        if (g.cards.some(cardOpen)) lines.push("Ready for your look");
+      }
+    } else empty = "This widget needs a newer app";
+    const title = widgetTitle(w.it, names);
+    const rowPx = COARSE.matches ? 40 : 30, room = Math.max(1, Math.floor((w.sh - 46 - (kind === "chats" && w.lv === 2 ? (COARSE.matches ? 82 : 66) : 0)) / rowPx)); // rows as tall on screen at any zoom
+    const shown = w.lv === 0 ? [] : rows.slice(0, rows.length <= room ? rows.length : Math.max(1, room - 1)); // the last place says how many more
+    const sig = JSON.stringify([w.lv, Math.round(w.sw / 8), Math.round(w.sh / 8), this.light, title, count, tone, lines, bar, empty, shown, rows.length, f]);
+    if (sig === w.drawn) return;
+    w.drawn = sig;
+    const k = cardTone(tone, this.light), st = w.el.style;
+    st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
+    if (w.el.dataset.kind !== kind) { w.el.dataset.kind = kind; (w.el.querySelector(".mz-wg-icon") as HTMLElement).innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${WIDGET_ICON[kind] ?? WIDGET_ICON.chats}</svg>`; }
+    w.el.dataset.tone = tone;
+    if (w.title.textContent !== title) w.title.textContent = title;
+    if (w.count.textContent !== count) w.count.textContent = count;
+    w.el.setAttribute("aria-label", `${title}${count ? `: ${count}` : ""}`);
+    if (kind === "chats" && w.lv === 2) this.filterBar(w); else if (w.bar) { w.bar.remove(); w.bar = null; }
+    const out: HTMLElement[] = [];
+    for (const r of shown) {
+      const b = el("button", "mz-wg-row"); b.type = "button";
+      const dot = el("span", "mz-gc-dot"); dot.style.background = r.state === "idle" ? "transparent" : cardTone(r.state, this.light).word; if (r.state === "idle") dot.style.boxShadow = `inset 0 0 0 1.5px ${cardTone("idle", this.light).word}`;
+      b.append(dot, el("span", "mz-wg-name", r.title), el("span", "mz-wg-word", r.word));
+      b.dataset.state = r.state;
+      b.title = `Open "${r.title}"`;
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); markSeen(r.chat); this.opts.open(r.chat); });
+      out.push(b);
+    }
+    if (rows.length > shown.length && w.lv > 0) out.push(el("div", "mz-wg-more", `${rows.length - shown.length} more`));
+    if (bar >= 0) { const t = el("div", "mz-wg-bar"), fill = el("div", "mz-wg-fill"); fill.style.width = `${Math.round(bar * 100)}%`; t.append(fill); t.setAttribute("role", "progressbar"); t.setAttribute("aria-valuenow", String(Math.round(bar * 100))); out.push(t); }
+    if (lines.length && w.lv > 0) lines.forEach((l, i) => { const [a, b] = l.split("\t"); const d = el("div", i === 0 && kind === "spend" ? "mz-wg-big" : "mz-wg-line", a); if (b) d.append(el("span", "mz-wg-num", b)); out.push(d); });
+    if (kind === "goal" && f.goal && w.lv > 0 && !away) { const o = el("button", "mz-gc-btn", "Open goal"); o.type = "button"; o.addEventListener("click", (ev) => { ev.stopPropagation(); openGoals(f.goal!); }); out.push(o); }
+    if (!rows.length && empty && w.lv > 0) out.push(el("div", "mz-wg-empty", empty));
+    w.list.replaceChildren(...out);
+    this.probe.changed = true; this.probe.updates++;
+  }
+
+  /** A list widget's filter on it: the state, words in the name, a zone and a project. A change is saved into the item.
+   * Made once; a redraw only sets what it shows, so the words box keeps the keys and a list you have open stays open. */
+  private filterBar(w: WidgetEl) {
+    const s = useApp.getState(), f = w.it.filter ?? {};
+    const set = (next: WidgetFilter) => { const clean = Object.fromEntries(Object.entries({ ...w.it.filter, ...next }).filter(([, v]) => v)) as WidgetFilter; this.opts.widget?.(w.it, clean); };
+    const keys = (e: Event) => e.stopPropagation(); // typing here is not the board's shortcuts
+    if (!w.bar) {
+      const bar = (w.bar = el("div", "mz-wg-filter"));
+      const states = el("div", "mz-wg-states"); states.setAttribute("role", "group"); states.setAttribute("aria-label", "Show");
+      for (const [v, label] of [["", "All"], ["needs", "Needs you"], ["working", "Working"], ["done", "Done"]] as const) {
+        const b = el("button", "mz-wg-chip", label); b.type = "button"; b.dataset.v = v;
+        b.addEventListener("click", (ev) => { ev.stopPropagation(); set({ state: (v || undefined) as WidgetFilter["state"] }); });
+        states.append(b);
+      }
+      const q = el("input", "mz-wg-q"); q.type = "search"; q.placeholder = "Words"; q.setAttribute("aria-label", "Words in the name");
+      let t = 0;
+      q.addEventListener("keydown", (e) => { keys(e); if (e.key === "Escape") q.blur(); if (e.key === "Enter") { window.clearTimeout(t); set({ q: q.value.trim() }); } });
+      q.addEventListener("input", () => { window.clearTimeout(t); t = window.setTimeout(() => set({ q: q.value.trim() }), 500); });
+      const pick = (label: string, k: "zone" | "project") => {
+        const p = el("select", "mz-wg-pick"); p.setAttribute("aria-label", label); p.dataset.k = k;
+        p.addEventListener("keydown", keys);
+        p.addEventListener("change", () => set({ [k]: p.value || undefined }));
+        return p;
+      };
+      const row = el("div", "mz-wg-picks");
+      row.append(q, pick("Zone", "zone"), pick("Project", "project"));
+      bar.append(states, row);
+      w.el.insertBefore(bar, w.list);
+    }
+    const bar = w.bar;
+    for (const b of bar.querySelectorAll<HTMLButtonElement>(".mz-wg-chip")) b.setAttribute("aria-pressed", String((f.state ?? "") === b.dataset.v));
+    const q = bar.querySelector<HTMLInputElement>(".mz-wg-q")!;
+    if (document.activeElement !== q && q.value !== (f.q ?? "")) q.value = f.q ?? "";
+    for (const p of bar.querySelectorAll<HTMLSelectElement>(".mz-wg-pick")) {
+      const k = p.dataset.k as "zone" | "project", list: { id: string; name: string }[] = k === "zone" ? s.zones : s.projects, any = k === "zone" ? "Any zone" : "Any project";
+      const sig = list.map((o) => `${o.id}:${o.name}`).join("|");
+      if (p.dataset.sig !== sig) { p.dataset.sig = sig; p.replaceChildren(new Option(any, ""), ...list.map((o) => new Option(o.name || "Untitled", o.id))); }
+      const v = f[k] && list.some((o) => o.id === f[k]) ? f[k]! : "";
+      if (p.value !== v) p.value = v;
+    }
+  }
+
   private kick() {
     if (this.raf || this.asleep) return;
     window.clearTimeout(this.timer); this.timer = 0;
@@ -752,6 +974,7 @@ export class ChatCards {
       this.frameBadges(this.needsList());
       this.placeGoals();
       this.placeReviews();
+      this.placeWidgets();
     }
     if (still && this.todo.length) {
       // One card a frame, nearest first; a few more when they are far (only a name), which cost next to nothing.
@@ -762,6 +985,11 @@ export class ChatCards {
       // New words: one card a frame, each at most `gridCardUpdatesPerSecond` times a second.
       const every = 1000 / Math.max(1, Math.min(60, useApp.getState().appSettings.gridCardUpdatesPerSecond ?? 4));
       let next = Infinity;
+      if (this.wDirty) { // the widgets, all at once, at most as often as a card
+        const due = this.wAt + every;
+        if (due <= t) { this.wDirty = false; this.wAt = t; for (const w of this.widgets.values()) if (w.lv >= 0) this.drawWidget(w); }
+        else next = due;
+      }
       for (const c of this.dirty) {
         if (c.lv < 0 || !c.L) { this.dirty.delete(c); continue; } // drawn when it is laid out
         const due = c.at + every;
@@ -770,7 +998,7 @@ export class ChatCards {
       }
       if (next > 0 && next < Infinity) { this.timer = window.setTimeout(() => { this.timer = 0; this.kick(); }, next - t); return; }
     }
-    if (!still || this.todo.length || (this.dirty.size && !this.timer)) this.kick();
+    if (!still || this.todo.length || ((this.dirty.size || this.wDirty) && !this.timer)) this.kick();
   };
   private lastW = 0; private lastH = 0;
   private laid: View | null = null;

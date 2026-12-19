@@ -323,7 +323,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
   let changed = false;
   const out: BoardItem[] = [];
   for (const s of items) {
-    if (s.lk || s.t === "chat" || s.t === "goal" || !hits(s, x, y, r)) { out.push(s); continue; } // what is locked is not rubbed out, nor a chat card (Delete takes one off)
+    if (s.lk || s.t === "chat" || s.t === "goal" || s.t === "widget" || !hits(s, x, y, r)) { out.push(s); continue; } // what is locked is not rubbed out, nor a chat card (Delete takes one off)
     changed = true;
     if (s.t !== "stroke" || s.p.length < 6) continue;
     const gap = Math.max(0.2, r * 0.4), reach = r + s.w / 2;
@@ -346,7 +346,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
 
 /** The items left after erasing at (x, y); the same array when none was touched, so nothing saves. */
 export function eraseAt(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
-  const left = items.filter((s) => s.lk || s.t === "chat" || s.t === "goal" || !hits(s, x, y, r));
+  const left = items.filter((s) => s.lk || s.t === "chat" || s.t === "goal" || s.t === "widget" || !hits(s, x, y, r));
   return left.length === items.length ? items : left;
 }
 
@@ -464,6 +464,11 @@ export const inBox = (items: BoardItem[], b: Box) =>
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const str = (v: unknown) => typeof v === "string";
 
+/** A widget as it may be stored: a kind and a box. Kept whatever its kind and filter say, so a widget from a newer app (a
+ * kind or a filter this one doesn't know) survives this app's saves; it shows "needs a newer app" (chatCards.ts). */
+const validWidget = (i: { kind?: unknown; filter?: unknown; x?: unknown; y?: unknown; w?: unknown; h?: unknown }) =>
+  str(i.kind) && [i.x, i.y, i.w, i.h].every(num) && (i.w as number) > 0 && (i.h as number) > 0 && (i.filter === undefined || (!!i.filter && typeof i.filter === "object" && !Array.isArray(i.filter)));
+
 /** What came over the API, keeping only items the canvas can draw. */
 export function cleanItems(v: unknown): BoardItem[] {
   if (!Array.isArray(v)) return [];
@@ -484,6 +489,7 @@ export function cleanItems(v: unknown): BoardItem[] {
       case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
       case "chat": return str(i.chat) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
       case "goal": return str(i.goal) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
+      case "widget": return validWidget(i);
       default: return false;
     }
   }));
@@ -540,6 +546,7 @@ export function itemsText(items: BoardItem[], units: Units = PX): string {
     else if (it.t === "symbol") lines.push(`- ${it.kind} symbol at ${r(bounds(it))}${it.s ? `: ${one(it.s)}` : ""}`);
     else if (it.t === "chat") lines.push(`- chat card at ${r(bounds(it))}`); // never its words: whoever gets this may not be the chat's owner
     else if (it.t === "goal") lines.push(`- goal frame at ${r(bounds(it))}`); // nor a goal's: its name and work are the owner's
+    else if (it.t === "widget") lines.push(`- widget at ${r(bounds(it))}`); // nor what a widget lists: the owner's chats
     else lines.push(`- picture at ${r(bounds(it))}`);
   });
   if (strokes) lines.push(`- ${strokes} pen stroke${strokes === 1 ? "" : "s"}`);
