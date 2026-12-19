@@ -33,6 +33,13 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **Several recordings on a board.** **New** in the panel (or `POST /api/notebooks {boardId, new: true}`) adds a recording with its own transcript, audio, speakers, write-up and pages (`nb-summary-<id8>`, `nb-transcript-<id8>`; the first keeps the plain names). The panel lists them, a row each with its length or what it is doing; every Summary page lists the recordings on the board. Without `new`, asking again still answers the board's first.
 - **A phone's recording on the computer.** A phone on its own has no whisper: with a paired computer saved, Record on the phone records WAV in the page and, on Stop, uploads it to the computer (`src/lib/computerNotebook.ts`: a new recording on the same board when the computer has it, else a board of its own, then the usual `PUT …/audio`). The panel shows "Sent to your computer: Transcribing part 2 of 5…" and syncs when it is ready. Migration **230**: `notebooks.page_tag`, `todo_links`.
 
+### Live words (preview)
+
+- **Settings > Dictation > Notebook transcription > Live words while recording** (`notebookLiveWords`, off by default; settable over the HTTP API). While recording, the newest audio is read every few seconds and the words show in a dashed box in the panel (`liveWords` on the notebook; `liveNote` says why there are none). They are a preview: Stop's transcript replaces them.
+- **On the computer**: `notebook.rs` `live_words` reads the microphone buffer after a cursor, at most 10 s at a time (closed at the quietest 100 ms from 6 s on), every 3 s, with the notebook's own transcriber (local whisper, or the provider the setting already picks). Cost stays flat however long the recording runs. No speech model: a quiet note, nothing more. Three failed passes in a row stop it.
+- **In a page (browser or phone)**: `notebookRec.ts` sends the newest audio every 4 s to the speech model dictation uses (`transcribe_audio_upload`); needs the computer.
+- **Cost**: the app's own work per pass is about 12 ms in a debug build (0.4% of one core); whisper's own use was not measured (no whisper on the test Mac), hence off by default.
+
 ## How it works
 
 - **Audio**: any WAV is read directly (other formats need ffmpeg, as dictation's uploads do), kept as 16 kHz mono WAV in `<data>/notebooks/<id>.wav` (about 1.9 MB a minute). A file left by a deleted board is removed at the next start.
@@ -85,8 +92,7 @@ POST  /api/notebooks/<id>/process {"writeUp": true}           → the write-up w
 
 ## Not built yet (from the design)
 
-- Words appearing live while recording (parts are transcribed after Stop).
-- Readings said aloud are found when the recording is transcribed (not live, as there are no live words yet).
+- Readings said aloud are found when the recording is transcribed (not from the live preview).
 - Matching a provider's speaker labels across parts by voice; a phone reading its computer's notebook (the notes come back by board sync, the progress by polling); a to-do's schedule or automation updating when the to-do changes.
 - The project's words as a hint to whisper; editing the transcript text.
 - The second brain indexing notebooks.
