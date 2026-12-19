@@ -65,6 +65,7 @@ mod own_data;
 mod secret_store;
 mod secrets;
 mod goal_estimate;
+mod goal_templates;
 mod goals;
 mod grid;
 mod handover;

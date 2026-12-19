@@ -180,6 +180,7 @@ pub struct GoalCard {
 #[serde(rename_all = "camelCase")]
 pub struct GoalInput {
     pub title: Option<String>,
+    #[serde(default)]
     pub description: String,
     /// A code goal's git folder; a general goal has none.
     #[serde(default)]
@@ -197,6 +198,9 @@ pub struct GoalInput {
     /// `code` or `general`; left out, a goal with a folder is code and one without is general.
     pub kind: Option<String>,
     pub finish_line: Option<String>,
+    /// Start from a template (`GET /api/goal-templates`); what is given beside it wins. Its `{{blanks}}` come from `params`.
+    pub template_id: Option<String>,
+    pub params: Option<Value>,
 }
 
 // ── Pure parts ───────────────────────────────────────────────────────────────
@@ -960,9 +964,16 @@ fn folder_problem(raw: &str) -> Option<String> {
     (!Path::new(raw).is_dir()).then(|| format!("{raw} isn't a folder on this computer: check the path"))
 }
 
-pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
+pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
     let db = &app.state::<AppState>().db.clone();
     let bad = |m: &str| AppError::Invalid(m.to_string());
+    let mut plan = Vec::new();
+    let template_id = input.template_id.clone().filter(|t| !t.is_empty());
+    if let Some(tid) = &template_id {
+        let t = crate::goal_templates::get(db, tid).await?;
+        let params = input.params.clone().unwrap_or_else(|| json!({}));
+        plan = crate::goal_templates::apply(&mut input, &t, &params)?;
+    }
     let description = input.description.trim().to_string();
     if description.is_empty() {
         return Err(bad("describe the goal"));
@@ -1074,8 +1085,8 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     sqlx::query(
         "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, worker_model,
                             lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, sandboxed,
-                            status, created_at, updated_at, kind, finish_line, board_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18, ?19, ?20, ?21)",
+                            status, created_at, updated_at, kind, finish_line, board_id, template_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18, ?19, ?20, ?21, ?22)",
     )
     .bind(&id)
     .bind(&title)
@@ -1098,8 +1109,16 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     .bind(&kind)
     .bind(input.finish_line.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()))
     .bind(&board_id)
+    .bind(&template_id)
     .execute(db)
     .await?;
+    if template_id.is_some() {
+        sqlx::query("UPDATE goal_templates SET uses = uses + 1 WHERE id = ?1").bind(&template_id).execute(db).await?;
+    }
+    // A template's plan: the lead starts from it instead of planning from scratch (it can still change it at a check-in).
+    if !plan.is_empty() {
+        apply_plan(db, &id, &plan).await?;
+    }
     let _ = app.emit("chats-changed", json!({}));
     let _ = app.emit("schedules-changed", json!({ "id": schedule.id }));
     changed(app, &id, None);
