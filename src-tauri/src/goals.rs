@@ -217,16 +217,16 @@ pub fn worker_limit(general: bool, asked: Option<i64>, ceiling: i64) -> i64 {
     asked.unwrap_or(1).clamp(1, if general { ceiling.max(1) } else { ceiling.clamp(1, 2) })
 }
 
-/// Why no new worker may start: the disk has less free than the floor (`goalMinFreeGb`, 0 = no guard).
-/// An unknown amount of free space never holds anything.
-pub fn disk_hold(free: Option<u64>, floor_gb: i64) -> Option<String> {
+/// Why the disk is too full: it has less free than the floor (`goalMinFreeGb`, 0 = no guard).
+/// An unknown amount of free space is never "too full".
+pub fn disk_low(free: Option<u64>, floor_gb: i64) -> Option<String> {
     let (free, floor) = (free?, floor_gb.max(0) as u64 * (1 << 30));
-    (floor > 0 && free < floor).then(|| {
-        format!(
-            "Waiting: the disk has {:.1} GB free, below the {floor_gb} GB floor. No new worker starts until there is room (free some space, or lower the floor in Settings, Chat); work in hand carries on.",
-            free as f64 / (1u64 << 30) as f64
-        )
-    })
+    (floor > 0 && free < floor).then(|| format!("the disk has {:.1} GB free, below the {floor_gb} GB floor", free as f64 / (1u64 << 30) as f64))
+}
+
+/// What a goal's note says while that holds new workers back.
+pub fn disk_hold(free: Option<u64>, floor_gb: i64) -> Option<String> {
+    disk_low(free, floor_gb).map(|why| format!("Waiting: {why}. No new worker starts until there is room (free some space, or lower the floor in Settings, Chat); work in hand carries on."))
 }
 
 /// Free bytes on the disk holding `dir` (its nearest existing parent); None when it can't be read.
@@ -1007,8 +1007,8 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
         if folder.as_os_str().is_empty() {
             std::fs::create_dir_all(&dir)?;
         } else {
-            if let Some(why) = disk_hold(free_bytes(&dir).await, setting_n(db, "goalMinFreeGb", 5).await) {
-                return Err(bad(&why));
+            if let Some(why) = disk_low(free_bytes(&dir).await, setting_n(db, "goalMinFreeGb", 5).await) {
+                return Err(bad(&format!("not started: {why}, and a copy of the folder needs room (free some space, or lower the floor in Settings, Chat)")));
             }
             let copy = crate::compete::isolate(&folder, &dir).await?;
             std::fs::write(goal_root(app, &id)?.join("copy.json"), serde_json::to_string(&copy)?)?;

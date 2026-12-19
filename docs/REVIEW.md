@@ -164,6 +164,7 @@ All in 0.23.8 unless it says otherwise.
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
+- T60: A goal that isn't code can now work on a folder of yours. The workers use a private copy, and the goal page lists the files they changed and shows the changes to read. Your folder changes only when you press "Apply to my folder", all or none. Settings, Chat, Goals also sets how many workers such a goal may run at once (3 as before, up to 12), and how much free disk space to keep: below it (5 GB), no new worker starts and the goal says so (20 Dec). Not checked: a real research goal with a real model, a big folder (copy time, disk use), the disk floor on Windows, or applying only some files (not offered)
 
 ## 4. You okayed these
 

@@ -21,10 +21,23 @@ Goals run autonomously (your call): in a goal's chats, anything that would ask f
 Research, writing, planning, a trip, a purchase decision (`kind: "general"`). The same lead, workers, check-ins, cards, cap and pause, but no git:
 
 1. **The lead breaks it into items** with `goal_plan` (2 to 8), each something a worker can do on its own.
-2. **Workers do the items in their own chats** ("Goal item N: ..."), up to three at a time, with the worker zone's tools: web search, the browser group if the zone has it on, Everything, boards, files. Each has a scratch folder (`goals/<goal id>/item-<n>`, the sandbox's writable place) and is told to reply with the result itself and a "Sources:" list.
+2. **Workers do the items in their own chats** ("Goal item N: ..."), up to the ceiling at a time (Settings, Chat, Goals: default 3, up to 12; `goalMaxWorkers`), with the worker zone's tools: web search, the browser group if the zone has it on, Everything, boards, files. Each has a scratch folder (`goals/<goal id>/item-<n>`, the sandbox's writable place) and is told to reply with the result itself and a "Sources:" list.
 3. **Results go on the goal's board.** When a worker's turn ends, its reply is the item's result: the item is "Done" with its count of sources, the result goes on the board "Goal: ..." as a note (three columns, blue), and an item card carries it with its links. A failed turn or an empty reply goes back to the worker, twice at most, then the item fails with a card, as for code.
 4. **Done is judged against the finish line.** You can give a finish line ("a shortlist of 3 with prices, each with sources"); empty means the goal's own text. When every item is finished, the lead reads all the results (and your new card answers) and calls `goal_finish`: met, with a summary, ends the goal (the summary goes on the board in yellow and on the "Goal finished" card); not met, with what is missing, and new items from `goal_plan`, goes on. Not met with nothing added, no verdict, or a third "not met" pauses the goal with a question card; resume to let the lead judge again.
 5. **The cap** works as for code: spend is shown with the cap on the list and the goal page, and at the cap the goal stops politely with a card and a notice until you resume with a higher cap.
+
+### A folder to work on (a copy)
+
+A goal that isn't code may also be given a `folder` (a folder of notes, drafts or data; it need not be git). The app copies it once (an instant clone on a Mac, else a plain copy; the app's own data folders are refused) into the goal's own folder, and every worker and the lead work in that copy: **your folder is not written to until you press Apply.** Workers are told to touch only the files their item needs, as they share the copy.
+
+- The goal page shows **Changes in the copy**: the files, lines added and removed, and the patch to read. **Apply to my folder** writes all of it, or none: if you changed a file meanwhile that the workers also changed, nothing is written and it says so. The write is checkpointed on the lead's chat. After applying, the copy is the new starting point, so the panel shows only later changes.
+- `GET /api/goals/:id/changes` reads them (`{folder, files, added, removed, patch}`), `POST /api/goals/:id/apply` applies them. Applying is the user's yes: an agent's call is refused. Starting a folder-copy goal over the API: `{"kind":"general","folder":"/abs/folder",...}`; the goal's JSON has `folderCopy: true`.
+- Deleting the goal removes the copy, with anything not applied.
+
+### Workers and the disk
+
+- **More than three workers.** Settings, Chat, Goals sets the most workers a goal that isn't code may run at once (`goalMaxWorkers`, default 3, 1 to 12; over the API `PATCH /api/settings/app_settings {"goalMaxWorkers": 6}`). A goal asks for its own number with `maxWorkers`, within it. Code goals stay at two: each worker is a worktree and a build.
+- **A disk floor.** While the disk holding the app's data has less free space than `goalMinFreeGb` (default 5 GB; 0 turns the guard off), no new worker starts: the goal's note says "Waiting: the disk has 2.1 GB free, below the 5 GB floor...", one card and notice say so, and work in hand carries on. It lifts at the next check-in once there is room. Starting a folder-copy goal is refused the same way. If the amount can't be read, nothing is held.
 
 ## How to use it
 
@@ -83,6 +96,6 @@ Tests: `goals::tests` (pacing, plan parsing and replacement, the finish-line ver
 
 ## Not built yet
 
-Folder copies with a review-and-apply step (a general goal has no folder of the user's), more than three workers, a model per item, a disk-space floor before a worker starts, the lead reviewing a diff before the merge (the tests are the gate), goals in phone sync (a standalone phone), time estimates.
+The lead reviewing a diff before the merge (the tests are the gate), goals in phone sync (a standalone phone), time estimates; applying only some files of a folder copy (all or none today). Proved end to end on the mock with `pw/w2-goals-copy.mjs`: five workers at once, a copy changed then applied, a disk floor holding a worker.
 
 **Per-item model, downloads, automations.** An item may carry its own `model` (in `POST /api/goals/:id/items`, or the "Model" field on a waiting item on the goal page); empty uses the goal's `workerModel`, then the worker zone's, and a re-plan by the lead keeps it for items it names again. What a worker's browser downloaded (kept in its chat's files) is listed by name and path under its result on the board and on its card. A result note on the board is sized from its words (the board's own wrapping rule), so a long one no longer runs past its note. An automation step can't start a goal (`POST /api/goals` through `app_control` is refused there): a goal's spend would sit outside the automation's daily cap.
