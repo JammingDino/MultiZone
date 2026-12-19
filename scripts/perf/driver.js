@@ -165,8 +165,12 @@
   };
 
   /** Ten switches as fast as the frames go: what each costs, and that no frame was without its chat. */
-  async function flips(name, x, y, n = 10) {
-    const a = A(), click = (c) => a.row(c.title).click();
+  async function flips(name, x, y, n = 10, via = "row") {
+    const a = A(), mac = /Mac/.test(navigator.platform);
+    // R17 leftover: the other ways to switch, none with a press before them. "key" is Ctrl+1..8 for the tab's place, "tab" a click on the tab strip.
+    const nth = (c) => { const t = tabs().find((x) => x.textContent.trim().startsWith(c.title)); return 1 + [...t.parentElement.children].filter((x) => x.matches('[data-trellis-part="tab"]')).indexOf(t); };
+    const click = via === "key" ? (c) => window.dispatchEvent(new KeyboardEvent("keydown", { key: String(nth(c)), code: "Digit" + nth(c), ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }))
+      : via === "tab" ? (c) => tabs().find((t) => t.textContent.trim().startsWith(c.title)).click() : (c) => a.row(c.title).click();
     let wrong = 0;
     const stop = begin(name);
     for (let i = 0; i < n; i++) {
@@ -234,8 +238,12 @@
     for (const [i, c] of (cfg.small ?? []).entries()) { await openStep(i ? "open small chat" : "open small chat (first)", c.title, () => a.msg(c.last)); await sleep(350); }
     for (let r = 0; r < rep; r++) for (const c of (cfg.small ?? []).slice(0, 2)) { await openStep("back to small chat", c.title, () => a.msg(c.last)); await sleep(250); }
     if (cfg.small?.[1]) await flips("ten quick switches, small chats", cfg.small[0], cfg.small[1]);
+    if (cfg.small?.[1]) for (const via of ["key", "tab"]) { await flips(`ten quick switches by ${via}, small chats`, cfg.small[0], cfg.small[1], 10, via); }
+    // R17: a mouse press on a tab picks it, so the click that ends the press finds it there.
+    if (cfg.small?.[1]) for (let i = 0; i < 6; i++) { const c = cfg.small[i % 2], t = tabs().find((x) => x.textContent.trim().startsWith(c.title)); await step("switch tab, mouse press", await press(t), () => a.msg(c.last), true); await sleep(250); }
     // Chats this page has not drawn yet (none of their messages anywhere, in any tab), so each one is truly new.
     for (const c of (cfg.fresh ?? []).filter((c) => a.row(c.title) && !$(`[data-msg~="${c.last}"]`)).slice(0, cfg.freshEach ?? 8)) { await openStep("open new chat", c.title, () => a.msg(c.last)); await sleep(350); }
+    if (cfg.small?.[1] && cfg.fresh?.length) await flips("ten quick switches by tab, many tabs open", cfg.small[0], cfg.small[1], 10, "tab");
     if (cfg.large) {
       await openStep("open large chat (first)", cfg.large.title, () => a.msg(cfg.large.last)); await sleep(1500);
       for (let r = 0; r < rep; r++) {

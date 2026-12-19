@@ -12,7 +12,7 @@ import { TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
 import { groupThread, textOf, type RenderUnit } from "@/lib/grouping";
 import { closeFind, findHits, openFind, rangesIn, stepHit, useFind } from "@/lib/chatFind";
-import { useInFront } from "@/lib/paneChat";
+import { useFrontNow, useInFront } from "@/lib/paneChat";
 import { afterPaint } from "@/lib/afterPaint";
 import { watchChat } from "@/lib/streamDrain";
 import { systemTurnNotice } from "@/lib/systemTurn";
@@ -46,8 +46,6 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // Selected per-chat (rather than destructuring the whole store) so a token
   // streaming into a different chat, or any unrelated store update, doesn't
   // force this thread — and its whole message list — to re-render.
-  const inFront = useInFront();
-  useEffect(() => (inFront ? watchChat(chatId) : undefined), [inFront, chatId]);
   const messages = useApp((s) => s.messagesByChat[chatId] ?? EMPTY_MESSAGES);
   const messagesLoaded = useApp((s) => s.messagesByChat[chatId] !== undefined);
   const streaming = useApp((s) => s.streamingByChat[chatId]);
@@ -457,6 +455,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // otherwise look for the message, miss it, and clear the jump first.
   const pendingJumpMessageId = useApp((s) => (s.pendingJump?.chatId === chatId ? s.pendingJump.messageId : null));
   const clearPendingJump = useApp((s) => s.clearPendingJump);
+  const findOpen = useFind((f) => f.chatId === chatId);
+  // Followed only while a jump or a find wants to land here: a thread not asked for is not drawn again as its tab comes and goes (R17).
+  const inFront = useInFront(!!pendingJumpMessageId || findOpen);
   // Before the frame, and only once this tab is in front: a thread behind another has no size to scroll in.
   useLayoutEffect(() => {
     const c = containerRef.current;
@@ -491,7 +492,6 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
 
   // Find in this chat (lib/chatFind.ts): every turn's text from the store, so turns not drawn are found too. Each hit is
   // drawn and its words centred the way a search jump lands; every match drawn is highlighted, the current one stronger.
-  const findOpen = useFind((f) => f.chatId === chatId);
   const findQuery = useFind((f) => (f.chatId === chatId ? f.query : ""));
   const findAt = useFind((f) => (f.chatId === chatId ? f.at : 0));
   const findOpened = useFind((f) => f.opened);
@@ -554,11 +554,10 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // Ctrl+F (Cmd+F) while this chat has focus, or nothing in a pane has it and this is the chat in use. A board or Settings that
   // took the key first, or a dialog in front, keeps it.
   const rootRef = useRef<HTMLDivElement>(null);
-  const inFrontRef = useRef(inFront);
-  inFrontRef.current = inFront;
+  const frontNow = useFrontNow();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f" || e.defaultPrevented || !inFrontRef.current) return;
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f" || e.defaultPrevented || !frontNow()) return;
       const pane = rootRef.current?.parentElement, a = document.activeElement;
       if (!pane || [...document.querySelectorAll('[role="dialog"]')].some((d) => d.getClientRects().length)) return;
       // Focus on something holding the pane (the tiles take it on a click in the thread) counts as nothing having it.
@@ -633,6 +632,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
               sit in the column of the zone they describe. */}
           {/* A failed turn saves no message, so its explanation lives outside
               the unit list — otherwise the turn renders as nothing at all. */}
+          <WatchWhileInFront chatId={chatId} />
           <TurnErrorNotice chatId={chatId} />
           {/* A run stopped by the spend limit (0.14.3) — a question with
               actions rather than a report, so it sits below the transcript it
@@ -695,6 +695,13 @@ function FindBar({ query, at, count }: { query: string; at: number; count: numbe
       <button type="button" aria-label="Close find" title="Close (Esc)" onClick={closeFind} className="rounded p-1"><X size={14} /></button>
     </div>
   );
+}
+
+/** Tells the app which chat is being watched while its tab is in front. On its own so the tab coming and going draws no turn again. */
+function WatchWhileInFront({ chatId }: { chatId: string }) {
+  const inFront = useInFront();
+  useEffect(() => (inFront ? watchChat(chatId) : undefined), [inFront, chatId]);
+  return null;
 }
 
 /** What one turn draws. Memoized: settled turns are the same objects from one token to the next (groupThread). */
