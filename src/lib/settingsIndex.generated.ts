@@ -675,7 +675,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "updates a second",
       "ready",
       "real chat",
-      "How many cards keep their real chat ready after you click into them. The rest go back to still cards, which cost next to nothing."
+      "How many chat cards and windows are real at once: the last you used, and windows you zoom in on. The rest stay still cards and pictures, which cost next to nothing."
     ]
   },
   {

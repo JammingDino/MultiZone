@@ -52,12 +52,16 @@ import { INLINE_LIMIT_BYTES, placeLarge, referenceNote } from "@/lib/largeDrop";
 import { attachmentKind } from "@/lib/attachFiles";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { foldedPanels, phoneNow } from "@/lib/mobileLayout";
+import { SectionBody } from "@/components/Workspace/WorkspacePanel";
+import { windowOf } from "@/lib/gridCards";
 
 const SettingsModal = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsModal));
 const BoardTab = part(() => import("@/components/Board/BoardTab").then((m) => m.BoardTab));
 const FileViewer = part(() => import("@/components/Workspace/FileViewer").then((m) => m.FileViewer));
 const GoalTab = part(() => import("@/components/Goals/GoalTab").then((m) => m.GoalTab));
 const StudyTab = part(() => import("@/components/Study/StudyTab").then((m) => m.StudyTab));
+const AutomationsTab = part(() => import("@/components/Settings/tabs/AutomationsTab").then((m) => m.AutomationsTab));
+const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
 const PlanTab = part(() => import("./PlanTab").then((m) => m.PlanTab));
 const ProjectsPanel = part(() => import("@/components/Projects/ProjectsPanel").then((m) => m.ProjectsPanel));
 const ReplayView = part(() => import("@/components/Chat/ReplayView").then((m) => m.ReplayView));
@@ -385,6 +389,19 @@ const ChatBar = memo(function ChatBar({ chatId }: { chatId: string }) {
 /** The real chat, inside a card on a board (The Grid, step 2): the same pane a tab shows, behind the same lock. */
 export function ChatInCard({ chatId }: { chatId: string }) {
   return <LockGate chatId={chatId}><ChatPane chatId={chatId} /></LockGate>;
+}
+
+/**
+ * A tab of the app, inside a window card on a board (The Grid, step 7): what its pane shows. A workspace section shows chat
+ * `chat`'s (its terminals, browser, files…), behind that chat's lock, as a chat's plan is; the Automations list stands alone.
+ */
+export function WindowInCard({ tab, chat }: { tab: string; chat: string }) {
+  const w = windowOf(tab);
+  if (!w) return null;
+  if (w.section) return chat ? <LockGate chatId={chat}><div className="flex min-h-0 flex-1 flex-col bg-[var(--color-panel)]"><SectionBody chatId={chat} section={w.section as Parameters<typeof SectionBody>[0]["section"]} /></div></LockGate> : null;
+  if (w.kind === "automations") return <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 text-sm"><AutomationsTab /></div>;
+  if (w.kind === "everything") return <EverythingView />;
+  return renderTab(tab);
 }
 
 /**

@@ -198,7 +198,7 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
     }
     let (items, pages, rev): (String, String, i64) =
         sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?1").bind(&j.board_id).fetch_one(db).await?;
-    let items = body.get("items").cloned().unwrap_or_else(|| serde_json::from_str(&items).unwrap_or(json!([])));
+    let items = without_own_cards(body.get("items").cloned().unwrap_or_else(|| serde_json::from_str(&items).unwrap_or(json!([]))));
     let pages = body.get("pages").cloned().unwrap_or_else(|| serde_json::from_str(&pages).unwrap_or(json!([])));
     let base = body.get("baseRev").and_then(Value::as_i64).unwrap_or(rev);
     // A new picture (or PDF page) goes through the host's picture route, under its 4 MB guest limit, never in the save.
@@ -214,6 +214,16 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
     let v = call(db, j, reqwest::Method::PUT, "/api/guest/board", Some(json!({ "items": items, "pages": pages, "baseRev": base, "knows": body.get("knows") }))).await?;
     let rev = v["rev"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no revision".into()))?;
     mirror(db, &j.board_id, &items, Some(&pages), None, rev).await
+}
+
+/// A joined board's items without this app's own cards (a chat card, a goal, a widget, a window): the host keeps none of
+/// them from a guest (share.rs keep_hidden), and their chat, goal, filter or tab would have gone to it on the way. The
+/// host's own cards are here as empty private boxes, which stay.
+pub fn without_own_cards(items: Value) -> Value {
+    match items {
+        Value::Array(a) => Value::Array(a.into_iter().filter(|i| !crate::remote::share::is_card(i) || (i["t"] == "chat" && i["chat"] == "")).collect()),
+        v => v,
+    }
 }
 
 /// Pictures in a save the host does not have yet (by `u`): picture items carrying their bytes inline.
@@ -416,6 +426,21 @@ async fn relay(app: &AppHandle, db: &SqlitePool, j: &Joined) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_to_the_host_carries_none_of_this_apps_own_cards() {
+        let items = json!([
+            { "t": "note", "x": 0, "y": 0, "w": 1, "h": 1, "s": "a", "bg": "#fff" },
+            { "t": "chat", "chat": "", "x": 0, "y": 0, "w": 440, "h": 320, "u": "host-box" },
+            { "t": "chat", "chat": "my-chat", "x": 0, "y": 0, "w": 440, "h": 320 },
+            { "t": "window", "tab": "@ws:terminals", "chat": "my-chat", "x": 0, "y": 0, "w": 560, "h": 420 },
+            { "t": "widget", "kind": "chats", "filter": { "q": "mine" }, "x": 0, "y": 0, "w": 380, "h": 460 },
+            { "t": "goal", "goal": "g1", "x": 0, "y": 0, "w": 900, "h": 400 },
+        ]);
+        let out = without_own_cards(items).to_string();
+        assert!(!out.contains("my-chat") && !out.contains("window") && !out.contains("widget") && !out.contains("g1"), "{out}");
+        assert!(out.contains("host-box") && out.contains("note"), "{out}");
+    }
 
     fn j() -> Joined {
         Joined { board_id: "local".into(), base: "http://h:8765".into(), guest_id: "g1".into(), name: "Ben".into(), chat_id: Some("c".into()), ended: false }

@@ -131,10 +131,10 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
  * chat card an empty "Private chat" box, unless it was given its name to show (an export that includes the chats).
  */
 export function pictureItems(items: BoardItem[]): BoardItem[] {
-  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || (it.t === "image" && it.from))) return items;
+  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || it.t === "window" || (it.t === "image" && it.from))) return items;
   // shortcut: a goal frame is always a private box in a picture, even when the chats are included; draw its cards once asked
   const shown = new Set(items.flatMap((it) => (it.t === "chat" && it.title !== undefined ? [it.chat] : []))); // an agent's picture shows when its chat does
-  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || it.t === "window" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
 }
 
 // ── Step 2: cards you use (the real chat inside a card) ──
@@ -166,7 +166,7 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
 export function overCards(items: BoardItem[]): { items: number[]; cards: number[] } {
   const cards: number[] = [], out: number[] = [];
   items.forEach((it, i) => {
-    if (it.t === "chat" || it.t === "widget") { cards.push(i); return; }
+    if (it.t === "chat" || it.t === "widget" || it.t === "window") { cards.push(i); return; }
     if (!cards.length || it.t === "frame" || it.t === "goal") return;
     const b = bounds(it);
     if (cards.some((k) => { const c = items[k] as BoardChat; return b[0] < c.x + c.w && b[2] > c.x && b[1] < c.y + c.h && b[3] > c.y; })) out.push(i);
@@ -376,3 +376,46 @@ export function spendToday(days: UsageDay[], today: string): { total: number; re
 }
 /** The local day as the usage history names it (YYYY-MM-DD). */
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// ── Step 7: windows ──
+// Any tab of the app on a board ({t: "window", tab, chat?}): far out a picture of itself (the last it showed), at reading size
+// the real thing, at most `gridLiveWindows` real at once with the chat cards in use. components/Board/chatCards.ts lays them
+// out; components/Chat/ChatPanel WindowInCard draws the real one.
+
+/** A window's size when none is given (src-tauri commands/boards.rs WINDOW). */
+export const WINDOW_SIZE: [number, number] = [560, 420];
+/** The workspace sections a window can show, each about one chat (src-tauri commands/boards.rs WINDOW_SECTIONS). */
+export const WINDOW_SECTIONS = ["browser", "terminals", "files", "plan", "context", "research", "review", "study", "chat"] as const;
+export type WindowKind = "section" | "goal" | "goals" | "automations" | "everything" | "plan" | "study" | "file";
+/** What tab `tab` is as a window and its name; null for a tab that can't sit on a board (a board, the new-chat screen, the sidebar, Settings, a chat: that is a chat card). */
+export function windowOf(tab: string): { kind: WindowKind; name: string; section?: string } | null {
+  if (tab.startsWith("@ws:")) {
+    const s = tab.slice(4);
+    if (!(WINDOW_SECTIONS as readonly string[]).includes(s)) return null;
+    const name = { browser: "Browser", terminals: "Terminal", files: "Files", plan: "Plan", context: "Context", research: "Research", review: "Review", study: "Study", chat: "Chat details" }[s] ?? s;
+    return { kind: "section", name, section: s };
+  }
+  if (tab === "goal:all") return { kind: "goals", name: "Goals" };
+  if (tab.startsWith("goal:") && tab.length > 5) return { kind: "goal", name: "Goal" };
+  if (tab === "@settings:automations") return { kind: "automations", name: "Automations" };
+  if (tab === "@everything") return { kind: "everything", name: "Everything" };
+  if (tab.startsWith("plan:") && tab.length > 5) return { kind: "plan", name: "Plan" };
+  if (tab.startsWith("study:")) return { kind: "study", name: "Study" };
+  if (/^(\/|\\\\|[A-Za-z]:[\\/])/.test(tab)) return { kind: "file", name: tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1) || tab };
+  return null;
+}
+/** The chat a window's tab belongs to, if any: a workspace section's (stored beside it) or a plan's. Locked with it. */
+export const windowChat = (w: { tab: string; chat?: string }): string | null => (w.tab.startsWith("@ws:") ? w.chat || null : w.tab.startsWith("plan:") ? w.tab.slice(5) : null);
+
+/**
+ * Which ready windows to make real now that the view is still: those in sight at reading size, nearest the middle first, as
+ * many as there is room for under `max` beside those already real and shown (and the one you are in). The real ones out of
+ * sight make room first, the longest unused first (`live` is most recent first).
+ */
+export function ripen<T extends { key: string; shown: boolean }>(live: T[], entered: T | null, want: string[], max: number): { add: string[]; drop: T[] } {
+  const busy = live.filter((l) => l.shown || l === entered);
+  const add = want.filter((k) => !live.some((l) => l.key === k)).slice(0, Math.max(0, max - busy.length));
+  const over = live.length + add.length - max;
+  const spare = live.filter((l) => !l.shown && l !== entered).reverse();
+  return { add, drop: over > 0 ? spare.slice(0, over) : [] };
+}

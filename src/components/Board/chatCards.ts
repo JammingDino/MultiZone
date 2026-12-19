@@ -11,12 +11,16 @@
 // board through a portal) in a layer of its own over the still cards. The last `gridLiveWindows` (4) you used stay ready;
 // only the one you are in takes the pointer, the wheel and the keys. While the view moves a real chat slides and scales as a
 // picture (one transform); it is laid out for its new size once the view is still.
+// Step 7, windows: any tab of the app ({t: "window", tab, chat?}) as a card. Far out it is a picture of itself: a still copy of
+// what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
+// size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
+// sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
 import { useApp } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
-import type { BoardChat, BoardGoal, BoardItem, BoardWidget, WidgetFilter } from "@/lib/types";
-import { CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, localDay, money, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, type Block, type CardState, type WidgetChat } from "@/lib/gridCards";
+import type { BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, WidgetFilter } from "@/lib/types";
+import { CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, localDay, money, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type Block, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { STATUS_LABEL, cardOpen, type GoalCard, type GoalDetail } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -54,8 +58,8 @@ interface Card {
 export interface Needing { key: string; chat: string; x: number; y: number; w: number; h: number }
 /** Every card on the board with its state, for "N need you" and the phone's list. */
 export interface CardRow extends Needing { state: CardState; title: string; word: string }
-/** A card whose real chat is ready: the board puts the chat into `body`. */
-export interface LiveCard { key: string; chat: string; body: HTMLDivElement }
+/** A card whose real chat is ready: the board puts the chat into `body`; a window's (`tab`), the tab it shows. */
+export interface LiveCard { key: string; chat: string; tab?: string; body: HTMLDivElement }
 /** A goal frame's own part over the board: its band (name, state, progress, spend), the goal's line and branches, the
  * sub-agents not started yet, and the end. Its cards are chat cards like any other, laid out from the goal. */
 interface GoalEl { key: string; it: BoardGoal; z: number; el: HTMLDivElement; L: Layer | null; drawn: string }
@@ -68,7 +72,37 @@ interface Rev extends Box { key: string; kind: ReviewKind; chat: string; goal: s
 export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; body: HTMLDivElement }
 /** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`. */
 interface WidgetEl { key: string; it: BoardWidget; z: number; el: HTMLDivElement; title: HTMLSpanElement; count: HTMLSpanElement; bar: HTMLDivElement | null; list: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1 | 2; sw: number; sh: number; drawn: string }
-interface Live { key: string; chat: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string; mounted: boolean }
+interface Live { key: string; chat: string; tab?: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string; mounted: boolean; snap?: boolean }
+/** A window over the board (step 7): still, its name and a picture of what it last showed; real, a Live over it. */
+interface WinEl { key: string; it: BoardWindow; z: number; el: HTMLDivElement; title: HTMLSpanElement; sub: HTMLSpanElement; pic: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1; sw: number; sh: number; covered: boolean; drawn: string; shot: number }
+
+/** Each window's picture, a still copy of what it last showed, for every board that shows it (this session): by tab and chat. */
+const pictures = new Map<string, { el: HTMLElement; w: number; h: number; at: number }>();
+const picKey = (w: { tab: string; chat?: string }) => `${w.tab}\n${w.chat ?? ""}`;
+let picAt = 0;
+/** A still copy of what `body` shows: no handlers (React's are on the root), its scroll places kept to put back once shown. */
+function snapshot(body: HTMLElement, w: number, h: number) {
+  const copy = body.cloneNode(true) as HTMLElement, from = [body, ...body.querySelectorAll<HTMLElement>("*")], to = [copy, ...copy.querySelectorAll<HTMLElement>("*")];
+  from.forEach((e, i) => {
+    const c = to[i];
+    if (!c) return;
+    if (e.scrollTop || e.scrollLeft) { c.dataset.st = String(e.scrollTop); c.dataset.sl = String(e.scrollLeft); }
+    if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) c.setAttribute("value", e.value);
+    if (e instanceof HTMLCanvasElement && e.width && e.height) { try { (c as HTMLCanvasElement).getContext("2d")?.drawImage(e, 0, 0); } catch { /* a tainted canvas stays blank */ } }
+    c.removeAttribute("id");
+  });
+  return { el: copy, w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)), at: ++picAt };
+}
+/** A window card's mark (paths in a 16 px box), by what its tab is. */
+const WINDOW_ICON: Record<string, string> = {
+  terminals: '<path d="M2.5 3.5h11v9h-11z"/><path d="M5 6.5l2 1.5-2 1.5M8.5 10h2.5"/>',
+  browser: '<circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c1.7 1.6 2.5 3.5 2.5 5.8S9.7 12.2 8 13.8C6.3 12.2 5.5 10.3 5.5 8S6.3 3.8 8 2.2"/>',
+  files: '<path d="M2.5 4.5V12a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-3a1 1 0 0 0-1 1"/>',
+  goal: '<path d="M3.5 14V2.5M3.5 3h8l-1.6 2.6L11.5 8.2h-8"/>',
+  automations: '<path d="M9 1.8 3.5 9h4L7 14.2 12.5 7h-4z"/>',
+  file: '<path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/>',
+  other: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6h11"/>',
+};
 
 const SETTLE_MS = 100;
 const SEEN_KEY = "multizone.grid.seen";
@@ -206,7 +240,7 @@ export class ChatCards {
   private live: Live[] = []; // most recently used first
   private entered: Live | null = null;
   private liveHost: HTMLDivElement | null = null;
-  private held = new Map<string, BoardChat>();
+  private held = new Map<string, Box>();
   private liveMoved = false;
   private soon: string | null = null;
   private pinch: { d: number; cx: number; cy: number } | null = null;
@@ -214,12 +248,17 @@ export class ChatCards {
   private goalEls = new Map<string, GoalEl>();
   private expanded = new WeakMap<BoardItem[], { v: number; out: BoardItem[] }>();
   private subs = new WeakMap<BoardGoal, { v: number; cards: BoardChat[] }>();
-  private onGoal = () => { this.opts.redraw?.(); if (this.widgets.size) { this.wDirty = true; this.kick(); } };
+  private onGoal = () => { this.opts.redraw?.(); if (this.widgets.size) { this.wDirty = true; this.kick(); } if (this.wins.size) this.winsChanged(); };
   private widgets = new Map<string, WidgetEl>();
   /** The store moved on in a way a widget shows since the widgets were last drawn; drawn at most `gridCardUpdatesPerSecond`. */
   private wDirty = false; private wAt = -1e9;
   private wSeen: unknown[] = [];
   private wStreaming = new Set<string>();
+  private wins = new Map<string, WinEl>();
+  private winHeld = false;
+  private winSeen: unknown[] = [];
+  /** A window being drawn once, out of sight, for its first picture (one at a time, in a free real place). */
+  private camera: { l: Live; timer: number } | null = null;
 
   constructor(private host: HTMLDivElement, private opts: {
     open: (chat: string) => void;
@@ -242,6 +281,8 @@ export class ChatCards {
     look?: (b: Box) => void;
     /** A widget's filter was changed on it: the board saves `filter` into item `it`. */
     widget?: (it: BoardWidget, filter: WidgetFilter) => void;
+    /** A window's "open beside the board": its tab in a pane (a workspace section about chat `chat`). */
+    openTab?: (tab: string, chat: string) => void;
   }) {
     goalWatch.add(this.onGoal);
     this.unsub.push(() => goalWatch.delete(this.onGoal));
@@ -295,9 +336,9 @@ export class ChatCards {
     if (this.asleep) return;
     if (lightPaper !== this.light) { this.light = lightPaper; for (const c of this.cards.values()) { c.drawn = ""; this.tone(c); } }
     if (W !== this.W || H !== this.H) { this.W = W; this.H = H; this.moved = performance.now(); this.kick(); }
-    if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
+    if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget" || it.t === "window")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
     if (items !== this.items) this.setItems(items);
-    if (!this.cards.size && !this.goalEls.size && !this.widgets.size) return;
+    if (!this.cards.size && !this.goalEls.size && !this.widgets.size && !this.wins.size) return;
     if (!same(this.V, v)) {
       this.V = { ...v };
       this.moved = performance.now();
@@ -313,13 +354,17 @@ export class ChatCards {
     if (this.goalEls.size && (where || this.goalHeld)) { this.goalHeld = !!where; this.placeGoals(where); }
     if (this.revs.size && (where || this.revHeld)) { this.revHeld = !!where; this.placeReviews(where); }
     if (this.widgets.size && (where || this.wHeld)) { this.wHeld = !!where; this.placeWidgets(where); }
+    if (this.wins.size && (where || this.winHeld)) {
+      this.winHeld = !!where; this.placeWins(where);
+      if (where) for (const w of this.wins.values()) { const to = where(w.it); if (to !== w.it) this.held.set(w.key, to as BoardWindow); } // a real one in the hand follows it
+    }
     if (this.live.length) this.placeLive(false);
   }
 
   /** Behind another tab: nothing is drawn or updated until it is back. */
   sleep(on: boolean) {
     this.asleep = on;
-    if (on) { cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.raf = this.timer = 0; }
+    if (on) { cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.raf = this.timer = 0; this.stopCamera(); }
     else { for (const c of this.cards.values()) c.want = true; this.V = null; }
   }
 
@@ -327,6 +372,8 @@ export class ChatCards {
     this.unsub.forEach((u) => u());
     this.goalEls.clear();
     this.widgets.clear();
+    this.stopCamera();
+    this.wins.clear();
     this.revs.clear();
     this.live = []; this.entered = null;
     cancelAnimationFrame(this.raf); window.clearTimeout(this.timer);
@@ -354,8 +401,19 @@ export class ChatCards {
     this.items = items;
     const nth = new Map<string, number>(), keep = new Set<string>(), fresh: string[] = [];
     let moved = 0;
-    const keepG = new Set<string>(), keepW = new Set<string>();
+    const keepG = new Set<string>(), keepW = new Set<string>(), keepN = new Set<string>();
     items.forEach((it, z) => {
+      if (it.t === "window") {
+        const id = `n:${picKey(it)}`, n = nth.get(id) ?? 0; nth.set(id, n + 1);
+        const key = `${id}|${n}`;
+        keepN.add(key);
+        const w = this.wins.get(key) ?? this.makeWin(key, it, z);
+        if (w.it !== it) { const geo = w.it.x !== it.x || w.it.y !== it.y || w.it.w !== it.w || w.it.h !== it.h; w.it = it; if (geo) w.drawn = ""; }
+        if (w.z !== z) { w.z = z; w.el.style.zIndex = String(z); }
+        this.wins.set(key, w);
+        keep.add(key); // a real window over it stays
+        return;
+      }
       if (it.t === "widget") {
         const key = `w|${keepW.size}`;
         keepW.add(key);
@@ -393,8 +451,10 @@ export class ChatCards {
     for (const [k, c] of this.cards) if (!keep.has(k)) { c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
     for (const [k, g] of this.goalEls) if (!keepG.has(k)) { g.el.remove(); this.goalEls.delete(k); }
     for (const [k, w] of this.widgets) if (!keepW.has(k)) { w.el.remove(); this.widgets.delete(k); }
+    for (const [k, w] of this.wins) if (!keepN.has(k)) { w.el.remove(); this.wins.delete(k); if (this.camera?.l.key === k) this.stopCamera(); }
     if (this.goalEls.size) this.placeGoals();
     if (this.widgets.size) this.placeWidgets();
+    if (this.wins.size) { this.placeWins(); this.wantRipe = true; }
     if (this.live.some((l) => !keep.has(l.key))) { for (const l of this.live.filter((l) => !keep.has(l.key))) this.dropLive(l); this.emitLive(); }
     if (this.live.length) this.liveMoved = true;
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
@@ -487,6 +547,7 @@ export class ChatCards {
   /** The store moved on: each card whose chat changed is drawn again, within its rate. */
   private changed() {
     if (this.widgets.size) this.widgetsChanged();
+    if (this.wins.size) this.winsChanged();
     if (!this.cards.size) { this.syncReviews(); return; }
     const s = useApp.getState(), unlocked = useChatLocks.getState().unlocked, byId = new Map(s.chats.map((c) => [c.id, c]));
     const needing: Needing[] = [];
@@ -949,6 +1010,171 @@ export class ChatCards {
     }
   }
 
+  // ── Windows (step 7) ──
+
+  /** A window's chat, its name or a lock changed: each window's head and picture are drawn again (the same draws nothing). */
+  private winsChanged() {
+    const s = useApp.getState(), seen = [s.chats, useChatLocks.getState().unlocked, goalVer];
+    if (seen.every((v, i) => v === this.winSeen[i])) return;
+    this.winSeen = seen;
+    for (const w of this.wins.values()) if (w.lv >= 0) this.drawWin(w);
+    for (const l of this.live) if (l.tab) { const w = this.wins.get(l.key); if (w) this.headLive(l, w.title.textContent || "Window", w.sub.textContent || "", "idle"); }
+  }
+
+  private makeWin(key: string, it: BoardWindow, z: number): WinEl {
+    const e = el("div", "mz-gc mz-wn"), head = el("div", "mz-gc-head"), icon = el("span", "mz-wg-icon"), title = el("span", "mz-gc-title"), sub = el("span", "mz-wn-sub"), pic = el("div", "mz-wn-pic");
+    icon.setAttribute("aria-hidden", "true");
+    const open = el("button", "mz-gc-open"); open.type = "button"; open.title = "Open beside the board"; open.setAttribute("aria-label", "Open beside the board");
+    open.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const w: WinEl = { key, it, z, el: e, title, sub, pic, L: null, lv: -1, sw: 0, sh: 0, covered: false, drawn: "", shot: -1 };
+    open.addEventListener("click", (ev) => { ev.stopPropagation(); if (this.canShow(w.it)) this.opts.openTab?.(w.it.tab, w.it.chat ?? ""); });
+    head.append(icon, title, sub, open);
+    pic.inert = true; pic.setAttribute("aria-hidden", "true");
+    e.append(head, pic);
+    e.style.zIndex = String(z);
+    e.style.display = "none"; // until it is placed near the view
+    e.setAttribute("role", "img");
+    const k = cardTone("idle", this.light), st = e.style;
+    st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
+    return w;
+  }
+
+  /** Why window `it` can't be shown here, or "" when it can: a tab this app doesn't know, its chat gone or locked, a phone away. */
+  private winBlock(it: BoardWindow): string {
+    if (!windowOf(it.tab)) return "This window needs a newer app";
+    if (this.away) return "On your computer";
+    const chat = windowChat(it);
+    if (!chat) return "";
+    const s = useApp.getState(), row = s.chats.find((c) => c.id === chat);
+    if (!row) return s.chats.length ? "Its chat was deleted" : "";
+    return isLockedNow(s.chats, chat, useChatLocks.getState().unlocked) ? "Locked chat" : "";
+  }
+  private canShow(it: BoardWindow) { return !this.winBlock(it); }
+
+  /** Each window over the board in the current layer; its picture is scaled to fit (no layout), its head drawn again when its size moved much. */
+  private placeWins(where?: (it: BoardItem) => BoardItem) {
+    const L = this.L;
+    if (!L) return;
+    for (const w of this.wins.values()) {
+      if (w.L !== L) { L.el.append(w.el); w.L = L; }
+      const S = L.S, f = (where ? where(w.it) : w.it) as BoardWindow, st = w.el.style;
+      const sx = S.x + f.x * S.z, sy = S.y + f.y * S.z, sw = f.w * S.z, sh = f.h * S.z;
+      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
+      st.display = "";
+      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
+      st.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4).toFixed(1)}px`;
+      const lv = sw < 90 || sh < 70 ? 0 : 1; // far out a picture; only a speck is just its name
+      if (lv !== w.lv || Math.abs(sw - w.sw) > 4 || Math.abs(sh - w.sh) > 4) {
+        w.lv = lv; w.el.dataset.lv = String(lv); w.sw = sw; w.sh = sh;
+        if ((sw < 260) !== ("small" in w.el.dataset)) { if (sw < 260) w.el.dataset.small = ""; else delete w.el.dataset.small; } // small: a thin head, the picture takes the room
+        this.drawWin(w);
+      }
+      this.probe.changed = true;
+    }
+  }
+
+  /** Puts in a window's name, and its picture (or what stands for one); the same as last time changes nothing on the page. */
+  private drawWin(w: WinEl) {
+    const s = useApp.getState(), kind = windowOf(w.it.tab), chat = windowChat(w.it), block = this.winBlock(w.it);
+    const goal = kind?.kind === "goal" ? goalFor(w.it.tab.slice(5)).g : null;
+    const title = !kind ? "Window" : kind.kind === "goal" ? goal?.title || "Goal" : kind.name;
+    const sub = block === "Locked chat" ? "" : chat ? s.chats.find((c) => c.id === chat)?.title || "" : "";
+    const icon = kind?.section === "terminals" || kind?.section === "browser" || kind?.section === "files" ? kind.section : kind?.kind === "goal" || kind?.kind === "goals" ? "goal" : kind?.kind === "automations" ? "automations" : kind?.kind === "file" ? "file" : "other";
+    const pic = block ? null : pictures.get(picKey(w.it)) ?? null;
+    const sig = JSON.stringify([w.lv, title, sub, icon, block, pic?.at ?? 0]);
+    if (sig !== w.drawn) {
+      w.drawn = sig;
+      if (w.el.dataset.icon !== icon) { w.el.dataset.icon = icon; (w.el.querySelector(".mz-wg-icon") as HTMLElement).innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${WINDOW_ICON[icon]}</svg>`; }
+      if (w.title.textContent !== title) w.title.textContent = title;
+      if (w.sub.textContent !== sub) w.sub.textContent = sub;
+      w.el.dataset.state = block === "Locked chat" ? "locked" : block ? "gone" : "idle";
+      w.el.setAttribute("aria-label", `${title}${sub ? `, ${sub}` : ""}: ${block || (pic ? "a picture of it; zoom in or click to use it" : "zoom in or click to use it")}`);
+      if (w.lv === 0) { if (w.pic.childElementCount) w.pic.replaceChildren(); w.shot = -1; }
+      else if (pic) {
+        if (w.shot !== pic.at) {
+          const c = pic.el.cloneNode(true) as HTMLElement;
+          c.className = `${c.className} mz-wn-shot`; c.style.width = `${pic.w}px`; c.style.height = `${pic.h}px`;
+          w.pic.replaceChildren(c);
+          w.shot = pic.at;
+          for (const e of [c, ...c.querySelectorAll<HTMLElement>("[data-st], [data-sl]")]) { if (e.dataset.st) e.scrollTop = +e.dataset.st; if (e.dataset.sl) e.scrollLeft = +e.dataset.sl; } // where it was scrolled
+        }
+      } else {
+        const m = el("div", "mz-wn-empty"), i = el("span", "mz-wn-mark");
+        i.innerHTML = `<svg viewBox="0 0 16 16" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${WINDOW_ICON[icon]}</svg>`;
+        m.append(i, el("span", "", block || "Zoom in or click to use it"));
+        w.pic.replaceChildren(m);
+        w.shot = -1;
+      }
+      this.probe.changed = true; this.probe.updates++;
+    }
+    const shot = w.pic.firstElementChild as HTMLElement | null;
+    if (pic && shot?.classList.contains("mz-wn-shot")) { // the picture, scaled to the card: a transform, never a layout
+      const k = Math.max(0.01, (w.sw - 2) / pic.w).toFixed(4), tf = `scale(${k})`;
+      if (shot.style.transform !== tf) shot.style.transform = tf;
+    }
+  }
+
+  /** Windows in sight at reading size become real, nearest the middle first, in the places `gridLiveWindows` leaves. */
+  private ripenWins() {
+    const V = this.V;
+    if (!V || !this.wins.size) return;
+    const want: { key: string; d: number }[] = [];
+    for (const w of this.wins.values()) {
+      const it = w.it, sx = V.x + it.x * V.z, sy = V.y + it.y * V.z, sw = it.w * V.z, sh = it.h * V.z;
+      if (sw >= READ_MIN[0] && sh >= READ_MIN[1] && sx < this.W && sy < this.H && sx + sw > 0 && sy + sh > 0 && this.canShow(it)) want.push({ key: w.key, d: Math.hypot(sx + sw / 2 - this.W / 2, sy + sh / 2 - this.H / 2) });
+    }
+    if (!want.length) return;
+    const { add, drop } = ripen(this.live, this.entered, want.sort((a, b) => a.d - b.d).map((x) => x.key), this.maxLive());
+    if (!add.length) return;
+    if (this.camera && add.includes(this.camera.l.key)) this.stopCamera(); // it is about to be the real thing
+    for (const l of drop) this.dropLive(l);
+    for (const key of add) { const w = this.wins.get(key)!, l = this.makeLive(key, w.it.chat ?? "", w.it.tab, w.title.textContent || "Window", w.sub.textContent || "", "idle"); this.live.splice(this.entered ? 1 : 0, 0, l); }
+    this.liveMoved = true; this.placeLive(true); this.emitLive();
+  }
+
+  private maxLive() { return Math.max(1, Math.min(8, Math.round(useApp.getState().appSettings.gridLiveWindows ?? LIVE_DEFAULT))); }
+
+  /**
+   * A window near the view with no picture yet is drawn once, out of sight, and its picture taken a moment later: one at a
+   * time, nearest the middle first, only while the board is still. It is never usable and goes once the picture is taken,
+   * so it isn't one of the `gridLiveWindows` real ones (with all four real, the rest would otherwise wait with no picture).
+   */
+  private shootNext() {
+    const V = this.V;
+    if (this.camera || !V) return;
+    const mid = (x: WinEl) => Math.hypot(V.x + (x.it.x + x.it.w / 2) * V.z - this.W / 2, V.y + (x.it.y + x.it.h / 2) * V.z - this.H / 2);
+    const w = [...this.wins.values()].filter((x) => x.lv >= 1 && !x.covered && !pictures.has(picKey(x.it)) && this.canShow(x.it) && !this.live.some((l) => l.key === x.key)).sort((a, b) => mid(a) - mid(b))[0];
+    if (!w) return;
+    const l = this.makeLive(w.key, w.it.chat ?? "", w.it.tab, "", "", "idle");
+    l.snap = true; l.mounted = true; l.el.dataset.snap = "1";
+    l.el.style.width = `${Math.round(w.it.w)}px`; l.el.style.height = `${Math.round(w.it.h)}px`;
+    this.camera = { l, timer: window.setTimeout(() => {
+      const c = this.camera;
+      if (!c || c.l !== l) return;
+      pictures.set(picKey(w.it), snapshot(l.body, l.body.clientWidth || w.it.w, l.body.clientHeight || w.it.h - 34));
+      this.stopCamera();
+      for (const x of this.wins.values()) if (picKey(x.it) === picKey(w.it) && x.lv >= 0) this.drawWin(x);
+      this.kick(); // and the next one
+    }, 1500) };
+    this.emitLive();
+  }
+  private stopCamera() {
+    const c = this.camera;
+    if (!c) return;
+    window.clearTimeout(c.timer);
+    this.camera = null;
+    c.l.el.remove();
+    this.emitLive();
+  }
+  /** The picture of real window `l` as it shows now, for its still card and every other board's. */
+  private keepPicture(l: Live) {
+    const w = this.wins.get(l.key);
+    if (!w || !l.mounted || !l.tab || !l.body.isConnected) return;
+    pictures.set(picKey(w.it), snapshot(l.body, l.body.clientWidth, l.body.clientHeight));
+  }
+
   private kick() {
     if (this.raf || this.asleep) return;
     window.clearTimeout(this.timer); this.timer = 0;
@@ -975,7 +1201,10 @@ export class ChatCards {
       this.placeGoals();
       this.placeReviews();
       this.placeWidgets();
+      this.placeWins();
+      this.wantRipe = true;
     }
+    if (still && this.wantRipe) { this.wantRipe = false; this.ripenWins(); }
     if (still && this.todo.length) {
       // One card a frame, nearest first; a few more when they are far (only a name), which cost next to nothing.
       for (let n = 0; this.todo.length && n < 4;) { const c = this.todo.shift()!; this.place(c); n += c.lv >= 1 ? 4 : 1; }
@@ -999,7 +1228,9 @@ export class ChatCards {
       if (next > 0 && next < Infinity) { this.timer = window.setTimeout(() => { this.timer = 0; this.kick(); }, next - t); return; }
     }
     if (!still || this.todo.length || ((this.dirty.size || this.wDirty) && !this.timer)) this.kick();
+    else if (this.wins.size && !this.camera) this.shootNext(); // the board is still: a window with no picture yet gets one
   };
+  private wantRipe = false;
   private lastW = 0; private lastH = 0;
   private laid: View | null = null;
 
@@ -1007,15 +1238,15 @@ export class ChatCards {
 
   /** Into card `key`: its real chat, ready and taking the keys. False when it has no chat to show (a guest's box, deleted). */
   enter(key: string): boolean {
-    const c = this.cards.get(key);
-    if (!c || !c.it.chat || c.state === "gone" || c.state === "private") return false;
+    const c = this.cards.get(key), w = c ? null : this.wins.get(key);
+    if (w ? !this.canShow(w.it) : !c || !c.it.chat || c.state === "gone" || c.state === "private") return false;
+    if (this.camera?.l.key === key) this.stopCamera();
     let l = this.live.find((x) => x.key === key);
-    if (!l) l = this.makeLive(c);
+    if (!l) l = c ? this.makeLive(key, c.it.chat, undefined, c.title.textContent || "Chat", c.word.textContent || "", c.state) : this.makeLive(key, w!.it.chat ?? "", w!.it.tab, w!.title.textContent || "Window", w!.sub.textContent || "", "idle");
     this.live = [l, ...this.live.filter((x) => x !== l)];
-    const max = Math.max(1, Math.min(8, Math.round(useApp.getState().appSettings.gridLiveWindows ?? LIVE_DEFAULT)));
-    for (const old of this.live.slice(max)) this.dropLive(old);
+    for (const old of this.live.slice(this.maxLive())) this.dropLive(old);
     this.setIn(l);
-    markSeen(c.it.chat);
+    if (c) markSeen(c.it.chat);
     this.emitLive();
     this.liveMoved = true; this.placeLive(true);
     this.focusIn(l, 90); // through the glide up to reading size
@@ -1030,13 +1261,19 @@ export class ChatCards {
   /** The board items whose real chat is showing now (ink over them is drawn faded). */
   liveItems(): Set<BoardItem> {
     const out = new Set<BoardItem>();
-    for (const l of this.live) if (l.shown) { const c = this.cards.get(l.key); if (c) out.add(c.it); }
+    for (const l of this.live) if (l.shown) { const c = this.cards.get(l.key) ?? this.wins.get(l.key); if (c) out.add(c.it); }
     return out;
   }
-  /** The key of card item `it` on this board. */
-  keyOf(it: BoardItem): string | null { for (const c of this.cards.values()) if (c.it === it) return c.key; return null; }
+  /** The key of card item `it` (a chat card or a window) on this board. */
+  keyOf(it: BoardItem): string | null {
+    for (const c of this.cards.values()) if (c.it === it) return c.key;
+    if (it.t === "window") for (const w of this.wins.values()) if (w.it === it) return w.key;
+    return null;
+  }
   /** Puts the card back to a still card: its real chat goes. */
   close(key: string) { const l = this.live.find((x) => x.key === key); if (!l) return; const was = l === this.entered; this.dropLive(l); this.emitLive(); if (was) this.opts.left?.(); }
+  /** Whether a window can be used here (a tab this app shows, its chat there and unlocked), and what to say when it can't. */
+  windowBlock(it: BoardItem): string { return it.t === "window" ? this.winBlock(it) : ""; }
 
   private setIn(l: Live | null) {
     if (this.entered === l) return;
@@ -1049,9 +1286,10 @@ export class ChatCards {
   private focusIn(l: Live, tries: number) {
     requestAnimationFrame(() => {
       if (this.entered !== l) return;
-      const f = l.body.querySelector<HTMLElement>("textarea, input:not([type=hidden])");
+      const f = l.body.querySelector<HTMLElement>("textarea, input:not([type=hidden]), [contenteditable=true]");
       if (f && l.shown) f.focus({ preventScroll: true });
       else if (tries > 0) this.focusIn(l, tries - 1);
+      else if (l.tab && l.shown) l.el.focus({ preventScroll: true }); // a window with nothing to type in: the keys are its, not the board's
     });
   }
 
@@ -1067,7 +1305,7 @@ export class ChatCards {
     this.opts.pinch?.(p.cx, p.cy, cx, cy, d / p.d, start);
   };
 
-  private makeLive(c: Card): Live {
+  private makeLive(key: string, chat: string, tab: string | undefined, title0: string, word0: string, state0: string): Live {
     if (!this.liveHost) {
       const h = (this.liveHost = el("div", "mz-gc-live-host"));
       this.host.append(h);
@@ -1080,23 +1318,23 @@ export class ChatCards {
       b.addEventListener("click", (ev) => { ev.stopPropagation(); run(); });
       return b;
     };
-    const key = c.key, chat = c.it.chat;
     head.append(dot, title, word,
-      btn("Open beside the board", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>', () => { markSeen(chat); this.opts.open(chat); }),
-      btn("Back to a card (Esc gives the keys back)", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>', () => this.close(key)));
+      btn("Open beside the board", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>', () => { if (tab) { this.opts.openTab?.(tab, chat); return; } markSeen(chat); this.opts.open(chat); }),
+      btn(tab ? "Back to a picture (Esc gives the keys back)" : "Back to a card (Esc gives the keys back)", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>', () => this.close(key)));
     const body = el("div", "mz-gc-live-body");
     e.append(head, body);
     e.dataset.shown = "0";
     e.setAttribute("role", "region");
     e.addEventListener("focusin", () => { if (this.entered !== l) this.setIn(l); }); // Tab into it: the keys follow
-    const l: Live = { key, chat, el: e, title, word, body, lw: 0, lh: 0, shown: false, state: "", mounted: false };
-    this.headLive(l, c.title.textContent || "Chat", c.word.textContent || "", c.state);
+    const l: Live = { key, chat, tab, el: e, title, word, body, lw: 0, lh: 0, shown: false, state: "", mounted: false };
+    if (tab) { e.dataset.tab = "1"; e.tabIndex = -1; }
+    this.headLive(l, title0, word0, state0);
     this.liveHost.append(e);
     return l;
   }
 
   private headLive(l: Live, title: string, word: string, state: string) {
-    if (l.title.textContent !== title) { l.title.textContent = title; l.el.setAttribute("aria-label", `Chat: ${title}`); }
+    if (l.title.textContent !== title) { l.title.textContent = title; l.el.setAttribute("aria-label", l.tab ? `Window: ${title}` : `Chat: ${title}`); }
     if (l.word.textContent !== word) l.word.textContent = word;
     if (l.state !== state) {
       l.state = state; l.el.dataset.state = state;
@@ -1106,15 +1344,17 @@ export class ChatCards {
   }
 
   private dropLive(l: Live) {
+    if (l.shown) this.keepPicture(l); // as it was when it stopped being real
     this.live = this.live.filter((x) => x !== l);
     if (this.entered === l) this.entered = null;
     l.el.remove();
-    const c = this.cards.get(l.key);
+    const c = this.cards.get(l.key), w = c ? null : this.wins.get(l.key);
     if (c?.covered) { c.covered = false; c.el.style.visibility = ""; c.want = true; this.dirty.add(c); this.kick(); }
+    if (w) { w.covered = false; w.el.style.visibility = ""; if (w.lv >= 0) this.drawWin(w); }
   }
 
   /** Only chats that have been on screen are put in: one made while hidden would measure its text box at no width. */
-  private emitLive() { this.opts.live?.(this.live.filter((l) => l.mounted).map((l) => ({ key: l.key, chat: l.chat, body: l.body }))); }
+  private emitLive() { this.opts.live?.([...this.live.filter((l) => l.mounted), ...(this.camera ? [this.camera.l] : [])].map((l) => ({ key: l.key, chat: l.chat, tab: l.tab, body: l.body }))); }
 
   /**
    * Puts each ready chat over its card in the current view. While the view moves it slides and scales as a picture; once
@@ -1124,17 +1364,23 @@ export class ChatCards {
   private placeLive(still: boolean) {
     const V = this.V;
     if (!V) return;
-    let left = false, scaled = false, mount = false;
+    let left = false, scaled = false, mount = false, dropped = false;
     for (const l of [...this.live]) {
-      const c = this.cards.get(l.key);
-      if (!c) continue;
-      const it = this.held.get(l.key) ?? c.it, held = this.held.has(l.key);
+      const c = this.cards.get(l.key), win = c ? null : this.wins.get(l.key);
+      if (!c && !win) continue;
+      const it = this.held.get(l.key) ?? (c ?? win!).it, held = this.held.has(l.key);
       let sx = V.x + it.x * V.z, sy = V.y + it.y * V.z, sw = it.w * V.z, sh = it.h * V.z;
       const show = sw >= READ_MIN[0] && sh >= READ_MIN[1] && sx < this.W && sy < this.H && sx + sw > 0 && sy + sh > 0;
       if (show !== l.shown) {
+        if (!show && win) this.keepPicture(l); // the picture it leaves behind is what it showed just now
         l.shown = show; l.el.dataset.shown = show ? "1" : "0"; this.revSig = ""; queueMicrotask(() => this.syncReviews());
-        c.covered = show; c.el.style.visibility = show ? "hidden" : "";
-        if (!show) { c.want = true; this.dirty.add(c); this.kick(); if (l === this.entered) { this.setIn(null); left = true; } } // zoomed out of reading size: the keys go back
+        const u = (c ?? win)!;
+        u.covered = show; u.el.style.visibility = show ? "hidden" : "";
+        if (!show) {
+          if (l === this.entered) { this.setIn(null); left = true; } // zoomed out of reading size: the keys go back
+          if (c) { c.want = true; this.dirty.add(c); this.kick(); }
+          else { this.dropLive(l); dropped = true; continue; } // a window out of sight is its picture: its place goes to another
+        }
       }
       if (!show) continue; // (a card just clicked into may still be gliding up to reading size)
       if (!l.mounted) { l.mounted = mount = true; }
@@ -1149,7 +1395,8 @@ export class ChatCards {
     }
     this.liveMoved = scaled;
     if (scaled) this.kick();
-    if (mount) this.emitLive();
+    if (mount || dropped) this.emitLive();
+    if (dropped) this.wantRipe = true;
     if (left) this.opts.left?.();
   }
 
