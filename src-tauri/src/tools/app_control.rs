@@ -132,6 +132,10 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/connections/") {
         return Some("looking for servers on this computer and trying a sign-in are the user's buttons, in Settings → Connections; tell them what to connect there");
     }
+    // An agent's arrow stays a line until the owner's Connect (The Grid, step 4).
+    if p.starts_with("/api/boards/") && p.contains("/arrows/") && p.ends_with("/connect") {
+        return Some("connecting an arrow into a chat is the user's yes: ask them to right-click it and pick Connect");
+    }
     if p.starts_with("/api/goal-cards/") && !method.eq_ignore_ascii_case("GET") {
         return Some("a goal's cards are the user's review: only they rate, tick and answer them");
     }
@@ -294,6 +298,7 @@ mod tests {
     fn turn_running_and_self_approval_are_refused() {
         assert!(refusal("POST", "/api/chats/abc/messages").is_some());
         assert!(refusal("POST", "/api/app/restart").is_some());
+        assert!(refusal("POST", "/api/boards/b1/arrows/%233/connect").is_some());
         assert!(refusal("POST", "/api/chats/abc/messages?wait=true").is_some());
         assert!(refusal("POST", "/api/chats/abc/regenerate").is_some());
         assert!(refusal("POST", "/api/chats/abc/approval").is_some());
