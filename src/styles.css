@@ -1619,7 +1619,7 @@ html.glass .mz-splash-tile {
 @media (pointer: coarse) { .mz-wg-row { height: 40px; } .mz-wg-chip { height: 32px; padding: 0 12px; } .mz-wg-q, .mz-wg-pick { height: 34px; } }
 /* A window on a board (The Grid, step 7): still, the same head as the real one over a picture of what it last showed,
    scaled to fit (a transform, never a layout); far out, its name. The real one is a .mz-gc-live over it. */
-.mz-wn { padding: 0; background: var(--color-bg); }
+.mz-wn, .mz-wn[data-lv] { padding: 0; background: var(--color-bg); }
 .mz-wn > .mz-gc-head {
   height: 34px; padding: 0 8px 0 12px; background: var(--gc-fill); color: var(--gc-text);
   border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent);
@@ -1631,6 +1631,9 @@ html.glass .mz-splash-tile {
 .mz-wn-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; text-align: center; font-size: 12.5px; color: var(--gc-word); }
 .mz-wn-mark { display: inline-flex; opacity: .7; }
 .mz-wn[data-state="gone"], .mz-wn[data-state="locked"] { border-style: dashed; }
+.mz-wn[data-small] > .mz-gc-head { height: 22px; padding: 0 6px; font-size: 11px; }
+.mz-wn[data-small] .mz-gc-title { font-size: 11px; }
+.mz-wn[data-small] :is(.mz-wn-sub, .mz-gc-open) { display: none; }
 .mz-wn[data-lv="0"] > .mz-gc-head { height: 100%; border-bottom: 0; padding: 0 8px; justify-content: center; }
 .mz-wn[data-lv="0"] :is(.mz-wn-sub, .mz-gc-open, .mz-wg-icon) { display: none; }
 .mz-wn[data-lv="0"] .mz-gc-title { flex: 0 1 auto; font-size: 12px; }

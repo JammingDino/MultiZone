@@ -1065,8 +1065,12 @@ export class ChatCards {
       st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4).toFixed(1)}px`;
-      const lv = sw < 160 || sh < 110 ? 0 : 1;
-      if (lv !== w.lv || Math.abs(sw - w.sw) > 4 || Math.abs(sh - w.sh) > 4) { w.lv = lv; w.el.dataset.lv = String(lv); w.sw = sw; w.sh = sh; this.drawWin(w); }
+      const lv = sw < 90 || sh < 70 ? 0 : 1; // far out a picture; only a speck is just its name
+      if (lv !== w.lv || Math.abs(sw - w.sw) > 4 || Math.abs(sh - w.sh) > 4) {
+        w.lv = lv; w.el.dataset.lv = String(lv); w.sw = sw; w.sh = sh;
+        if ((sw < 260) !== ("small" in w.el.dataset)) { if (sw < 260) w.el.dataset.small = ""; else delete w.el.dataset.small; } // small: a thin head, the picture takes the room
+        this.drawWin(w);
+      }
       this.probe.changed = true;
     }
   }
@@ -1122,9 +1126,9 @@ export class ChatCards {
       if (sw >= READ_MIN[0] && sh >= READ_MIN[1] && sx < this.W && sy < this.H && sx + sw > 0 && sy + sh > 0 && this.canShow(it)) want.push({ key: w.key, d: Math.hypot(sx + sw / 2 - this.W / 2, sy + sh / 2 - this.H / 2) });
     }
     if (!want.length) return;
-    if (this.camera) this.stopCamera();
     const { add, drop } = ripen(this.live, this.entered, want.sort((a, b) => a.d - b.d).map((x) => x.key), this.maxLive());
     if (!add.length) return;
+    if (this.camera && add.includes(this.camera.l.key)) this.stopCamera(); // it is about to be the real thing
     for (const l of drop) this.dropLive(l);
     for (const key of add) { const w = this.wins.get(key)!, l = this.makeLive(key, w.it.chat ?? "", w.it.tab, w.title.textContent || "Window", w.sub.textContent || "", "idle"); this.live.splice(this.entered ? 1 : 0, 0, l); }
     this.liveMoved = true; this.placeLive(true); this.emitLive();
@@ -1133,12 +1137,15 @@ export class ChatCards {
   private maxLive() { return Math.max(1, Math.min(8, Math.round(useApp.getState().appSettings.gridLiveWindows ?? LIVE_DEFAULT))); }
 
   /**
-   * A window near the view with no picture yet is drawn once, out of sight, and its picture taken a moment later: in a real
-   * place that is free (never over `gridLiveWindows`), one at a time, and only while the board is still.
+   * A window near the view with no picture yet is drawn once, out of sight, and its picture taken a moment later: one at a
+   * time, nearest the middle first, only while the board is still. It is never usable and goes once the picture is taken,
+   * so it isn't one of the `gridLiveWindows` real ones (with all four real, the rest would otherwise wait with no picture).
    */
   private shootNext() {
-    if (this.camera || this.live.length >= this.maxLive()) return;
-    const w = [...this.wins.values()].find((x) => x.lv >= 1 && !x.covered && !pictures.has(picKey(x.it)) && this.canShow(x.it) && !this.live.some((l) => l.key === x.key));
+    const V = this.V;
+    if (this.camera || !V) return;
+    const mid = (x: WinEl) => Math.hypot(V.x + (x.it.x + x.it.w / 2) * V.z - this.W / 2, V.y + (x.it.y + x.it.h / 2) * V.z - this.H / 2);
+    const w = [...this.wins.values()].filter((x) => x.lv >= 1 && !x.covered && !pictures.has(picKey(x.it)) && this.canShow(x.it) && !this.live.some((l) => l.key === x.key)).sort((a, b) => mid(a) - mid(b))[0];
     if (!w) return;
     const l = this.makeLive(w.key, w.it.chat ?? "", w.it.tab, "", "", "idle");
     l.snap = true; l.mounted = true; l.el.dataset.snap = "1";
@@ -1357,7 +1364,7 @@ export class ChatCards {
   private placeLive(still: boolean) {
     const V = this.V;
     if (!V) return;
-    let left = false, scaled = false, mount = false;
+    let left = false, scaled = false, mount = false, dropped = false;
     for (const l of [...this.live]) {
       const c = this.cards.get(l.key), win = c ? null : this.wins.get(l.key);
       if (!c && !win) continue;
@@ -1370,8 +1377,9 @@ export class ChatCards {
         const u = (c ?? win)!;
         u.covered = show; u.el.style.visibility = show ? "hidden" : "";
         if (!show) {
-          if (c) { c.want = true; this.dirty.add(c); this.kick(); } else if (win!.lv >= 0) this.drawWin(win!);
           if (l === this.entered) { this.setIn(null); left = true; } // zoomed out of reading size: the keys go back
+          if (c) { c.want = true; this.dirty.add(c); this.kick(); }
+          else { this.dropLive(l); dropped = true; continue; } // a window out of sight is its picture: its place goes to another
         }
       }
       if (!show) continue; // (a card just clicked into may still be gliding up to reading size)
@@ -1387,7 +1395,8 @@ export class ChatCards {
     }
     this.liveMoved = scaled;
     if (scaled) this.kick();
-    if (mount) this.emitLive();
+    if (mount || dropped) this.emitLive();
+    if (dropped) this.wantRipe = true;
     if (left) this.opts.left?.();
   }
 

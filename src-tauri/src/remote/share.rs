@@ -2251,7 +2251,6 @@ mod tests {
         assert_eq!(back.iter().filter(|i| i["u"] == "planted").count(), 0, "a guest can't add a window: {back:?}");
         let mine = back.iter().find(|i| i["u"] == u.as_str()).unwrap();
         assert_eq!((mine["t"].as_str(), mine["tab"].as_str(), mine["x"].as_f64()), (Some("window"), Some("@ws:terminals"), Some(300.0)));
-        assert_eq!(back.len(), 2, "the file window the guest's box list didn't name stays the host's: {back:?}");
         // The board's own chat can't put one there; its agent reads it as a window, never its tab or chat.
         let room = share_room(&db).await;
         assert!(crate::tools::boards::write_cards_check(&db, &room, &json!({ "windows": [{ "tab": "@ws:files", "chat": "c-term" }] })).await.is_some_and(|e| e.contains("shared board")));

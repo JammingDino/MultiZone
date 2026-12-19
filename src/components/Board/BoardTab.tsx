@@ -1445,7 +1445,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Opens a window's tab: beside the board, or full screen on a phone. A workspace section opens about its chat. */
   const openWindowTab = (tab: string, chat: string) => {
     const s = useApp.getState(), sec = sectionOf(tab), phone = window.matchMedia("(max-width: 640px)").matches;
-    if (sec) { if (chat) void s.setActiveChat(chat, phone ? "tab" : "right").then(() => s.focusWorkspace(sec as Section)); return; }
+    if (sec) { if (chat) void s.setActiveChat(chat, phone ? "tab" : "right").then(() => window.setTimeout(() => useApp.getState().focusWorkspace(sec as Section), 250)); return; } // once the chat is in front (a phone's drawer opens over it)
     if (tab === "@settings:automations") { useApp.setState({ settingsTab: "automations" }); s.openSettings(); return; }
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
     s.updateTabLayout((l) => (phone ? openTab(l, tab) : showBeside(l, tab, boardTab(boardId))));
