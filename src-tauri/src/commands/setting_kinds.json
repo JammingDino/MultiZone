@@ -148,6 +148,8 @@
  "fontSizeLinked": "boolean",
  "goalMaxWorkers": "number",
  "goalMinFreeGb": "number",
+ "goalWeeklyAt": "string",
+ "goalWeeklySummary": "boolean",
  "googleDrafts": "boolean",
  "googleOAuthClient": "string",
  "graphics": [

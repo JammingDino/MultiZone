@@ -129,3 +129,28 @@ export const cardOpen = (c: GoalCard) => c.answeredAt == null && (c.kind === "it
 export const STATUS_LABEL: Record<GoalStatus, string> = {
   planning: "Planning", running: "Running", paused: "Paused", done: "Done", capped: "Stopped at the cap", cancelled: "Cancelled",
 };
+
+/** `GET /api/goals/summary`: one week (Monday to Sunday, local time) of finished work, numbers only. */
+export type WeekSummary = {
+  week: string; from: number; to: number; prev: string; next: string | null;
+  finished: number; failed: number; open: number; goalsDone: number; cardsWaiting: number;
+  spentUsd: number; activeMs: number; fixRounds: number; hitTryLimit: number;
+  priciest: { goalId: string; goal: string; itemId: string; title: string; usd: number } | null;
+  estimate: { scored: number; inRange: number; timeOverPct: number | null };
+  goals: { goalId: string; title: string; spentUsd: number; activeMs: number; finished: number; failed: number }[];
+};
+
+/** The week in short lines, empty ones left out: "7 finished, 1 failed, 3 still open", "$4.20 spent over 2.5 h". */
+export function weekLines(s: WeekSummary): string[] {
+  const out: string[] = [];
+  out.push(`${s.finished} finished${s.failed ? `, ${s.failed} failed` : ""}, ${s.open} still open${s.goalsDone ? `, ${s.goalsDone} goal${s.goalsDone === 1 ? "" : "s"} done` : ""}`);
+  if (s.spentUsd > 0 || s.activeMs > 0) out.push(`$${s.spentUsd.toFixed(2)} spent over ${s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`} of work`);
+  if (s.estimate.scored > 0) {
+    const o = s.estimate.timeOverPct;
+    out.push(`${s.estimate.inRange} of ${s.estimate.scored} landed in their range${o != null && o !== 0 ? `; time ran ${Math.abs(o)}% ${o > 0 ? "over" : "under"} on average` : ""}`);
+  }
+  if (s.fixRounds || s.hitTryLimit) out.push(`${s.fixRounds} fix round${s.fixRounds === 1 ? "" : "s"}${s.hitTryLimit ? `, ${s.hitTryLimit} hit the try limit` : ""}`);
+  if (s.priciest) out.push(`Dearest: ${s.priciest.title} ($${s.priciest.usd.toFixed(2)})`);
+  if (s.cardsWaiting) out.push(`${s.cardsWaiting} card${s.cardsWaiting === 1 ? "" : "s"} waiting for you`);
+  return out;
+}

@@ -222,6 +222,14 @@ export function ChatTab() {
             <span className="text-xs text-[var(--color-text-muted)]">Keep free, GB (0: no guard)</span>
             <NumberField value={appSettings.goalMinFreeGb} min={0} max={1000} onCommit={(goalMinFreeGb) => setAppSettings({ goalMinFreeGb })} />
           </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--color-text-muted)]">Monday notice of last week</span>
+            <span className="flex items-center gap-2">
+              <input type="checkbox" checked={appSettings.goalWeeklySummary} onChange={(e) => setAppSettings({ goalWeeklySummary: e.target.checked })} aria-label="Send a weekly goals summary" />
+              <input type="time" disabled={!appSettings.goalWeeklySummary} value={appSettings.goalWeeklyAt} onChange={(e) => e.target.value && setAppSettings({ goalWeeklyAt: e.target.value })}
+                className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-sm disabled:opacity-50" aria-label="Weekly summary time" />
+            </span>
+          </label>
         </div>
       </section>
       <section>

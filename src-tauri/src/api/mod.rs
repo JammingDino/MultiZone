@@ -493,6 +493,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/goal-templates", get(h::list_goal_templates).post(h::create_goal_template))
         .route("/api/goal-templates/:id", axum::routing::patch(h::update_goal_template).delete(h::delete_goal_template))
         .route("/api/goals/:id/template", post(h::save_goal_template))
+        .route("/api/goals/summary", get(h::goals_summary))
+        .route("/api/goals/:id/summary", get(h::goal_summary))
         .route("/api/goals/:id", get(h::get_goal).delete(h::delete_goal))
         .route("/api/goals/:id/pause", post(h::pause_goal))
         .route("/api/goals/:id/changes", get(h::goal_changes))

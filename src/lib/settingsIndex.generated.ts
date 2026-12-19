@@ -401,7 +401,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "How many workers a goal that isn't code may run at once, and the free disk space under which no new worker starts (code goals stay at two).",
     "keywords": [
       "Most workers at once",
-      "Keep free, GB (0: no guard)"
+      "Keep free, GB (0: no guard)",
+      "Monday notice of last week"
     ]
   },
   {

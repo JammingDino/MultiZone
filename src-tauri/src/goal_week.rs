@@ -1,0 +1,221 @@
+//! The weekly goals summary (docs/designs/goals-p4-learning.md, step 3). Monday to Sunday in local time,
+//! worked out on request from the item rows: no stored copy and no model call.
+
+use crate::error::{AppError, AppResult};
+use chrono::{Datelike, Duration, IsoWeek, Local, NaiveDate, TimeZone, Weekday};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use tauri::{AppHandle, Emitter};
+
+/// The scheduled-runs row that carries the Monday notice.
+pub const SCHEDULE_ID: &str = "goals-weekly";
+
+fn label(w: IsoWeek) -> String {
+    format!("{}-W{:02}", w.year(), w.week())
+}
+
+fn monday(week: Option<&str>) -> AppResult<NaiveDate> {
+    let bad = || AppError::Invalid("week is like 2026-W51".into());
+    match week.filter(|w| !w.is_empty()) {
+        None => {
+            let t = Local::now().date_naive();
+            Ok(t - Duration::days(t.weekday().num_days_from_monday() as i64))
+        }
+        Some(w) => {
+            let (y, n) = w.split_once("-W").ok_or_else(bad)?;
+            NaiveDate::from_isoywd_opt(y.parse().map_err(|_| bad())?, n.parse().map_err(|_| bad())?, Weekday::Mon).ok_or_else(bad)
+        }
+    }
+}
+
+/// Local midnight as ms (a midnight a clock change skips starts an hour later).
+fn midnight(d: NaiveDate) -> i64 {
+    let at = d.and_hms_opt(0, 0, 0).unwrap();
+    Local.from_local_datetime(&at).earliest().or_else(|| Local.from_local_datetime(&(at + Duration::hours(1))).earliest()).map_or(0, |t| t.timestamp_millis())
+}
+
+type Row = (String, String, String, String, String, i64, i64, Option<i64>, Option<i64>, Option<i64>);
+
+/// The summary of one week (default this one) for every goal, or for `goal` alone.
+pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) -> AppResult<Value> {
+    let start = monday(week)?;
+    let (from, to) = (midnight(start), midnight(start + Duration::days(7)));
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT i.goal_id, g.title, i.id, i.title, i.status, i.attempts, i.active_ms, i.cost_micros, i.est_low_ms, i.est_high_ms
+           FROM goal_items i JOIN goals g ON g.id = i.goal_id
+          WHERE i.status IN ('merged', 'done', 'failed') AND i.finished_at >= ?1 AND i.finished_at < ?2 AND (?3 IS NULL OR i.goal_id = ?3)",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(goal)
+    .fetch_all(db)
+    .await?;
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_items WHERE status IN ('pending', 'working') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
+    let cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE answered_at IS NULL AND kind IN ('item', 'question') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
+    let done = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM goals WHERE status = 'done' AND updated_at >= ?1 AND updated_at < ?2 AND (?3 IS NULL OR id = ?3)")
+        .bind(from)
+        .bind(to)
+        .bind(goal)
+        .fetch_one(db)
+        .await?;
+
+    let (mut finished, mut failed, mut micros, mut active, mut fix, mut limit) = (0, 0, 0i64, 0i64, 0, 0);
+    let (mut scored, mut in_range, mut over) = (0, 0, Vec::new());
+    let mut priciest: Option<(&Row, i64)> = None;
+    let mut per: Vec<(String, String, i64, i64, i64, i64)> = Vec::new(); // goal, title, micros, ms, finished, failed
+    for r in &rows {
+        let ok = r.4 != "failed";
+        let cost = r.7.unwrap_or(0);
+        if ok { finished += 1 } else { failed += 1 }
+        micros += cost;
+        active += r.6;
+        fix += (r.5 - 1).max(0);
+        if !ok && r.5 >= 3 {
+            limit += 1;
+        }
+        if priciest.map_or(cost > 0, |p| cost > p.1) {
+            priciest = Some((r, cost));
+        }
+        if ok && r.6 > 0 {
+            if let (Some(lo), Some(hi)) = (r.8, r.9) {
+                scored += 1;
+                if (lo..=hi).contains(&r.6) {
+                    in_range += 1;
+                }
+                let mid = (lo + hi) as f64 / 2.0;
+                if mid > 0.0 {
+                    over.push((r.6 as f64 - mid) / mid);
+                }
+            }
+        }
+        let i = per.iter().position(|p| p.0 == r.0).unwrap_or_else(|| {
+            per.push((r.0.clone(), r.1.clone(), 0, 0, 0, 0));
+            per.len() - 1
+        });
+        per[i].2 += cost;
+        per[i].3 += r.6;
+        if ok { per[i].4 += 1 } else { per[i].5 += 1 }
+    }
+    per.sort_by_key(|p| std::cmp::Reverse(p.2));
+    let usd = |m: i64| (m as f64 / 1e4).round() / 1e2;
+    let this = label(Local::now().date_naive().iso_week());
+    let (prev, next) = (label((start - Duration::days(7)).iso_week()), label((start + Duration::days(7)).iso_week()));
+    Ok(json!({
+        "week": label(start.iso_week()), "from": from, "to": to, "prev": prev, "next": (label(start.iso_week()) < this).then_some(next),
+        "finished": finished, "failed": failed, "open": open, "goalsDone": done, "cardsWaiting": cards,
+        "spentUsd": usd(micros), "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
+        "priciest": priciest.map(|(r, c)| json!({ "goalId": r.0, "goal": r.1, "itemId": r.2, "title": r.3, "usd": usd(c) })),
+        "estimate": { "scored": scored, "inRange": in_range, "timeOverPct": (!over.is_empty()).then(|| (over.iter().sum::<f64>() / over.len() as f64 * 100.0).round() as i64) },
+        "goals": per.iter().map(|p| json!({ "goalId": p.0, "title": p.1, "spentUsd": usd(p.2), "activeMs": p.3, "finished": p.4, "failed": p.5 })).collect::<Vec<_>>(),
+    }))
+}
+
+/// The notice's words, from numbers only.
+pub fn words(s: &Value) -> (String, String) {
+    let n = |k: &str| s[k].as_i64().unwrap_or(0);
+    let mut body = format!("{} finished", n("finished"));
+    if n("failed") > 0 {
+        body.push_str(&format!(", {} failed", n("failed")));
+    }
+    body.push_str(&format!(", ${:.2} spent", s["spentUsd"].as_f64().unwrap_or(0.0)));
+    if n("cardsWaiting") > 0 {
+        body.push_str(&format!(". {} card(s) waiting for you", n("cardsWaiting")));
+    }
+    ("Goals last week".into(), body)
+}
+
+/// The Monday notice: last week's numbers to the windows and the paired phone, as a goal's notice goes.
+/// A week with nothing in it sends nothing.
+pub async fn weekly(app: &AppHandle, db: &SqlitePool) -> AppResult<()> {
+    let last = label((Local::now().date_naive() - Duration::days(7)).iso_week());
+    let s = summary(db, None, Some(&last)).await?;
+    if s["finished"].as_i64().unwrap_or(0) + s["failed"].as_i64().unwrap_or(0) == 0 {
+        return Ok(());
+    }
+    let (title, body) = words(&s);
+    let _ = app.emit("goals-changed", json!({ "id": "", "notify": { "title": title, "body": body } }));
+    Ok(())
+}
+
+/// Make the clock row match `goalWeeklySummary` (on by default) and `goalWeeklyAt` (HH:MM, 08:00): Mondays.
+pub async fn ensure_schedule(db: &SqlitePool) {
+    let on = crate::limit_resume::app_setting(db, "goalWeeklySummary").await.as_bool().unwrap_or(true);
+    let at = crate::limit_resume::app_setting(db, "goalWeeklyAt").await.as_str().map(str::to_string).filter(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").is_ok()).unwrap_or_else(|| "08:00".into());
+    let have: Option<(bool, Option<String>)> = sqlx::query_as("SELECT enabled, time_of_day FROM scheduled_runs WHERE id = ?1").bind(SCHEDULE_ID).fetch_optional(db).await.ok().flatten();
+    if match &have { Some((e, t)) => *e == on && t.as_deref() == Some(&at), None => !on } {
+        return;
+    }
+    let input = crate::schedule::ScheduleInput {
+        id: Some(SCHEDULE_ID.into()),
+        name: "Goals: weekly summary".into(),
+        prompt: "Send last week's goals summary".into(),
+        repeat: Some("weekly".into()),
+        weekdays: Some(vec![1]),
+        time_of_day: Some(at),
+        enabled: Some(on),
+        ..Default::default()
+    };
+    if let Err(e) = crate::schedule::upsert(db, input).await {
+        tracing::warn!("weekly goals summary schedule: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn db() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, created_at, updated_at) VALUES ('g', 'Goal', 'd', '', 'b', 'gb', 0, 0)").execute(&db).await.unwrap();
+        db
+    }
+
+    fn at(y: i32, m: u32, d: u32, h: u32) -> i64 {
+        Local.from_local_datetime(&NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, 0, 0).unwrap()).earliest().unwrap().timestamp_millis()
+    }
+
+    async fn item(db: &SqlitePool, id: &str, status: &str, fin: i64, attempts: i64, ms: i64, micros: i64, est: Option<(i64, i64)>) {
+        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, status, attempts, created_at, updated_at, finished_at, active_ms, cost_micros, est_low_ms, est_high_ms) VALUES (?1, 'g', 0, ?1, ?2, ?3, 0, 0, ?4, ?5, ?6, ?7, ?8)")
+            .bind(id).bind(status).bind(attempts).bind(fin).bind(ms).bind(micros).bind(est.map(|e| e.0)).bind(est.map(|e| e.1))
+            .execute(db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_empty_week_is_all_zeros() {
+        let s = summary(&db().await, None, Some("2026-W51")).await.unwrap();
+        assert_eq!((s["finished"].as_i64(), s["failed"].as_i64(), s["spentUsd"].as_f64()), (Some(0), Some(0), Some(0.0)));
+        assert!(s["priciest"].is_null() && s["estimate"]["timeOverPct"].is_null());
+        assert_eq!((s["prev"].as_str(), s["from"].as_i64()), (Some("2026-W50"), Some(at(2026, 12, 14, 0))));
+        assert!(summary(&db().await, None, Some("nonsense")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_week_runs_monday_to_sunday_in_local_time() {
+        let db = db().await;
+        // 2026-W51 is Mon 14 Dec to Sun 20 Dec.
+        item(&db, "before", "merged", at(2026, 12, 14, 0) - 1, 1, 1000, 1_000_000, None).await;
+        item(&db, "first", "merged", at(2026, 12, 14, 0), 1, 1000, 1_000_000, None).await;
+        item(&db, "last", "done", at(2026, 12, 21, 0) - 1, 1, 1000, 2_000_000, None).await;
+        item(&db, "after", "merged", at(2026, 12, 21, 0), 1, 1000, 1_000_000, None).await;
+        let s = summary(&db, None, Some("2026-W51")).await.unwrap();
+        assert_eq!((s["finished"].as_i64(), s["spentUsd"].as_f64()), (Some(2), Some(3.0)));
+        assert_eq!(s["priciest"]["itemId"], "last");
+    }
+
+    #[tokio::test]
+    async fn failed_items_fix_rounds_and_the_estimate_score() {
+        let db = db().await;
+        let t = at(2026, 12, 15, 12);
+        item(&db, "a", "merged", t, 1, 60_000, 0, Some((50_000, 70_000))).await; // in range, on the middle
+        item(&db, "b", "merged", t, 2, 180_000, 0, Some((50_000, 70_000))).await; // one fix round, far over
+        item(&db, "c", "failed", t, 3, 900_000, 500_000, None).await; // hit the limit
+        let s = summary(&db, Some("g"), Some("2026-W51")).await.unwrap();
+        assert_eq!((s["finished"].as_i64(), s["failed"].as_i64()), (Some(2), Some(1)));
+        assert_eq!((s["fixRounds"].as_i64(), s["hitTryLimit"].as_i64()), (Some(3), Some(1)));
+        assert_eq!((s["estimate"]["scored"].as_i64(), s["estimate"]["inRange"].as_i64()), (Some(2), Some(1)));
+        assert_eq!(s["estimate"]["timeOverPct"].as_i64(), Some(100)); // (0% + 200%) / 2
+        assert_eq!(s["goals"][0]["failed"].as_i64(), Some(1));
+        assert!(summary(&db, Some("other"), Some("2026-W51")).await.unwrap()["finished"] == 0);
+    }
+}
