@@ -111,6 +111,12 @@ export function VoiceTab() {
               className="input"
             />
           )}
+          <ToggleRow
+            label="Live words while recording"
+            description="Shows words as they are spoken. A preview: the transcript after Stop replaces it. Uses some processor while recording."
+            checked={appSettings.notebookLiveWords === true}
+            onChange={(notebookLiveWords) => setAppSettings({ notebookLiveWords })}
+          />
           {appSettings.notebookSttProviderId && (
             <ToggleRow
               label="Use provider speaker labels"

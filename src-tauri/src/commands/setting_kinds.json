@@ -178,6 +178,7 @@
  "memoryScopeLimit": "number",
  "memoryTopicLimit": "number",
  "modelPrices": "object",
+ "notebookLiveWords": "boolean",
  "notebookProviderSpeakers": "boolean",
  "notebookSttModel": "string",
  "notebookSttProviderId": "string",

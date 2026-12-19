@@ -2056,6 +2056,8 @@ export interface AppSettings {
   notebookSttProviderId: string | null;
   /** When the notebook's provider labels speakers, use its labels instead of telling voices apart on this computer. */
   notebookProviderSpeakers: boolean;
+  /** Show the words as they are spoken while a notebook records (a preview; the transcript after Stop replaces it). Off: it costs processor while recording. */
+  notebookLiveWords: boolean;
   /** The notebook's transcription model; "" = dictation's when it uses the same provider, else the first local model downloaded. */
   notebookSttModel: string;
   /** The provider that reads numbers off bench photos (docs/NOTEBOOK.md); null = the base zone's. */
@@ -2376,6 +2378,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   notebookSttProviderId: null,
   notebookSttModel: "",
   notebookProviderSpeakers: true,
+  notebookLiveWords: false,
   notebookVisionProviderId: null,
   notebookVisionModel: "",
   sttLanguage: "",
@@ -3666,6 +3669,10 @@ export interface Notebook {
   timeline: ({ kind: "line"; ms: number; end: number; speaker: number; name: string; text: string } | { kind: "entry"; ms: number | null; id: string })[];
   /** When the current recording began (ms since 1970). */
   recStartedAt: number | null;
+  /** Words heard so far while recording on the computer: a preview. */
+  liveWords: string;
+  /** Why there are none, said quietly. */
+  liveNote: string | null;
   /** Its pages on the board are `nb-summary{pageTag}` and `nb-transcript{pageTag}`: a board's second recording has its own. */
   pageTag: string;
   createdAt: number;

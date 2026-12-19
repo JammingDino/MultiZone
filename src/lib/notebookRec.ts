@@ -7,12 +7,17 @@ import { plainError } from "./errors";
 import type { SavedConnection } from "./remote/connections";
 import type { Notebook } from "./types";
 import { recordWav, type WavRecording } from "./wavRecorder";
+import { useApp } from "@/store/app";
+import { liveJoin, liveLast, LIVE_CHUNK_SECONDS } from "./liveWords";
 
 interface PageRec {
   rec: WavRecording | null;
   /** Stopped, and not handed over yet: kept until it is. */
   src?: string;
   error?: string;
+  /** Words heard so far, a preview the transcript after Stop replaces; or why there are none. */
+  live?: string;
+  liveNote?: string;
   /** A phone's recording on its computer, once sent there. */
   sent?: { id: string; nb: Notebook | null };
 }
@@ -28,6 +33,30 @@ export function usePageRecs(): ReadonlyMap<string, PageRec> {
 }
 export const setSent = (id: string, sent: PageRec["sent"]) => put(id, { rec: null, sent });
 
+/** The words as they are spoken, from the newest audio every few seconds, sent to the speech model dictation uses. A preview only; Stop's transcript is the truth. Off unless `notebookLiveWords`; with no speech model it says so once, quietly. */
+async function liveWords(id: string, rec: WavRecording) {
+  if (!useApp.getState().appSettings.notebookLiveWords) return;
+  let from = 0, settled = "", failed = 0, shown = false;
+  while (recs.get(id)?.rec === rec) {
+    await new Promise((r) => setTimeout(r, 4000));
+    if (recs.get(id)?.rec !== rec) return;
+    try {
+      const w = await rec.since(from);
+      if (w.seconds < 1) continue;
+      const text = (await api.transcribeAudioUpload("live.wav", w.src.slice(w.src.indexOf(",") + 1), false, null)).text ?? "";
+      const closed = w.seconds >= LIVE_CHUNK_SECONDS;
+      if (closed) { settled = liveJoin(settled, text); from = w.end; }
+      failed = 0; shown = true;
+      if (recs.get(id)?.rec === rec) put(id, { ...recs.get(id)!, live: liveLast(closed ? settled : liveJoin(settled, text)), liveNote: undefined });
+    } catch {
+      if (++failed >= 3) {
+        if (!shown && recs.get(id)?.rec === rec) put(id, { ...recs.get(id)!, liveNote: "Live words need a speech model: Settings, Dictation." });
+        return;
+      }
+    }
+  }
+}
+
 /** One go at a time: a second press of Record or Stop waits for the first. */
 const going = new Map<string, Promise<Notebook>>();
 const once = (key: string, f: () => Promise<Notebook>) => {
@@ -40,6 +69,7 @@ export const startPageRec = (id: string) => once(`start ${id}`, async () => {
   if (recs.get(id)?.src) throw new Error("Save the recording kept here first, or use New for another.");
   const rec = await recordWav();
   put(id, { rec });
+  void liveWords(id, rec);
   try { return await api.startNotebookRecording(id, null, true); } catch (e) { put(id, null); void rec.stop(); throw e; }
 });
 

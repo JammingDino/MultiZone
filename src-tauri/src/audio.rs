@@ -102,6 +102,16 @@ impl CaptureHandle {
     }
 }
 
+impl CaptureHandle {
+    /// Only what was captured after `from` (a count of the device's own samples), resampled to 16 kHz, and the count
+    /// now. Live notebook words read a rolling slice this way: `snapshot` would copy and resample the whole hour each time.
+    pub fn tail(&self, from: usize) -> (Vec<f32>, usize) {
+        let raw: Vec<f32> = self.buffer.lock().map(|b| b[from.min(b.len())..].to_vec()).unwrap_or_default();
+        let total = from + raw.len();
+        (resample_linear(&raw, self.source_rate, WHISPER_SAMPLE_RATE), total)
+    }
+}
+
 /// Starts capturing from `device_name` (or the system default when `None`) on
 /// a dedicated OS thread — `cpal` streams are not reliably `Send`, so the
 /// stream is built, played, and torn down entirely on one thread, signalled

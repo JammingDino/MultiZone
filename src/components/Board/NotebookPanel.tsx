@@ -333,6 +333,11 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
           </>
         )}
       </div>
+      {recording && (nb.liveWords || mine?.live) ? (
+        <p aria-label="Live words" title="A preview: the transcript after Stop replaces it" className="max-h-24 overflow-y-auto rounded border border-dashed border-[var(--color-border)] px-2 py-1 text-[var(--color-text-muted)]">{nb.liveWords || mine?.live}</p>
+      ) : recording && (nb.liveNote || mine?.liveNote) ? (
+        <p className="text-[var(--color-text-muted)]">{nb.liveNote || mine?.liveNote}</p>
+      ) : null}
       <div className="flex items-stretch gap-1.5" aria-label="Bench">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") addReading(); }}
           placeholder="A reading, e.g. pH 7.2" aria-label="A reading" maxLength={200}
