@@ -22,6 +22,12 @@ pub async fn get_goal(state: State<'_, AppState>, id: String) -> AppResult<Value
     goals::view(&state.db, &goals::get(&state.db, &id).await?).await
 }
 
+/// Estimate a plan before it starts, from finished items like each one (read-only).
+#[tauri::command]
+pub async fn estimate_goal(state: State<'_, AppState>, plan: Value) -> AppResult<Value> {
+    crate::goal_estimate::for_plan(&state.db, &plan).await
+}
+
 #[tauri::command]
 pub async fn create_goal(app: AppHandle, state: State<'_, AppState>, goal: GoalInput) -> AppResult<Value> {
     let g = goals::create(&app, goal).await?;

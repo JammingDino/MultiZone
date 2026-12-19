@@ -135,6 +135,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   due_study_cards: { method: "GET", path: "/api/projects/:id/study/due" },
   end_board_share: { method: "DELETE", path: "/api/boards/:id/share" },
   end_chat_share: { method: "DELETE", path: "/api/chats/:id/share" },
+  estimate_goal: { method: "POST", path: "/api/goals/estimate" },
   export_pack: { method: "POST", path: "/api/packs/export" },
   export_settings: { method: "POST", path: "/api/settings/export" },
   fetch_models: { method: "GET", path: "/api/providers/:id/models" },

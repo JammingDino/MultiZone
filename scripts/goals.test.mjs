@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -30,4 +30,18 @@ test("a goal tab is a tab of its own kind, not a file", () => {
   assert.equal(isTabId(goalTab("g1")), true);
   assert.equal(isFileTab(goalTab("g1")), false);
   assert.equal(kindOf(goalTab("g1")), "goal");
+});
+
+test("estimates read as a range, or say how few there are, or say nothing", () => {
+  assert.equal(estimateText({ basis: 4, lowMs: 600_000, highMs: 1_500_000, lowUsd: 0.4, highUsd: 0.7, failShare: 0.25 }), "About 10-25 min, $0.40-0.70. 25% of those failed");
+  assert.equal(estimateText({ basis: 1 }), "No estimate yet (1 like it so far)");
+  assert.equal(estimateText({ basis: 0 }), null);
+  assert.equal(estimateText({ estimated: 0, of: 3 }), null, "no history at all: nothing shown");
+  assert.equal(totalNote({ estimated: 2, of: 3, partial: true }), " (partly estimated: 2 of 3 items)");
+});
+
+test("the cap warning only shows when the estimate passes the cap", () => {
+  assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 9, highUsd: 14, overCap: true }, 10), "Likely $9.00-14; your cap is $10. It stops at the cap.");
+  assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 1, highUsd: 2, overCap: false }, 10), null);
+  assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 9, highUsd: 14, overCap: true }, null), null);
 });

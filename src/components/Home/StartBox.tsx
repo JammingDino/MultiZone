@@ -3,6 +3,7 @@ import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, LayoutGrid, Loader2, MessageSquare, PenLine, SlidersHorizontal, Telescope, Users } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import { capWarning } from "@/lib/goals";
 import { isRemote } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
@@ -90,6 +91,14 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
   const refs = { folder: useRef<HTMLButtonElement>(null), check: useRef<HTMLButtonElement>(null), cap: useRef<HTMLButtonElement>(null) };
   useEffect(() => { api.recentFolders(4).then(setRecent, () => setRecent([])); }, []);
   const capBad = cap.trim() !== "" && !(Number(cap) > 0);
+  // What a task like the words has cost before; warns when that passes the cap (a warning only).
+  const [guess, setGuess] = useState<string | null>(null);
+  useEffect(() => {
+    const capN = cap.trim() && !capBad ? Number(cap) : undefined;
+    if (!text.trim()) { setGuess(null); return; }
+    const t = setTimeout(() => { api.estimateGoal({ kind: folder ? "code" : "general", items: [{ title: text.trim() }], capUsd: capN }).then((r) => setGuess(capWarning(r.total, capN ?? null)), () => setGuess(null)); }, 600);
+    return () => clearTimeout(t);
+  }, [text, folder, cap, capBad]);
   const name = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : null;
 
   const choose = async () => {
@@ -127,6 +136,7 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
   return (
     <>
       {error && <p role="alert" className="px-1 pb-1 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {guess && <p role="status" className="px-1 pb-1 text-xs text-[var(--color-warning,#b7791f)]">{guess}</p>}
       <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
         <button ref={refs.folder} type="button" className={CHIP} onClick={() => setOpen(open === "folder" ? null : "folder")}
           title={folder || "Without a folder it is research, writing or planning; with a git folder, code"}>

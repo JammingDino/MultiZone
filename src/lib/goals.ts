@@ -11,7 +11,47 @@ export type GoalItem = {
   model: string | null;
   /** What its worker has cost so far (USD). */
   spentUsd?: number;
+  /** Not yet finished items only: a range from similar finished items, or just `basis` when fewer than 3 are like it. */
+  estimate?: ItemEstimate;
 };
+
+export type ItemEstimate = { basis: number; lowMs?: number; highMs?: number; lowUsd?: number | null; highUsd?: number | null; failShare?: number | null };
+/** The unfinished items added up: `estimated` of `of` items had a number. */
+export type GoalEstimate = { estimated: number; of: number; lowMs?: number; highMs?: number; lowUsd?: number | null; highUsd?: number | null; partial?: boolean; capLeftUsd?: number | null; overCap?: boolean };
+export type PlanEstimate = { items: ItemEstimate[]; total: GoalEstimate };
+
+const num = (n: number) => (n < 10 ? n.toFixed(2) : n.toFixed(0));
+/** "10-25 min", "2.0-3.5 h", or "45 min to 2.0 h" across the two. */
+function timeSpan(lo: number, hi: number): string {
+  const [a, b] = [Math.round(lo / 60_000), Math.round(hi / 60_000)];
+  const one = (m: number) => (m >= 90 ? `${(m / 60).toFixed(1)} h` : `${Math.max(1, m)} min`);
+  if (a === b) return one(a);
+  if (b < 90) return `${Math.max(1, a)}-${b} min`;
+  return a >= 90 ? `${(a / 60).toFixed(1)}-${(b / 60).toFixed(1)} h` : `${one(a)} to ${one(b)}`;
+}
+const usdSpan = (a: number, b: number) => (num(a) === num(b) ? `$${num(a)}` : `$${num(a)}-${num(b)}`);
+
+/** "About 10-25 min, $0.40-0.70", or "No estimate yet (1 like it so far)"; null when there is no history at all. */
+export function estimateText(e: ItemEstimate | GoalEstimate | undefined | null): string | null {
+  if (!e) return null;
+  if (e.lowMs == null || e.highMs == null) {
+    const n = "basis" in e ? e.basis : 0;
+    return "basis" in e && n > 0 ? `No estimate yet (${n} like it so far)` : null;
+  }
+  const time = timeSpan(e.lowMs, e.highMs);
+  const cost = e.lowUsd != null && e.highUsd != null ? `, ${usdSpan(e.lowUsd, e.highUsd)}` : "";
+  const risk = "failShare" in e && e.failShare ? `. ${Math.round(e.failShare * 100)}% of those failed` : "";
+  return `About ${time}${cost}${risk}`;
+}
+
+/** "partly estimated" for a goal total that covers only some of its items. */
+export const totalNote = (e: GoalEstimate) => (e.partial ? ` (partly estimated: ${e.estimated} of ${e.of} items)` : "");
+
+/** "Likely $9-14; your cap is $10": shown when the estimate passes what is left of the cap. A warning only. */
+export function capWarning(e: GoalEstimate | null | undefined, cap: number | null | undefined): string | null {
+  if (!e?.overCap || e.lowUsd == null || e.highUsd == null || cap == null) return null;
+  return `Likely ${usdSpan(e.lowUsd, e.highUsd)}; your cap is $${num(cap)}. It stops at the cap.`;
+}
 
 export type GoalCard = {
   id: string; goalId: string; itemId: string | null; kind: "item" | "question" | "checkin" | "note";
@@ -35,7 +75,7 @@ export type GoalChanges = { folder: string; files: string[]; added: number; remo
 export type GoalKind = "code" | "general";
 
 export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; openCards: number };
-export type GoalDetail = Goal & { folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
+export type GoalDetail = Goal & { estimate?: GoalEstimate | null; folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
 
 export type GoalInput = {
   description: string; folder: string; title?: string; baseBranch?: string; leadZoneId?: string; workerZoneId?: string;
