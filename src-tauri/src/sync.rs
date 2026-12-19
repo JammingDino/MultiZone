@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Synced tables, in the order rows are applied (parents first).
-pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "reminders"];
+pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "reminders", "goals", "goal_items", "goal_cards"];
 /// A board row bigger than this (its items, with any pasted images) stays on its device.
 fn board_max() -> usize { crate::commands::boards::max_bytes().saturating_mul(2).saturating_add(8 << 20) } // a row is JSON in JSON, so its quotes double: any board that saves also syncs
 /// On the phone, the origin of rows written from the computer.
@@ -395,10 +395,14 @@ pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origi
 
 /// A push from a phone: `drop_stale` (when it says where its pull ended), then `apply`.
 pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, since: Option<i64>, skew_ms: i64) -> AppResult<usize> {
-    let changes = match since {
+    // A phone never edits a goal or its plan: only card answers come back.
+    let (cards, changes): (Vec<Change>, Vec<Change>) = changes.into_iter().partition(|c| c.tbl == "goal_cards");
+    let changes = changes.into_iter().filter(|c| c.tbl != "goals" && c.tbl != "goal_items").collect();
+    let mut changes = match since {
         Some(s) => drop_stale(db, changes, s, origin, skew_ms).await?,
         None => changes,
     };
+    changes.extend(merge_cards(db, cards, skew_ms).await?);
     apply(db, &changes, Some(origin)).await
 }
 
@@ -420,6 +424,45 @@ fn batches(out: &[Change], max: usize) -> Vec<Vec<Change>> {
 
 fn updated(c: &Change) -> Option<i64> {
     c.row.as_ref()?.get("updated_at")?.as_i64()
+}
+
+/// The goal a change belongs to, for the "goals-changed" event.
+pub fn goal_of(c: &Change) -> Option<String> {
+    match c.tbl.as_str() {
+        "goals" => Some(c.id.clone()),
+        "goal_items" | "goal_cards" => c.row.as_ref()?.get("goal_id")?.as_str().map(str::to_string),
+        _ => None,
+    }
+}
+
+fn answered(c: &Change) -> Option<i64> {
+    c.row.as_ref()?.get("answered_at")?.as_i64()
+}
+
+/// The columns a phone may change on a goal card: the user's answer. Nothing else of a goal comes back.
+const ANSWER: [&str; 5] = ["rating", "ticked", "comment", "answered_at", "fed_back_at"];
+
+/// A phone's card answers, ready to apply: only cards that exist here and that the phone answered, and only the answer
+/// columns (the rest of the row stays the computer's). A card answered here after the phone's pull wins
+/// when its answer is not older (the phone's stamp corrected by `skew_ms`, computer minus phone); a tie stays the computer's.
+/// The answer is stored as `answer_card` does, with `fed_back_at` cleared so the next check-in carries it to the lead.
+pub async fn merge_cards(db: &SqlitePool, cards: Vec<Change>, skew_ms: i64) -> AppResult<Vec<Change>> {
+    let cols = columns(db, "goal_cards").await?;
+    let mut out = Vec::new();
+    for c in cards {
+        let (Some(theirs), false) = (answered(&c), c.deleted) else { continue };
+        let Some(mut row) = row_json(db, "goal_cards", &cols, &c.id).await? else { continue };
+        if row.get("answered_at").and_then(Value::as_i64).is_some_and(|mine| mine >= theirs + skew_ms) {
+            continue;
+        }
+        let phone = c.row.as_ref().unwrap();
+        for k in ANSWER {
+            row.insert(k.into(), phone.get(k).cloned().unwrap_or(Value::Null));
+        }
+        row.insert("fed_back_at".into(), Value::Null);
+        out.push(Change { row: Some(row), ..c });
+    }
+    Ok(out)
 }
 
 fn chat_of(c: &Change) -> Option<&str> {
@@ -456,6 +499,12 @@ pub fn resolve(remote: Vec<Change>, local: &[Change], skew_ms: i64) -> (Vec<Chan
             }
             match mine.get(&(r.tbl.as_str(), r.id.as_str())) {
                 Some(l) if l.deleted => false,
+                // A card answered on the phone and not yet synced: the later answer wins, and a card without one never overwrites it.
+                Some(l) if r.tbl == "goal_cards" => match (answered(r), answered(l)) {
+                    (_, None) => true,
+                    (None, Some(_)) => false,
+                    (Some(ra), Some(la)) => ra - skew_ms > la,
+                },
                 Some(l) => match (updated(r), updated(l)) {
                     (Some(ru), Some(lu)) => ru - skew_ms >= lu,
                     _ => true,
@@ -577,6 +626,9 @@ pub struct SyncState {
     /// Boards the last pull wrote or deleted here, so open windows reload them.
     #[serde(skip)]
     pub boards: Vec<(String, bool)>,
+    /// Goals the last pull wrote here (their ids), so open goal pages reload.
+    #[serde(skip)]
+    pub goals: Vec<String>,
 }
 
 /// One sync. `me` is this phone's id on the computer. Updates `st` in place.
@@ -605,6 +657,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     }
     take.extend(forced);
     st.boards = take.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
+    st.goals = take.iter().filter_map(goal_of).collect();
     for chat in &both {
         let theirs = peer.pull(0, me, Some(chat)).await?.changes;
         branch(db, chat, &theirs, me).await?;
@@ -739,6 +792,9 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
             RUNNING.store(false, Ordering::SeqCst);
             if st.pulled + st.branched > 0 {
                 let _ = app.emit("chats-changed", json!({}));
+            }
+            for id in &st.goals {
+                let _ = app.emit("goals-changed", json!({ "id": id }));
             }
             for (id, deleted) in &st.boards {
                 let _ = app.emit("boards-changed", json!({ "id": id, "deleted": deleted, "source": "sync" }));
@@ -1123,5 +1179,58 @@ mod tests {
         assert!(t.contains("Pair it again"));
         let u = error_text("http error: couldn't connect to http://x:9/api/sync/changes?since=3: Connection refused");
         assert!(u.contains("same network") && !u.contains("http"));
+    }
+
+    async fn goal_with_card(db: &SqlitePool) {
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, created_at, updated_at) VALUES ('g', 'G', 'd', '/x', 'main', 'goal/g', 1, 1)")
+            .execute(db).await.unwrap();
+        sqlx::query("INSERT INTO goal_cards (id, goal_id, kind, title, created_at) VALUES ('c', 'g', 'item', 'Card', 1)").execute(db).await.unwrap();
+    }
+    async fn answer(db: &SqlitePool, rating: i64, at: i64) {
+        sqlx::query("UPDATE goal_cards SET rating = ?1, ticked = 1, comment = 'c', answered_at = ?2 WHERE id = 'c'").bind(rating).bind(at).execute(db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_card_answered_on_the_phone_reaches_the_computer_and_is_fed_back() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        goal_with_card(&c).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM goal_cards").await, vec!["c"]);
+        sqlx::query("UPDATE goal_cards SET fed_back_at = 5 WHERE id = 'c'").execute(&c).await.unwrap();
+        answer(&p, 8, 100).await;
+        // The phone also edits the goal itself: that must not come back.
+        sqlx::query("UPDATE goals SET title = 'hacked' WHERE id = 'g'").execute(&p).await.unwrap();
+        run(&p, &c, &mut st).await;
+        let row: (Option<i64>, bool, Option<i64>) = sqlx::query_as("SELECT rating, ticked, fed_back_at FROM goal_cards WHERE id = 'c'").fetch_one(&c).await.unwrap();
+        assert_eq!(row, (Some(8), true, None), "stored as answer_card does: fed_back_at cleared");
+        assert_eq!(ids(&c, "SELECT title FROM goals").await, vec!["G"]);
+    }
+
+    #[tokio::test]
+    async fn a_card_answered_on_the_computer_meanwhile_wins_when_later() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        goal_with_card(&c).await;
+        run(&p, &c, &mut st).await;
+        answer(&p, 3, 100).await;
+        answer(&c, 9, 200).await;
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            let r: Option<i64> = sqlx::query_scalar("SELECT rating FROM goal_cards WHERE id = 'c'").fetch_one(db).await.unwrap();
+            assert_eq!(r, Some(9));
+        }
+        // And a later phone answer beats an earlier computer one.
+        answer(&c, 2, 300).await;
+        run(&p, &c, &mut st).await;
+        answer(&p, 7, 400).await;
+        answer(&c, 1, 350).await;
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            let r: Option<i64> = sqlx::query_scalar("SELECT rating FROM goal_cards WHERE id = 'c'").fetch_one(db).await.unwrap();
+            assert_eq!(r, Some(7));
+        }
     }
 }

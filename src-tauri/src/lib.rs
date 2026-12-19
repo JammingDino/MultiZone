@@ -362,6 +362,8 @@ pub fn run() {
                     schedule::start(handle.clone());
                     // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
                     triggers::start(handle.clone());
+                    // The goal engine runs on the computer; a phone only shows goals it was synced.
+                    #[cfg(desktop)]
                     goals::start(handle.clone());
                     // Continues chats that stopped at a usage limit, at its reset (0.23.0).
                     limit_resume::start(handle.clone());

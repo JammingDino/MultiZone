@@ -139,6 +139,10 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/goals/") && p.ends_with("/apply") && method.eq_ignore_ascii_case("POST") {
         return Some("applying a goal's changes to the user's folder is their yes: ask them to review and Apply on the goal's page");
     }
+    // A phone's sync push carries card answers: it is the user's phone, not a model.
+    if p.starts_with("/api/sync/") && !method.eq_ignore_ascii_case("GET") {
+        return Some("phone sync is between the user's phone and this computer; a goal's cards are the user's review");
+    }
     if p.starts_with("/api/goal-cards/") && !method.eq_ignore_ascii_case("GET") {
         return Some("a goal's cards are the user's review: only they rate, tick and answer them");
     }
@@ -367,6 +371,7 @@ mod tests {
         assert!(refusal("POST", "/api/google/connect").unwrap().contains("Google"));
         assert!(refusal("POST", "/api/google/disconnect").is_some());
         assert!(refusal("POST", "/api/goal-cards/c1").unwrap().contains("cards"));
+        assert!(refusal("POST", "/api/sync/apply").is_some() && refusal("GET", "/api/sync/changes").is_none());
         assert!(refusal("POST", "/api/goals/g1/apply").unwrap().contains("Apply") && refusal("GET", "/api/goals/g1/changes").is_none());
         assert!(refusal("GET", "/api/google").is_none());
         for p in ["/api/connections/find", "/api/connections/check", "/api/connections/check?x=1#y"] {

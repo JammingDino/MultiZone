@@ -5468,8 +5468,12 @@ pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>)
     if body.origin.trim().is_empty() {
         return Err(ApiError(crate::error::AppError::Invalid("'origin' is required".into())));
     }
+    let goals: std::collections::HashSet<String> = body.changes.iter().filter(|c| c.tbl == "goal_cards").filter_map(crate::sync::goal_of).collect();
     let n = crate::sync::apply_push(&st.db, body.changes, &body.origin, body.since, body.skew_ms).await?;
     if n > 0 {
+        for id in goals {
+            let _ = st.app.emit("goals-changed", json!({ "id": id }));
+        }
         let _ = st.app.emit("chats-changed", json!({}));
     }
     Ok(Json(json!({ "applied": n })).into_response())
