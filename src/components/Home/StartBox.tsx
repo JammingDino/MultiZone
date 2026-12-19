@@ -44,7 +44,7 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   return (
     <div role="tablist" aria-label="Start" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
-      {TABS.map((t, i) => {
+      {TABS.filter((t) => t.id !== "goal" || !phoneStandalone()).map((t, i) => {
         const on = t.id === value;
         return (
           <button key={t.id} ref={(el) => { refs.current[i] = el; }} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.hint}

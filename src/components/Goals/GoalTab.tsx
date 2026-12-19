@@ -5,6 +5,7 @@ import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
@@ -68,7 +69,8 @@ function GoalsHome() {
           ))}
         </ul>
       )}
-      <NewGoal />
+      {/* A standalone phone only reviews: goals are planned and run on the computer. */}
+      {!phoneStandalone() && <NewGoal />}
     </div>
   );
 }
@@ -273,6 +275,7 @@ function GoalView({ id }: { id: string }) {
   const live = goal.status === "planning" || goal.status === "running";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
   const open = goal.cards.filter(cardOpen).length;
+  const review = phoneStandalone(); // away from the computer: progress and cards only, no controls
   return (
     <div className="space-y-5">
       <header className="space-y-2">
@@ -280,12 +283,12 @@ function GoalView({ id }: { id: string }) {
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> {goal.title}</h1>
         <p className="text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{STATUS_LABEL[goal.status]}</span>
-          {" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no cap)"}
+          {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no cap)"}</>}
           {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
           {goal.testCommand && <> · gate <code>{goal.testCommand}</code></>}
         </p>
         {goal.note && <p className="text-sm">{goal.note}</p>}
-        <div className="flex flex-wrap gap-1.5">
+        {!review && <div className="flex flex-wrap gap-1.5">
           {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
           {(goal.status === "paused" || goal.status === "capped") && (
@@ -309,7 +312,7 @@ function GoalView({ id }: { id: string }) {
           {!live && goal.status !== "paused" && (
             <button type="button" className={BTN} onClick={() => setAsking(true)}><Trash2 size={13} /> Delete</button>
           )}
-        </div>
+        </div>}
       </header>
       {askDialog}
       {raise !== null && (
@@ -338,7 +341,7 @@ function GoalView({ id }: { id: string }) {
         </Modal>
       )}
 
-      {goal.folderCopy && <ChangesPanel id={id} folder={goal.folder} stamp={`${goal.updatedAt}:${goal.cards.length}:${goal.items.map((i) => i.status[0]).join("")}`} onApplied={reload} />}
+      {!review && goal.folderCopy && <ChangesPanel id={id} folder={goal.folder} stamp={`${goal.updatedAt}:${goal.cards.length}:${goal.items.map((i) => i.status[0]).join("")}`} onApplied={reload} />}
 
       <section aria-labelledby="goal-plan">
         <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
@@ -355,7 +358,7 @@ function GoalView({ id }: { id: string }) {
                     {ITEM_BADGE[it.status]}
                   </span>
                 </div>
-                {it.status === "pending" && (
+                {it.status === "pending" && !review && (
                   <label className="mt-1 flex items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">Model
                     <input key={`${it.id}:${it.model ?? ""}`} className={`${INPUT} max-w-[16rem] !py-0.5 text-xs`} defaultValue={it.model ?? ""} placeholder="the worker zone's"
                       aria-label={`Model for item ${it.position}`}
@@ -367,13 +370,13 @@ function GoalView({ id }: { id: string }) {
                       }} />
                   </label>
                 )}
-                {it.status !== "pending" && (
+                {it.status !== "pending" && !review && (
                   <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.model || goal.workerModel || "the worker zone's"}</span></div>
                 )}
                 {(it.note || it.chatId) && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
-                    {it.chatId && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
+                    {it.chatId && !review && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
                   </div>
                 )}
               </li>
