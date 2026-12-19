@@ -625,7 +625,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
   const load = () => api.googleStatus().then(setStatus).catch(() => {});
   useEffect(() => void load(), []);
   // A sign-in finishes in the browser; look again until it does.
-  usePoll(load, 3000, !status?.connected || status.signingIn || !!status.needsReconnect);
+  usePoll(load, 3000, !!status?.signingIn); // only while a sign-in is open: polling a Google that is simply not connected woke the page every 3 s
 
   return (
     <section data-search="oauth|compose|send|draft|read-only">

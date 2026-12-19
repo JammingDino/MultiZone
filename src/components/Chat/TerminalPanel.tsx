@@ -38,7 +38,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
   const refresh = useCallback(async () => {
     try {
       const list = await api.listTerminals(chatId);
-      setTerms(list);
+      setTerms((p) => (JSON.stringify(p) === JSON.stringify(list) ? p : list)); // the same list draws nothing
       setSelected((cur) => {
         if (cur && list.some((t) => t.id === cur)) return cur;
         // Prefer whatever is still running; the newest of those.
@@ -270,6 +270,13 @@ function TerminalView({
   }, [chatId, term.id]);
 
   const shown = useMemo(() => resolveRedraws(text), [text]);
+  // Blocks of 200 lines: a new line only changes the last one, so the browser lays out that block, not the whole transcript.
+  // shortcut: once the buffer is full each new line shifts every block (as one big text would), fine until output that long is common.
+  const blocks = useMemo(() => {
+    const lines = shown.split("\n"), out: string[] = [];
+    for (let i = 0; i < lines.length; i += 200) out.push(lines.slice(i, i + 200).join("\n") + (i + 200 < lines.length ? "\n" : ""));
+    return out;
+  }, [shown]);
 
   // Stick to the bottom unless the user has scrolled up to read.
   useEffect(() => {
@@ -313,7 +320,7 @@ function TerminalView({
         className="min-h-[6rem] flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-2xs leading-snug text-[var(--color-text)]"
       >
         {gap && <span className="opacity-60">[earlier output scrolled out of the buffer]{"\n"}</span>}
-        {shown || (running ? <span className="opacity-50">(no output yet)</span> : "")}
+        {shown ? blocks.map((b, i) => <div key={i}>{b}</div>) : running ? <span className="opacity-50">(no output yet)</span> : ""}
       </pre>
       <form
         className="flex items-center gap-1 border-t border-[var(--color-border)] px-2.5 py-1"

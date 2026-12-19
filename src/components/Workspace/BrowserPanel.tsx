@@ -58,7 +58,8 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
     if (busy.current) return;
     busy.current = true;
     try {
-      setView(await browserView(chatId));
+      const v = await browserView(chatId), j = JSON.stringify(v);
+      setView((p) => (p && JSON.stringify(p) === j ? p : v)); // the same answer draws nothing
     } catch {
       /* the next tick tries again */
     } finally {
@@ -77,7 +78,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, inFront]);
   // The page itself moves without saying so; with no browser open, the event above says when there is one.
-  usePoll(refresh, view ? 1000 : 10_000, inFront);
+  usePoll(refresh, view?.open ? 1000 : 10_000, inFront);
 
   const send = (input: BrowserInput) => browserInput(chatId, input).then(refresh).catch(reportError);
   const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError);
