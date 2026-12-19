@@ -281,7 +281,7 @@ pub fn known_fields(body: &Value, what: &str, accepted: &[&str], echoed: &[&str]
 
 pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "config", "steps", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken"];
 pub const TRIGGER_ECHOED: &[&str] = &["configWarnings", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt", "updatedAt"];
-pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine"];
+pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine", "templateId", "params"];
 
 /// An agent's goal: it names its cap (a goal without one spends without limit), and may not raise one later.
 pub fn goal_cap(creating: bool, cap: Option<f64>) -> AppResult<()> {

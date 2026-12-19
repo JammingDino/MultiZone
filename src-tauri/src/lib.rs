@@ -65,6 +65,7 @@ mod own_data;
 mod secret_store;
 mod secrets;
 mod goal_estimate;
+mod goal_templates;
 mod goals;
 mod grid;
 mod handover;
@@ -765,6 +766,11 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::goals::list_goals,
         commands::goals::get_goal,
         commands::goals::estimate_goal,
+        commands::goals::list_goal_templates,
+        commands::goals::create_goal_template,
+        commands::goals::update_goal_template,
+        commands::goals::delete_goal_template,
+        commands::goals::save_goal_template,
         commands::goals::create_goal,
         commands::goals::pause_goal,
         commands::goals::goal_changes,

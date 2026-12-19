@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Synced tables, in the order rows are applied (parents first).
-pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "reminders", "goals", "goal_items", "goal_cards"];
+pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "reminders", "goals", "goal_items", "goal_cards", "goal_templates"];
 /// A board row bigger than this (its items, with any pasted images) stays on its device.
 fn board_max() -> usize { crate::commands::boards::max_bytes().saturating_mul(2).saturating_add(8 << 20) } // a row is JSON in JSON, so its quotes double: any board that saves also syncs
 /// On the phone, the origin of rows written from the computer.
@@ -395,9 +395,9 @@ pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origi
 
 /// A push from a phone: `drop_stale` (when it says where its pull ended), then `apply`.
 pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, since: Option<i64>, skew_ms: i64) -> AppResult<usize> {
-    // A phone never edits a goal or its plan: only card answers come back.
+    // A phone never edits a goal, its plan or a template: only card answers come back.
     let (cards, changes): (Vec<Change>, Vec<Change>) = changes.into_iter().partition(|c| c.tbl == "goal_cards");
-    let changes = changes.into_iter().filter(|c| c.tbl != "goals" && c.tbl != "goal_items").collect();
+    let changes = changes.into_iter().filter(|c| c.tbl != "goals" && c.tbl != "goal_items" && c.tbl != "goal_templates").collect();
     let mut changes = match since {
         Some(s) => drop_stale(db, changes, s, origin, skew_ms).await?,
         None => changes,

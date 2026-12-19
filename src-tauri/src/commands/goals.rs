@@ -29,6 +29,39 @@ pub async fn estimate_goal(state: State<'_, AppState>, plan: Value) -> AppResult
 }
 
 #[tauri::command]
+pub async fn list_goal_templates(state: State<'_, AppState>) -> AppResult<Vec<Value>> {
+    let mut out = Vec::new();
+    for t in crate::goal_templates::list(&state.db).await? {
+        out.push(crate::goal_templates::view(&state.db, &t).await);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn create_goal_template(state: State<'_, AppState>, template: Value) -> AppResult<Value> {
+    let t = crate::goal_templates::create(&state.db, &template).await?;
+    Ok(crate::goal_templates::view(&state.db, &t).await)
+}
+
+#[tauri::command]
+pub async fn update_goal_template(state: State<'_, AppState>, id: String, template: Value) -> AppResult<Value> {
+    let t = crate::goal_templates::update(&state.db, &id, &template).await?;
+    Ok(crate::goal_templates::view(&state.db, &t).await)
+}
+
+#[tauri::command]
+pub async fn delete_goal_template(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    crate::goal_templates::delete(&state.db, &id).await
+}
+
+/// Keep a goal as a template: its form and the plan's item titles.
+#[tauri::command]
+pub async fn save_goal_template(state: State<'_, AppState>, id: String, name: String, keep_folder: Option<bool>) -> AppResult<Value> {
+    let t = crate::goal_templates::save_goal(&state.db, &id, &name, keep_folder.unwrap_or(false)).await?;
+    Ok(crate::goal_templates::view(&state.db, &t).await)
+}
+
+#[tauri::command]
 pub async fn create_goal(app: AppHandle, state: State<'_, AppState>, goal: GoalInput) -> AppResult<Value> {
     let g = goals::create(&app, goal).await?;
     goals::view(&state.db, &g).await
