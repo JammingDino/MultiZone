@@ -1489,6 +1489,106 @@ pub async fn add_card(db: &SqlitePool, id: &str, chat: &str, at: &Value) -> AppR
     Err(AppError::Conflict(STALE.into()))
 }
 
+/// How big a picture an agent made goes on a board, beside its chat's card (board units, the long side).
+const AGENT_PICTURE_W: f64 = 420.0;
+
+/// Where a `w` x `h` picture goes beside chat card `card` (`[x0, y0, x1, y1]`): the first free place in rows under the card,
+/// three across from its left edge, clear of every other item on its page (`taken`), so nothing is covered or moved.
+pub fn picture_spot(card: [f64; 4], w: f64, h: f64, taken: &[[f64; 4]]) -> (f64, f64) {
+    const GAP: f64 = 24.0;
+    let free = |x: f64, y: f64| !taken.iter().any(|r| x < r[2] + GAP / 2.0 && x + w > r[0] - GAP / 2.0 && y < r[3] + GAP / 2.0 && y + h > r[1] - GAP / 2.0);
+    let (x0, y0) = (card[0], card[3] + GAP);
+    // Rows a tenth of the picture apart, so one that fits between others is found; 400 rows down at most.
+    (0..400 * 3).map(|n| (x0 + (n % 3) as f64 * (w + GAP), y0 + (n / 3) as f64 * (h / 10.0).max(20.0))).find(|(x, y)| free(*x, *y)).unwrap_or((x0, y0))
+}
+
+/// A picture an agent made in chat `chat` (a data URL: a browser look, a screenshot it took or read) goes on each of the
+/// owner's boards that shows that chat as a card, beside the card (The Grid, step 5). It is an ordinary picture there, to
+/// draw on, move or delete, marked `from` the chat: guests, public links, joined apps and pictures of the board get a
+/// private box in its place (remote/share.rs `is_card`). The same picture twice beside one card goes once. Answers the boards it went on.
+pub async fn agent_picture(db: &SqlitePool, chat: &str, data_url: &str) -> AppResult<Vec<String>> {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let Some((_, b64)) = data_url.split_once(',').filter(|(h, _)| h.starts_with("data:image/") && h.ends_with(";base64")) else { return Ok(vec![]) };
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| AppError::Invalid(format!("picture: {e}")))?;
+    let (iw, ih) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()).unwrap_or((4, 3));
+    let (w, h) = (AGENT_PICTURE_W, (AGENT_PICTURE_W * ih.max(1) as f64 / iw.max(1) as f64).clamp(60.0, 1200.0));
+    let blob = format!("{REF}{:x}", Sha256::digest(data_url.as_bytes()));
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM boards WHERE instr(items, ?1) > 0 AND id NOT IN (SELECT board_id FROM joined_boards)")
+        .bind(format!("\"{chat}\"")).fetch_all(db).await?;
+    let mut went = vec![];
+    'boards: for id in ids {
+        for _ in 0..6 {
+            let b = get(db, &id).await?;
+            let pages = crate::tools::boards::page_ids(&b.pages);
+            let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            let cards: Vec<Value> = all.iter().filter(|i| i["t"] == "chat" && i["chat"] == chat).cloned().collect();
+            if cards.is_empty() { continue 'boards; }
+            let mut added = 0;
+            for c in &cards {
+                let Some(r) = crate::tools::boards::rect_of(c) else { continue };
+                let page = crate::tools::boards::page_of(c, &pages);
+                let here = |i: &Value| crate::tools::boards::page_of(i, &pages) == page;
+                // Already beside this card (an agent that looks twice at the same page): not again.
+                if all.iter().any(|i| here(i) && i["t"] == "image" && i["from"] == chat && (i["src"] == data_url || i["src"] == blob.as_str())) { continue; }
+                let taken: Vec<[f64; 4]> = all.iter().filter(|i| here(i) && i["t"] != "stroke").filter_map(crate::tools::boards::rect_of).collect();
+                let (x, y) = picture_spot(r, w, h, &taken);
+                let mut item = json!({ "t": "image", "src": data_url, "x": x, "y": y, "w": w, "h": h, "from": chat });
+                crate::tools::boards::tag_page(std::slice::from_mut(&mut item), &pages, page);
+                all.push(item);
+                added += 1;
+            }
+            if added == 0 { continue 'boards; }
+            match update(db, &id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal"] })).await {
+                Err(AppError::Conflict(_)) => continue,
+                Err(e) => { tracing::warn!("agent picture on board {id}: {e}"); continue 'boards; }
+                Ok(_) => { went.push(id); continue 'boards; }
+            }
+        }
+    }
+    Ok(went)
+}
+
+/// What waits for the owner's yes on board `id` (The Grid, step 5: review cards), by the chat or goal it belongs to: each
+/// chat card's tool approvals (`approvals`, the gate's live list), its agent's questions and its changes staged for review;
+/// each goal frame's open review cards, and the same for its lead's and sub-agents' chats. A locked chat says only that it
+/// is locked. Each entry names the route that answers it; those routes are the user's, refused to agents (app_control).
+pub async fn reviews(db: &SqlitePool, id: &str, approvals: &[crate::commands::messages::PendingApprovalView]) -> AppResult<Value> {
+    let b = get(db, id).await?;
+    let items: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let mut chats: Vec<(String, Option<String>)> = vec![]; // (chat, the goal frame it is in)
+    let mut goals = vec![];
+    for it in &items {
+        if it["t"] == "chat" { if let Some(c) = it["chat"].as_str().filter(|c| !c.is_empty()) { chats.push((c.into(), None)); } }
+        if it["t"] == "goal" {
+            let Some(g) = it["goal"].as_str() else { continue };
+            let lead: Option<String> = sqlx::query_scalar("SELECT lead_chat_id FROM goals WHERE id = ?1").bind(g).fetch_optional(db).await?.flatten();
+            let subs: Vec<String> = sqlx::query_scalar("SELECT chat_id FROM goal_items WHERE goal_id = ?1 AND chat_id IS NOT NULL ORDER BY position").bind(g).fetch_all(db).await?;
+            chats.extend(lead.into_iter().chain(subs).map(|c| (c, Some(g.to_string()))));
+            let open: Vec<Value> = crate::goals::cards(db, g).await?.into_iter().filter(|c| c.answered_at.is_none() && (c.kind == "item" || c.kind == "question"))
+                .map(|c| json!({ "id": c.id, "kind": c.kind, "item": c.item_id, "title": c.title, "body": c.body, "question": c.question, "answer": format!("POST /api/goal-cards/{} {{rating?, ticked?, comment?}}", c.id) })).collect();
+            if !open.is_empty() { goals.push(json!({ "goal": g, "cards": open })); }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for (chat, goal) in chats {
+        if !seen.insert(chat.clone()) { continue; }
+        let asks: Vec<Value> = crate::questions::pending(Some(&chat)).into_iter().map(|q| json!({ "id": q.id, "questions": q.questions, "answer": format!("POST /api/questions/{}/answer {{answers}}", q.id) })).collect();
+        let tools: Vec<&crate::commands::messages::PendingApprovalView> = approvals.iter().filter(|a| a.chat_id == chat).collect();
+        let staged = crate::review::list(db, &chat).await.unwrap_or_default();
+        if asks.is_empty() && tools.is_empty() && staged.is_empty() { continue; }
+        if crate::chat_lock::ensure_open(db, &chat).await.is_err() { out.push(json!({ "chat": chat, "goal": goal, "locked": true })); continue; }
+        out.push(json!({
+            "chat": chat, "goal": goal,
+            "approvals": tools.iter().map(|a| json!({ "zoneId": a.zone_id, "tool": a.tool, "arguments": a.arguments, "answer": format!("POST /api/chats/{chat}/approval {{approved, zoneId?}}") })).collect::<Vec<_>>(),
+            "questions": asks,
+            "changes": staged.iter().map(|e| json!({ "id": e.id, "path": e.display_path, "answer": format!("POST /api/staged-edits/{}/apply or DELETE /api/staged-edits/{}", e.id, e.id) })).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(json!({ "chats": out, "goals": goals }))
+}
+
 /// A goal frame's size when none is given, for `n` sub-agents: the lead on the left, then two cards (one above the goal's
 /// line, one below) for each column. Mirrors src/lib/gridCards.ts goalSize (which takes at least 4).
 pub fn goal_size(n: usize) -> (f64, f64) {

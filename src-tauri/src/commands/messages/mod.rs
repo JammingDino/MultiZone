@@ -4806,6 +4806,19 @@ async fn run_participant_turn_inner(
             .fetch_one(&ctx.db)
             .await?;
             sink.emit_for(chat_id, persp, StreamPayload::ToolMessageSaved { message: &saved_tool });
+            // A picture the agent made (a browser look, a screenshot) goes beside its chat's cards on the owner's boards
+            // (The Grid, step 5). Not a file it read: that picture is the user's already.
+            if !matches!(tc.function.name.as_str(), "read" | "read_file") {
+                if let Some(url) = tool_content_parts.iter().find_map(|p| match p { ContentPart::ImageUrl { image_url } => Some(image_url.url.clone()), _ => None }) {
+                    let (db, app, chat) = (ctx.db.clone(), sink.app().clone(), chat_id.to_string());
+                    tauri::async_runtime::spawn(async move {
+                        match crate::commands::boards::agent_picture(&db, &chat, &url).await {
+                            Ok(ids) => for id in ids { crate::commands::boards::announce(&app, &id, false, Some("agent")); },
+                            Err(e) => tracing::warn!("a picture beside chat {chat}'s cards: {e}"),
+                        }
+                    });
+                }
+            }
             if stopped_mid_call {
                 sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
                 return Ok(());

@@ -394,13 +394,12 @@ export function ChatInCard({ chatId }: { chatId: string }) {
  * of these side by side each run their own conversation.
  */
 function ChatPane({ chatId }: { chatId: string }) {
-  const { zones, loadMessages, loadChatTags, loadChatZones, respondApproval } = useApp(
+  const { zones, loadMessages, loadChatTags, loadChatZones } = useApp(
     useShallow((s) => ({
       zones: s.zones,
       loadMessages: s.loadMessages,
       loadChatTags: s.loadChatTags,
       loadChatZones: s.loadChatZones,
-      respondApproval: s.respondApproval,
     })),
   );
   useRevealBrowser(chatId);
@@ -735,21 +734,7 @@ function ChatPane({ chatId }: { chatId: string }) {
         <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 narrow:px-2 narrow:py-2">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             {subchatNotice}
-            {pendingApprovals.map((pa) => (
-              <ToolApprovalBanner
-                key={pa.zoneId ?? "__primary__"}
-                toolName={pa.name}
-                toolArguments={pa.arguments}
-                diff={pa.diff}
-                zoneName={
-                  pa.zoneId
-                    ? zones.find((z) => z.id === laneZone(pa.zoneId!))?.name ?? "Zone"
-                    : null
-                }
-                onApprove={(hunks) => respondApproval(chatId!, pa.zoneId, true, hunks)}
-                onDeny={() => respondApproval(chatId!, pa.zoneId, false)}
-              />
-            ))}
+            <ChatApprovals chatId={chatId} />
           </div>
         </div>
       ) : liveQuestion ? (
@@ -859,6 +844,27 @@ function SubchatBanner({ zone }: { zone: Zone | null }) {
         <span className="truncate">Sub-agent conversation — you can reply here directly.</span>
       )}
     </div>
+  );
+}
+
+/** A chat's tool approvals, each with the chat's own buttons: in the chat, and on its review card on a board (The Grid, step 5). */
+export function ChatApprovals({ chatId }: { chatId: string }) {
+  const zones = useApp((s) => s.zones), respondApproval = useApp((s) => s.respondApproval);
+  const pendingApprovals = useApp((s) => s.pendingApprovalByChat[chatId]) ?? NO_APPROVALS;
+  return (
+    <>
+      {pendingApprovals.map((pa) => (
+        <ToolApprovalBanner
+          key={pa.zoneId ?? "__primary__"}
+          toolName={pa.name}
+          toolArguments={pa.arguments}
+          diff={pa.diff}
+          zoneName={pa.zoneId ? zones.find((z) => z.id === laneZone(pa.zoneId!))?.name ?? "Zone" : null}
+          onApprove={(hunks) => respondApproval(chatId, pa.zoneId, true, hunks)}
+          onDeny={() => respondApproval(chatId, pa.zoneId, false)}
+        />
+      ))}
+    </>
   );
 }
 

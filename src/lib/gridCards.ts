@@ -131,9 +131,10 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
  * chat card an empty "Private chat" box, unless it was given its name to show (an export that includes the chats).
  */
 export function pictureItems(items: BoardItem[]): BoardItem[] {
-  if (!items.some((it) => it.t === "chat" || it.t === "goal")) return items;
+  if (!items.some((it) => it.t === "chat" || it.t === "goal" || (it.t === "image" && it.from))) return items;
   // shortcut: a goal frame is always a private box in a picture, even when the chats are included; draw its cards once asked
-  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+  const shown = new Set(items.flatMap((it) => (it.t === "chat" && it.title !== undefined ? [it.chat] : []))); // an agent's picture shows when its chat does
+  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
 }
 
 // ── Step 2: cards you use (the real chat inside a card) ──
@@ -269,4 +270,45 @@ export function goalLines(s: GoalShape): { trunk: string; done: string; stems: {
 export function goalSize(n: number): [number, number] {
   const cols = Math.max(1, Math.ceil(Math.max(4, n) / 2));
   return [Math.min(6000, 420 + cols * 340 + 120), 900];
+}
+
+// ── Step 5: review cards ──
+// What waits for your yes (a tool approval, an agent's question, changes staged for review, a goal's card ready for your
+// look) is a card beside what it belongs to: the chat's card, or the goal's frame. Laid out here; nothing of it is stored.
+
+export type ReviewKind = "approval" | "question" | "changes" | "goal";
+/** A review card's size on the board (board units): room for a short diff, the question's options, a goal card's rating. */
+export const REVIEW_SIZE: Record<ReviewKind, [number, number]> = { approval: [440, 340], question: [400, 300], changes: [460, 360], goal: [400, 320] };
+/** On screen at least this big, a review card holds the chat's own buttons; smaller, its name and what it waits for. */
+export const REVIEW_READ: [number, number] = [280, 180];
+const RGAP = 24;
+/** The word a review card says what it waits for with (colour is never the only sign). */
+export function reviewWord(kind: ReviewKind, n = 1): string {
+  switch (kind) {
+    case "approval": return n > 1 ? `${n} tools wait for your yes` : "A tool waits for your yes";
+    case "question": return "A question for you";
+    case "changes": return n === 1 ? "1 change to look over" : `${n} changes to look over`;
+    case "goal": return "Ready for your look";
+  }
+}
+
+/**
+ * Where review cards go: each group (the same `of`, in order) a column beside what it belongs to, on its right, else its
+ * left, else under it, wherever it covers no other card or frame (`blocks`) nor another group's column; on the right when
+ * every side is taken. Answers a box for each, in the order given.
+ */
+export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box[]): Box[] {
+  const out: Box[] = new Array(wants.length), cols: Box[] = [];
+  const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const groups = new Map<Box, number[]>();
+  wants.forEach((w, i) => { const g = groups.get(w.of); if (g) g.push(i); else groups.set(w.of, [i]); });
+  for (const [of, idx] of groups) {
+    const W = Math.max(...idx.map((i) => REVIEW_SIZE[wants[i]!.kind][0])), H = idx.reduce((s, i) => s + REVIEW_SIZE[wants[i]!.kind][1], 0) + RGAP * (idx.length - 1);
+    const sides: Box[] = [{ x: of.x + of.w + RGAP, y: of.y, w: W, h: H }, { x: of.x - RGAP - W, y: of.y, w: W, h: H }, { x: of.x, y: of.y + of.h + RGAP, w: W, h: H }];
+    const col = sides.find((c) => !blocks.some((b) => b !== of && hits(c, b)) && !cols.some((b) => hits(c, b))) ?? sides[0]!;
+    cols.push(col);
+    let y = col.y;
+    for (const i of idx) { const [w, h] = REVIEW_SIZE[wants[i]!.kind]; out[i] = { x: col.x, y, w, h }; y += h + RGAP; }
+  }
+  return out;
 }

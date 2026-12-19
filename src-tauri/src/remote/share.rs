@@ -960,8 +960,9 @@ fn not_a_board() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": "this invite is for a chat, not a board" }))).into_response()
 }
 
-/// A card of the owner's own: a chat card, or a goal frame (its lead and sub-agents' chats).
-pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" }
+/// A card of the owner's own: a chat card, a goal frame (its lead and sub-agents' chats), or a picture an agent made in a
+/// chat, put beside its card (`from`, The Grid step 5): what it shows is the chat's.
+pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
 
 /// A chat card or a goal frame as anyone but the board's owner gets it: an empty box, "Private chat", where it is and how big.
 /// No chat or goal id, name, state or cost: nothing of a chat reaches a guest, a public link, a joined app or the board's
@@ -1039,6 +1040,12 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         if held["t"] == "goal" {
             if let Some(o) = kept.as_object_mut() { o.remove("chat"); o.insert("t".into(), json!("goal")); }
             kept["goal"] = held["goal"].clone();
+        } else if held["t"] == "image" { // an agent's picture: the host's, where the guest put the box
+            let mut pic = held.clone();
+            for k in ["x", "y", "w", "h", "pg", "g", "lk"] {
+                match kept.get(k) { Some(v) => pic[k] = v.clone(), None => { if let Some(o) = pic.as_object_mut() { o.remove(k); } } }
+            }
+            kept = pic;
         } else {
             kept["chat"] = held["chat"].clone();
         }
@@ -1052,6 +1059,8 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         let Some(o) = it.as_object_mut() else { continue };
         // A guest never names a file on the host's computer: theirs is dropped, the host's own kept.
         o.remove("pdf");
+        // Nor marks a picture of theirs as a chat's (the host's own come back whole, above).
+        if o.get("t").and_then(Value::as_str) == Some("image") && !cards.contains_key(o.get("u").and_then(Value::as_str).unwrap_or("")) { o.remove("from"); }
         if let Some(p) = o.get("u").and_then(Value::as_str).and_then(|u| hidden.get(u)) {
             let p = (*p).clone();
             o.insert("pdf".into(), p);
@@ -2081,6 +2090,44 @@ mod tests {
         let gone = put(save(notes), json!(["chat"])).await;
         assert!(!gone.items.unwrap().to_string().contains("\"other\""), "deleting the box takes the card off");
         assert!(sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = 'other'").fetch_optional(&db).await.unwrap().is_some(), "the chat stays");
+    }
+
+    #[tokio::test]
+    async fn an_agents_picture_goes_beside_its_card_and_reaches_a_guest_only_as_an_empty_box() {
+        let db = board_db().await;
+        crate::commands::boards::add_card(&db, "b", "other", &json!({ "x": 100, "y": 50 })).await.unwrap();
+        // A 2x1 PNG, as a browser look would hand it back.
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwH4QBEfcD/ePF9e8AAAAASUVORK5CYII=";
+        assert_eq!(crate::commands::boards::agent_picture(&db, "other", png).await.unwrap(), vec!["b".to_string()]);
+        assert!(crate::commands::boards::agent_picture(&db, "other", png).await.unwrap().is_empty(), "the same picture beside the same card goes once");
+        assert!(crate::commands::boards::agent_picture(&db, "nobody", png).await.unwrap().is_empty(), "a chat on no board: nowhere");
+        start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        let held = b.items.clone().unwrap();
+        let pic = held.as_array().unwrap().iter().find(|i| i["t"] == "image" && i["from"] == "other").cloned().expect("on the board");
+        assert_eq!((pic["x"].as_f64(), pic["y"].as_f64(), pic["w"].as_f64(), pic["h"].as_f64()), (Some(100.0), Some(50.0 + 320.0 + 24.0), Some(420.0), Some(210.0)), "under the card, its own shape");
+        let u = pic["u"].as_str().unwrap().to_string();
+        for text in [guest_board_view(&b).to_string(), crate::remote::joined::clean_items(&held).to_string()] {
+            assert!(!text.contains("iVBOR") && !text.contains("blob:") && !text.contains("\"other\""), "{text}");
+        }
+        let boxed = guest_board_view(&b)["items"].as_array().unwrap().iter().find(|i| i["u"] == u.as_str()).cloned().unwrap();
+        assert_eq!((boxed["t"].as_str(), boxed["chat"].as_str()), (Some("chat"), Some("")));
+        // A guest moves the box: the picture stays the host's, where they put it. A picture of theirs can't claim a chat.
+        let mut moved = boxed.clone();
+        moved["x"] = json!(700);
+        let mut back = vec![moved, json!({ "t": "image", "src": "data:,", "x": 0, "y": 0, "w": 1, "h": 1, "from": "other", "u": "planted" })];
+        keep_hidden(&held, &mut back);
+        let mine = back.iter().find(|i| i["u"] == u.as_str()).unwrap();
+        assert_eq!((mine["t"].as_str(), mine["from"].as_str(), mine["x"].as_f64(), mine["src"] == pic["src"]), (Some("image"), Some("other"), Some(700.0), true));
+        assert!(back.iter().find(|i| i["u"] == "planted").unwrap().get("from").is_none());
+    }
+
+    #[test]
+    fn an_agents_picture_takes_the_first_free_place_under_the_card() {
+        let card = [0.0, 0.0, 400.0, 300.0];
+        assert_eq!(crate::commands::boards::picture_spot(card, 420.0, 200.0, &[card]), (0.0, 324.0));
+        let first = [0.0, 324.0, 420.0, 524.0];
+        assert_eq!(crate::commands::boards::picture_spot(card, 420.0, 200.0, &[card, first]), (444.0, 324.0), "beside the one before");
     }
 
     #[tokio::test]

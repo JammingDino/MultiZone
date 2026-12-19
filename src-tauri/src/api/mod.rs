@@ -413,6 +413,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/handover/sent", post(h::chat_handover_sent))
         .route("/api/chats/:id/handover/:key", axum::routing::delete(h::chat_handover_take_off))
         .route("/api/boards/:id/arrows/:item/connect", post(h::board_connect_arrow))
+        .route("/api/boards/:id/reviews", get(h::board_reviews))
         .route("/api/boards/:id/flowchart", post(h::board_flowchart))
         .route("/api/boards/:id/pdf", post(h::board_pdf))
         .route("/api/boards/:id/snapshot", post(h::board_snapshot))

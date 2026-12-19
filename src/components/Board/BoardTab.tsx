@@ -60,7 +60,8 @@ import { BoardInfo } from "./BoardInfo";
 import { ChatStarter } from "./ChatStarter";
 import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handover";
 import { handoverParts } from "@/components/Chat/Handover";
-import { ChatCards, dressCard, markSeen, type CardRow, type LiveCard } from "./chatCards";
+import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
+import { part } from "@/lib/part";
 import { CARD_RADIUS, chatsByState, goalSize, needsOrder, onCards, overCards, readingView } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
@@ -70,6 +71,7 @@ import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penA
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
+const ReviewBody = part(() => import("./ReviewCards").then((m) => m.ReviewBody)); // what waits for your yes, beside its card (The Grid, step 5)
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
 
@@ -206,6 +208,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, []);
   const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
   const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
+  const [reviewCards, setReviewCards] = useState<ReviewCard[]>([]); // review cards big enough to answer on (portals below)
   const [chatList, setChatList] = useState(false); // the phone's list of the board's chats
   const [starter, setStarter] = useState<{ bx: number; by: number; ask?: BoardItem[] } | null>(null); // the Chat tool's box, where a new chat goes; `ask`: what goes with it (Ask)
   const overCv = useRef<HTMLCanvasElement>(null), overOf = useRef<{ items: BoardItem[] | null; o: ReturnType<typeof overCards> }>({ items: null, o: { items: [], cards: [] } }); // what lies on a card, drawn again above it
@@ -1423,6 +1426,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       pinch: (cx0, cy0, cx, cy, k, start) => { if (start || !pinchFrom.current) pinchFrom.current = view.current; const z = zoomAt(pinchFrom.current, cx0, cy0, k); view.current = { ...z, x: z.x + cx - cx0, y: z.y + cy - cy0 }; redraw(); },
       wheel: (e) => canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true })),
       redraw: () => redraw(),
+      reviews: setReviewCards,
+      look: (b) => { const cv = canvasRef.current, to = cv && readingView(b, cv.clientWidth, cv.clientHeight, view.current); if (to) go(to, 110); },
     });
     cards.current = c;
     redraw();
@@ -1531,7 +1536,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const cv = canvasRef.current;
     if (!cv || !needs.length) return;
     const v = view.current, mid = toBoard(v, cv.clientWidth / 2, cv.clientHeight / 2), order = needsOrder(needs, mid), n = order[needAt.current++ % order.length]!;
-    go(fitView([{ t: "chat", chat: n.chat, x: n.x, y: n.y, w: n.w, h: n.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(1, v.z)));
+    const b = cards.current?.reach(n.key) ?? n; // the card and its review cards beside it
+    go(fitView([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(1, v.z)));
     window.setTimeout(() => cards.current?.focus(n.key), 450);
   };
 
@@ -1890,7 +1896,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return { ...v, x: v.x + l - m };
   };
   const fitNow = () => { // as the original's Shift+1: the selection if there is one, else everything, 90 px clear, at most 200%; an empty page goes to 100% where it is
-    const these = sel.current.length ? chosen() : strokes.current, w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0;
+    const these = sel.current.length ? chosen() : [...strokes.current, ...(cards.current?.reviewItems() ?? [])], /* review cards beside their cards too */ w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0;
     go(these.length ? fitClear(these, w, h) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
   };
   /** A colour for the next note, and for the notes selected now. */
@@ -3213,7 +3219,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; // the chat in a card has the keys until Esc
+    if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .mz-rc")) return; // the chat in a card (or a review card) has the keys until Esc
     if (presenting.current) {
       const k = e.key;
       if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) presentStep(1);
@@ -3549,6 +3555,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className="mz-gc-live-in" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !layerOpen()) { e.preventDefault(); e.stopPropagation(); leaveCard(true); } }}>
           <ChatInCard chatId={l.chat} />
         </div>, l.body, l.key))}
+      {reviewCards.map((r) => createPortal( // the chat's own approval, question or review queue, or the goal's card; Esc gives the keys back
+        <div className="mz-rc-in" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !layerOpen()) { e.preventDefault(); e.stopPropagation(); wrapRef.current?.focus({ preventScroll: true }); } }}>
+          <ReviewBody kind={r.kind} chat={r.chat} card={r.card} settled={() => { if (r.chat) restage(r.chat); }} />
+        </div>, r.body, r.key))}
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <div ref={layerRef} data-board-controls className="pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
       {needs.length > 0 && !present && !narrow && ( // chats on the board waiting for you: each in turn, nearest first
