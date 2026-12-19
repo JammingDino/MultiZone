@@ -232,7 +232,7 @@ function rollingRate(samples: [number, number][] | undefined): number | null {
  */
 function useLiveElapsed(origin: number | null): number {
   const [now, setNow] = useState(() => Date.now());
-  const inFront = useInFront();
+  const inFront = useInFront(origin !== null);
   usePoll(() => setNow(Date.now()), 250, origin !== null && inFront);
   if (origin === null) return 0;
   return Math.max(0, now - origin);

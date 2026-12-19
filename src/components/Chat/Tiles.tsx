@@ -253,6 +253,21 @@ export function Tiles({ renderTab, renderBar }: {
     return () => { el.removeEventListener("mousedown", down); el.removeEventListener("auxclick", aux); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A mouse press on a tab in the strip picks it as the button goes down, not when it comes up (R17): a click holds the
+  // button about 80 ms, so a chat already seen is on screen by the time it would have started to draw. Trellis picks it
+  // again on the click and finds it there. Not on a finger or pen (it may be a scroll or a drag), nor with a modifier.
+  useEffect(() => {
+    const el = host.current;
+    if (!ws || !el) return;
+    const down = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const t = (e.target as Element).closest<HTMLElement>('[data-trellis-part="tab"]');
+      if (t?.dataset.view && t.getAttribute("aria-selected") !== "true" && !(e.target as Element).closest('[data-trellis-part="tab-close"]')) ws.focus(t.dataset.view);
+    };
+    el.addEventListener("pointerdown", down, true);
+    return () => el.removeEventListener("pointerdown", down, true);
+  }, [ws]);
+
   // Moving around the panes from the keyboard (0.21.0).
   useEffect(() => {
     if (!ws) return;

@@ -26,7 +26,6 @@ export function useThrottledStreaming(source: string, streaming: boolean): strin
   const smoothMs = useApp((s) => s.appSettings.streamSmoothingMs ?? 0);
   const unit = useApp((s) => s.appSettings.streamUnit ?? "char");
   const [, repaint] = useReducer((n: number) => n + 1, 0);
-  const inFront = useInFront();
   const missed = useRef(false);
   const r = useRef({ pos: source.length, shown: source, at: 0 });
   const latest = useRef(source);
@@ -34,6 +33,8 @@ export function useThrottledStreaming(source: string, streaming: boolean): strin
   if (!source.startsWith(r.current.shown)) r.current = { pos: source.length, shown: source, at: 0 };
 
   const live = streaming || r.current.shown.length < source.length;
+  // Only a live text cares whether its tab is in front: a settled one is not drawn again as tabs come and go.
+  const inFront = useInFront(live);
 
   useEffect(() => {
     if (!live) return;
