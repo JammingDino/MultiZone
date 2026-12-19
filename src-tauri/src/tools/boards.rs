@@ -207,7 +207,7 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "widgets": {
                             "type": "array",
-                            "description": "Widgets the app fills in and keeps up to date: chats (a list of the user's chats; filter by zone id, project id, state needs|working|done, q: words in the name), needs (the chats that need the user), spend (today's spend), goal (a goal's progress; filter.goal is its id), goals-week (last and this week's finished work, spend and estimate score, numbers only; filter.goal limits it to one goal). Without x,y each takes the next free place among the cards.",
+                            "description": "Widgets the app keeps up to date: chats (a list of the user's chats; filter by zone id, project id, state needs|working|done, q: words in the name), needs (the chats that need the user), spend (today's spend), goal (a goal's progress; filter.goal is its id). Without x,y each takes the next free place among the cards.",
                             "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["chats", "needs", "spend", "goal", "goals-week"] }, "filter": { "type": "object", "properties": { "zone": { "type": "string" }, "project": { "type": "string" }, "state": { "type": "string", "enum": ["needs", "working", "done"] }, "q": { "type": "string" }, "goal": { "type": "string" } } }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["kind"] }
                         },
                         "windows": {

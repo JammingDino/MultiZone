@@ -50,12 +50,8 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     .bind(goal)
     .fetch_all(db)
     .await?;
-    let one = |sql: &str| {
-        let q = sqlx::query_scalar::<_, i64>(sql).bind(goal);
-        async move { q.fetch_one(db).await }
-    };
-    let open = one("SELECT COUNT(*) FROM goal_items WHERE status IN ('pending', 'working') AND (?1 IS NULL OR goal_id = ?1)").await?;
-    let cards = one("SELECT COUNT(*) FROM goal_cards WHERE answered_at IS NULL AND kind IN ('item', 'question') AND (?1 IS NULL OR goal_id = ?1)").await?;
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_items WHERE status IN ('pending', 'working') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
+    let cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE answered_at IS NULL AND kind IN ('item', 'question') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
     let done = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM goals WHERE status = 'done' AND updated_at >= ?1 AND updated_at < ?2 AND (?3 IS NULL OR id = ?3)")
         .bind(from)
         .bind(to)
