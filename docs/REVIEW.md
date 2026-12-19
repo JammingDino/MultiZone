@@ -168,6 +168,7 @@ All in 0.23.8 unless it says otherwise.
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
+- T103: Notebook bench mode: readings you say aloud ("pH 7.2", "14.3 volts") appear at that moment once it is transcribed; a phone photo lands where it was taken in the recording; a photo of a display with several numbers gives one reading each; the pencil on a reading changes its time, number and unit
 
 ## 4. You okayed these
 

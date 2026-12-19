@@ -36,3 +36,20 @@ test("the transcriber labels speakers only when MOCK_SPEAKERS says so", async ()
   assert.deepEqual(transcriptFor(body, "").segments.map((s) => s.speaker), [undefined, undefined, undefined, undefined]);
   assert.deepEqual(transcriptFor(body, "Ann, Bob,Cy").segments.map((s) => s.speaker), ["Ann", "Bob", "Cy", "Ann"]);
 });
+
+test("a scripted reading can be a list: several numbers on one display", () => {
+  process.env.MOCK_VISION = JSON.stringify([[{ label: "Voltage", value: 12.3, unit: "V" }, { label: "Current", value: 1.5, unit: "A" }]]);
+  try {
+    const r = JSON.parse(visionReply({ messages: [sys, photo] }));
+    assert.deepEqual(r.map((x) => x.unit), ["V", "A"]);
+  } finally { delete process.env.MOCK_VISION; }
+});
+
+test("the editor's time reads as minutes and seconds", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../src/components/Board/NotebookPanel.tsx", import.meta.url), "utf8");
+  const body = /export const parseClock = \(t: string\): number \| null => \{([\s\S]*?)\n\};/.exec(src)[1].replace(/: string|: number \| null/g, "");
+  const parseClock = new Function("t", body);
+  assert.equal(parseClock("1:05"), 65000);
+  assert.equal(parseClock("1:02:05"), 3725000);
+  assert.equal(parseClock("abc"), null);
+});

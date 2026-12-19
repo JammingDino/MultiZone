@@ -47,6 +47,10 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **Bench entries** (`entries` on the notebook): `{id, at (ms since 1970), ms (its moment in the recording, or null), photo, label, value, unit, text, state, note}`. `state` is `ok`, `reading` (the vision model is on it), `check` (a number read off the photo, waiting for you) or `failed` (`note` says why). Only `ok` with a value is a reading. A typed reading is parsed by `parse_reading`: the first number that starts a word (so "CH2 3.3V" is CH2, 3.3, V), the words before it as the label, the word after as the unit; a time of day ("at 14:05") is skipped; "1,234.5" is a thousand, "7,2" is 7.2.
 - **Moments**: Record (the computer's microphone, or `{inPage: true}` when a phone or browser page records) notes when it began (`recStartedAt`); an entry added while recording gets `ms` = now minus that, on the computer's clock whichever device added it. A new recording clears earlier entries' moments. `timeline` merges entries into the lines by `ms` (a line before an entry at the same moment); entries with none come last, in the order added.
 - **Photos** are kept apart from the notebook row (`notebook_photos`, data URLs; deleting the notebook deletes them and its pages on the board); the panel sends them at most 1600 px across as JPEG, and the API takes any picture up to 16 MB. The vision model gets the photo and a prompt for `{label, value, unit}` JSON (read leniently: words like "it reads 4.98 V" work too).
+- **Said aloud** (`spoken_readings`): after transcribing, a line saying "pH 7.2" or "14.3 volts" (a number and a unit word: volts, amps, ohms, percent, degrees Celsius, psi, grams, litres, …; or pH and a number) adds a reading at that line's start, with the unit as its symbol and a label from the unit (Voltage, Current, …). A number with no unit word is not a reading. Ids start `say-`; a new transcript replaces them (delete one and it returns if you transcribe again).
+- **Photo moments**: `takenAt` (ms since 1970, a phone's file time) on a new entry puts a photo at the moment it was taken, if that is during the recording (`recStartedAt` to its end); `at` becomes that time too. The panel sends the file's own time.
+- **Several numbers per photo**: the vision model may answer a list; the first goes on the photo's entry, the others become entries of their own at the same moment (state `check`, no photo) for you to confirm.
+- **Edit a reading**: the pencil on a row of the Readings table changes its time (m:ss), what, number and unit; over the API it is PATCH `{ms, label, value, unit}`. The table, chart and write-up follow.
 - **Write-up**: the confirmed readings go after the transcript with their moments, and the model is asked to say what was read and how it changed.
 - **Migration 200**: `notebooks.entries`, `notebooks.rec_started_at`, `notebook_photos`.
 
@@ -82,7 +86,7 @@ POST  /api/notebooks/<id>/process {"writeUp": true}           → the write-up w
 ## Not built yet (from the design)
 
 - Words appearing live while recording (parts are transcribed after Stop).
-- Bench mode: speaking a reading ("pH 7.2" said aloud becomes a reading; today it is typed); a photo's moment when added on a phone recording on its own (it goes by the computer's clock); several numbers read off one photo (one per photo); editing a reading's moment from the panel (`ms` over the API).
+- Readings said aloud are found when the recording is transcribed (not live, as there are no live words yet).
 - Matching a provider's speaker labels across parts by voice; a phone reading its computer's notebook (the notes come back by board sync, the progress by polling); a to-do's schedule or automation updating when the to-do changes.
 - The project's words as a hint to whisper; editing the transcript text.
 - The second brain indexing notebooks.

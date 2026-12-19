@@ -414,7 +414,7 @@ export function meaninglessVector(text) {
 }
 
 const SAID = ["Starting the bench test on the power supply.", "Taking a photo of the meter now.", "The voltage is coming up slowly.",
-  "I will note the reading in the table.", "That looks steady, about twelve and a half volts.", "Let's stop there and write it up."];
+  "I will note the reading in the table.", "That looks steady, 12.5 volts and the pH is 7.2.", "Let's stop there and write it up."];
 /** A verbose_json transcript for a multipart upload holding a WAV: one scripted line per 5 s of audio. */
 export function transcriptFor(body, speakers = process.env.MOCK_SPEAKERS) {
   const at = body.indexOf("RIFF");
