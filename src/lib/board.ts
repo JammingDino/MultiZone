@@ -323,7 +323,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
   let changed = false;
   const out: BoardItem[] = [];
   for (const s of items) {
-    if (s.lk || s.t === "chat" || !hits(s, x, y, r)) { out.push(s); continue; } // what is locked is not rubbed out, nor a chat card (Delete takes one off)
+    if (s.lk || s.t === "chat" || s.t === "goal" || !hits(s, x, y, r)) { out.push(s); continue; } // what is locked is not rubbed out, nor a chat card (Delete takes one off)
     changed = true;
     if (s.t !== "stroke" || s.p.length < 6) continue;
     const gap = Math.max(0.2, r * 0.4), reach = r + s.w / 2;
@@ -346,7 +346,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
 
 /** The items left after erasing at (x, y); the same array when none was touched, so nothing saves. */
 export function eraseAt(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
-  const left = items.filter((s) => s.lk || s.t === "chat" || !hits(s, x, y, r));
+  const left = items.filter((s) => s.lk || s.t === "chat" || s.t === "goal" || !hits(s, x, y, r));
   return left.length === items.length ? items : left;
 }
 
@@ -483,6 +483,7 @@ export function cleanItems(v: unknown): BoardItem[] {
       case "frame": return [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.s === undefined || str(i.s));
       case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
       case "chat": return str(i.chat) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
+      case "goal": return str(i.goal) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
       default: return false;
     }
   }));
@@ -538,6 +539,7 @@ export function itemsText(items: BoardItem[], units: Units = PX): string {
     else if (it.t === "math") lines.push(`- maths at ${r(bounds(it))}: ${one(it.s)}`);
     else if (it.t === "symbol") lines.push(`- ${it.kind} symbol at ${r(bounds(it))}${it.s ? `: ${one(it.s)}` : ""}`);
     else if (it.t === "chat") lines.push(`- chat card at ${r(bounds(it))}`); // never its words: whoever gets this may not be the chat's owner
+    else if (it.t === "goal") lines.push(`- goal frame at ${r(bounds(it))}`); // nor a goal's: its name and work are the owner's
     else lines.push(`- picture at ${r(bounds(it))}`);
   });
   if (strokes) lines.push(`- ${strokes} pen stroke${strokes === 1 ? "" : "s"}`);

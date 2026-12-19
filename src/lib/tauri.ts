@@ -446,8 +446,12 @@ export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: 
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** The item kinds past the first twelve this app draws, sent with every save: a save that leaves one of them out deletes it,
  * where an older app's (which can't draw it, so never sends it) keeps it. */
-export const BOARD_KNOWS = ["chat"];
+export const BOARD_KNOWS = ["chat", "goal"];
 /** Put a chat on a board as a live card: at x, y (board units), else in the next free place of a grid of cards. */
+/** Shows goal `goalId` on a board in detail: on `boardId`, else its own results board, else a new board named after it. */
+export const addBoardGoal = (goalId: string, boardId: string | null, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
+  invoke<{ board: Board; item: import("./types").BoardGoal }>("add_board_goal", { goalId, boardId, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
+export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardChat }>("add_board_card", { boardId, chatId, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
 /** The end of a chat as its cards show it: its newest words (about `chars`), oldest first. */

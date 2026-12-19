@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal } from "lucide-react";
+import { Flag, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useApp } from "@/store/app";
@@ -59,7 +59,9 @@ import { PHONE_OPENS_BYTES, isFullError, mb, raiseTo, roomLine, slowSave, triedB
 import { BoardInfo } from "./BoardInfo";
 import { ChatStarter } from "./ChatStarter";
 import { ChatCards, dressCard, markSeen, type CardRow, type LiveCard } from "./chatCards";
-import { CARD_RADIUS, chatsByState, needsOrder, onCards, overCards, readingView } from "@/lib/gridCards";
+import { CARD_RADIUS, chatsByState, goalSize, needsOrder, onCards, overCards, readingView } from "@/lib/gridCards";
+import { openGoals } from "@/components/Goals/openGoals";
+import type { GoalSummary } from "@/lib/goals";
 import { ChatInCard } from "@/components/Chat/ChatPanel";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
@@ -192,6 +194,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const mathLayer = useRef<HTMLDivElement>(null);
   const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
   const [cardRows, setCardRows] = useState<CardRow[]>([]);
+  const goalRows = useRef<GoalSummary[]>([]); // for "Put a goal here…"
+  useEffect(() => {
+    let t = 0;
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listGoals().then((g) => { goalRows.current = g; }, () => {}), goalRows.current.length ? 2000 : 0); };
+    load();
+    const off = api.onGoalsChanged(load);
+    return () => { window.clearTimeout(t); void off.then((f) => f()); };
+  }, []);
   const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
   const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
   const [chatList, setChatList] = useState(false); // the phone's list of the board's chats
@@ -492,7 +502,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.lineWidth = 1.5 / v.z;
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const where = (it: BoardItem) => (carry?.ids.has(shown.indexOf(it)) ? toOf(carry)(it) : it); // in the hand: where it is by now
-    paintOver(shown, v, dpr, cv, ink, carry ? where : null);
+    paintOver(cards.current?.expand(shown) ?? shown, v, dpr, cv, ink, carry ? where : null);
     for (const it of lockedOf(shown).map(where)) { // a small padlock at the top right of what is locked
       const b = itemBox(it), s = 9 / v.z, x = b[2] - s * 0.6, y = b[1] - s * 0.4;
       ctx.setLineDash([]); ctx.lineWidth = 1.4 / v.z; ctx.fillRect(x, y + s * 0.45, s, s * 0.7); ctx.beginPath(); ctx.arc(x + s / 2, y + s * 0.45, s * 0.3, Math.PI, 0); ctx.stroke();
@@ -592,8 +602,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (cursors.current.size) paintCursors(ctx, dpr, v, cursors.current.values(), shown, cur.current ? pagesRef.current[cur.current]?.id ?? null : null, where);
     syncMath(ink, shown, v, carry);
     if (cards.current) { // a card in the hand follows it now; the rest are laid out once the view is still
-      const held = carry ? new Set<BoardItem>([...carry.ids].map((i) => shown[i]!).filter((it) => it?.t === "chat")) : null;
-      cards.current.sync(shown, v, cv.clientWidth, cv.clientHeight, isLight(ink) === false, held?.size ? (it) => (held.has(it) ? toOf(carry!)(it) : it) : undefined);
+      const held = carry ? new Set<BoardItem>([...carry.ids].map((i) => shown[i]!).filter((it) => it?.t === "chat" || it?.t === "goal")) : null;
+      const to = held?.size ? toOf(carry!) : null, follow = (it: BoardItem): BoardItem => { // a goal frame's cards go with it
+        if (held!.has(it)) return to!(it);
+        if (it.t !== "chat" || !it.sub || !held!.has(it.sub.of)) return it;
+        const f = to!(it.sub.of) as typeof it.sub.of;
+        return { ...it, x: it.x + f.x - it.sub.of.x, y: it.y + f.y - it.sub.of.y };
+      };
+      cards.current.sync(cards.current.expand(shown), v, cv.clientWidth, cv.clientHeight, isLight(ink) === false, to ? follow : undefined);
     }
     const w = window as unknown as { __boardDrawMs?: number[] };
     (w as { __boardView?: View }).__boardView = v; // read by the test scripts
@@ -1252,7 +1268,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const un = api.onBoardCard((e) => {
       if (e.id !== boardId) return;
       if (!e.on) { leaveCard(false); return; }
-      const it = strokes.current.find((x) => x.t === "chat" && x.chat === e.chat), key = it && cards.current?.keyOf(it);
+      const it = withCards().find((x) => x.t === "chat" && x.chat === e.chat), key = it && cards.current?.keyOf(it);
       if (key) enterKey(key); else setNote("That chat isn't on this page of the board");
     });
     return () => { void un.then((f) => f()); };
@@ -1404,6 +1420,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       left: () => { backTo.current = null; if (cardsHost.current?.contains(document.activeElement)) wrapRef.current?.focus({ preventScroll: true }); },
       pinch: (cx0, cy0, cx, cy, k, start) => { if (start || !pinchFrom.current) pinchFrom.current = view.current; const z = zoomAt(pinchFrom.current, cx0, cy0, k); view.current = { ...z, x: z.x + cx - cx0, y: z.y + cy - cy0 }; redraw(); },
       wheel: (e) => canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true })),
+      redraw: () => redraw(),
     });
     cards.current = c;
     redraw();
@@ -1412,6 +1429,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     el?.addEventListener("mz-chat-drop", drop);
     return () => { el?.removeEventListener("mz-chat-drop", drop); c.destroy(); cards.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
+  /** The board's items with each goal frame's cards (its lead and sub-agents) after it, as the cards lay them out. */
+  const withCards = () => cards.current?.expand(strokes.current) ?? strokes.current;
   /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
   const openChat = (chat: string) => { markSeen(chat); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
   /**
@@ -1420,7 +1439,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
    */
   const enterKey = (key: string) => {
     const c = cards.current, cv = canvasRef.current;
-    const it = c && (strokes.current.find((x) => x.t === "chat" && c.keyOf(x) === key) as BoardChat | undefined);
+    const it = c && (withCards().find((x) => x.t === "chat" && c.keyOf(x) === key) as BoardChat | undefined);
     if (!c || !cv || !it) return;
     if (!it.chat) { setNote("A private chat: only its owner can open it"); return; }
     if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
@@ -1450,10 +1469,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const phone = kind === "touch" && window.matchMedia("(max-width: 640px)").matches; // too narrow to use a card in place: a finger's tap opens its chat, whatever is in hand
     if (!(tool === "select" || tool === "lasso" || (kind === "touch" && fingerPans()) || phone)) return;
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
-    const card = hit?.t === "chat" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0)) : undefined; // ink on a card is the card's surface
+    const card = hit?.t === "chat" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => it.t === "chat" && within(it, x, y, 0)) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it
     const key = card && cards.current?.keyOf(card);
     if (!key) return;
-    if (phone && (tool === "pen" || tool === "highlighter")) dropDots(strokes.current.indexOf(card), 1);
+    if (phone && (tool === "pen" || tool === "highlighter")) dropDots(strokes.current.indexOf(card.t === "chat" ? card.sub?.of ?? card : card), 1);
     enterKey(key);
   };
   /** The Chat tool's box was sent: a new chat in that zone, its card where you tapped, its first message on its way. */
@@ -1477,6 +1496,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     commit([...strokes.current, card]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     setNote(`Put "${useApp.getState().chats.find((c) => c.id === chat)?.title || "the chat"}" on the board`);
+  };
+  /** Puts goal `goal` on the board in detail with its top-left at (x, y): a frame of its lead and sub-agents. */
+  const putGoal = (g: GoalSummary, x: number, y: number) => {
+    const [w, h] = goalSize(g.itemsTotal);
+    commit([...strokes.current, { t: "goal", goal: g.id, x: Math.round(x), y: Math.round(y), w, h }]);
+    sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
+    setNote(`Put "${g.title}" on the board`);
   };
   /** "N need you": the next card waiting for you, brought into view at reading size, its first button ready for the keyboard. */
   const needAt = useRef(0);
@@ -2233,6 +2259,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(one && one.at !== undefined && sound.ms !== null ? [A("Play from here", Play, () => playSound(Math.max(0, one.at! - 2000)))] : []), // as the original's: the sound from a little before this was written
           ...(one?.t === "text" ? [A(one.calc ? "Stop calculating" : "Calculate each line", Calculator, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "text" ? { ...it, calc: !it.calc } : it))))] : []),
           ...(one?.t === "chat" && one.chat ? [A("Open the chat", MessageSquare, () => openChat(one.chat))] : []),
+          ...(one?.t === "goal" && one.goal ? [A("Open the goal", Flag, () => openGoals(one.goal))] : []),
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
           A("Frame the selection", Frame, frameSel),
@@ -2330,7 +2357,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     const recent = [...useApp.getState().chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
     return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}`, pic: () => frameThumb(f) })) }],
-      chats: [{ k: "title", text: "Put a chat here" }, { k: "rows", items: recent.length ? recent.map((ch) => A(ch.title || "Untitled chat", MessageSquare, () => putChat(ch.id, c.bx, c.by))) : [A("No chats yet", MessageSquare, () => undefined, { off: true })] }, { k: "title", text: "Or drag one in from the sidebar" }] }, main: [
+      chats: [{ k: "title", text: "Put a chat here" }, { k: "rows", items: recent.length ? recent.map((ch) => A(ch.title || "Untitled chat", MessageSquare, () => putChat(ch.id, c.bx, c.by))) : [A("No chats yet", MessageSquare, () => undefined, { off: true })] }, { k: "title", text: "Or drag one in from the sidebar" }],
+      goals: [{ k: "title", text: "Show a goal here, in detail" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 12).map((g) => A(g.title || "Untitled goal", Flag, () => putGoal(g, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
@@ -2346,7 +2374,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
         A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
         A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
-        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem]),
+        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem]),
         A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
         A("New page here", FileText, () => addPage()),
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
@@ -3115,11 +3143,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (tool === "eraser" || tool === "text" || tool === "note" || tool === "math" || tool === "laser" || tool === "pan") return;
     if (performance.now() - dblAt.current < DOUBLE_GUARD) return;
     const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
-    const card = [...strokes.current].reverse().find((it) => it.t === "chat" && within(it, x, y, 0));
+    const card = [...withCards()].reverse().find((it) => it.t === "chat" && within(it, x, y, 0));
     const writes = (tool === "pen" || tool === "highlighter") && kind !== "mouse" && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing; a pen writes on cards too
     if (card?.t === "chat" && !writes) { // a card: into its chat (a mouse's double-click with the pen too, its dots taken back)
       dblAt.current = performance.now();
-      if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(card));
+      if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(card.sub?.of ?? card));
       const key = cards.current?.keyOf(card); if (key && !cards.current?.inKey) enterKey(key);
       return;
     }

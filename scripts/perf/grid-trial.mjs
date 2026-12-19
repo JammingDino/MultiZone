@@ -4,13 +4,14 @@
 // not the app (nothing of the feature is built); the chats behind them stream for real from the mock, so the app does that work too.
 //
 //   node scripts/perf/grid-trial.mjs <env.json> [--screen 4k|laptop] [--cpu 1] [--cards 30] [--writing 8] [--live 8]
-//                                    [--mode real|layers|canvas|none] [--every 100] [--stagger 0] [--paras 6] [--secs 8] [--no-cpu] [--cpu-only] [--quick] [--out file.json] [--shot file.png]
+//                                    [--mode real|layers|canvas|none] [--goal <id>] [--every 100] [--stagger 0] [--paras 6] [--secs 8] [--no-cpu] [--cpu-only] [--quick] [--out file.json] [--shot file.png]
 //
 // <env.json> is { api, token } of a test instance whose first zone answers from scripts/mock-provider.mjs (never the user's own).
 //   --mode     real: the app's own chat cards ({t: "chat"} items on the board, drawn by src/components/Board/chatCards.ts),
 //              the writing ones on the chats that stream; layers: each card its own still layer, words in the page (the design); canvas: every card drawn into one picture
 //              over the board, a changed card repainting only its own rectangle (the "words in the tiles" fallback); none: the
 //              board alone, for comparison
+//   --goal     (with --mode real) a goal frame of that goal under the cards, its sub-agents working as they are (The Grid, step 3)
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
 //   --paras    paragraphs already in each card (6, about 400 words; fewer: a card keeps only the end that shows)
 //   --stagger  after a move, lay out this many cards a frame, nearest the middle first (0: all in one frame)
@@ -51,9 +52,11 @@ const realItems = async () => {
     if (w < 0) q++;
     items.push({ t: "chat", chat: chat.id, x: (i % 6) * 500, y: Math.floor(i / 6) * 380, w: 440, h: 320 });
   }
+  const goal = opt("goal");
+  if (goal) items.push({ t: "goal", goal, x: 0, y: Math.ceil(CFG.n / 6) * 380 + 100, w: 2260, h: 900 });
   return [...BOARDS.full.items(), ...items];
 };
-const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards` : "Grid trial board";
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${opt("goal") ? `, goal ${opt("goal")}` : ""}` : "Grid trial board";
 const board = (await api("/boards")).find((b) => b.title === TITLE) ?? (await api("/boards", "POST", { title: TITLE, items: REAL ? await realItems() : BOARDS.full.items() }));
 const talk = () => chats.forEach((c) => void api(`/chats/${c.id}/messages?wait=true`, "POST", { text: "tokens=20000 delay=25 go" }).catch(() => {}));
 const hush = () => Promise.all(chats.map((c) => api(`/chats/${c.id}/cancel`, "POST").catch(() => {})));
@@ -181,7 +184,7 @@ async function open(capped, cpu = CPU) {
   return b;
 }
 /** Puts the cards in, or says why it couldn't: a silent failure would time the bare board. */
-const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") !== CFG.n) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n); return; }
+const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") < CFG.n) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n); return; }
   const r = await b.cdp("Runtime.evaluate", { expression: CARDS }); if (r.exceptionDetails || !(await b.evaluate("!!window.__grid"))) throw new Error("the cards didn't go in: " + JSON.stringify(r.exceptionDetails?.exception?.description ?? r.exceptionDetails ?? "no __grid")); };
 const keys = (b) => async (k, code = k, modifiers = 0) => { const o = { key: k, code, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : undefined }; await b.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...o }); await b.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...o }); };
 

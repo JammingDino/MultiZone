@@ -150,11 +150,11 @@ export function framesOf(items: BoardItem[]): Extract<BoardItem, { t: "frame" }>
 
 /** The indices of what lies inside the frames at `fi` (by its middle), not counting frames themselves. */
 export function insideFrames(items: BoardItem[], fi: number[]): number[] {
-  const fs = fi.map((i) => items[i]).filter((f) => f?.t === "frame") as Extract<BoardItem, { t: "frame" }>[];
+  const fs = fi.map((i) => items[i]).filter((f) => f?.t === "frame" || f?.t === "goal") as { x: number; y: number; w: number; h: number }[]; // a goal frame carries what is drawn on it too
   if (!fs.length) return [];
   const own = new Set(fi);
   return items.flatMap((it, i) => {
-    if (own.has(i) || it.t === "frame") return [];
+    if (own.has(i) || it.t === "frame" || it.t === "goal") return [];
     const b = bounds(it), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     return fs.some((f) => cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h) ? [i] : [];
   });

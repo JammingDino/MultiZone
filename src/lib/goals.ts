@@ -9,6 +9,8 @@ export type GoalItem = {
   createdAt: number; updatedAt: number; finishedAt: number | null;
   /** This item's own model; null uses the worker zone's. */
   model: string | null;
+  /** What its worker has cost so far (USD). */
+  spentUsd?: number;
 };
 
 export type GoalCard = {
@@ -30,7 +32,7 @@ export type Goal = {
 export type GoalKind = "code" | "general";
 
 export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; openCards: number };
-export type GoalDetail = Goal & { tokens: number; items: GoalItem[]; cards: GoalCard[] };
+export type GoalDetail = Goal & { tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
 
 export type GoalInput = {
   description: string; folder: string; title?: string; baseBranch?: string; leadZoneId?: string; workerZoneId?: string;

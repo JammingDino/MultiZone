@@ -3,7 +3,7 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { READ_MIN, blocksOf, cardTone, chatsByState, levelOf, onCards, overCards, pictureItems, readingView, stateOf, tailOf } from "../src/lib/gridCards.ts";
+import { READ_MIN, blocksOf, cardTone, chatsByState, goalLayout, goalLines, goalSize, levelOf, onCards, overCards, pictureItems, readingView, stateOf, subState, tailOf, toolTarget } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -88,4 +88,53 @@ test("ink on a card is drawn above it and moves with it; ink beside it is not", 
 test("the phone's list: needs you, then working, then the rest", () => {
   const l = chatsByState([{ state: "idle", k: 1 }, { state: "working", k: 2 }, { state: "needs", k: 3 }, { state: "done", k: 4 }]);
   assert.deepEqual([l.needs.map((c) => c.k), l.working.map((c) => c.k), l.rest.map((c) => c.k)], [[3], [2], [1, 4]]);
+});
+
+// ── Step 3: goals in detail ──
+const goalItem = { t: "goal", goal: "g-secret", x: 0, y: 0, w: 1880, h: 900, u: "k2" };
+const plan = (statuses) => ({ leadChatId: "lead", items: statuses.map((status, i) => ({ id: `i${i}`, title: `Step ${i + 1}`, status, chatId: status === "pending" ? null : `c${i}`, attempts: status === "pending" ? 0 : 1, spentUsd: 0.1 * i })) });
+
+test("a goal frame lays its lead on the left and its sub-agents on its line, in order, inside the frame", () => {
+  const s = goalLayout(goalItem, plan(["merged", "working", "working", "failed", "pending", "pending"]));
+  assert.ok(s.lead && s.lead.x + s.lead.w < s.slots[0].x, "the lead first, on the left");
+  assert.deepEqual(s.slots.map((t) => t.above), [true, false, true, false, true, false], "one above the line, one below");
+  for (const t of [s.lead, ...s.slots]) assert.ok(t.x >= 0 && t.y >= 0 && t.x + t.w <= 1880 && t.y + t.h <= 900, `inside the frame: ${JSON.stringify(t)}`);
+  for (let i = 2; i < s.slots.length; i++) assert.ok(s.slots[i].jx > s.slots[i - 2].jx, "left to right in the plan's order");
+  const [merged, working, , failed, pending] = s.slots;
+  assert.ok(merged.h < failed.h && failed.h < working.h && pending.h < failed.h, "finished ones small, working ones big");
+  assert.ok(merged.y + merged.h <= s.trunkY && working.y >= s.trunkY, "above and below the line");
+  const [w, h] = goalSize(6);
+  assert.ok(w === 1560 && h === 900 && goalSize(2)[0] === goalSize(4)[0] && goalSize(4)[0] < w, "a column of two for each pair, room for at least four");
+});
+
+test("the line into a working sub-agent is lit, merged work fills the line in, the rest are branches", () => {
+  const s = goalLayout(goalItem, plan(["merged", "working", "pending", "failed"]));
+  const L = goalLines(s);
+  assert.deepEqual(L.stems.map((t) => t.kind), ["finished", "lit", "waiting", "failed"]);
+  assert.ok(L.stems[1].d.startsWith(`M${s.x0} `), "lit from the lead along the line");
+  assert.ok(L.done.endsWith(`H${s.slots[0].jx}`), "filled in up to the merged one");
+  assert.equal(goalLines(goalLayout(goalItem, plan(["working", "pending"]))).done, "", "nothing merged: nothing filled in");
+});
+
+test("a sub-agent's card says its state: finished, failed and waiting by the item, working by its chat", () => {
+  const working = { state: "working", word: "Using bash: npm test" }, idle = { state: "idle", word: "Idle" };
+  assert.deepEqual(subState("merged", idle), { state: "finished", word: "✓ Merged" });
+  assert.equal(subState("failed", idle).state, "failed");
+  assert.deepEqual(subState("working", working), working);
+  assert.deepEqual(subState("working", idle), { state: "working", word: "Checking the work" }, "between its turns: the merge and the tests");
+  assert.equal(subState("merged", { state: "needs", word: "Needs you" }).state, "needs", "waiting on you comes first");
+  assert.notEqual(cardTone("finished", false).edge, cardTone("working", false).edge);
+  assert.equal(toolTarget('{"command":"npm test","timeout":5}'), "npm test");
+  assert.equal(toolTarget('{"path":"src/a.ts","content":"x'), "src/a.ts");
+  assert.equal(toolTarget('{"conte'), "");
+  assert.equal(stateOf("c", { ...facts, streaming: { runningTool: "bash", pendingTools: [{ name: "bash", args: '{"command":"cargo test"}' }] } }).word, "Using bash: cargo test");
+});
+
+test("nothing of a goal goes out in a picture of the board, its text or past the item check", () => {
+  assert.equal(cleanItems([goalItem, { t: "goal", x: 0, y: 0, w: 5, h: 5 }]).length, 1, "a goal frame needs its goal");
+  assert.equal(eraseAt([goalItem], 100, 100, 10).length, 1, "the eraser skips it");
+  const pic = pictureItems([goalItem]);
+  assert.deepEqual(pic[0], { t: "chat", chat: "", x: 0, y: 0, w: 1880, h: 900 }, "a private box");
+  assert.ok(!JSON.stringify(pic).includes("g-secret") && !itemsText([goalItem]).includes("g-secret"));
+  assert.match(itemsText([goalItem]), /^- goal frame at /);
 });

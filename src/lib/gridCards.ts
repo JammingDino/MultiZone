@@ -5,7 +5,7 @@ import { bounds } from "./board.ts";
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
 
 /** How a card's chat is doing. "private": a box a guest gets; "gone": the chat was deleted; "locked": behind its lock. */
-export type CardState = "needs" | "working" | "done" | "idle" | "gone" | "locked" | "private";
+export type CardState = "needs" | "working" | "done" | "idle" | "gone" | "locked" | "private" | "finished" | "failed";
 
 export const CARD_RADIUS = 12;
 /** What a card shows by its width on screen (never by the zoom number): name and state; then what it is doing and its
@@ -21,6 +21,8 @@ export function cardTone(state: string, lightPaper: boolean): Tone {
   const k = state.toLowerCase(), s: CardState = k.startsWith("needs") ? "needs" : k.startsWith("working") || k.startsWith("writing") || k.startsWith("thinking") || k.startsWith("using") ? "working" : k.startsWith("done") || k.startsWith("new") ? "done" : (k as CardState);
   if (lightPaper) {
     switch (s) {
+      case "finished": return { fill: "#f6f7f9", edge: "#d3d8df", edgeW: 1, text: "#5b6270", word: "#6b7380" };
+      case "failed": return { fill: "#fff6e5", edge: "#c27c0e", edgeW: 1.5, text: "#1f2328", word: "#8a5100" };
       case "needs": return { fill: "#fff6e5", edge: "#c27c0e", edgeW: 2, text: "#1f2328", word: "#8a5100" };
       case "working": return { fill: "#ecf9f6", edge: "#0f9488", edgeW: 2, text: "#1f2328", word: "#0b6b62" };
       case "done": return { fill: "#ffffff", edge: "#aab1bc", edgeW: 1.5, text: "#1f2328", word: "#3d4450" };
@@ -29,6 +31,8 @@ export function cardTone(state: string, lightPaper: boolean): Tone {
     }
   }
   switch (s) {
+    case "finished": return { fill: "#181b20", edge: "#2f343d", edgeW: 1, text: "#8b93a0", word: "#7c8592" };
+    case "failed": return { fill: "#2a2114", edge: "#c98d2e", edgeW: 1.5, text: "#f3ecdf", word: "#f0b45a" };
     case "needs": return { fill: "#2a2114", edge: "#e0a33a", edgeW: 2, text: "#f3ecdf", word: "#f0b45a" };
     case "working": return { fill: "#13262a", edge: "#2bb3a3", edgeW: 2, text: "#e7eaee", word: "#62d6c6" };
     case "done": return { fill: "#232830", edge: "#5a6474", edgeW: 1.5, text: "#eef0f3", word: "#c3c9d2" };
@@ -41,7 +45,7 @@ export function cardTone(state: string, lightPaper: boolean): Tone {
 export interface CardFacts {
   exists: boolean;
   locked: boolean;
-  streaming: { phase?: string; runningTool?: string | null; pendingTools?: { name: string }[]; content?: string } | null;
+  streaming: { phase?: string; runningTool?: string | null; pendingTools?: { name: string; args?: string }[]; content?: string } | null;
   approvals: number;
   questions: number;
   unseen: boolean;
@@ -55,9 +59,17 @@ export function stateOf(chat: string, f: CardFacts): { state: CardState; word: s
   const st = f.streaming;
   if (st) {
     const tool = st.runningTool ?? st.pendingTools?.at(-1)?.name;
-    return { state: "working", word: tool ? `Using ${toolWord(tool)}` : st.content ? "Writing" : "Thinking" };
+    const on = tool ? toolTarget(st.pendingTools?.filter((t) => t.name === tool).at(-1)?.args ?? "") : "";
+    return { state: "working", word: tool ? `Using ${toolWord(tool)}${on ? `: ${on}` : ""}` : st.content ? "Writing" : "Thinking" };
   }
   return f.unseen ? { state: "done", word: "Done · new" } : { state: "idle", word: "Idle" };
+}
+/** What a tool works on, from its arguments as far as they have come: the file, the command, the address, the words. */
+export function toolTarget(args: string): string {
+  const m = /"(?:path|file_path|file|filename|command|cmd|url|query|pattern|name|title)"\s*:\s*"((?:[^"\\]|\\.){1,200})/.exec(args);
+  if (!m) return "";
+  const v = m[1]!.replace(/\\n/g, " ").replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim();
+  return v.length > 60 ? v.slice(0, 59) + "…" : v;
 }
 /** A tool's name in plain words: read_file → read file. */
 export const toolWord = (name: string) => name.replace(/^mcp__[^_]+__/, "").replace(/[_-]+/g, " ").trim().slice(0, 40);
@@ -119,8 +131,9 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
  * chat card an empty "Private chat" box, unless it was given its name to show (an export that includes the chats).
  */
 export function pictureItems(items: BoardItem[]): BoardItem[] {
-  if (!items.some((it) => it.t === "chat")) return items;
-  return items.map((it) => (it.t === "chat" && it.title === undefined ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+  if (!items.some((it) => it.t === "chat" || it.t === "goal")) return items;
+  // shortcut: a goal frame is always a private box in a picture, even when the chats are included; draw its cards once asked
+  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
 }
 
 // ── Step 2: cards you use (the real chat inside a card) ──
@@ -153,7 +166,7 @@ export function overCards(items: BoardItem[]): { items: number[]; cards: number[
   const cards: number[] = [], out: number[] = [];
   items.forEach((it, i) => {
     if (it.t === "chat") { cards.push(i); return; }
-    if (!cards.length || it.t === "frame") return;
+    if (!cards.length || it.t === "frame" || it.t === "goal") return;
     const b = bounds(it);
     if (cards.some((k) => { const c = items[k] as BoardChat; return b[0] < c.x + c.w && b[2] > c.x && b[1] < c.y + c.h && b[3] > c.y; })) out.push(i);
   });
@@ -166,7 +179,7 @@ export function onCards(items: BoardItem[], sel: number[]): number[] {
   if (!cs.length) return [];
   const own = new Set(sel);
   return items.flatMap((it, i) => {
-    if (own.has(i) || it.t === "chat" || it.t === "frame") return [];
+    if (own.has(i) || it.t === "chat" || it.t === "frame" || it.t === "goal") return [];
     const b = bounds(it);
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     return cs.some((k) => { const c = items[k] as BoardChat; return k < i && cx >= c.x && cx <= c.x + c.w && cy >= c.y && cy <= c.y + c.h; }) ? [i] : [];
@@ -176,4 +189,84 @@ export function onCards(items: BoardItem[], sel: number[]): number[] {
 /** The phone's list of a board's chats: those that need you, then those working, then the rest. */
 export function chatsByState<T extends { state: CardState }>(cards: T[]): { needs: T[]; working: T[]; rest: T[] } {
   return { needs: cards.filter((c) => c.state === "needs"), working: cards.filter((c) => c.state === "working"), rest: cards.filter((c) => c.state !== "needs" && c.state !== "working") };
+}
+
+// ── Step 3: goals in detail ──
+// A goal on a board is a frame ({t: "goal", goal}): the lead's chat on the left, the goal's line running right from it to
+// the end, and each sub-agent a card on the line (one above, one below, in the plan's order), the line into it lit while it
+// works. Finished ones are grey and small; merged work fills the line in up to it. Laid out here from the goal; nothing of it
+// is stored but the goal's id.
+
+export type ItemStatus = "pending" | "working" | "merged" | "done" | "failed" | "skipped";
+/** What a goal frame needs of a goal (GET /api/goals/:id). */
+export interface GoalFacts {
+  leadChatId: string | null;
+  items: { id: string; title: string; status: ItemStatus; chatId: string | null; attempts: number; spentUsd?: number; note?: string | null }[];
+}
+type Box = { x: number; y: number; w: number; h: number };
+export interface GoalSlot extends Box { id: string; i: number; chat: string; title: string; status: ItemStatus; above: boolean; attempts: number; spent: number; note: string; jx: number }
+export interface GoalShape { head: Box; lead: Box | null; trunkY: number; x0: number; end: [number, number]; slots: GoalSlot[] }
+
+/** The goal frame's band at its top (name, state, progress, spend), and the room round what is in it, in board units. */
+export const GOAL_HEAD = 96;
+const PAD = 28, STEM = 44, GAP = 28, END_R = 22;
+export const finishedStatus = (s: ItemStatus) => s === "merged" || s === "done" || s === "skipped";
+
+/** Where everything of goal `g` goes in frame `f` (board units). */
+export function goalLayout(f: Box, g: GoalFacts): GoalShape {
+  const bodyH = Math.max(120, f.h - GOAL_HEAD), trunkY = f.y + GOAL_HEAD + bodyH / 2;
+  const lw = Math.max(240, Math.min(440, f.w * 0.26)), lh = Math.max(140, Math.min(bodyH - 2 * PAD, 440, lw * 1.05));
+  const lead = g.leadChatId ? { x: f.x + PAD, y: trunkY - lh / 2, w: lw, h: lh } : null;
+  const x0 = f.x + PAD + lw, endX = f.x + f.w - PAD - END_R;
+  const n = g.items.length, cols = Math.max(1, Math.ceil(n / 2));
+  const sx0 = x0 + 64, colW = Math.max(60, (endX - END_R - 48 - sx0 - (cols - 1) * GAP) / cols);
+  const half = Math.max(48, bodyH / 2 - STEM - PAD / 2);
+  const slots = g.items.map((it, i): GoalSlot => {
+    const col = Math.floor(i / 2), above = i % 2 === 0, w = Math.min(colW, 560);
+    const h = Math.min(half, finishedStatus(it.status) ? 68 : it.status === "pending" ? 92 : it.status === "failed" ? 168 : Math.max(160, w * 0.8));
+    const jx = sx0 + col * (colW + GAP) + colW / 2;
+    return { id: it.id, i, chat: it.chatId ?? "", title: it.title, status: it.status, above, attempts: it.attempts, spent: it.spentUsd ?? 0, note: it.note ?? "",
+      x: jx - w / 2, y: above ? trunkY - STEM - h : trunkY + STEM, w, h, jx };
+  });
+  return { head: { x: f.x, y: f.y, w: f.w, h: GOAL_HEAD }, lead, trunkY, x0, end: [endX, trunkY], slots };
+}
+
+/** How a sub-agent's card reads: its state by the item first (finished, failed), then by its chat while it works. */
+export function subState(status: ItemStatus, chat: { state: CardState; word: string }, note = ""): { state: CardState; word: string } {
+  if (chat.state === "needs" || chat.state === "locked") return chat; // waiting on you comes first, whatever the item is at
+  switch (status) {
+    case "merged": return { state: "finished", word: "✓ Merged" };
+    case "done": return { state: "finished", word: "✓ Done" };
+    case "skipped": return { state: "finished", word: "Skipped" };
+    case "failed": return { state: "failed", word: "Couldn't finish" };
+    case "pending": return { state: "idle", word: "Waiting to start" };
+    default: return chat.state === "working" ? chat : { state: "working", word: note.split("\n")[0]!.slice(0, 80) || "Checking the work" }; // between turns: waiting its turn, the merge, the tests
+  }
+}
+
+/** Spend as it reads on a card: "$0.14", "<$0.01". */
+export const money = (n: number) => (n > 0 && n < 0.005 ? "<$0.01" : `$${n.toFixed(2)}`);
+
+/**
+ * The lines of goal shape `s`, in board units: the goal's line from the lead to the end, the part of it merged work has
+ * filled in, and a branch into each sub-agent (lit while it works). Paths for an SVG with that frame as its view box.
+ */
+export function goalLines(s: GoalShape): { trunk: string; done: string; stems: { d: string; kind: "lit" | "finished" | "failed" | "waiting" }[] } {
+  const y = s.trunkY, r = 16;
+  const stems = s.slots.map((t) => {
+    const edge = t.above ? t.y + t.h : t.y, dy = t.above ? -1 : 1;
+    const kind = t.status === "working" ? "lit" as const : finishedStatus(t.status) ? "finished" as const : t.status === "failed" ? "failed" as const : "waiting" as const;
+    // Lit: the way from the lead along the line and into the card; otherwise only the branch off the line.
+    const d = kind === "lit" ? `M${s.x0} ${y}H${t.jx - r}Q${t.jx} ${y} ${t.jx} ${y + dy * r}V${edge}` : `M${t.jx} ${y}V${edge}`;
+    return { d, kind };
+  });
+  const far = s.slots.filter((t) => finishedStatus(t.status) && t.status !== "skipped").reduce((m, t) => Math.max(m, t.jx), s.x0);
+  return { trunk: `M${s.x0} ${y}H${s.end[0] - END_R}`, done: far > s.x0 ? `M${s.x0} ${y}H${far}` : "", stems };
+}
+
+/** A goal frame's size for `n` sub-agents (at least room for 4): the lead, then a column of two for each pair. Mirrors
+ * src-tauri commands/boards.rs goal_size, which POST /api/goals/:id/board uses. */
+export function goalSize(n: number): [number, number] {
+  const cols = Math.max(1, Math.ceil(Math.max(4, n) / 2));
+  return [Math.min(6000, 420 + cols * 340 + 120), 900];
 }

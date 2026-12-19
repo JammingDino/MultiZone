@@ -218,7 +218,7 @@ fn one_line(t: &str) -> String {
 
 fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" | "symbol" | "graph" | "frame" | "chat" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" | "math" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
@@ -313,6 +313,7 @@ pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> St
             "text" => out += &format!("#{i} text {}: {}\n", r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "image" => out += &format!("#{i} image {}\n", r0(&rect_of(it).unwrap())),
             "chat" => out += &format!("#{i} chat card {}: {}\n", r0(&rect_of(it).unwrap()), it["chat"].as_str().and_then(|c| cards.get(c)).map_or("a private chat", String::as_str)),
+            "goal" => out += &format!("#{i} goal frame {}: a goal's lead and sub-agents, laid out by the app\n", r0(&rect_of(it).unwrap())),
             "dim" => {
                 let len = (num(it, "x2") - num(it, "x1")).hypot(num(it, "y2") - num(it, "y1"));
                 let text = if s(it, "s").is_empty() { fmt_len(len, &b.unit, b.scale) } else { s(it, "s") };
@@ -870,7 +871,7 @@ pub fn apply_edits(all: &mut [Value], edits: &[Value]) -> Result<Vec<usize>, Str
         if w.is_some() || h.is_some() {
             if w.is_some_and(|w| !(w > 0.0 && w <= 10_000.0)) || h.is_some_and(|h| !(h > 0.0 && h <= 10_000.0)) { return Err("w and h are between 0 and 10000".into()) }
             match kind.as_str() {
-                "note" | "image" | "symbol" | "graph" | "frame" | "chat" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
+                "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
                 "shape" if matches!(s(it, "k").as_str(), "rect" | "ellipse" | "diamond") => {
                     let (x, y) = (num(it, "x1").min(num(it, "x2")), num(it, "y1").min(num(it, "y2")));
                     let (ow, oh) = ((num(it, "x2") - num(it, "x1")).abs(), (num(it, "y2") - num(it, "y1")).abs());

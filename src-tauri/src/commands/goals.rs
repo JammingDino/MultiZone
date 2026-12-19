@@ -71,3 +71,9 @@ pub async fn set_goal_items(app: AppHandle, id: String, items: Vec<Value>) -> Ap
 pub async fn answer_goal_card(app: AppHandle, id: String, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>) -> AppResult<GoalCard> {
     goals::answer_card(&app, &id, rating, ticked, comment).await
 }
+
+/// A failed item back to pending, to start again when a worker is free (Retry on its card).
+#[tauri::command]
+pub async fn retry_goal_item(app: AppHandle, id: String, item_id: String) -> AppResult<GoalItem> {
+    goals::retry_item(&app, &id, &item_id).await
+}

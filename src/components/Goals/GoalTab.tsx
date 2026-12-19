@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { Check, Flag, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2 } from "lucide-react";
+import { Check, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2 } from "lucide-react";
+import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
@@ -201,6 +202,13 @@ function GoalView({ id }: { id: string }) {
   const [asking, setAsking] = useState(false);
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
+  const [boarding, setBoarding] = useState(false);
+  const boardBtn = useRef<HTMLButtonElement>(null);
+  // "Show on a board": the goal in detail on a board (its lead and each sub-agent a card), then that board opened.
+  const showOn = (board: string | null) => {
+    setBoarding(false);
+    void api.addBoardGoal(id, board).then((r) => { void useApp.getState().loadBoards(); useApp.getState().updateTabLayout((l) => openTab(l, boardTab(r.board.id))); }, reportError("Couldn't put the goal on a board"));
+  };
   const reload = useCallback(() => { api.getGoal(id).then((g) => { setGoal(g); setMissing(false); }, () => setMissing(true)); }, [id]);
   useGoalsChanged(reload, id);
   // The tab strip's name for this tab (the store's tab-title map).
@@ -237,6 +245,16 @@ function GoalView({ id }: { id: string }) {
           )}
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
+          <button ref={boardBtn} type="button" className={BTN} aria-haspopup="menu" aria-expanded={boarding} onClick={() => setBoarding((v) => !v)}><LayoutDashboard size={13} /> Show on a board</button>
+          <Popover open={boarding} onClose={() => setBoarding(false)} anchorRef={boardBtn} align="start" className="min-w-[220px] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
+            <div role="menu" aria-label="Show on a board">
+              <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its sub-agents as cards, lit while they work</p>
+              {[...(goal.boardId ? [{ id: goal.boardId, title: "Its results board" }] : []), ...useApp.getState().boards.filter((b) => !b.joined && b.id !== goal.boardId).slice(0, 10)].map((b) => (
+                <button key={b.id} type="button" role="menuitem" className="block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => showOn(b.id)}>{b.title || "Untitled board"}</button>
+              ))}
+              <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-sm font-medium text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => showOn("new")}>A new board</button>
+            </div>
+          </Popover>
           {!live && goal.status !== "paused" && (
             <button type="button" className={BTN} onClick={() => setAsking(true)}><Trash2 size={13} /> Delete</button>
           )}

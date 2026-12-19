@@ -158,7 +158,7 @@ pub async fn forget(db: &SqlitePool, board_id: &str) {
 pub fn clean_items(items: &Value) -> Value {
     let mut items: Vec<Value> = items.as_array().cloned().unwrap_or_default();
     for i in &mut items {
-        if i["t"] == "chat" { *i = crate::remote::share::private_card(i); }
+        if crate::remote::share::is_card(i) { *i = crate::remote::share::private_card(i); }
         if let Some(o) = i.as_object_mut() {
             o.remove("pdf");
         }
