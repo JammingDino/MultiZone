@@ -159,8 +159,11 @@ pub fn profile(roots: &[PathBuf]) -> String {
     p
 }
 
-/// The profile for a command run from `project` in a turn with this config.
-pub fn profile_for(project: Option<&str>, zone_config: &Value) -> String {
+/// The profile for a command run from `project` in a turn with this config. Err is the refusal to answer instead (nothing ran).
+pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String, String> {
+    if let Some(why) = crate::own_data::refuse_sandbox() {
+        return Err(json!({ "error": why, "error_kind": "denied" }).to_string());
+    }
     let granted: Vec<String> = zone_config
         .pointer("/file_system/granted_roots")
         .and_then(Value::as_array)
@@ -169,7 +172,7 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> String {
     let allowed = allowed_folders(zone_config);
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"));
     let granted: Vec<String> = granted.into_iter().chain(allowed).collect();
-    profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()))
+    Ok(profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir())))
 }
 
 /// The zone's allowed folders, minus any that fail [`check_folder`] (one saved
@@ -371,7 +374,7 @@ mod tests {
         let old = r#"{"shell_sandbox_allow":["/tmp/a/../..","/Volumes/out"],"x":1}"#;
         let cfg: Value = serde_json::from_str(old).unwrap();
         assert_eq!(allowed_folders(&cfg), vec!["/Volumes/out"]);
-        assert!(!profile_for(None, &cfg).contains("(subpath \"/\")"));
+        assert!(!profile_for(None, &cfg).unwrap().contains("(subpath \"/\")"));
         let cleaned: Value = serde_json::from_str(&clean_config(old, old, home).unwrap()).unwrap();
         assert_eq!(cleaned, json!({"shell_sandbox_allow":["/Volumes/out"],"x":1}));
         assert_eq!(clean_config(r#"{"shell_sandbox_allow":["/tmp/a/../.."]}"#, old, home).unwrap(), "{}");
@@ -417,7 +420,7 @@ mod tests {
     #[test]
     fn granted_folders_are_writable() {
         let cfg = json!({ "file_system": { "granted_roots": ["/Users/someone/elsewhere"] } });
-        assert!(profile_for(Some("/Users/someone/code"), &cfg).contains("/Users/someone/elsewhere"));
+        assert!(profile_for(Some("/Users/someone/code"), &cfg).unwrap().contains("/Users/someone/elsewhere"));
     }
 
     #[test]
@@ -484,7 +487,7 @@ mod tests {
         let cfg: Value = serde_json::from_str(&a).unwrap();
         assert_eq!(cfg["shell_sandbox"], "always", "other keys stay");
         assert_eq!(allowed_folders(&cfg), vec!["/Volumes/data/out"]);
-        assert!(profile_for(None, &cfg).contains("/Volumes/data/out"), "the profile gets it");
+        assert!(profile_for(None, &cfg).unwrap().contains("/Volumes/data/out"), "the profile gets it");
         let twice = edit_allowed(&a, "/Volumes/data/out/", false, home).unwrap();
         assert_eq!(allowed_folders(&serde_json::from_str(&twice).unwrap()).len(), 1, "no duplicates");
         let gone = edit_allowed(&a, "/Volumes/data/out", true, home).unwrap();

@@ -92,7 +92,10 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     // The shell sandbox (docs/SANDBOX.md): run from the project, writes fenced to it.
     let sandboxed = crate::sandbox::active(zone_config);
     let project = project_dir.map(str::trim).filter(|d| !d.is_empty());
-    let profile = (sandboxed && crate::sandbox::AVAILABLE).then(|| crate::sandbox::profile_for(project, zone_config));
+    let profile = match (sandboxed && crate::sandbox::AVAILABLE).then(|| crate::sandbox::profile_for(project, zone_config)).transpose() {
+        Ok(p) => p,
+        Err(refusal) => return Ok(refusal),
+    };
 
     let mut child: Option<Child> = None;
     let mut used_program: Option<&str> = None;

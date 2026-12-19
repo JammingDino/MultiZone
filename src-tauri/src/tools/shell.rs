@@ -167,7 +167,10 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let sandboxed = crate::sandbox::active(zone_config);
     let project = project_dir.map(str::trim).filter(|d| !d.is_empty());
     if sandboxed && crate::sandbox::AVAILABLE {
-        let profile = crate::sandbox::profile_for(project, zone_config);
+        let profile = match crate::sandbox::profile_for(project, zone_config) {
+            Ok(p) => p,
+            Err(refusal) => return Ok(refusal),
+        };
         for c in &mut candidates {
             (c.prog, c.args) = crate::sandbox::wrap(&c.prog, &c.args, &profile);
         }
