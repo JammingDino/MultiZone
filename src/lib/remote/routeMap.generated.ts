@@ -181,6 +181,8 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   get_window: { method: "GET", path: "/api/window" },
   get_zone_snapshot: { method: "GET", path: "/api/chats/:id/zone-snapshot" },
   goal_changes: { method: "GET", path: "/api/goals/:id/changes" },
+  goal_summary: { method: "GET", path: "/api/goals/:id/summary" },
+  goals_summary: { method: "GET", path: "/api/goals/summary" },
   google_connect: { method: "POST", path: "/api/google/connect" },
   google_disconnect: { method: "POST", path: "/api/google/disconnect" },
   google_status: { method: "GET", path: "/api/google" },

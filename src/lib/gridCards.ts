@@ -319,13 +319,14 @@ export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box
 // stored. components/Board/chatCards.ts puts it on screen, at most `gridCardUpdatesPerSecond` times a second.
 
 /** A widget's size when none is given, by kind: tall enough for the rows it lists. */
-export const WIDGET_SIZE: Record<string, [number, number]> = { chats: [380, 460], needs: [380, 320], spend: [320, 200], goal: [380, 210] };
+export const WIDGET_SIZE: Record<string, [number, number]> = { chats: [380, 460], needs: [380, 320], spend: [320, 200], goal: [380, 210], "goals-week": [340, 230] };
 /** Its name in its head. */
 export function widgetTitle(w: Pick<BoardWidget, "kind" | "filter">, names: { zone?: string; project?: string; goal?: string } = {}): string {
   const f = w.filter ?? {};
   switch (w.kind) {
     case "needs": return "Needs you";
     case "spend": return "Today's spend";
+    case "goals-week": return names.goal ? `This week: ${names.goal}` : "Goals this week";
     case "goal": return names.goal || "A goal";
     case "chats": {
       const of = names.project || names.zone;

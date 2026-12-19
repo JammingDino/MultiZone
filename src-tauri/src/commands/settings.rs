@@ -192,6 +192,7 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
         // `apiTailnetHttps`, applied at once (a no-op unless it or the API's address changed).
         crate::remote::tailnet::sync(&state.db).await;
         crate::graphics::mirror(&state.db, &state.app_data_dir).await;
+        crate::goal_week::ensure_schedule(&state.db).await;
     }
     // Mirror user-facing preferences to the installer-safe backup so they survive
     // a version update that clears the per-app data dir. Best-effort — a failed
@@ -310,6 +311,7 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     }
     if num("gridCardUpdatesPerSecond").is_some_and(|n| !(1.0..=60.0).contains(&n)) { bad.push("gridCardUpdatesPerSecond is between 1 and 60".into()); }
     if num("goalMaxWorkers").is_some_and(|n| n.fract() != 0.0 || !(1.0..=12.0).contains(&n)) { bad.push("goalMaxWorkers is a whole number from 1 to 12".into()); }
+    if fields.get("goalWeeklyAt").and_then(|v| v.as_str()).is_some_and(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").is_err()) { bad.push("goalWeeklyAt is a time as HH:MM".into()); }
     if num("goalMinFreeGb").is_some_and(|n| n.fract() != 0.0 || !(0.0..=1000.0).contains(&n)) { bad.push("goalMinFreeGb is a whole number of GB from 0 to 1000; 0 is no guard".into()); }
     if num("gridLiveWindows").is_some_and(|n| n.fract() != 0.0 || !(1.0..=8.0).contains(&n)) { bad.push("gridLiveWindows is a whole number from 1 to 8".into()); }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }

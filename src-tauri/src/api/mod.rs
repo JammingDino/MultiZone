@@ -490,6 +490,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/share/presence", post(h::chat_share_presence))
         .route("/api/goals", get(h::list_goals).post(h::create_goal))
         .route("/api/goals/estimate", post(h::estimate_goal))
+        .route("/api/goals/summary", get(h::goals_summary))
+        .route("/api/goals/:id/summary", get(h::goal_summary))
         .route("/api/goals/:id", get(h::get_goal).delete(h::delete_goal))
         .route("/api/goals/:id/pause", post(h::pause_goal))
         .route("/api/goals/:id/changes", get(h::goal_changes))

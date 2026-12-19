@@ -17,6 +17,7 @@ import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+import { GoalWeek } from "./GoalWeek";
 const INPUT = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none";
 const money = (n: number) => `$${n.toFixed(2)}`;
 
@@ -51,6 +52,7 @@ function GoalsHome() {
           Hand over work that takes days. A lead plans it, workers do it, and you comment on the cards as they go.
         </p>
       </div>
+      {goals && goals.length > 0 && <GoalWeek />}
       {goals && goals.length > 0 && (
         <ul className="space-y-2" aria-label="Goals">
           {goals.map((g) => (
@@ -299,6 +301,7 @@ function GoalView({ id }: { id: string }) {
           {goal.testCommand && <> · gate <code>{goal.testCommand}</code></>}
         </p>
         {goal.note && <p className="text-sm">{goal.note}</p>}
+        <GoalWeek goal={id} />
         {!review && goal.estimate && estimateText(goal.estimate) && (
           <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-estimate">Still to do: {estimateText(goal.estimate)!.replace(/^About /, "likely ")}{totalNote(goal.estimate)}</p>
         )}

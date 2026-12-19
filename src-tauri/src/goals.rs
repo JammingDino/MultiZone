@@ -1966,6 +1966,7 @@ pub async fn set_items(app: &AppHandle, id: &str, raw: &[Value]) -> AppResult<Ve
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
+        crate::goal_week::ensure_schedule(&db).await;
         for g in list(&db).await.unwrap_or_default() {
             let all = items(&db, &g.id).await.unwrap_or_default();
             clear_leftovers(&app, &g, &all).await;

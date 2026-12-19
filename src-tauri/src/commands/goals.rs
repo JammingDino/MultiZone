@@ -28,6 +28,19 @@ pub async fn estimate_goal(state: State<'_, AppState>, plan: Value) -> AppResult
     crate::goal_estimate::for_plan(&state.db, &plan).await
 }
 
+/// The week's numbers for every goal (`week` like 2026-W51; none = this week). Read-only.
+#[tauri::command]
+pub async fn goals_summary(state: State<'_, AppState>, week: Option<String>) -> AppResult<Value> {
+    crate::goal_week::summary(&state.db, None, week.as_deref()).await
+}
+
+/// The same for one goal.
+#[tauri::command]
+pub async fn goal_summary(state: State<'_, AppState>, id: String, week: Option<String>) -> AppResult<Value> {
+    goals::get(&state.db, &id).await?;
+    crate::goal_week::summary(&state.db, Some(&id), week.as_deref()).await
+}
+
 #[tauri::command]
 pub async fn create_goal(app: AppHandle, state: State<'_, AppState>, goal: GoalInput) -> AppResult<Value> {
     let g = goals::create(&app, goal).await?;

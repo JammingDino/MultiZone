@@ -2476,6 +2476,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("Chats", List, () => putWidget("chats", undefined, c.bx, c.by), { hint: "Filter it on the widget" }),
         A("Needs you", Bell, () => putWidget("needs", undefined, c.bx, c.by)),
         A("Today's spend", CircleDollarSign, () => putWidget("spend", undefined, c.bx, c.by)),
+        A("Goals this week", Flag, () => putWidget("goals-week", undefined, c.bx, c.by), { hint: "Finished, spend, estimate score" }),
       ] }, { k: "title", text: "A goal's progress" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 8).map((g) => A(g.title || "Untitled goal", Flag, () => putWidget("goal", { goal: g.id }, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }],
       windows: (() => { // any tab: the chat in front's terminal, browser and files, the goals, Automations, and what is open
         const st = useApp.getState(), front = st.activeChatId, name = st.chats.find((x) => x.id === front)?.title || "Untitled chat";

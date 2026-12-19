@@ -207,8 +207,8 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "widgets": {
                             "type": "array",
-                            "description": "Widgets the app fills in and keeps up to date: chats (a list of the user's chats; filter by zone id, project id, state needs|working|done, q: words in the name), needs (the chats that need the user), spend (today's spend), goal (a goal's progress; filter.goal is its id). Without x,y each takes the next free place among the cards.",
-                            "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["chats", "needs", "spend", "goal"] }, "filter": { "type": "object", "properties": { "zone": { "type": "string" }, "project": { "type": "string" }, "state": { "type": "string", "enum": ["needs", "working", "done"] }, "q": { "type": "string" }, "goal": { "type": "string" } } }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["kind"] }
+                            "description": "Widgets the app fills in and keeps up to date: chats (a list of the user's chats; filter by zone id, project id, state needs|working|done, q: words in the name), needs (the chats that need the user), spend (today's spend), goal (a goal's progress; filter.goal is its id), goals-week (last and this week's finished work, spend and estimate score, numbers only; filter.goal limits it to one goal). Without x,y each takes the next free place among the cards.",
+                            "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["chats", "needs", "spend", "goal", "goals-week"] }, "filter": { "type": "object", "properties": { "zone": { "type": "string" }, "project": { "type": "string" }, "state": { "type": "string", "enum": ["needs", "working", "done"] }, "q": { "type": "string" }, "goal": { "type": "string" } } }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["kind"] }
                         },
                         "windows": {
                             "type": "array",
@@ -360,7 +360,7 @@ pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> St
             "chat" => out += &format!("#{i} chat card {}: {}\n", r0(&rect_of(it).unwrap()), it["chat"].as_str().and_then(|c| cards.get(c)).map_or("a private chat", String::as_str)),
             "goal" => out += &format!("#{i} goal frame {}: a goal's lead and sub-agents, laid out by the app\n", r0(&rect_of(it).unwrap())),
             "auto" => out += &format!("#{i} automation frame {}: an automation's steps, laid out by the app\n", r0(&rect_of(it).unwrap())),
-            "widget" => out += &format!("#{i} widget {}: {}, filled in by the app\n", r0(&rect_of(it).unwrap()), match it["kind"].as_str() { Some("chats") => "a list of chats", Some("needs") => "the chats that need the user", Some("spend") => "today's spend", Some("goal") => "a goal's progress", _ => "a kind this app doesn't know" }),
+            "widget" => out += &format!("#{i} widget {}: {}, filled in by the app\n", r0(&rect_of(it).unwrap()), match it["kind"].as_str() { Some("chats") => "a list of chats", Some("needs") => "the chats that need the user", Some("spend") => "today's spend", Some("goal") => "a goal's progress", Some("goals-week") => "the week's goal summary", _ => "a kind this app doesn't know" }),
             "window" => out += &format!("#{i} window {}: {} window, shown by the app\n", r0(&rect_of(it).unwrap()), window_word(&s(it, "tab"))),
             "dim" => {
                 let len = (num(it, "x2") - num(it, "x1")).hypot(num(it, "y2") - num(it, "y1"));

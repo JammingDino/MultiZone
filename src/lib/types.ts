@@ -1521,6 +1521,10 @@ export interface AppSettings {
   goalMaxWorkers: number;
   /** GB of free disk below which no new goal worker starts (0 = no guard). */
   goalMinFreeGb: number;
+  /** A Monday notice of last week's goals (numbers only; no model call). */
+  goalWeeklySummary: boolean;
+  /** When the weekly notice goes out, HH:MM on Mondays. */
+  goalWeeklyAt: string;
   /** Paper for new boards. */
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
@@ -2259,6 +2263,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   gridLiveWindows: 4,
   goalMaxWorkers: 3,
   goalMinFreeGb: 5,
+  goalWeeklySummary: true,
+  goalWeeklyAt: "08:00",
   boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
   boardTouch: "auto",
@@ -3586,7 +3592,7 @@ export interface BoardSub { of: BoardGoal; goal: string; item?: string; status?:
  * sub-agents out inside it from the goal; a guest, a public link or a joined app gets it as an empty chat card box. */
 export interface BoardGoal { t: "goal"; id?: string; goal: string; x: number; y: number; w: number; h: number }
 /** What a widget shows (The Grid, step 7): a list of chats, the chats that need you, today's spend, or a goal's progress. */
-export type WidgetKind = "chats" | "needs" | "spend" | "goal";
+export type WidgetKind = "chats" | "needs" | "spend" | "goal" | "goals-week";
 /** Which chats a list shows: a zone, a project, a state (needs you, working, done) and words in the name; `goal` is the
  * goal whose progress a "goal" widget shows. */
 export interface WidgetFilter { zone?: string; project?: string; state?: "needs" | "working" | "done"; q?: string; goal?: string }

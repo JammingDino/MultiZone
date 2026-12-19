@@ -21,7 +21,7 @@ import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
 import { AUTO_HEAD, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, localDay, money, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type Block, type CardState, type WidgetChat } from "@/lib/gridCards";
-import { STATUS_LABEL, cardOpen, type GoalCard, type GoalDetail } from "@/lib/goals";
+import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 
@@ -101,6 +101,7 @@ const WINDOW_ICON: Record<string, string> = {
   terminals: '<path d="M2.5 3.5h11v9h-11z"/><path d="M5 6.5l2 1.5-2 1.5M8.5 10h2.5"/>',
   browser: '<circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c1.7 1.6 2.5 3.5 2.5 5.8S9.7 12.2 8 13.8C6.3 12.2 5.5 10.3 5.5 8S6.3 3.8 8 2.2"/>',
   files: '<path d="M2.5 4.5V12a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-3a1 1 0 0 0-1 1"/>',
+  "goals-week": '<path d="M3 13V8M8 13V3M13 13V6"/>',
   goal: '<path d="M3.5 14V2.5M3.5 3h8l-1.6 2.6L11.5 8.2h-8"/>',
   automations: '<path d="M9 1.8 3.5 9h4L7 14.2 12.5 7h-4z"/>',
   file: '<path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/>',
@@ -175,6 +176,23 @@ function goalFor(id: string): { g: GoalDetail | null; gone: boolean } {
   const e = goals.get(id);
   if (!e) readGoal(id);
   return e ?? { g: null, gone: false };
+}
+
+// ── The week's goal numbers on boards: read once for every widget that shows them, again when a goal changes ──
+const weeks = new Map<string, { s: WeekSummary | null; asked: boolean }>();
+const weekWatch = new Set<() => void>();
+let weekOff: Promise<() => void> | null = null, weekSoon = 0;
+function readWeek(goal: string) {
+  const e = weeks.get(goal) ?? { s: null, asked: false };
+  weeks.set(goal, e);
+  if (e.asked) return;
+  e.asked = true;
+  api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => weekWatch.forEach((f) => f()));
+}
+function weekFor(goal: string): WeekSummary | null {
+  weekOff ??= api.onGoalsChanged(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => [...weeks.keys()].forEach(readWeek), 300); });
+  if (!weeks.has(goal)) readWeek(goal);
+  return weeks.get(goal)?.s ?? null;
 }
 
 // ── Automations on boards (step 8): every automation, read once for all boards, and each shown one's last runs ──
@@ -318,6 +336,9 @@ export class ChatCards {
   }) {
     goalWatch.add(this.onGoal);
     this.unsub.push(() => goalWatch.delete(this.onGoal));
+    const onWeek = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
+    weekWatch.add(onWeek);
+    this.unsub.push(() => weekWatch.delete(onWeek));
     autoWatch.add(this.onAuto);
     this.unsub.push(() => autoWatch.delete(this.onAuto));
     const onSpend = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
@@ -1159,6 +1180,14 @@ export class ChatCards {
     } else if (kind === "spend") {
       const v = spendNow();
       lines = v ? [v.priced ? money(v.total) : "$0.00", `${v.requests} request${v.requests === 1 ? "" : "s"} today${v.requests && !v.priced ? ", not priced" : ""}`, ...v.zones.map((z) => `${z.name}\t${money(z.cost)}`)] : ["…", "Reading today's use"];
+    } else if (kind === "goals-week") {
+      const v = weekFor(f.goal ?? "");
+      if (!v) empty = "Reading the week…";
+      else {
+        count = `${v.finished} done`;
+        tone = v.cardsWaiting ? "needs" : v.finished ? "finished" : "done";
+        lines = weekLines(v);
+      }
     } else if (kind === "goal") {
       const { g, gone } = f.goal ? goalFor(f.goal) : { g: null, gone: true };
       names.goal = g?.title ?? (gone ? "A goal" : "");

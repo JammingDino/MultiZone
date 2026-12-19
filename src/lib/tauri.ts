@@ -424,6 +424,9 @@ export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("
 /** Estimate a plan before it starts, from finished items like each one: ranges once 3 are alike, else just how many. */
 export const estimateGoal = (plan: { kind?: string; items: { title: string; detail?: string }[]; model?: string; maxWorkers?: number; capUsd?: number }) =>
   invoke<import("./goals").PlanEstimate>("estimate_goal", { plan });
+/** The week's numbers, all goals (or one with `id`); `week` like 2026-W51, default this week. Read-only. */
+export const goalsWeek = (week?: string, id?: string) =>
+  id ? invoke<import("./goals").WeekSummary>("goal_summary", { id, week }) : invoke<import("./goals").WeekSummary>("goals_summary", { week });
 export const goalChanges = (id: string) => invoke<import("./goals").GoalChanges>("goal_changes", { id });
 export const applyGoalChanges = (id: string) => invoke<{ applied: string[] }>("apply_goal_changes", { id });
 export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });

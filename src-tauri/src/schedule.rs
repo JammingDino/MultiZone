@@ -401,7 +401,7 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
         .unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into())));
     let _ = in_flight().lock().map(|mut f| f.remove(&run.id));
     let (chat_id, error) = match result {
-        Ok((chat_id, failed)) => (Some(chat_id), failed),
+        Ok((chat_id, failed)) => (Some(chat_id).filter(|c| !c.is_empty()), failed),
         Err(e) => {
             tracing::warn!("scheduled run {} failed: {e}", run.name);
             (None, Some(e.to_string()))
@@ -423,6 +423,11 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
 /// The chat the run went to, and the turn's error if it failed there.
 async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, Option<String>)> {
     let state = app.state::<AppState>();
+    // The Monday goals notice rides this clock too: numbers only, no chat.
+    if run.id == crate::goal_week::SCHEDULE_ID {
+        crate::goal_week::weekly(app, &state.db).await?;
+        return Ok((String::new(), None));
+    }
     // A goal's check-in clock: the goal engine reads the board to its lead (docs/GOALS.md).
     if let Some(goal) = crate::goals::for_schedule(&state.db, &run.id).await {
         return crate::goals::check_in(app, &goal).await;
