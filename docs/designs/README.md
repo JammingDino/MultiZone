@@ -1,6 +1,6 @@
 # Designs for the seven goals of 12 Dec
 
-*12 Dec 2026, w3. You ticked seven big goals on 12 Dec. Each has a short design here with its own "Decisions for you". Nothing is built yet.*
+*12 Dec 2026, w3. You ticked seven big goals on 12 Dec. Each has a short design here with its own "Decisions for you". Nothing was built when this was written; see Status (20 Dec 2026) at the end.*
 
 ## Suggested build order
 
@@ -22,3 +22,27 @@ Computer use's later phases (an agent's own browser, then a whole desktop) slot 
 - **Risk late.** Live sharing opens your computer to another person; it goes last, on the most-tested pieces.
 
 Phase 1 of all seven is about 11-12 weeks of worker time; everything is months, as expected.
+
+## Status (20 Dec 2026)
+
+Most of phase 1 to 3 of every design is in the code. Built means in the code and listed in docs/REVIEW.md part 3 (T rows, waiting for your okay) unless said otherwise. Checked by reading docs and files, not by running anything.
+
+| Design | Built | Partly built (what is missing) | Not started | Evidence |
+|---|---|---|---|---|
+| Computer use | P1 shell sandbox (macOS), P2 browser tools | P4: a WSL fence exists but never ran on Windows; native Linux and Windows are policy-only. P1: reads of ~/.ssh and ~/.aws not blocked | P3 container desktop | `src-tauri/src/sandbox.rs`, `tools/browser.rs`, `tools/wsl.rs`; T31 |
+| Long projects (Goals) | P1 code goals | P2: model per task is done; folder copies for non-code goals, more than 3 workers and a disk-space floor are not | P3 phone sync, P4 learning | `src-tauri/src/goals.rs`, docs/GOALS.md; T16 |
+| Triggers | P1 folder, webhook, schedule, approvals, history; P2 chains, conditions, retries, GitHub polling | P3: IMAP and Gmail drafts done; ICS calendar links missing, Google Calendar writes missing, Gmail is draft-only | P4 visual editor (but see T97, automations shown on a board) | `src-tauri/src/triggers/` (`chain.rs`, `github.rs`, `imap.rs`); T17, T18 |
+| Second brain | P1 index and ask, P2 decisions and timelines, P4 people and topics | P3: email indexing built, phone only asks the computer; neither checked on a real mailbox or device | none | `src-tauri/src/brain.rs`, `brain_mail.rs`, `brain_people.rs`; T21 |
+| Notebook | P1 record, transcribe, write up; P3 speakers, to-dos to schedules, several recordings, phone audio copy | P2 bench mode: spoken readings, phone photo moments, several numbers per photo and editing a reading's moment are missing; P1: no live words while recording | none | `src-tauri/src/notebook.rs`, docs/NOTEBOOK.md; T22 |
+| Sharing and platforms | P1 packs and web app, P2 library from a GitHub repo | updates do not change boards and automations in place | P3 iPhone (no iOS target), P4 family and team budgets | `src-tauri/src/skillpacks.rs`, docs/PACKS.md, docs/WEB_APP.md; T27, T28 |
+| Live sharing | P1 shared chat, P2 shared board, P3 public link (Funnel), P4 two apps on one board (minimal) | P3 and P4 not tried with real Tailscale, internet guests or two computers | none | `src-tauri/src/remote/share.rs`, `remote/funnel.rs`, `src/lib/boardLive.ts`; T25 |
+
+## Next to build
+
+The first three phases not fully built, in the README's order. Sizes are worker hours and share of one weekly usage.
+
+1. **Computer use, phase 3: container desktop.** A virtual screen in Docker with `desktop_*` tools next to the browser tools, opt-in, image downloaded once (1-2 GB). About 20 worker hours, 8% of a week. No decision needed: your 12 Dec answers (docs/designs/DECISIONS.md) cover computer use. It does need Docker installed and running on the build machine, and 1-2 GB of disk.
+2. **Goals, phase 2: finish non-code goals.** Folder copies with the existing review-and-apply step, more than 3 parallel workers, and a disk-space guard. About 6 worker hours, 3% of a week. No decision needed: answered 12 Dec (docs/designs/DECISIONS.md).
+3. **Goals, phase 3: the standalone phone.** Goals and cards join phone sync, so you can tick cards away from home. About 8 worker hours, 3% of a week. No decision needed: the design's four decisions are answered in DECISIONS.md.
+
+Not on this list but waiting on you: the iPhone app (sharing P3) needs Xcode and an Apple Developer account, and DECISIONS.md says do not start or spend until you say so. Family and team budgets (sharing P4) are in scope but late.
