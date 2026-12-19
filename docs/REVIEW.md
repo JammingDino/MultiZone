@@ -50,6 +50,7 @@ Nothing here changes until you say.
 | # | Question | Claude suggests |
 |---|---|---|
 | Q20 | Type is small on a 4K screen at 100%: scale it up there by default (A), ask once on first run with a preview (B), or leave it and point to the setting (C)? (docs/designs/polish-benchmark.md, "Question for the user") | A: start at 125% on screens 2560 px wide or more at 1x, settable back in Settings → Appearance |
+| Q21 | Goals learning (phase 4): time and cost estimates per task from past tasks, a weekly summary (Goals page, phone, board widget) and goal templates. Okay the 7 decisions? (docs/designs/goals-p4-learning.md, "Decisions for you") | Yes to all 7 as recommended: ranges only after 3 similar tasks, a summary built from numbers only, a Monday 8:00 phone notice, a warning when the cost is likely over the cap, 5 built-in templates. About 21 worker hours, 8% of a week |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
