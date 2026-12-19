@@ -568,7 +568,7 @@ export class ChatCards {
       Object.assign(box.style, { left: `${(t.x - f.x) * z}px`, top: `${(t.y - f.y) * z}px`, width: `${t.w * z}px`, height: `${t.h * z}px` });
       box.dataset.s = t.status;
       box.dataset.lv = t.w * z < 90 || t.h * z < 26 ? "0" : t.h * z < 54 ? "1" : "2";
-      box.append(el("span", "mz-goal-n", String(t.i + 1)), el("span", "mz-goal-wt", t.title), el("span", "mz-goal-ww", t.status === "pending" ? "Waiting to start" : this.away ? "On your computer" : t.status === "skipped" ? "Skipped" : "Not started"));
+      box.append(el("span", "mz-goal-n", String(t.i + 1)), el("span", "mz-goal-wt", t.title), el("span", "mz-goal-ww", t.status === "pending" && (g.status === "running" || g.status === "paused" || g.status === "planning") ? "Waiting to start" : this.away ? "On your computer" : t.status === "skipped" ? "Skipped" : "Not started"));
       e.append(box);
     }
     const endN = el("div", "mz-goal-endw", g.status === "done" ? "Done" : n ? `${inn} of ${n}` : "");
