@@ -1201,6 +1201,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "diarization",
       "This computer (whisper)",
       "Model, e.g. whisper-1",
+      "Live words while recording",
+      "Shows words as they are spoken. A preview: the transcript after Stop replaces it. Uses some processor while recording.",
       "Use provider speaker labels",
       "Uses the provider's speaker labels. Otherwise voices are told apart here."
     ]

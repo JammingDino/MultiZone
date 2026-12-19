@@ -7,7 +7,12 @@
 export interface WavRecording {
   /** Stop and get the recording as a `data:audio/wav;base64,…` URL. */
   stop: () => Promise<string>;
+  /** The audio after `from` (a count of chunks) as a WAV data URL, and the count now: live words read a rolling slice. */
+  since: (from: number) => Promise<{ src: string; end: number; seconds: number }>;
 }
+
+const dataUrl = (chunks: Float32Array[], rate: number) =>
+  new Promise<string>((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => bad(fr.error); fr.readAsDataURL(new Blob([encodeWav(chunks, rate)], { type: "audio/wav" })); });
 
 /** 16-bit mono WAV of `chunks` at `rate`. */
 export function encodeWav(chunks: Float32Array[], rate: number): ArrayBuffer {
@@ -35,13 +40,16 @@ export async function recordWav(): Promise<WavRecording> {
   source.connect(proc);
   proc.connect(ctx.destination);
   return {
+    since: async (from) => {
+      const part = chunks.slice(from), end = chunks.length;
+      return { src: await dataUrl(part, ctx.sampleRate), end, seconds: part.reduce((a, c) => a + c.length, 0) / ctx.sampleRate };
+    },
     stop: async () => {
       proc.disconnect(); source.disconnect();
       stream.getTracks().forEach((t) => t.stop());
       const rate = ctx.sampleRate;
       await ctx.close();
-      const blob = new Blob([encodeWav(chunks, rate)], { type: "audio/wav" });
-      return await new Promise<string>((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => bad(fr.error); fr.readAsDataURL(blob); });
+      return await dataUrl(chunks, rate);
     },
   };
 }

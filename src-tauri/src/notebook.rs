@@ -100,11 +100,16 @@ pub struct Notebook {
     pub rec_started_at: Option<i64>,
     /// The ids of its two pages on the board: `nb-summary{tag}` and `nb-transcript{tag}`.
     pub page_tag: String,
+    /// Words heard so far while recording on this computer: a preview the transcript after Stop replaces.
+    pub live_words: String,
+    /// Why there are none (no speech model yet), said quietly.
+    pub live_note: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
 fn view(r: Row) -> Notebook {
+    let (live_words, live_note) = live_get(&r.id);
     let segments: Vec<Seg> = serde_json::from_str(&r.segments).unwrap_or_default();
     let speakers: Value = serde_json::from_str(&r.speakers).unwrap_or_else(|_| json!({}));
     let summary = r.summary.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()).map(|s| named_value(&s, &speakers));
@@ -133,6 +138,8 @@ fn view(r: Row) -> Notebook {
         entries,
         rec_started_at: r.rec_started_at,
         page_tag: r.page_tag,
+        live_words,
+        live_note,
         created_at: r.created_at,
         updated_at: r.updated_at,
     }
@@ -1057,6 +1064,8 @@ pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_
         if !sessions.is_empty() { return Err(AppError::Invalid("the microphone is already recording (dictation or another notebook)".into())); }
         let handle = tokio::task::spawn_blocking(move || crate::audio::start_capture(device)).await.map_err(|e| AppError::Other(format!("capture failed to start: {e}")))??;
         sessions.insert(rec_key(id), handle);
+        drop(sessions);
+        live_words(app, id);
     }
     edit_entries(&st.db, id, |es| { for e in es.iter_mut() { e.ms = None; } Ok(()) }).await?;
     sqlx::query("UPDATE notebooks SET rec_started_at = ? WHERE id = ?").bind(now_ts()).bind(id).execute(&st.db).await?;
@@ -1072,6 +1081,7 @@ pub async fn record_stop(app: &AppHandle, id: &str) -> AppResult<Notebook> {
         if nb.status != "recording" { return Err(AppError::NotFound(format!("notebook {id} is not recording"))); }
         return set_status(app, id, if nb.segments.is_empty() { "new" } else { "ready" }, "", None).await;
     };
+    live_clear(id);
     let samples = tokio::task::spawn_blocking(move || crate::audio::stop_capture(handle)).await.map_err(|e| AppError::Other(format!("capture failed to stop: {e}")))??;
     keep_audio(app, id, &samples).await
 }
@@ -1079,6 +1089,95 @@ pub async fn record_stop(app: &AppHandle, id: &str) -> AppResult<Notebook> {
 /// Seconds recorded so far and the input level, while recording.
 pub async fn record_level(app: &AppHandle, id: &str) -> f32 {
     app.state::<AppState>().voice_sessions.lock().await.get(&rec_key(id)).map_or(0.0, |h| h.level())
+}
+
+// ─── Live words while recording on this computer ─────────────────────────────
+
+/// What the live preview shows for each recording: (words, a quiet note).
+static LIVE: Mutex<Option<std::collections::HashMap<String, (String, Option<String>)>>> = Mutex::new(None);
+fn live_get(id: &str) -> (String, Option<String>) { LIVE.lock().unwrap().as_ref().and_then(|m| m.get(id).cloned()).unwrap_or_default() }
+fn live_set(id: &str, words: &str, note: Option<&str>) {
+    LIVE.lock().unwrap().get_or_insert_with(Default::default).insert(id.to_string(), (words.to_string(), note.map(str::to_string)));
+}
+fn live_clear(id: &str) { if let Some(m) = LIVE.lock().unwrap().as_mut() { m.remove(id); } }
+
+/// How often the newest audio is read, and how much is read in one go. Each pass transcribes at most
+/// `LIVE_CHUNK` of audio (never the hour so far), so the cost stays flat however long the recording runs.
+const LIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+const LIVE_CHUNK: usize = RATE * 10;
+/// The preview keeps this many characters: it is a glance, the transcript has the rest.
+const LIVE_SHOWN: usize = 600;
+
+/// Where to close a chunk: once the audio since the last one reaches `LIVE_CHUNK`, at the quietest 100 ms between 6 s and
+/// the end, so a word is not cut in half. None while it is shorter.
+pub fn live_cut(window: &[f32]) -> Option<usize> {
+    if window.len() < LIVE_CHUNK { return None; }
+    let win = RATE / 10;
+    let energy = |s: usize| window[s..s + win].iter().map(|v| v * v).sum::<f32>();
+    let at = (RATE * 6..=window.len() - win).step_by(win / 2).min_by(|a, b| energy(*a).total_cmp(&energy(*b)))?;
+    Some(at + win / 2)
+}
+
+/// Words so far: what was settled, then the newest guess, with the markers whisper writes for silence left out.
+pub fn live_join(settled: &str, next: &str) -> String {
+    let noise = regex::Regex::new(r"^[\[(][^\])]*[\])]$").unwrap();
+    let next = next.trim();
+    if next.is_empty() || noise.is_match(next) { return settled.trim().to_string(); }
+    if settled.trim().is_empty() { next.to_string() } else { format!("{} {next}", settled.trim()) }
+}
+
+/// The last `max` characters, starting at a whole word.
+pub fn live_last(text: &str, max: usize) -> String {
+    let n = text.chars().count();
+    if n <= max { return text.to_string(); }
+    let cut: String = text.chars().skip(n - max).collect();
+    format!("…{}", cut.split_once(' ').map_or(cut.as_str(), |(_, rest)| rest))
+}
+
+/// Read the newest audio of a recording on this computer every few seconds and show the words as a preview. It only
+/// ever reads: Stop's transcript stays the truth and replaces it. Off by default (`notebookLiveWords`); with no speech
+/// model it says so once, quietly.
+fn live_words(app: &AppHandle, id: &str) {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move {
+        let st = app.state::<AppState>();
+        if !crate::limit_resume::app_setting(&st.db, "notebookLiveWords").await.as_bool().unwrap_or(false) { return; }
+        let (url, key, model, lang) = match transcriber(&st).await {
+            Ok(t) => t,
+            Err(_) => { live_set(&id, "", Some("Live words need a speech model: Settings, Dictation, On this computer.")); changed_quiet(&app, &id).await; return; }
+        };
+        let (mut cursor, mut settled, mut failed) = (0usize, String::new(), 0);
+        loop {
+            tokio::time::sleep(LIVE_EVERY).await;
+            let (window, total) = match st.voice_sessions.lock().await.get(&rec_key(&id)) { Some(h) => h.tail(cursor), None => break };
+            let src_per_sample = if window.is_empty() { 1.0 } else { (total - cursor) as f64 / window.len() as f64 };
+            let mut rest = &window[..];
+            let result: AppResult<String> = async {
+                while let Some(cut) = live_cut(rest) {
+                    settled = live_join(&settled, &live_say(&st, &url, &key, &model, &lang, &rest[..cut]).await?);
+                    cursor += (cut as f64 * src_per_sample) as usize;
+                    rest = &rest[cut..];
+                }
+                if rest.len() < RATE { return Ok(live_join(&settled, "")); }
+                Ok(live_join(&settled, &live_say(&st, &url, &key, &model, &lang, rest).await?))
+            }.await;
+            match result {
+                Ok(text) => { failed = 0; live_set(&id, &live_last(&text, LIVE_SHOWN), None); changed_quiet(&app, &id).await; }
+                Err(e) => { failed += 1; tracing::debug!("notebook {id}: live words: {e}"); if failed >= 3 { break; } }
+            }
+        }
+        live_clear(&id);
+        changed_quiet(&app, &id).await;
+    });
+}
+
+async fn live_say(st: &AppState, url: &str, key: &Option<String>, model: &str, lang: &Option<String>, part: &[f32]) -> AppResult<String> {
+    let wav = crate::commands::voice::encode_wav(part)?;
+    Ok(crate::stt_api::transcribe_via_provider(&st.http, url, key.as_deref(), model, wav, "live.wav", lang.as_deref(), false).await?.text)
+}
+
+async fn changed_quiet(app: &AppHandle, id: &str) {
+    if let Ok(nb) = get(&app.state::<AppState>().db, id).await { announce(app, &nb); }
 }
 
 // ─── Transcribe, tell speakers apart, write up ───────────────────────────────
@@ -1633,5 +1732,37 @@ mod tests {
         let y = |s: &str| items.iter().find(|i| i["s"] == s).and_then(|i| i["y"].as_f64()).unwrap();
         assert!(y("0:00 Speaker 1: Measuring.") < y("0:01 Reading: Voltage 12.3 V") && y("0:05 Photo") < img["y"].as_f64().unwrap() && img["y"].as_f64().unwrap() < y("0:09 Speaker 1: Higher now."));
         assert!(items.iter().all(|i| i.get("x").or(i.get("x1")).and_then(Value::as_f64).unwrap() >= 80.0), "everything clear of the rail");
+    }
+
+    #[test]
+    fn live_chunks_close_in_the_quiet_and_not_before_ten_seconds() {
+        assert_eq!(live_cut(&vec![0.5; LIVE_CHUNK - 1]), None);
+        let mut a = vec![0.5f32; RATE * 12];
+        for v in &mut a[RATE * 8..RATE * 8 + RATE / 5] { *v = 0.0; } // a pause at 8 s
+        let c = live_cut(&a).unwrap();
+        assert!((RATE * 8..RATE * 8 + RATE / 5).contains(&c), "cut at {c}");
+    }
+
+    #[test]
+    fn live_words_join_what_was_settled_with_the_newest_guess() {
+        assert_eq!(live_join("", "hello there"), "hello there");
+        assert_eq!(live_join("hello there", " how are you "), "hello there how are you");
+        assert_eq!(live_join("hello", "[BLANK_AUDIO]"), "hello");
+        assert_eq!(live_join("hello", ""), "hello");
+        let long = "one two three four five six";
+        assert_eq!(live_last(long, 100), long);
+        assert_eq!(live_last(long, 12), "…five six");
+    }
+
+    /// Run with `cargo test --lib live_cost -- --ignored --nocapture`: the app's own work for one pass (cut, WAV, joins), not whisper's.
+    #[test]
+    #[ignore]
+    fn live_cost() {
+        let audio: Vec<f32> = (0..RATE * 600).map(|i| ((i as f32) * 0.05).sin() * 0.3).collect();
+        let t = std::time::Instant::now();
+        let mut n = 0;
+        for w in audio.chunks(RATE * 10) { let _ = live_cut(w); let _ = crate::commands::voice::encode_wav(w).unwrap(); n += 1; }
+        let per = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        println!("app-side work per live pass: {per:.2} ms ({:.3}% of one core at one pass per 3 s)", per / 30.0);
     }
 }
