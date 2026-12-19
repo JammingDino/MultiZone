@@ -794,6 +794,11 @@ async fn spent_today(db: &SqlitePool, trigger_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// Has a handed-on turn spent its room (what the cap left when it began) since `before`?
+pub(crate) async fn over_budget(db: &SqlitePool, chat_id: &str, before: i64, room: i64) -> bool {
+    chat_cost_micros(db, chat_id).await - before >= room
+}
+
 async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
     match t.daily_cap_micros {
         Some(cap) => spent_today(db, &t.id).await >= cap,
@@ -1100,11 +1105,15 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str)
         Ok(v) if !v.is_empty() => v,
         _ => return,
     };
-    // shortcut: the cap is checked once before the turns start, not between them; their cost lands after they end
     let on = get_row(&db, &t.id).await.ok().flatten().is_some_and(|r| r.enabled);
     if !on || cap_reached(&db, t).await {
         return;
     }
+    // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
+    let room = match t.daily_cap_micros {
+        Some(cap) => Some((cap - spent_today(&db, &t.id).await).max(0)),
+        None => None,
+    };
     for (chat, key) in targets {
         let (app, db, run_id, trigger, name, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {
@@ -1114,7 +1123,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str)
                 InputPart::Text { text: format!("\"{name}\" handed over step {n}'s answer.") },
             ];
             let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, ..Default::default() };
+            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), ..Default::default() };
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
                 tracing::warn!("automation {trigger}: handing step {n} to chat {chat} failed: {e}");
             }
@@ -1685,6 +1694,17 @@ mod tests {
         let none = upsert(&db, TriggerInput { id: Some(t.id.clone()), kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: Some(0.0), ..Default::default() }).await.unwrap();
         assert_eq!(none.daily_cap_usd, None, "0 is no cap");
         assert!(upsert(&db, TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "o/r" })), ..Default::default() }).await.is_err(), "needs a token");
+    }
+
+    #[tokio::test]
+    async fn a_handed_on_turn_stops_once_it_has_spent_what_the_cap_left() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('c', 1, 1, 300000, 0)").execute(&db).await.unwrap();
+        // The chat had cost 100000 before the turn: it has spent 200000 since.
+        assert!(!over_budget(&db, "c", 100_000, 250_000).await);
+        assert!(over_budget(&db, "c", 100_000, 200_000).await);
+        assert!(over_budget(&db, "c", 300_000, 0).await, "no room left: stops at once");
     }
 
     #[tokio::test]

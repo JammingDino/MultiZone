@@ -502,6 +502,16 @@ export function autoLines(boxes: AutoBox[]): { into: string; d: string; head: [n
   return out;
 }
 
+/** Where an arrow from a node starts: the middle of its lower edge, as fractions of the frame `f`. */
+export function autoAnchor(f: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): [number, number] {
+  return [(b.x + b.w / 2 - f.x) / f.w, (b.y + b.h - f.y) / f.h];
+}
+
+/** The board's items with the arrows that start from node `key` of frame `frame` leaving from `af`: they follow a node that was moved. */
+export function followNode<T extends { t: string; a?: string; ap?: string; af?: [number, number] }>(items: T[], frame: string, key: string, af: [number, number]): T[] {
+  return items.map((s) => (s.t === "shape" && s.a === frame && s.ap === key ? { ...s, af } : s));
+}
+
 /** How each node did in run `r` (none: nothing has run): its state, a word, and the chat it ran in. */
 export function autoStates(nodes: AutoNode[], r: TriggerRun | null): Record<string, { state: AutoState; word: string; chat?: string }> {
   const out: Record<string, { state: AutoState; word: string; chat?: string }> = {};

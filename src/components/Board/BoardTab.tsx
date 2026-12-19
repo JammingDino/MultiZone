@@ -62,7 +62,7 @@ import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handove
 import { handoverParts } from "@/components/Chat/Handover";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { ChatInCard, WindowInCard } from "@/components/Chat/ChatPanel";
@@ -1437,7 +1437,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       reviews: setReviewCards,
       look: (b) => { const cv = canvasRef.current, to = cv && readingView(b, cv.clientWidth, cv.clientHeight, view.current); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
-      autoMove: (it, key, to) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, np: { ...it.np, [key]: to } } : x))); },
+      autoMove: (it, key, to, af) => { const i = strokes.current.indexOf(it); if (i >= 0) { const moved = strokes.current.map((x, k) => (k === i ? { ...it, np: { ...it.np, [key]: to } } : x)); commit(it.id ? followNode(moved, it.id, key, af) : moved); } },
       openTab: (tab, chat) => openWindowTab(tab, chat),
     });
     cards.current = c;
@@ -1460,7 +1460,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const from = s?.t === "shape" && s.a ? out.find((it) => it.t === "auto" && it.id === s.a) : undefined;
     const raw = items[i];
     if (s?.t === "shape" && from?.t === "auto" && raw?.t === "shape") {
-      // shortcut: the arrow leaves from where the step's node was when it was drawn; a node moved later leaves it there
       const at = cards.current?.autoNodeAt(from, raw.x1, raw.y1);
       out = [...out]; const { ap: _p, af: _f, ...rest } = s;
       out[i] = at ? { ...rest, ap: at.key, af: at.af } : rest;

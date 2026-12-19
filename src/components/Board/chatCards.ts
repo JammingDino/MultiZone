@@ -20,7 +20,7 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
-import { AUTO_HEAD, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, localDay, money, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type Block, type CardState, type WidgetChat } from "@/lib/gridCards";
+import { AUTO_HEAD, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, localDay, money, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type Block, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { STATUS_LABEL, cardOpen, type GoalCard, type GoalDetail } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -312,7 +312,7 @@ export class ChatCards {
     /** A widget's filter was changed on it: the board saves `filter` into item `it`. */
     widget?: (it: BoardWidget, filter: WidgetFilter) => void;
     /** A node of automation frame `it` was moved to `at` (board units from the frame's corner): the board saves it into `it.np`. */
-    autoMove?: (it: BoardAuto, key: string, at: [number, number]) => void;
+    autoMove?: (it: BoardAuto, key: string, at: [number, number], af: [number, number]) => void;
     /** A window's "open beside the board": its tab in a pane (a workspace section about chat `chat`). */
     openTab?: (tab: string, chat: string) => void;
   }) {
@@ -980,11 +980,11 @@ export class ChatCards {
       if (lv === 0) { e.append(box); return; }
       const grip = el("div", "mz-gc-head mz-an-grip"), dot = el("span", "mz-gc-dot"), name = el("span", "mz-gc-title", n.title);
       grip.append(dot, name);
-      if (lv === 2 && n.i >= 0 && !ae.edit) grip.append(btn("mz-gc-open", "×", () => setStep(n.i, null), `Take ${n.title.toLowerCase()} out`));
+      if (lv === 2 && n.i >= 0 && !ae.edit) grip.append(btn("mz-gc-open", "×", () => setStep(n.i, n.kind === "if" ? { ...t.steps[n.i]!, if: null } : null), `Take ${n.title.toLowerCase()} out`));
       box.append(grip);
       this.nodeDrag(ae, f, n.key, grip, box, b, z);
       if (zone) box.append(el("div", "mz-an-zone", zone));
-      if (ae.edit === n.key && lv === 2 && (n.kind === "run" || n.kind === "ok")) {
+      if (ae.edit === n.key && lv === 2 && (n.kind === "run" || n.kind === "ok" || n.kind === "if")) {
         // Changed here, saved into the automation itself: the Automations list shows the same.
         const step = n.i >= 0 ? t.steps[n.i]! : null;
         const form = el("div", "mz-an-form");
@@ -992,6 +992,20 @@ export class ChatCards {
         if (n.kind === "run") {
           pick = el("select", "mz-an-zonepick"); pick.setAttribute("aria-label", "Zone");
           for (const zz of zones) { const o = el("option", "", zz.name); o.value = zz.id; o.selected = zz.id === (n.zoneId ?? ""); pick.append(o); }
+        }
+        if (n.kind === "if") {
+          // An "only if" check: how it asks and what for; the step it looks at stays as it was.
+          const was = step!.if!;
+          const how = el("select", "mz-an-zonepick"); how.setAttribute("aria-label", "Only if");
+          for (const [v, w] of [["contains", "the answer contains"], ["notContains", "the answer doesn't contain"], ["model", "the model says yes to"]] as const) { const o = el("option", "", w); o.value = v; o.selected = v === was.type; how.append(o); }
+          const what = el("input", "mz-an-text") as HTMLInputElement; what.setAttribute("aria-label", "Text or question"); what.value = was.type === "model" ? was.question : was.text;
+          const keep = btn("mz-gc-btn yes", "Save", () => setStep(n.i, { ...step!, if: how.value === "model" ? { type: "model", question: what.value, ...(was.step ? { step: was.step } : {}) } : { type: how.value as "contains" | "notContains", text: what.value, ...(was.step ? { step: was.step } : {}) } } as TriggerStep));
+          const drop = btn("mz-gc-btn", "Cancel", () => { ae.edit = null; this.placeAutos(); });
+          for (const x of [how, what]) x.addEventListener("keydown", (ev) => { ev.stopPropagation(); if ((ev as KeyboardEvent).key === "Escape") { ae.edit = null; this.placeAutos(); } });
+          const r = el("div", "mz-gc-btns"); r.append(keep, drop);
+          form.append(how, what, r); box.append(form); e.append(box);
+          queueMicrotask(() => what.focus({ preventScroll: true }));
+          return;
         }
         const text = el("textarea", "mz-an-text"); text.value = n.body; text.setAttribute("aria-label", n.kind === "run" ? "Prompt" : "What it asks");
         text.placeholder = n.kind === "run" ? "What this step does ({{previous}} is the last answer)" : "Approve to carry on: {{previous}}";
@@ -1013,7 +1027,7 @@ export class ChatCards {
       if (lv === 2 && shown && s.state === "failed" && shown.status === "failed") row.append(btn("mz-gc-btn yes", "Retry", () => api.retryTriggerRun(shown.id).then(() => { ae.run = null; readAutos([t.id]); })));
       if (shown && s.state === "waiting" && shown.status === "waiting" && n.kind === "ok") row.append(btn("mz-gc-btn yes", "Tick", () => api.answerTriggerApproval(shown.id, true).then(() => readAutos([t.id]))), btn("mz-gc-btn", "Turn down", () => api.answerTriggerApproval(shown.id, false).then(() => readAutos([t.id]))));
       if (lv === 2 && s.chat) row.append(btn("mz-gc-btn", "Open chat", () => { markSeen(s.chat!); this.opts.open(s.chat!); }));
-      if (lv === 2 && (n.kind === "run" || n.kind === "ok") && !ae.edit) row.append(btn("mz-gc-btn", "Change", () => { ae.edit = n.key; this.placeAutos(); }));
+      if (lv === 2 && (n.kind === "run" || n.kind === "ok" || n.kind === "if") && !ae.edit) row.append(btn("mz-gc-btn", "Change", () => { ae.edit = n.key; this.placeAutos(); }));
       if (row.childElementCount) box.append(row);
       e.append(box);
     });
@@ -1036,7 +1050,7 @@ export class ChatCards {
     let best: { key: string; af: [number, number] } | null = null, d = 40;
     for (const b of autoLayout(it, autoNodes(t))) {
       const dx = Math.max(b.x - x, 0, x - b.x - b.w), dy = Math.max(b.y - y, 0, y - b.y - b.h), dd = Math.hypot(dx, dy);
-      if (dd <= d && /^s\d+$/.test(b.key)) { d = dd; best = { key: b.key, af: [(b.x + b.w / 2 - it.x) / it.w, (b.y + b.h - it.y) / it.h] }; }
+      if (dd <= d && /^s\d+$/.test(b.key)) { d = dd; best = { key: b.key, af: autoAnchor(it, b) }; }
     }
     return best;
   }
@@ -1055,7 +1069,8 @@ export class ChatCards {
       const up = () => {
         grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); grip.removeEventListener("pointercancel", up);
         if (Math.hypot(dx, dy) < 3) { box.style.transform = base; return; }
-        this.opts.autoMove?.(ae.it, key, [Math.round(b.x - f.x + dx / z), Math.round(b.y - f.y + dy / z)]);
+        const at: [number, number] = [Math.round(b.x - f.x + dx / z), Math.round(b.y - f.y + dy / z)];
+        this.opts.autoMove?.(ae.it, key, at, autoAnchor(f, { x: f.x + at[0], y: f.y + at[1], w: b.w, h: b.h }));
       };
       grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up);
     });
