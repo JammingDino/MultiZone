@@ -140,6 +140,20 @@ pub struct GoalItem {
     pub finished_at: Option<i64>,
     /// This item's own model; none uses the goal's `worker_model`, then the worker zone's.
     pub model: Option<String>,
+    /// When its first worker turn began; none until then (migration 410).
+    pub started_at: Option<i64>,
+    /// Time its worker turns actually ran, summed over tries (not waiting, not paused).
+    pub active_ms: i64,
+    /// Copied from `chat_usage` when the item ends, so a deleted chat keeps the history.
+    pub cost_micros: Option<i64>,
+    pub tokens: Option<i64>,
+    /// The model that ran it, resolved at the start.
+    pub model_used: Option<String>,
+    pub est_low_ms: Option<i64>,
+    pub est_high_ms: Option<i64>,
+    pub est_cost_micros: Option<i64>,
+    /// Numbers guessed once from old data; they count with less weight.
+    pub backfilled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -433,7 +447,8 @@ const GOAL_COLS: &str = "id, title, description, folder, base_branch, goal_branc
     worker_model, lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, \
     sandboxed, status, note, last_checkin_at, created_at, updated_at, kind, finish_line, board_id, finish_checks";
 const ITEM_COLS: &str = "id, goal_id, position, title, detail, status, branch, work_dir, chat_id, attempts, note, \
-    created_at, updated_at, finished_at, model";
+    created_at, updated_at, finished_at, model, started_at, active_ms, cost_micros, tokens, model_used, est_low_ms, \
+    est_high_ms, est_cost_micros, backfilled";
 const CARD_COLS: &str = "id, goal_id, item_id, kind, title, body, question, rating, ticked, comment, answered_at, \
     fed_back_at, created_at";
 
@@ -1357,6 +1372,37 @@ fn goal_turn(goal: &Goal) -> TurnOverride {
     TurnOverride { unattended: true, autonomous: true, sandbox: (!goal.sandboxed).then_some(false), ..Default::default() }
 }
 
+/// A worker turn begins: the item's start time is its first turn's, and the model that runs it is noted once.
+async fn begin_turn(db: &SqlitePool, item_id: &str) {
+    let _ = sqlx::query(
+        "UPDATE goal_items SET started_at = COALESCE(started_at, ?2), model_used = COALESCE(model_used,
+           model, (SELECT worker_model FROM goals WHERE id = goal_items.goal_id),
+           (SELECT z.model FROM zones z JOIN chats c ON c.zone_id = z.id WHERE c.id = goal_items.chat_id)) WHERE id = ?1",
+    )
+    .bind(item_id)
+    .bind(now_ts())
+    .execute(db)
+    .await;
+}
+
+/// A worker turn ended: its running time counts toward the item.
+async fn add_active(db: &SqlitePool, item_id: &str, ms: i64) {
+    let _ = sqlx::query("UPDATE goal_items SET active_ms = active_ms + ?2 WHERE id = ?1").bind(item_id).bind(ms.max(0)).execute(db).await;
+}
+
+/// An item ended: copy what its worker cost, so a deleted chat doesn't erase the history.
+async fn snapshot(db: &SqlitePool, item_id: &str) {
+    let _ = sqlx::query(
+        "UPDATE goal_items SET
+           cost_micros = COALESCE((SELECT reported_cost_micros FROM chat_usage WHERE chat_id = goal_items.chat_id), 0),
+           tokens = COALESCE((SELECT input_tokens + output_tokens FROM chat_usage WHERE chat_id = goal_items.chat_id), 0)
+         WHERE id = ?1",
+    )
+    .bind(item_id)
+    .execute(db)
+    .await;
+}
+
 /// A worker's next turn: `text` sent to it, or None to carry on the turn a restart cut off.
 fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, text: Option<String>) {
     // A worker is a sub-agent the goal drives (no `ask_user`), sandboxed as the goal's turns are.
@@ -1365,10 +1411,13 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
+        let began = std::time::Instant::now();
+        begin_turn(&state.db, &item_id).await;
         let turn = match text {
             Some(text) => crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await,
             None => crate::commands::messages::resume::run_resume_owned_as(ctx, sink, chat, ov).await,
         };
+        add_active(&state.db, &item_id, began.elapsed().as_millis() as i64).await;
         if let Err(e) = finish_item(&app, &goal_id, &item_id, turn.err().map(|e| e.to_string())).await {
             tracing::warn!("goal {goal_id} item {item_id}: {e}");
             set_note(&state.db, &goal_id, Some(&format!("Stuck: {e}"))).await;
@@ -1411,6 +1460,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
                 .bind(now)
                 .execute(&db)
                 .await?;
+            snapshot(&db, &it.id).await;
             let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), if stat.is_empty() { "no file changes" } else { &stat }, goal.goal_branch);
             add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
             remove_worktree(Path::new(&goal.folder), &dir).await;
@@ -1448,6 +1498,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
         .bind(now_ts())
         .execute(&db)
         .await?;
+    snapshot(&db, &it.id).await;
     let body = format!("{back}\n\nIts branch {branch} is kept. The worker said:\n{}", reply.trim());
     add_card(&db, goal_id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &body, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
     remove_worktree(Path::new(&goal.folder), &dir).await;
@@ -1474,6 +1525,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
             return Ok(());
         }
         sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
+        snapshot(&db, &it.id).await;
         add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &back, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
         announce(app, &db, goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
         return Ok(());
@@ -1487,6 +1539,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
     };
     let now = now_ts();
     sqlx::query("UPDATE goal_items SET status = 'done', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(&note).bind(now).execute(&db).await?;
+    snapshot(&db, &it.id).await;
     if let Some(board) = &goal.board_id {
         add_to_board(app, &db, board, &format!("{}. {}\n\n{}{}", it.position, it.title, reply, files), "#bfdbfe").await;
     }
@@ -2291,6 +2344,7 @@ mod tests {
         let mut it = GoalItem {
             id: "i".into(), goal_id: "g".into(), position: 1, title: "t".into(), detail: None, status: "working".into(), branch: None, work_dir: None,
             chat_id: None, attempts: 1, note: None, created_at: 0, updated_at: now_ts(), finished_at: None, model: None,
+            started_at: None, active_ms: 0, cost_micros: None, tokens: None, model_used: None, est_low_ms: None, est_high_ms: None, est_cost_micros: None, backfilled: false,
         };
         assert_eq!(left_at(&db, &it).await, None);
         it.chat_id = Some("w".into());
@@ -2307,5 +2361,50 @@ mod tests {
         assert_eq!(left_at(&db, &it).await, Some(LeftAt::TurnOver(None)));
         it.updated_at = now_ts() + 60_000;
         assert_eq!(left_at(&db, &it).await, None, "sent back for a fix round that never began");
+    }
+
+    async fn db_with_item() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, worker_model, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/t', 'running', 'gm', 0, 0)")
+            .execute(&db).await.unwrap();
+        apply_plan(&db, "g", &[json!("A")]).await.unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn worker_turns_are_timed_and_the_end_is_snapshotted() {
+        let db = db_with_item().await;
+        let id: String = sqlx::query_scalar("SELECT id FROM goal_items").fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("UPDATE goal_items SET chat_id = 'w' WHERE id = ?1").bind(&id).execute(&db).await.unwrap();
+        begin_turn(&db, &id).await;
+        let first = item(&db, &id).await.unwrap().started_at.expect("start set");
+        add_active(&db, &id, 1500).await;
+        begin_turn(&db, &id).await;
+        add_active(&db, &id, 500).await;
+        let it = item(&db, &id).await.unwrap();
+        assert_eq!(it.started_at, Some(first), "the first turn's start stays");
+        assert_eq!((it.active_ms, it.model_used.as_deref(), it.backfilled), (2000, Some("gm"), false));
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('w', 100, 20, 2500000, 0)").execute(&db).await.unwrap();
+        snapshot(&db, &id).await;
+        sqlx::query("DELETE FROM chat_usage").execute(&db).await.unwrap();
+        let it = item(&db, &id).await.unwrap();
+        assert_eq!((it.cost_micros, it.tokens), (Some(2_500_000), Some(120)), "kept after the usage is gone");
+    }
+
+    #[tokio::test]
+    async fn old_finished_items_are_backfilled_once() {
+        let db = db_with_item().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w', 'user', '[]', 1000)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('w', 10, 5, 700000, 0)").execute(&db).await.unwrap();
+        sqlx::query("UPDATE goal_items SET chat_id = 'w', status = 'merged', finished_at = 61000").execute(&db).await.unwrap();
+        let sql = include_str!("../migrations/410_goal_learning.sql");
+        let tail = &sql[sql.find("-- backfill").unwrap()..];
+        sqlx::raw_sql(tail).execute(&db).await.unwrap();
+        sqlx::raw_sql(tail).execute(&db).await.unwrap();
+        let it = items(&db, "g").await.unwrap().remove(0);
+        assert_eq!((it.started_at, it.active_ms, it.cost_micros, it.tokens, it.backfilled), (Some(1000), 60_000, Some(700_000), Some(15), true));
     }
 }
