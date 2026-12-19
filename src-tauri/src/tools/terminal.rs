@@ -1101,8 +1101,13 @@ pub async fn start(
         .or_else(|| command.as_deref().map(default_name))
         .unwrap_or_else(|| "shell".into());
 
-    let sandbox = (crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE)
-        .then(|| crate::sandbox::profile_for(project_dir.map(str::trim).filter(|d| !d.is_empty()), zone_config));
+    let sandbox = match (crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE)
+        .then(|| crate::sandbox::profile_for(project_dir.map(str::trim).filter(|d| !d.is_empty()), zone_config))
+        .transpose()
+    {
+        Ok(p) => p,
+        Err(refusal) => return Ok(refusal),
+    };
     let term = match spawn_terminal(name, command, &shell, cwd, session, sandbox).await {
         Ok(t) => t,
         Err(e) => return Ok(e.to_string()),
@@ -1927,7 +1932,7 @@ mod tests {
             json!({ crate::sandbox::ACTIVE_KEY: true, crate::sandbox::ALLOW_KEY: allow.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>() })
         };
         let proj_s = proj.to_string_lossy().to_string();
-        let prof = |c: &Value| Some(crate::sandbox::profile_for(Some(&proj_s), c));
+        let prof = |c: &Value| Some(crate::sandbox::profile_for(Some(&proj_s), c).unwrap());
         let touch = |d: &std::path::Path| format!("touch {}/f.txt; echo end", d.display());
 
         let inside = run(prof(&cfg(&[])), touch(&proj)).await;

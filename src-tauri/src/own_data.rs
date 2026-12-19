@@ -74,6 +74,8 @@ pub struct Held {
     dirs: HashSet<Id>,
     whole: HashSet<Id>,
     real: Vec<PathBuf>,
+    /// Held files with a second name on disk (a hard link made outside the app).
+    linked: Vec<PathBuf>,
 }
 
 fn named(p: &Path) -> bool {
@@ -102,14 +104,20 @@ fn held_in(places: &Places) -> Held {
         }
     };
     let (mut files, mut whole, mut in_dirs) = (HashSet::new(), HashSet::new(), HashSet::new());
+    let mut named_files = places.files.clone();
     for d in &dirs {
         in_dirs.extend(id(d));
-        list(d).filter(|p| named(p)).for_each(|p| add(&mut files, &p));
+        named_files.extend(list(d).filter(|p| named(p)));
         add(&mut whole, &d.join("browser-profiles"));
     }
-    places.files.iter().for_each(|p| add(&mut files, p));
+    named_files.iter().for_each(|p| add(&mut files, p));
     places.whole.iter().for_each(|p| add(&mut whole, p));
     (h.files, h.whole, h.dirs) = (files, whole, in_dirs);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        h.linked = named_files.into_iter().filter(|p| std::fs::metadata(p).is_ok_and(|m| m.nlink() > 1)).collect();
+    }
     h
 }
 
@@ -180,6 +188,23 @@ pub fn refuse(path: &Path) -> Option<String> {
 pub fn refuse_tree(path: &Path) -> Option<String> {
     let h = held();
     (h.has(path) || h.within(path)).then(|| why(&path.to_string_lossy()))
+}
+
+/// Why a sandboxed command may not run now. The sandbox's rules go by name, so a held file with a second name (a hard
+/// link made outside the app) is readable by that name, and by `/.vol/<dev>/<inode>` once the system last opened it by that
+/// name: it can't be kept shut, so nothing runs until the other name is gone.
+pub fn refuse_sandbox() -> Option<String> {
+    held().linked.first().map(|p| linked_why(p))
+}
+
+fn linked_why(p: &Path) -> String {
+    let p = p.to_string_lossy();
+    format!(
+        "{p} is one of MultiZone's own files that hold saved keys, and it has a second name on disk (a hard link made outside the app). \
+         The shell sandbox keeps files shut by name, so it can't keep this one shut: sandboxed commands are off until the other name is \
+         deleted. Nothing ran. Ask the user to delete the other name; `find ~ /private/tmp -samefile '{p}'` lists every name in the usual places \
+         (keep the one in MultiZone's own folder)"
+    )
 }
 
 /// `std::fs::read` for something read on an agent's behalf.
@@ -375,5 +400,30 @@ mod tests {
             assert!(!ok && !text.contains("sk-own-data"), "{s}: {text}");
         }
         assert!(d.join("multizone.db").exists());
+    }
+
+    // The sandbox goes by name: a second name made outside the app read it, and `/.vol/<dev>/<inode>` did once the system had last opened it by that name (19 Dec gate).
+    #[cfg(unix)]
+    #[test]
+    fn a_held_file_with_a_second_name_stops_the_sandbox() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("data");
+        std::fs::create_dir_all(base.join("profiles/w1")).unwrap();
+        for f in ["multizone.db", "profiles/w1/settings-backup.json", "notes.txt"] {
+            std::fs::write(base.join(f), "sk-own-data").unwrap();
+        }
+        let places = Places { base: base.clone(), backup_dir: root.path().join("MultiZone"), ..Default::default() };
+        assert!(held_in(&places).linked.is_empty());
+        for f in ["multizone.db", "profiles/w1/settings-backup.json"] {
+            let other = root.path().join("hard.json");
+            std::fs::hard_link(base.join(f), &other).unwrap();
+            assert_eq!(held_in(&places).linked, vec![base.join(f)], "{f}");
+            assert!(linked_why(&base.join(f)).contains("second name"));
+            std::fs::remove_file(&other).unwrap();
+            assert!(held_in(&places).linked.is_empty(), "{f}");
+        }
+        // Not one of them: a link to it is the user's business.
+        std::fs::hard_link(base.join("notes.txt"), root.path().join("n2")).unwrap();
+        assert!(held_in(&places).linked.is_empty());
     }
 }
