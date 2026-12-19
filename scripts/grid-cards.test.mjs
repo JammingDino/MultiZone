@@ -3,7 +3,7 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { READ_MIN, blocksOf, cardTone, chatsByState, goalLayout, goalLines, goalSize, levelOf, onCards, overCards, pictureItems, readingView, stateOf, subState, tailOf, toolTarget } from "../src/lib/gridCards.ts";
+import { READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, cardTone, chatsByState, goalLayout, goalLines, goalSize, levelOf, onCards, overCards, pictureItems, readingView, stateOf, subState, tailOf, toolTarget } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -137,4 +137,34 @@ test("nothing of a goal goes out in a picture of the board, its text or past the
   assert.deepEqual(pic[0], { t: "chat", chat: "", x: 0, y: 0, w: 1880, h: 900 }, "a private box");
   assert.ok(!JSON.stringify(pic).includes("g-secret") && !itemsText([goalItem]).includes("g-secret"));
   assert.match(itemsText([goalItem]), /^- goal frame at /);
+});
+
+// ── Step 5: review cards and pictures ──
+
+test("an agent's picture goes out in a picture of the board only with its chat", () => {
+  const pic = { t: "image", x: 10, y: 360, w: 420, h: 210, src: "data:image/png;base64,c2VjcmV0", from: "c-secret" };
+  const out = pictureItems([card, pic]);
+  assert.deepEqual(out[1], { t: "chat", chat: "", x: 10, y: 360, w: 420, h: 210 }, "a private box where it is");
+  assert.ok(!JSON.stringify(out).includes("c2VjcmV0"));
+  const dressed = { ...card, title: "Plans", state: "Idle" };
+  assert.equal(pictureItems([dressed, pic])[1], pic, "an export that includes the chats shows it");
+  const own = { ...pic, from: undefined };
+  assert.equal(pictureItems([own])[0], own, "a picture of the user's own stays as it is");
+});
+
+test("review cards stand in a column beside what they belong to, clear of other cards", () => {
+  const a = { x: 0, y: 0, w: 440, h: 320 }, b = { x: 480, y: 0, w: 440, h: 320 };
+  const [r1, r2] = reviewPlaces([{ kind: "approval", of: b }, { kind: "question", of: b }], [a, b]);
+  assert.deepEqual(r1, { x: 944, y: 0, w: 440, h: 340 }, "on the right");
+  assert.deepEqual(r2, { x: 944, y: 364, w: 400, h: 300 }, "the next under it");
+  const [l] = reviewPlaces([{ kind: "question", of: a }], [a, b]);
+  assert.equal(l.x, -24 - 400, "the right is taken by the next card: on the left");
+  const c = { x: -500, y: 0, w: 440, h: 320 };
+  const [u] = reviewPlaces([{ kind: "changes", of: a }], [a, b, c]);
+  assert.deepEqual([u.x, u.y], [0, 344], "both sides taken: under it");
+  const two = reviewPlaces([{ kind: "goal", of: a }, { kind: "goal", of: { ...a } }], []);
+  assert.notEqual(two[0].x, two[1].x, "two groups never stand on each other");
+  assert.deepEqual(REVIEW_SIZE.approval, [440, 340]);
+  assert.equal(reviewWord("changes", 2), "2 changes to look over");
+  assert.equal(reviewWord("approval"), "A tool waits for your yes");
 });

@@ -139,6 +139,13 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/goal-cards/") && !method.eq_ignore_ascii_case("GET") {
         return Some("a goal's cards are the user's review: only they rate, tick and answer them");
     }
+    // What waits for the user's yes on a review card (The Grid, step 5): an agent's question, a change staged for review.
+    if p.starts_with("/api/questions/") && p.ends_with("/answer") {
+        return Some("a question an agent asked is the user's to answer; tell them it is waiting");
+    }
+    if (p.starts_with("/api/staged-edits/") || (p.starts_with("/api/chats/") && p.contains("/staged-edits"))) && !method.eq_ignore_ascii_case("GET") {
+        return Some("a change waiting for review goes in only with the user's yes; tell them it is waiting");
+    }
     let last = p.rsplit('/').next().unwrap_or("");
     // Firing a schedule runs its turn now; Teach next sends one (its `send` is in the body, unseen here).
     let fires_schedule = last == "run" && p.starts_with("/api/schedules/");
@@ -335,6 +342,13 @@ mod tests {
         assert!(refusal("DELETE", "/api/chats/abc/browser").is_some() && refusal("GET", "/api/chats/abc/browser").is_none());
         assert!(refusal("POST", "/api/chats/abc/terminals/t1/input").is_none(), "asked about as shell");
         assert!(refusal("POST", "/api/study/questions/q1/answer").is_none());
+        // A review card's answers (The Grid, step 5): an agent's question, a change staged for review.
+        assert!(refusal("POST", "/api/questions/q1/answer").unwrap().contains("user's to answer"));
+        assert!(refusal("POST", "/api/questions/q1/answer?x=1#y").is_some());
+        for (m, p) in [("POST", "/api/staged-edits/e1/apply"), ("DELETE", "/api/staged-edits/e1"), ("POST", "/api/chats/abc/staged-edits/apply"), ("DELETE", "/api/chats/abc/staged-edits")] {
+            assert!(refusal(m, p).unwrap().contains("review"), "{m} {p}");
+        }
+        assert!(refusal("GET", "/api/chats/abc/staged-edits").is_none() && refusal("GET", "/api/boards/b1/reviews").is_none(), "reading what waits is fine");
         // A message the user is holding back is not the model's to send (12).
         assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
         // Locking itself is allowed.

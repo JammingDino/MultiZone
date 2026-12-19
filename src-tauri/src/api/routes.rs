@@ -3448,6 +3448,12 @@ pub async fn board_connect_arrow(State(st): State<ApiState>, Path((id, item)): P
     Ok(Json(out).into_response())
 }
 
+/// What waits for the owner's yes on a board's cards (The Grid, step 5), and the route that answers each.
+pub async fn board_reviews(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let approvals = commands::messages::pending_approvals(app_state(&st)).await?;
+    Ok(Json(commands::boards::reviews(&st.db, &id, &approvals).await?).into_response())
+}
+
 pub async fn chat_tail(State(st): State<ApiState>, Path(id): Path<String>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
     let chars = q.get("chars").and_then(|v| v.parse().ok()).unwrap_or(2000);
     Ok(Json(commands::boards::chat_tail(&st.db, &id, chars).await?).into_response())
