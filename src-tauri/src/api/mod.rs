@@ -407,6 +407,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/reminders/:id/automation", post(h::run_reminder_automation))
         .route("/api/boards/:id/desk", post(h::board_desk))
         .route("/api/boards/:id/cards", post(h::board_add_card))
+        .route("/api/boards/:id/grid", post(h::board_fill))
+        .route("/api/boards/grid", post(h::board_make_grid))
         .route("/api/boards/:id/cards/open", post(h::board_open_card))
         .route("/api/chats/:id/tail", get(h::chat_tail))
         .route("/api/chats/:id/handover", get(h::chat_handover))

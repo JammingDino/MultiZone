@@ -1650,6 +1650,25 @@ pub async fn add_board_goal(app: AppHandle, state: State<'_, AppState>, goal_id:
     Ok(out)
 }
 
+/// A frame on the board that fills itself by a rule (The Grid, step 6): `rule` "project" | "running" | "goal", `id` the
+/// project or goal (its id or name). See crate::grid::fill.
+#[tauri::command]
+pub async fn fill_board_frame(app: AppHandle, state: State<'_, AppState>, board_id: String, rule: String, id: Option<String>, x: Option<f64>, y: Option<f64>, page: Option<u64>) -> AppResult<Value> {
+    let running = crate::grid::running(&app).await;
+    let out = crate::grid::fill(&state.db, &running, &board_id, &json!({ "rule": rule, "id": id, "x": x, "y": y, "page": page })).await?;
+    announce(&app, &board_id, false, None);
+    Ok(out)
+}
+
+/// The Grid: one board with a frame for what is running, each goal under way and each project (crate::grid::make).
+#[tauri::command]
+pub async fn make_the_grid(app: AppHandle, state: State<'_, AppState>) -> AppResult<Value> {
+    let running = crate::grid::running(&app).await;
+    let out = crate::grid::make(&state.db, &running).await?;
+    announce(&app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok(out)
+}
+
 /// The end of a chat for its cards: its last words, newest last, cut to about `chars` (most 4000), for a card to show
 /// without reading the whole chat. `{locked: true}` and nothing else for a locked chat; `{gone: true}` for one deleted.
 pub async fn chat_tail(db: &SqlitePool, chat: &str, chars: usize) -> AppResult<Value> {

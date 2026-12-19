@@ -134,6 +134,23 @@ pub fn definitions() -> Vec<Tool> {
         Tool {
             tool_type: "function".into(),
             function: ToolFunction {
+                name: "board_fill".into(),
+                description: "Put a frame on a board that keeps itself filled with the user's chats as cards: rule project (its chats), running (what is running now), goal (a goal in detail), or grid (The Grid: a board with a frame for each). Never starts a chat. Without board_id, a new board (title).".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "rule": { "type": "string", "enum": ["project", "running", "goal", "grid"] },
+                        "id": { "type": "string", "description": "The project or goal: its id or name" },
+                        "board_id": { "type": "string" },
+                        "title": { "type": "string" }
+                    },
+                    "required": ["rule"]
+                }),
+            },
+        },
+        Tool {
+            tool_type: "function".into(),
+            function: ToolFunction {
                 name: "board_write".into(),
                 description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top: each is {item:\"#n\" (its number in board_read), text?, color?, dx?, dy?, x?, y?, w?, h?, delete?}; locked items are refused. Pass `revision` (from board_read, or the one this call returned) with edits: if someone else changed the board since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
                 parameters: json!({

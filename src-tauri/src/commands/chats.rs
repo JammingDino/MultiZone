@@ -216,6 +216,7 @@ pub async fn set_chat_smart(
 
 #[tauri::command]
 pub async fn set_chat_project(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     chat_id: String,
     project_id: Option<String>,
@@ -229,6 +230,7 @@ pub async fn set_chat_project(
     if moved.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("chat {chat_id}")));
     }
+    crate::grid::poke(&app); // its project's frames follow it
     Ok(())
 }
 

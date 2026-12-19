@@ -65,6 +65,7 @@ mod own_data;
 mod secret_store;
 mod secrets;
 mod goals;
+mod grid;
 mod handover;
 mod limit_resume;
 mod provider_queue;
@@ -282,6 +283,8 @@ pub fn run() {
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
             dropbridge::init(&handle);
             remote::joined::set_app(&handle);
+            // Frames that fill themselves (The Grid, step 6) catch up when chats change.
+            { let h = handle.clone(); tauri::Listener::listen(app, "chats-changed", move |_| grid::poke(&h)); }
             // ⌘M, ⌃⌘F and the Window menu, for a window with no title bar.
             #[cfg(target_os = "macos")]
             {
@@ -773,6 +776,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::boards::update_board_json,
         commands::boards::add_board_card,
         commands::boards::add_board_goal,
+        commands::boards::fill_board_frame,
+        commands::boards::make_the_grid,
         commands::boards::get_chat_tail,
         commands::boards::get_chat_handover,
         commands::boards::mark_chat_handover_sent,

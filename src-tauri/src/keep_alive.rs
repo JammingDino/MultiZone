@@ -69,7 +69,9 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 /// Tell the shell how many runs are active now (the size of `active_streams`). Only a change is sent.
-pub async fn sync(_app: &tauri::AppHandle, streams: &RwLock<HashMap<String, Arc<AtomicBool>>>) {
+pub async fn sync(app: &tauri::AppHandle, streams: &RwLock<HashMap<String, Arc<AtomicBool>>>) {
+    // Every turn's start and end passes here: "running now" frames follow them (The Grid, step 6).
+    crate::grid::poke(app);
     #[cfg(target_os = "android")]
     {
         let n = streams.read().await.len();
