@@ -10,7 +10,7 @@ import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
-import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
+import { capWarning, cardOpen, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -126,6 +126,15 @@ function NewGoal() {
   };
   const capBad = cap.trim() !== "" && !(Number(cap) > 0);
   const code = kind === "code";
+  // The plan isn't written yet, so the words are asked as one task: what a task like it has cost before.
+  const [guess, setGuess] = useState<PlanEstimate | null>(null);
+  useEffect(() => {
+    if (!description.trim()) { setGuess(null); return; }
+    const t = setTimeout(() => { api.estimateGoal({ kind, items: [{ title: description.trim() }], maxWorkers: workers, capUsd: capBad || !cap.trim() ? undefined : Number(cap) }).then(setGuess, () => setGuess(null)); }, 600);
+    return () => clearTimeout(t);
+  }, [description, kind, workers, cap, capBad]);
+  const guessText = estimateText(guess?.items[0]);
+  const guessCap = capWarning(guess?.total, cap.trim() && !capBad ? Number(cap) : null);
   return (
     <section aria-labelledby="new-goal" className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
       <h2 id="new-goal" className="text-sm font-semibold">New goal</h2>
@@ -198,6 +207,8 @@ function NewGoal() {
           </select>
         </label>
       </div>
+      {guessText && <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-guess">A task like this: {guessText.replace(/^About /, "about ")}.</p>}
+      {guessCap && <p role="status" className="text-xs text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning">{guessCap}</p>}
       {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
       <div className="flex items-center gap-2">
         <button type="button" className={BTN} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad} onClick={() => void start()}>
@@ -288,6 +299,10 @@ function GoalView({ id }: { id: string }) {
           {goal.testCommand && <> · gate <code>{goal.testCommand}</code></>}
         </p>
         {goal.note && <p className="text-sm">{goal.note}</p>}
+        {!review && goal.estimate && estimateText(goal.estimate) && (
+          <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-estimate">Still to do: {estimateText(goal.estimate)!.replace(/^About /, "likely ")}{totalNote(goal.estimate)}</p>
+        )}
+        {!review && capWarning(goal.estimate, goal.capUsd) && <p role="status" className="text-xs text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning">{capWarning(goal.estimate, goal.capUsd)}</p>}
         {!review && <div className="flex flex-wrap gap-1.5">
           {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
@@ -373,6 +388,7 @@ function GoalView({ id }: { id: string }) {
                 {it.status !== "pending" && !review && (
                   <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.model || goal.workerModel || "the worker zone's"}</span></div>
                 )}
+                {!review && estimateText(it.estimate) && <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]" data-testid={`item-estimate-${it.position}`}>{estimateText(it.estimate)}</div>}
                 {(it.note || it.chatId) && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}

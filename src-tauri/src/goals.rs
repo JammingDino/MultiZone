@@ -507,7 +507,9 @@ pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     v["spentUsd"] = json!(spent);
     v["tokens"] = json!(tokens);
     v["folderCopy"] = json!(goal.has_copy());
-    v["items"] = items_with_spend(db, goal).await?;
+    let (its, total) = items_and_total(db, goal, spent).await?;
+    v["items"] = its;
+    v["estimate"] = total;
     v["leadSpentUsd"] = json!(chat_spend(db, goal.lead_chat_id.as_deref().unwrap_or("")).await);
     v["cards"] = serde_json::to_value(cards(db, &goal.id).await?)?;
     Ok(v)
@@ -520,14 +522,24 @@ async fn chat_spend(db: &SqlitePool, chat: &str) -> f64 {
 
 /// The plan's items, each with what its worker has cost (`spentUsd`): `GET /api/goals/:id/items`, and the goal's view.
 pub async fn items_with_spend(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
+    Ok(items_and_total(db, goal, spend(db, goal).await.0).await?.0)
+}
+
+/// The items as `items_with_spend` has them, each unfinished one with its `estimate`, and the goal's total estimate (null when no item is unfinished).
+async fn items_and_total(db: &SqlitePool, goal: &Goal, goal_spent: f64) -> AppResult<(Value, Value)> {
+    let all = items(db, &goal.id).await?;
+    let (ests, total) = crate::goal_estimate::for_goal(db, goal, &all, goal_spent).await;
     let mut out = Vec::new();
-    for it in items(db, &goal.id).await? {
+    for (it, est) in all.iter().zip(&ests) {
         let spent = match &it.chat_id { Some(c) => chat_spend(db, c).await, None => 0.0 };
-        let mut v = serde_json::to_value(&it)?;
+        let mut v = serde_json::to_value(it)?;
         v["spentUsd"] = json!(spent);
+        if let Some(e) = est {
+            v["estimate"] = e.json();
+        }
         out.push(v);
     }
-    Ok(Value::Array(out))
+    Ok((Value::Array(out), total))
 }
 
 /// Retry: a failed item goes back to pending, to start again (on its own branch, as one more try) when a worker is free.
@@ -1346,6 +1358,12 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
             sub
         }
     };
+    // What we expect, kept once (a retry keeps the first guess) so the estimates can be scored later.
+    let guess = crate::goal_estimate::one(&crate::goal_estimate::history(&db, &goal.kind).await, it, goal);
+    if let Some((lo, hi)) = guess.ms {
+        let _ = sqlx::query("UPDATE goal_items SET est_low_ms = ?2, est_high_ms = ?3, est_cost_micros = ?4 WHERE id = ?1 AND est_low_ms IS NULL")
+            .bind(&it.id).bind(lo).bind(hi).bind(guess.mid_micros()).execute(&db).await;
+    }
     sqlx::query("UPDATE goal_items SET status = 'working', branch = ?2, work_dir = ?3, chat_id = ?4, attempts = attempts + 1, note = NULL, updated_at = ?5 WHERE id = ?1")
         .bind(&it.id)
         .bind((!goal.general()).then_some(&branch))
@@ -1788,7 +1806,9 @@ pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<St
     let Some(_busy) = Busy::take(&lead) else { return Ok((lead, None)) };
     let feedback = new_feedback(&db, id).await?;
     let (spent, _) = spend(&db, &goal).await;
-    let note = board_note(&goal, &items(&db, id).await?, &feedback, spent);
+    let all = items(&db, id).await?;
+    let mut note = board_note(&goal, &all, &feedback, spent);
+    note.push_str(&crate::goal_estimate::lead_lines(&all, &crate::goal_estimate::for_goal(&db, &goal, &all, spent).await.0));
     let start = now_ts();
     let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: CHECKIN_PROMPT.into() }];
     run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;

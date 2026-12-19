@@ -120,6 +120,8 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
                 }
+                // Only reads the finished items: the same as a GET.
+                ["api", "goals", "estimate"] => return Category::Read,
                 ["api", "providers"] | ["api", "connectors", "import"] | ["api", "chats", _, "research"] => {
                     return Category::Web
                 }
@@ -1604,6 +1606,7 @@ mod tests {
         assert_eq!(proj("PATCH", "/api/projects/p1", json!({ "name": "b" })), Category::State);
         assert_eq!(proj("POST", "/api/goals", json!({ "description": "x", "testCommand": "make check" })), Category::Shell);
         assert_eq!(proj("POST", "/api/goals", json!({ "description": "x", "capUsd": 5 })), Category::State);
+        assert_eq!(proj("POST", "/api/goals/estimate", json!({ "items": [] })), Category::Read);
         // Nor is the program the agent's browser starts; the rest of the settings are state.
         assert_eq!(proj("PATCH", "/api/settings/app_settings", json!({ "browserPath": "/tmp/x" })), Category::Shell);
         assert_eq!(proj("PUT", "/api/settings/app_settings", json!({ "value": "{\"browserPath\":\"/tmp/x\"}" })), Category::Shell);

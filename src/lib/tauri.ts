@@ -421,6 +421,9 @@ export function onSharePresence(handler: (e: { chatId: string; people: import(".
 export const listGoals = () => invoke<import("./goals").GoalSummary[]>("list_goals");
 export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id });
 export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("./goals").GoalDetail>("create_goal", { goal });
+/** Estimate a plan before it starts, from finished items like each one: ranges once 3 are alike, else just how many. */
+export const estimateGoal = (plan: { kind?: string; items: { title: string; detail?: string }[]; model?: string; maxWorkers?: number; capUsd?: number }) =>
+  invoke<import("./goals").PlanEstimate>("estimate_goal", { plan });
 export const goalChanges = (id: string) => invoke<import("./goals").GoalChanges>("goal_changes", { id });
 export const applyGoalChanges = (id: string) => invoke<{ applied: string[] }>("apply_goal_changes", { id });
 export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });

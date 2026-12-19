@@ -127,6 +127,7 @@ export const BODY_IS_ARGUMENT: Record<string, string> = {
   upsert_scheduled_run: "run",
   upsert_trigger: "trigger",
   create_goal: "goal",
+  estimate_goal: "plan",
   upsert_library_entry: "entry",
   install_connector: "input",
   import_connectors: "input",
