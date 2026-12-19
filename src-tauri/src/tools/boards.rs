@@ -205,6 +205,11 @@ pub fn definitions() -> Vec<Tool> {
                             "description": "Chats to show on the board as live cards (the user's chats, by id; the board stores which chat, never its words). Without x,y a card takes the next free place in a grid of cards. A card is about 440x320; read the board for where they are.",
                             "items": { "type": "object", "properties": { "chat": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["chat"] }
                         },
+                        "widgets": {
+                            "type": "array",
+                            "description": "Widgets the app fills in and keeps up to date: chats (a list of the user's chats; filter by zone id, project id, state needs|working|done, q: words in the name), needs (the chats that need the user), spend (today's spend), goal (a goal's progress; filter.goal is its id). Without x,y each takes the next free place among the cards.",
+                            "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["chats", "needs", "spend", "goal"] }, "filter": { "type": "object", "properties": { "zone": { "type": "string" }, "project": { "type": "string" }, "state": { "type": "string", "enum": ["needs", "working", "done"] }, "q": { "type": "string" }, "goal": { "type": "string" } } }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["kind"] }
+                        },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
                         "scale": { "type": "number" },
@@ -235,7 +240,7 @@ fn one_line(t: &str) -> String {
 
 pub(crate) fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" | "math" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
@@ -331,6 +336,7 @@ pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> St
             "image" => out += &format!("#{i} image {}\n", r0(&rect_of(it).unwrap())),
             "chat" => out += &format!("#{i} chat card {}: {}\n", r0(&rect_of(it).unwrap()), it["chat"].as_str().and_then(|c| cards.get(c)).map_or("a private chat", String::as_str)),
             "goal" => out += &format!("#{i} goal frame {}: a goal's lead and sub-agents, laid out by the app\n", r0(&rect_of(it).unwrap())),
+            "widget" => out += &format!("#{i} widget {}: {}, filled in by the app\n", r0(&rect_of(it).unwrap()), match it["kind"].as_str() { Some("chats") => "a list of chats", Some("needs") => "the chats that need the user", Some("spend") => "today's spend", Some("goal") => "a goal's progress", _ => "a kind this app doesn't know" }),
             "dim" => {
                 let len = (num(it, "x2") - num(it, "x1")).hypot(num(it, "y2") - num(it, "y1"));
                 let text = if s(it, "s").is_empty() { fmt_len(len, &b.unit, b.scale) } else { s(it, "s") };
@@ -889,7 +895,7 @@ pub fn apply_edits(all: &mut [Value], edits: &[Value]) -> Result<Vec<usize>, Str
         if w.is_some() || h.is_some() {
             if w.is_some_and(|w| !(w > 0.0 && w <= 10_000.0)) || h.is_some_and(|h| !(h > 0.0 && h <= 10_000.0)) { return Err("w and h are between 0 and 10000".into()) }
             match kind.as_str() {
-                "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
+                "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
                 "shape" if matches!(s(it, "k").as_str(), "rect" | "ellipse" | "diamond") => {
                     let (x, y) = (num(it, "x1").min(num(it, "x2")), num(it, "y1").min(num(it, "y2")));
                     let (ow, oh) = ((num(it, "x2") - num(it, "x1")).abs(), (num(it, "y2") - num(it, "y1")).abs());
@@ -977,14 +983,18 @@ fn node_id(nodes: &[Node], k: &str) -> String {
     nodes.iter().find(|n| n.id == k).or_else(|| nodes.iter().find(|n| n.text.eq_ignore_ascii_case(k.trim()))).map_or(k.to_string(), |n| n.id.clone())
 }
 
-/// Why `board_write`'s `cards` can't be placed, if they can't: a shared board's chat never puts a chat where its guests are.
+/// Why `board_write`'s `cards` or `widgets` can't be placed, if they can't: a shared board's chat never puts a chat, or a
+/// list of the owner's chats, where its guests are.
 pub async fn write_cards_check(db: &SqlitePool, chat_id: &str, args: &Value) -> Option<String> {
-    let cards = args["cards"].as_array()?;
-    if cards.is_empty() { return None; }
-    if cards.len() > MAX_NODES { return Some(format!("at most {MAX_NODES} cards a call")); }
+    let none = vec![];
+    let cards = args["cards"].as_array().unwrap_or(&none);
+    let widgets = args["widgets"].as_array().unwrap_or(&none);
+    if cards.is_empty() && widgets.is_empty() { return None; }
+    if cards.len() > MAX_NODES || widgets.len() > MAX_NODES { return Some(format!("at most {MAX_NODES} cards and {MAX_NODES} widgets a call")); }
     if crate::remote::share::room_board(db, chat_id).await.is_some() {
-        return Some("a shared board's chat can't put chats on it: nothing of a chat reaches its guests".into());
+        return Some("a shared board's chat can't put chats or widgets on it: nothing of a chat reaches its guests".into());
     }
+    if let Some(e) = widgets.iter().find_map(|w| boards::widget_filter(w["kind"].as_str().unwrap_or(""), &w["filter"]).err()) { return Some(e); }
     cards.iter().any(|c| c["chat"].as_str().filter(|c| !c.is_empty()).is_none()).then(|| "every card needs the chat's id in `chat`".into())
 }
 
@@ -1018,8 +1028,9 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     if !edits.is_empty() && args["board_id"].as_str().filter(|i| !i.is_empty()).is_none() { return err("edits need a board_id: read the board first"); }
     if edits.len() > MAX_NODES { return err(&format!("at most {MAX_NODES} edits a call")); }
     let cards = args["cards"].as_array().cloned().unwrap_or_default();
+    let widgets = args["widgets"].as_array().cloned().unwrap_or_default();
     if let Some(e) = write_cards_check(db, chat_id, args).await { return err(&e); }
-    if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty() && cards.is_empty() { return err("nothing to do: give nodes, mermaid, edges, marks, edits or cards"); }
+    if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty() && cards.is_empty() && widgets.is_empty() { return err("nothing to do: give nodes, mermaid, edges, marks, edits, cards or widgets"); }
     if g.nodes.len() > MAX_NODES || g.edges.len() > MAX_EDGES { return err(&format!("at most {MAX_NODES} nodes and {MAX_EDGES} edges a call")); }
     let (id, created) = match args["board_id"].as_str().filter(|i| !i.is_empty()) {
         Some(id) => (id.to_string(), false),
@@ -1066,7 +1077,15 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
             Err(e) => return err(&e.to_string()),
         }
     }
-    if !cards.is_empty() { after = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) }; }
+    for w in &widgets {
+        let mut at = w.clone();
+        at["page"] = json!(page + 1);
+        match boards::add_widget(db, &id, w["kind"].as_str().unwrap_or(""), &w["filter"], &at).await {
+            Ok(_) => added += 1,
+            Err(e) => return err(&e.to_string()),
+        }
+    }
+    if !cards.is_empty() || !widgets.is_empty() { after = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) }; }
     if !edits.is_empty() { note_own_edit(chat_id, &id, after.updated_at); }
     boards::announce(app, &id, false, Some("agent"));
     // A joined board (phase 4): the host sees this app's agent at what it drew, under this app's guest name.

@@ -3576,8 +3576,16 @@ export interface BoardSub { of: BoardGoal; goal: string; item?: string; status?:
 /** A goal shown on the board in detail (The Grid, step 3): which goal, where and how big. The window lays its lead and
  * sub-agents out inside it from the goal; a guest, a public link or a joined app gets it as an empty chat card box. */
 export interface BoardGoal { t: "goal"; id?: string; goal: string; x: number; y: number; w: number; h: number }
+/** What a widget shows (The Grid, step 7): a list of chats, the chats that need you, today's spend, or a goal's progress. */
+export type WidgetKind = "chats" | "needs" | "spend" | "goal";
+/** Which chats a list shows: a zone, a project, a state (needs you, working, done) and words in the name; `goal` is the
+ * goal whose progress a "goal" widget shows. */
+export interface WidgetFilter { zone?: string; project?: string; state?: "needs" | "working" | "done"; q?: string; goal?: string }
+/** A widget on the board: only its kind and filter are stored; the window fills it in from the app. A guest, a public link,
+ * a joined app or a picture of the board gets it as an empty private box. */
+export interface BoardWidget { t: "widget"; id?: string; kind: WidgetKind; filter?: WidgetFilter; x: number; y: number; w: number; h: number }
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
-export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame | BoardChat | BoardGoal) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame | BoardChat | BoardGoal | BoardWidget) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
 /** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
 export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thinnest to 4 thickest (the first three were thin, medium, thick) */ size: 0 | 1 | 2 | 3 | 4; /** An amount, 0 to 0.95; true is 0.6 and false none (pens kept before it was one). */ pressure?: boolean | number; opacity?: number; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";

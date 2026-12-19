@@ -1459,8 +1459,50 @@ pub async fn add_card(db: &SqlitePool, id: &str, chat: &str, at: &Value) -> AppR
     if sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1").bind(chat).fetch_optional(db).await?.is_none() {
         return Err(AppError::NotFound(format!("chat {chat}")));
     }
+    add_box(db, id, json!({ "t": "chat", "chat": chat }), at, CARD).await
+}
+
+/// The kinds of widget the window draws (The Grid, step 7), and each one's size when none is given (src/lib/gridCards.ts).
+pub const WIDGETS: &[(&str, (f64, f64))] = &[("chats", (380.0, 460.0)), ("needs", (380.0, 320.0)), ("spend", (320.0, 200.0)), ("goal", (380.0, 210.0))];
+
+/// A widget's filter as stored: only the keys the window reads, each a short string; `state` one of needs, working, done.
+/// Err says what is wrong. `goal` is the goal a "goal" widget shows (it must exist).
+pub fn widget_filter(kind: &str, f: &Value) -> Result<Value, String> {
+    if !WIDGETS.iter().any(|(k, _)| *k == kind) { return Err(format!("a widget's kind is one of {}", WIDGETS.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", "))); }
+    if !f.is_null() && !f.is_object() { return Err("a widget's filter is an object".into()); }
+    let mut out = serde_json::Map::new();
+    for k in ["zone", "project", "state", "q", "goal"] {
+        match &f[k] {
+            Value::Null => {}
+            Value::String(v) if v.is_empty() => {}
+            Value::String(v) if v.chars().count() <= 200 => { out.insert(k.into(), json!(v)); }
+            _ => return Err(format!("filter.{k} is a short text")),
+        }
+    }
+    if let Some(st) = out.get("state").and_then(Value::as_str) { if !matches!(st, "needs" | "working" | "done") { return Err("filter.state is needs, working or done".into()); } }
+    if kind == "goal" && !out.contains_key("goal") { return Err("a goal widget needs filter.goal, the goal's id".into()); }
+    Ok(Value::Object(out))
+}
+
+/// Puts a widget on the board (`{t: "widget", kind, filter?, x, y, w, h}`): where `at` says, else in the next free place
+/// among the cards, as a chat card goes. Only its kind and filter are stored; the window fills it in. Answers {board, item}.
+pub async fn add_widget(db: &SqlitePool, id: &str, kind: &str, filter: &Value, at: &Value) -> AppResult<Value> {
+    let f = widget_filter(kind, filter).map_err(AppError::Invalid)?;
+    if let Some(g) = f["goal"].as_str() {
+        if sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE id = ?1").bind(g).fetch_optional(db).await?.is_none() { return Err(AppError::NotFound(format!("goal {g}"))); }
+    }
+    let size = WIDGETS.iter().find(|(k, _)| *k == kind).map_or(CARD, |(_, s)| *s);
+    let mut item = json!({ "t": "widget", "kind": kind });
+    if f.as_object().is_some_and(|o| !o.is_empty()) { item["filter"] = f; }
+    add_box(db, id, item, at, size).await
+}
+
+/// Puts `item` (a chat card or a widget, without its place) on the board at `at`'s x, y, w, h, else in the next free place
+/// of a grid of cards (four across) beside what is on the page.
+async fn add_box(db: &SqlitePool, id: &str, item: Value, at: &Value, size_of: (f64, f64)) -> AppResult<Value> {
     let size = |k: &str, d: f64| at[k].as_f64().filter(|v| v.is_finite() && *v >= 40.0 && *v <= 10_000.0).unwrap_or(d);
-    let (w, h) = (size("w", CARD.0), size("h", CARD.1));
+    let (w, h) = (size("w", size_of.0), size("h", size_of.1));
+    let boxed = |i: &Value| i["t"] == "chat" || i["t"] == "widget";
     for _ in 0..6 {
         let b = get(db, id).await?;
         let ids = crate::tools::boards::page_ids(&b.pages);
@@ -1470,24 +1512,26 @@ pub async fn add_card(db: &SqlitePool, id: &str, chat: &str, at: &Value) -> AppR
         let (x, y) = match (at["x"].as_f64().filter(|v| v.is_finite()), at["y"].as_f64().filter(|v| v.is_finite())) {
             (Some(x), Some(y)) => (x, y),
             _ => {
-                let cards: Vec<[f64; 4]> = here.iter().filter(|i| i["t"] == "chat").map(|i| { let n = |k: &str| i[k].as_f64().unwrap_or(0.0); [n("x"), n("y"), n("x") + n("w"), n("y") + n("h")] }).collect();
-                let rest: Vec<Value> = here.iter().filter(|i| i["t"] != "chat").map(|i| (*i).clone()).collect();
+                let cards: Vec<[f64; 4]> = here.iter().filter(|i| boxed(i)).map(|i| { let n = |k: &str| i[k].as_f64().unwrap_or(0.0); [n("x"), n("y"), n("x") + n("w"), n("y") + n("h")] }).collect();
+                let rest: Vec<Value> = here.iter().filter(|i| !boxed(i)).map(|i| (*i).clone()).collect();
                 // The grid starts at the first card, else below the drawing.
                 let (x0, y0) = cards.first().map(|c| (c[0], c[1])).or_else(|| crate::tools::boards::extent(&rest).map(|e| (e[0], e[3] + 60.0))).unwrap_or((40.0, 40.0));
                 let free = |x: f64, y: f64| !cards.iter().any(|c| x < c[2] && x + w > c[0] && y < c[3] && y + h > c[1]);
                 (0..400).map(|n| (x0 + (n % 4) as f64 * (w + 40.0), y0 + (n / 4) as f64 * (h + 40.0))).find(|(x, y)| free(*x, *y)).unwrap_or((x0, y0))
             }
         };
-        let mut item = json!({ "t": "chat", "chat": chat, "x": x, "y": y, "w": w, "h": h });
+        let mut item = item.clone();
+        for (k, v) in [("x", x), ("y", y), ("w", w), ("h", h)] { item[k] = json!(v); }
         crate::tools::boards::tag_page(std::slice::from_mut(&mut item), &ids, page);
         all.push(item.clone());
-        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat"] })).await {
+        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal", "widget"] })).await {
             Err(AppError::Conflict(_)) => continue,
             r => return Ok(json!({ "board": r?, "item": item })),
         }
     }
     Err(AppError::Conflict(STALE.into()))
 }
+
 
 /// How big a picture an agent made goes on a board, beside its chat's card (board units, the long side).
 const AGENT_PICTURE_W: f64 = 420.0;
@@ -1738,6 +1782,24 @@ pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_save_from_an_app_before_widgets_keeps_them_and_a_widget_filter_is_checked() {
+        use serde_json::{json, Value};
+        let had = r##"[{"t":"note","x":0,"y":0,"w":1,"h":1,"s":"a","bg":"#fff"},{"t":"chat","chat":"c1","x":0,"y":0,"w":440,"h":320},{"t":"widget","kind":"needs","x":0,"y":0,"w":380,"h":320}]"##;
+        let kinds = |s: &str| serde_json::from_str::<Vec<Value>>(s).unwrap().iter().map(|i| i["t"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let sent = r#"[{"t":"chat","chat":"c1","x":0,"y":0,"w":440,"h":320}]"#.to_string();
+        assert_eq!(kinds(&super::keep_unknown(had, sent.clone(), &json!(["chat", "goal"]))), ["chat", "widget"], "an app from before widgets keeps them");
+        assert_eq!(kinds(&super::keep_unknown(had, sent, &json!(["chat", "goal", "widget"]))), ["chat"], "this app deletes one by leaving it out");
+        let f = |k: &str, v: Value| super::widget_filter(k, &v);
+        assert_eq!(f("chats", json!({ "zone": "z", "q": "", "extra": 1 })).unwrap(), json!({ "zone": "z" }), "only the keys the window reads");
+        assert!(f("chats", json!({ "state": "asleep" })).is_err());
+        assert!(f("chats", json!({ "q": "x".repeat(201) })).is_err());
+        assert!(f("chats", json!({ "zone": 3 })).is_err());
+        assert!(f("calendar", Value::Null).is_err());
+        assert!(f("goal", Value::Null).is_err(), "a goal widget names its goal");
+        assert_eq!(f("spend", Value::Null).unwrap(), json!({}));
+    }
+
     #[test]
     fn a_save_from_an_app_before_chat_cards_keeps_them() {
         use serde_json::{json, Value};
