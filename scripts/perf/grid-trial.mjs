@@ -12,6 +12,8 @@
 //              over the board, a changed card repainting only its own rectangle (the "words in the tiles" fallback); none: the
 //              board alone, for comparison
 //   --arrows   (with --mode real) this many connected arrows, each from a card into the next (The Grid, step 4: they hand over)
+//   --reviews  (with --mode real) this many of the quiet cards are chats waiting on a question (ask_user), so each has a
+//              review card beside it (The Grid, step 5)
 //   --goal     (with --mode real) a goal frame of that goal under the cards, its sub-agents working as they are (The Grid, step 3)
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
 //   --paras    paragraphs already in each card (6, about 400 words; fewer: a card keeps only the end that shows)
@@ -44,11 +46,16 @@ const chats = [], all = await api("/chats");
 for (let i = 0; i < CFG.writing; i++) chats.push(all.find((c) => c.title === `Grid card ${i}`) ?? (await api("/chats", "POST", { title: `Grid card ${i}`, zoneId: zone.id })));
 // The real cards sit where the stand-ins did (six across, 500 by 380 apart), the writing ones at the same places; the quiet ones
 // are chats with one answer each.
+const REVIEWS = REAL ? +opt("reviews", 0) : 0, asking = [];
+if (REVIEWS) {
+  const az = (await api("/zones")).find((z) => z.name === "Grid asks") ?? (await api("/zones", "POST", { name: "Grid asks", providerId: zone.providerId, model: zone.model, toolsEnabled: JSON.stringify(["ask_user"]), toolConfig: "{}" }));
+  for (let i = 0; i < REVIEWS; i++) asking.push(all.find((c) => c.title === `Grid asking ${i}`) ?? (await api("/chats", "POST", { title: `Grid asking ${i}`, zoneId: az.id })));
+}
 const realItems = async () => {
   const writingAt = Array.from({ length: CFG.writing }, (_, i) => Math.floor((i + 0.5) * CFG.n / CFG.writing)), items = [];
   for (let i = 0, q = 0; i < CFG.n; i++) {
     const w = writingAt.indexOf(i);
-    let chat = w >= 0 ? chats[w] : all.find((c) => c.title === `Grid quiet ${q}`);
+    let chat = w >= 0 ? chats[w] : q < REVIEWS ? asking[q] : all.find((c) => c.title === `Grid quiet ${q}`);
     if (!chat) { chat = await api("/chats", "POST", { title: `Grid quiet ${q}`, zoneId: zone.id }); await api(`/chats/${chat.id}/messages?wait=true`, "POST", { text: `mix=${2 + (q % 4)} tokens=${300 + (q % 5) * 80} delay=0 Card ${q}` }); }
     if (w < 0) q++;
     items.push({ t: "chat", id: `c${i}`, chat: chat.id, x: (i % 6) * 500, y: Math.floor(i / 6) * 380, w: 440, h: 320 });
@@ -58,8 +65,10 @@ const realItems = async () => {
   if (goal) items.push({ t: "goal", goal, x: 0, y: Math.ceil(CFG.n / 6) * 380 + 100, w: 2260, h: 900 });
   return [...BOARDS.full.items(), ...items];
 };
-const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}` : "Grid trial board";
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}` : "Grid trial board";
 const board = (await api("/boards")).find((b) => b.title === TITLE) ?? (await api("/boards", "POST", { title: TITLE, items: REAL ? await realItems() : BOARDS.full.items() }));
+// Each asking chat waits on a question (no timeout), so its review card stays for the whole trial.
+for (const c of asking) if (!(await api(`/chats/${c.id}/questions`)).length) void api(`/chats/${c.id}/messages`, "POST", { text: "ask script=" + JSON.stringify([{ tool: "ask_user", args: { questions: [{ question: "Which colour for the header?", options: ["Teal", "Amber"] }] } }, { text: "Thanks." }]) }).catch(() => {});
 const talk = () => chats.forEach((c) => void api(`/chats/${c.id}/messages?wait=true`, "POST", { text: "tokens=20000 delay=25 go" }).catch(() => {}));
 const hush = () => Promise.all(chats.map((c) => api(`/chats/${c.id}/cancel`, "POST").catch(() => {})));
 
@@ -186,7 +195,10 @@ async function open(capped, cpu = CPU) {
   return b;
 }
 /** Puts the cards in, or says why it couldn't: a silent failure would time the bare board. */
-const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") < CFG.n) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n); return; }
+const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") < CFG.n) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n);
+  for (let i = 0; i < 100 && REVIEWS && (await b.evaluate("document.querySelectorAll('.mz-rc').length")) < REVIEWS; i++) await sleep(100);
+  if (REVIEWS) console.log("review cards", await b.evaluate("JSON.stringify([...document.querySelectorAll('.mz-rc')].map((e) => e.dataset.lv ?? '-'))"));
+  return; }
   const r = await b.cdp("Runtime.evaluate", { expression: CARDS }); if (r.exceptionDetails || !(await b.evaluate("!!window.__grid"))) throw new Error("the cards didn't go in: " + JSON.stringify(r.exceptionDetails?.exception?.description ?? r.exceptionDetails ?? "no __grid")); };
 const keys = (b) => async (k, code = k, modifiers = 0) => { const o = { key: k, code, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : undefined }; await b.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...o }); await b.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...o }); };
 
@@ -272,3 +284,5 @@ if (!argv.includes("--no-cpu")) {
   await hush(); await c.close();
 }
 if (opt("out")) writeFileSync(opt("out"), JSON.stringify({ cfg: CFG, screen: SCREEN, cpu: CPU, gpu, board: bx, rows, cpuRows }, null, 1));
+// The questions are left waiting (they keep their review cards for the next run); the asks still open hold the process up.
+if (REVIEWS) process.exit(0);
