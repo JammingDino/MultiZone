@@ -424,6 +424,10 @@ export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("
 /** Estimate a plan before it starts, from finished items like each one: ranges once 3 are alike, else just how many. */
 export const estimateGoal = (plan: { kind?: string; items: { title: string; detail?: string }[]; model?: string; maxWorkers?: number; capUsd?: number }) =>
   invoke<import("./goals").PlanEstimate>("estimate_goal", { plan });
+export const listGoalTemplates = () => invoke<import("./goals").GoalTemplate[]>("list_goal_templates");
+export const deleteGoalTemplate = (id: string) => invoke<void>("delete_goal_template", { id });
+/** Keep a goal as a template: its form and the plan's item titles. The folder is left blank unless `keepFolder`. */
+export const saveGoalTemplate = (id: string, name: string, keepFolder?: boolean) => invoke<import("./goals").GoalTemplate>("save_goal_template", { id, name, keepFolder });
 export const goalChanges = (id: string) => invoke<import("./goals").GoalChanges>("goal_changes", { id });
 export const applyGoalChanges = (id: string) => invoke<{ applied: string[] }>("apply_goal_changes", { id });
 export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });

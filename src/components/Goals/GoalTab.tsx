@@ -10,7 +10,8 @@ import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
-import { capWarning, cardOpen, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
+import { SaveAsTemplate, TemplateList, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
+import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -93,6 +94,19 @@ function NewGoal() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { api.recentFolders(4).then(setRecent, () => setRecent([])); }, []);
+  // From a template: the list, the one picked, and its blanks as the user fills them.
+  const [listOpen, setListOpen] = useState(false);
+  const [template, setTemplate] = useState<GoalTemplate | null>(null);
+  const [blanks, setBlanks] = useState<Record<string, string>>({});
+  useTemplatesAsked(() => setListOpen(true));
+  const pick = (t: GoalTemplate) => {
+    setTemplate(t); setBlanks({}); setListOpen(false); setKind(t.kind);
+    setDescription(t.description); setFinishLine(t.finishLine ?? ""); setTestCommand(t.testCommand ?? "");
+    if (t.kind === "code") setFolder(t.folder ?? ""); else setCopyFolder(t.folder ?? "");
+    setCap(t.capUsd != null ? String(t.capUsd) : "10"); setCheckin(t.checkinMinutes ?? 60); setWorkers(t.maxWorkers ?? 1);
+    setLeadZone(t.leadZoneId ?? ""); setWorkerZone(t.workerZoneId ?? "");
+  };
+  const blanksLeft = template ? template.blanks.filter((b) => !blanks[b]?.trim()) : [];
 
   const choose = async () => {
     try {
@@ -113,9 +127,10 @@ function NewGoal() {
       const capUsd = cap.trim() ? Number(cap) : undefined;
       const code = kind === "code";
       const g = await api.createGoal({
-        kind, description, folder: code ? folder : copyFolder.trim(), testCommand: (code && testCommand) || undefined, capUsd, checkinMinutes: checkin,
+        templateId: template?.id, params: template ? blanks : undefined,
+        kind, description: template ? fillBlanks(description, blanks) : description, folder: code ? folder : copyFolder.trim(), testCommand: (code && testCommand) || undefined, capUsd, checkinMinutes: checkin,
         leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : Math.min(workers, maxWorkers),
-        finishLine: (!code && finishLine.trim()) || undefined,
+        finishLine: (!code && (template ? fillBlanks(finishLine, blanks) : finishLine).trim()) || undefined,
       });
       openGoals(g.id);
     } catch (e) {
@@ -138,6 +153,20 @@ function NewGoal() {
   return (
     <section aria-labelledby="new-goal" className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
       <h2 id="new-goal" className="text-sm font-semibold">New goal</h2>
+      <div className="space-y-2">
+        <TemplateToggle open={listOpen} onClick={() => setListOpen((v) => !v)} />
+        {listOpen && <TemplateList onPick={pick} />}
+        {template && !listOpen && <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-template-chosen">From the template “{template.name}”. Change anything below before you start.</p>}
+      </div>
+      {template && template.blanks.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2" aria-label="Blanks to fill in">
+          {template.blanks.map((b) => (
+            <label key={b} className="block text-xs text-[var(--color-text-muted)]">{b}
+              <input className={`${INPUT} mt-1`} value={blanks[b] ?? ""} onChange={(e) => setBlanks({ ...blanks, [b]: e.target.value })} placeholder={`Fill in: ${b}`} />
+            </label>
+          ))}
+        </div>
+      )}
       <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code (a git folder)"], ["general", "Research, writing or planning"]]} /></div>
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
         <textarea className={`${INPUT} mt-1 min-h-[90px]`} value={description} onChange={(e) => setDescription(e.target.value)}
@@ -211,7 +240,7 @@ function NewGoal() {
       {guessCap && <p role="status" className="text-xs text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning">{guessCap}</p>}
       {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
       <div className="flex items-center gap-2">
-        <button type="button" className={BTN} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad} onClick={() => void start()}>
+        <button type="button" className={BTN} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
         <span className="text-2xs text-[var(--color-text-muted)]">{code
@@ -324,6 +353,7 @@ function GoalView({ id }: { id: string }) {
               <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-sm font-medium text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => showOn("new")}>A new board</button>
             </div>
           </Popover>
+          <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} />
           {!live && goal.status !== "paused" && (
             <button type="button" className={BTN} onClick={() => setAsking(true)}><Trash2 size={13} /> Delete</button>
           )}

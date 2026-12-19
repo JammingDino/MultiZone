@@ -81,7 +81,31 @@ export type GoalInput = {
   description: string; folder: string; title?: string; baseBranch?: string; leadZoneId?: string; workerZoneId?: string;
   workerModel?: string; testCommand?: string; capUsd?: number; deadlineAt?: number; checkinMinutes?: number;
   maxWorkers?: number; sandboxed?: boolean; kind?: GoalKind; finishLine?: string;
+  /** Start from a template: its blanks come from `params`; what is given beside it wins. */
+  templateId?: string; params?: Record<string, string>;
 };
+
+/** A saved New-goal form plus a starting plan. Built-in ones have `builtin` and an id `builtin:...`. */
+export type GoalTemplate = {
+  id: string; name: string; kind: GoalKind; description: string; finishLine: string | null; testCommand: string | null; capUsd: number | null;
+  checkinMinutes: number | null; maxWorkers: number | null; leadZoneId: string | null; workerZoneId: string | null; workerModel: string | null; folder: string | null;
+  items: { title: string; detail?: string }[]; builtin: boolean; uses: number; blanks: string[];
+  history?: { finished: number; lowUsd: number; highUsd: number; lowMs: number; highMs: number };
+};
+
+/** The text with each `{{name}}` replaced by its value; a blank with no value yet stays as it is. */
+export const fillBlanks = (text: string, vals: Record<string, string>) => text.replace(/\{\{\s*([^{}]*?)\s*\}\}/g, (m, n: string) => (vals[n]?.trim() ? vals[n].trim() : m));
+
+/** "used 4 times, usually $5-7, 2-3 h": what a template's finished goals cost and took. */
+export function templateHistory(t: GoalTemplate): string | null {
+  if (!t.uses) return null;
+  const h = t.history;
+  const range = (a: number, b: number, f: (n: number) => string) => (f(a) === f(b) ? f(a) : `${f(a)}-${f(b)}`);
+  const usd = (n: number) => (n < 10 ? n.toFixed(2) : String(Math.round(n)));
+  const hours = h && h.highMs >= 3_600_000;
+  const time = (ms: number) => String(hours ? Math.round(ms / 360_000) / 10 : Math.max(1, Math.round(ms / 60_000)));
+  return `used ${t.uses} time${t.uses === 1 ? "" : "s"}${h ? `, usually $${range(h.lowUsd, h.highUsd, usd)}, ${range(h.lowMs, h.highMs, time)} ${hours ? "h" : "min"}` : ""}`;
+}
 
 /** Cards in day groups, newest day first, each labelled Today, Yesterday or the date. */
 export function cardsByDay(cards: GoalCard[], now = Date.now()): { label: string; cards: GoalCard[] }[] {

@@ -30,6 +30,7 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { openGoals } from "@/components/Goals/openGoals";
+import { askForTemplates } from "@/components/Goals/GoalTemplates";
 import { openPacks } from "@/lib/packs";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
@@ -172,6 +173,8 @@ function Palette() {
         run: go(() => void openTheGrid().catch(reportError("Couldn't make The Grid"))) },
       { id: "act:goal", label: "New goal…", detail: "A multi-day goal: a lead plans, workers do it, you review cards", group: "Actions", icon: <Flag size={14} />,
         run: go(() => openGoals()) },
+      { id: "act:goal-template", label: "New goal from template…", detail: "Fix the failing tests, research a topic, or one of your own saved goals", group: "Actions", icon: <Flag size={14} />,
+        run: go(() => { openGoals(); askForTemplates(); }) },
       { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,
         run: go(() => void newNotebook().catch(reportError("Couldn't start the notebook"))) },
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",

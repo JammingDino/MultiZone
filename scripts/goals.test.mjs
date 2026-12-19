@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -44,4 +44,15 @@ test("the cap warning only shows when the estimate passes the cap", () => {
   assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 9, highUsd: 14, overCap: true }, 10), "Likely $9.00-14; your cap is $10. It stops at the cap.");
   assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 1, highUsd: 2, overCap: false }, 10), null);
   assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 9, highUsd: 14, overCap: true }, null), null);
+});
+
+test("template blanks are filled where a value is given and left where not", () => {
+  assert.equal(fillBlanks("Find {{ thing }} for {{who}}", { thing: " desks " }), "Find desks for {{who}}");
+  assert.equal(fillBlanks("no blanks", {}), "no blanks");
+});
+
+test("a template's history reads as uses, cost and time, and is empty when unused", () => {
+  assert.equal(templateHistory({ uses: 0 }), null);
+  assert.equal(templateHistory({ uses: 1 }), "used 1 time");
+  assert.equal(templateHistory({ uses: 4, history: { finished: 3, lowUsd: 5.2, highUsd: 7.4, lowMs: 7_200_000, highMs: 10_800_000 } }), "used 4 times, usually $5.20-7.40, 2-3 h");
 });

@@ -381,6 +381,7 @@ mod tests {
             assert!(refusal("POST", p).unwrap().contains("Settings → Connections"), "{p}");
         }
         assert!(refusal("POST", "/api/triggers").is_none() && refusal("POST", "/api/goals/g1/resume").is_none());
+        assert!(refusal("DELETE", "/api/goal-templates/t1").is_some() && refusal("POST", "/api/goal-templates").is_none());
         assert!(refusal("POST", "/api/trigger-runs/r1/retry").is_some() && refusal("POST", "/api/triggers/t1/board").is_none());
         // A file is written by the edit tools, under the user's edit rules; reading one is fine.
         assert!(refusal("PUT", "/api/fs/file").is_some());
