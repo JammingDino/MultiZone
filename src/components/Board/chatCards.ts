@@ -883,7 +883,7 @@ export class ChatCards {
     const k = cardTone(tone, this.light), st = w.el.style;
     st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
     if (w.el.dataset.kind !== kind) { w.el.dataset.kind = kind; (w.el.querySelector(".mz-wg-icon") as HTMLElement).innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${WIDGET_ICON[kind] ?? WIDGET_ICON.chats}</svg>`; }
-    w.el.dataset.state = tone;
+    w.el.dataset.tone = tone;
     if (w.title.textContent !== title) w.title.textContent = title;
     if (w.count.textContent !== count) w.count.textContent = count;
     w.el.setAttribute("aria-label", `${title}${count ? `: ${count}` : ""}`);
@@ -921,7 +921,7 @@ export class ChatCards {
         b.addEventListener("click", (ev) => { ev.stopPropagation(); set({ state: (v || undefined) as WidgetFilter["state"] }); });
         states.append(b);
       }
-      const q = el("input", "mz-wg-q"); q.type = "search"; q.placeholder = "Words in the name"; q.setAttribute("aria-label", "Words in the name");
+      const q = el("input", "mz-wg-q"); q.type = "search"; q.placeholder = "Words"; q.setAttribute("aria-label", "Words in the name");
       let t = 0;
       q.addEventListener("keydown", (e) => { keys(e); if (e.key === "Escape") q.blur(); if (e.key === "Enter") { window.clearTimeout(t); set({ q: q.value.trim() }); } });
       q.addEventListener("input", () => { window.clearTimeout(t); t = window.setTimeout(() => set({ q: q.value.trim() }), 500); });

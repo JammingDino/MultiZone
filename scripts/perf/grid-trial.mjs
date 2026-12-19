@@ -18,6 +18,8 @@
 //              project, a frame six across that holds the project's chats, and a "running now" frame that fills and empties as
 //              the writing ones run (at most 24 cards a frame, so use --cards 24 for the same count by hand); --no-running leaves
 //              that frame out, for the same cards as by hand
+//   --widgets  (with --mode real) this many widgets under the cards (The Grid, step 7): a chat list, Needs you, today's
+//              spend and a list of what is working, in turn; they redraw as the writing chats start and stop
 //   --goal     (with --mode real) a goal frame of that goal under the cards, its sub-agents working as they are (The Grid, step 3)
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
 //   --paras    paragraphs already in each card (6, about 400 words; fewer: a card keeps only the end that shows)
@@ -65,12 +67,14 @@ const realItems = async () => {
     items.push({ t: "chat", id: `c${i}`, chat: chat.id, x: (i % 6) * 500, y: Math.floor(i / 6) * 380, w: 440, h: 320 });
   }
   for (let i = 0; i < Math.min(+opt("arrows", 0), CFG.n - 1); i++) { const [a, b] = [items[i], items[i + 1]]; items.push({ t: "shape", k: "arrow", c: "ink", w: 2, x1: a.x + 220, y1: a.y + 160, x2: b.x + 220, y2: b.y + 160, a: a.id, b: b.id, cn: true, id: `a${i}` }); }
+  const kinds = [["chats"], ["needs"], ["spend"], ["chats", { state: "working" }]];
+  for (let i = 0; i < +opt("widgets", 0); i++) { const [kind, filter] = kinds[i % 4]; items.push({ t: "widget", kind, ...(filter ? { filter } : {}), x: i * 440, y: Math.ceil(CFG.n / 6) * 380 + 20, w: 380, h: kind === "spend" ? 200 : 400 }); } // under the cards, in view at 100%
   const goal = opt("goal");
   if (goal) items.push({ t: "goal", goal, x: 0, y: Math.ceil(CFG.n / 6) * 380 + 100, w: 2260, h: 900 });
   return [...BOARDS.full.items(), ...items];
 };
 const FRAMES = REAL && argv.includes("--frames"), RUNNING = !argv.includes("--no-running");
-const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${FRAMES ? (RUNNING ? " in frames" : " in a frame") : ""}${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}` : "Grid trial board";
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${FRAMES ? (RUNNING ? " in frames" : " in a frame") : ""}${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}${+opt("widgets", 0) ? `, ${opt("widgets")} widgets` : ""}` : "Grid trial board";
 const framed = async () => { // the cards realItems would place, but by a project frame's rule, and a frame of what is running
   const cards = (await realItems()).filter((i) => i.t === "chat");
   const project = (await api("/projects")).find((p) => p.name === "Grid trial") ?? (await api("/projects", "POST", { name: "Grid trial" }));
