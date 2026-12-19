@@ -212,7 +212,7 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "windows": {
                             "type": "array",
-                            "description": "Tabs of the app to show on the board as windows: far out a picture, zoomed in the real thing (the user clicks into it to use it). tab is a tab id as GET /api/layout names them: @ws:terminals, @ws:browser, @ws:files (each about the chat in `chat`), goal:<id>, goal:all, @settings:automations, or a file's absolute path. Without x,y each takes the next free place among the cards. About 560x420.",
+                            "description": "Tabs of the app shown as windows: far out a picture, zoomed in the real thing. tab is a tab id as GET /api/layout names them: @ws:terminals, @ws:browser, @ws:files (each about the chat in `chat`), goal:<id>, goal:all, @settings:automations, or a file's absolute path. Without x,y each takes the next free place among the cards. About 560x420.",
                             "items": { "type": "object", "properties": { "tab": { "type": "string" }, "chat": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["tab"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
