@@ -8,7 +8,7 @@ import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everythi
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
-import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
+import { newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { askBoard, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -446,6 +446,7 @@ function boardEntries(): MenuEntry[] {
   const open = (b: { id: string; title: string }): MenuEntry => ({ label: b.title || "Untitled board", run: () => openBoard(b.id) });
   return [
     { label: "New board", shortcut: "⌘⇧B", run: () => void newBoard().catch(reportError("Couldn't make the board")) },
+    { label: "The Grid", run: () => void openTheGrid().catch(reportError("Couldn't make The Grid")) },
     boards.length === 0
       ? { label: "Open board", disabled: true }
       : { label: "Open board", items: [

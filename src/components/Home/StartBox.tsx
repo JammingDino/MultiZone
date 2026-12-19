@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, Loader2, MessageSquare, PenLine, SlidersHorizontal, Telescope, Users } from "lucide-react";
+import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, LayoutGrid, Loader2, MessageSquare, PenLine, SlidersHorizontal, Telescope, Users } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
@@ -10,6 +10,8 @@ import { usePersistentChoice } from "@/lib/uiState";
 import { Popover } from "@/components/common/Popover";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { openGoals } from "@/components/Goals/openGoals";
+import { openTheGrid } from "@/components/Sidebar/BoardList";
+import { reportError } from "@/lib/reportError";
 import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
 
 export const STARTS = ["chat", "research", "goal", "board", "meeting"] as const;
@@ -188,6 +190,11 @@ export function MakeFields({ start, busy, onMake }: { start: "board" | "meeting"
       {start === "board" && !phoneStandalone() && (
         <button type="button" onClick={() => useApp.getState().openShare(JOIN)} title="Paste a share link from someone's MultiZone: draw on their board live" className={CHIP}>
           <Users size={12} /> Join with a link
+        </button>
+      )}
+      {start === "board" && (
+        <button type="button" onClick={() => void openTheGrid().catch(reportError("Couldn't make The Grid"))} title="A board of your chats: what's running, each goal and each project, kept up to date" className={CHIP}>
+          <LayoutGrid size={12} /> The Grid
         </button>
       )}
       <span className="text-xs text-[var(--color-text-muted)] narrow:hidden">

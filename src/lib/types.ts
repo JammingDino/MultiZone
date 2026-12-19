@@ -3560,11 +3560,15 @@ export interface BoardGraph {
 /** Typeset maths: `s` is TeX, drawn at (x, y) in a font of `size` board units. */
 export interface BoardMath { t: "math"; c: string; x: number; y: number; s: string; size: number }
 /** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */
-export interface BoardFrame { t: "frame"; id?: string; /** the sheet's own ruling, drawn inside it */ rule?: "lined" | "grid" | "dots"; x: number; y: number; w: number; h: number; s?: string }
+export interface BoardFrame { t: "frame"; id?: string; /** the sheet's own ruling, drawn inside it */ rule?: "lined" | "grid" | "dots"; x: number; y: number; w: number; h: number; s?: string;
+  /** A frame that fills itself (The Grid, step 6; src-tauri/src/grid.rs): what it holds, and the chats it has placed. The server fills it. */
+  fill?: { by: "project" | "running"; id?: string }; had?: string[] }
 /** A chat shown on the board as a live card (The Grid): which chat, where and how big; never what it says. `chat` is "" in
  * the box a guest, a public link or a joined app gets ("Private chat"). `title`, `state` and `words` are set only on the
  * copy an export draws when the chats are to be included, never saved. */
 export interface BoardChat { t: "chat"; id?: string; chat: string; x: number; y: number; w: number; h: number; title?: string; state?: string; words?: string;
+  /** Placed by the rule of the frame with this id, at `rp` ([dx, dy, w, h] from its corner); moved or sized by hand, it is yours. */
+  rf?: string; rp?: number[];
   /** Only on the cards a goal frame lays out in the window (never saved): the goal, which item (none: the lead) and how it is doing. */
   sub?: BoardSub }
 /** A goal frame's card, as laid out in the window from the goal (components/Board/chatCards.ts). */
