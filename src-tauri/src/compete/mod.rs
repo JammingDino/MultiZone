@@ -74,7 +74,7 @@ async fn index_env(dir: &Path) -> AppResult<String> {
 const ARTEFACTS: [&str; 4] = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**", ":(exclude,glob)**/.compete-*.patch"];
 
 /// Every file git would track in `dir` (ignored ones left out), as a tree.
-async fn snapshot(dir: &Path) -> AppResult<String> {
+pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
     let index = index_env(dir).await?;
     let env = [("GIT_INDEX_FILE", index.as_str())];
     let mut args = vec!["add", "-A", "--", "."];

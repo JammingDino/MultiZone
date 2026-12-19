@@ -9,7 +9,7 @@ import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
-import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
+import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -85,6 +85,8 @@ function NewGoal() {
   const [leadZone, setLeadZone] = useState("");
   const [workerZone, setWorkerZone] = useState("");
   const [workers, setWorkers] = useState(1);
+  const [copyFolder, setCopyFolder] = useState("");
+  const maxWorkers = useApp((s) => s.appSettings?.goalMaxWorkers ?? 3);
   const [recent, setRecent] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +98,12 @@ function NewGoal() {
       if (typeof p === "string") setFolder(p);
     } catch { /* no dialog here (a phone or a browser): the field takes a typed path */ }
   };
+  const pickCopy = async () => {
+    try {
+      const p = await pickDialog({ directory: true, multiple: false });
+      if (typeof p === "string") setCopyFolder(p);
+    } catch { /* no dialog here: the field takes a typed path */ }
+  };
   const start = async () => {
     setBusy(true);
     setError(null);
@@ -103,8 +111,8 @@ function NewGoal() {
       const capUsd = cap.trim() ? Number(cap) : undefined;
       const code = kind === "code";
       const g = await api.createGoal({
-        kind, description, folder: code ? folder : "", testCommand: (code && testCommand) || undefined, capUsd, checkinMinutes: checkin,
-        leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : workers,
+        kind, description, folder: code ? folder : copyFolder.trim(), testCommand: (code && testCommand) || undefined, capUsd, checkinMinutes: checkin,
+        leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : Math.min(workers, maxWorkers),
         finishLine: (!code && finishLine.trim()) || undefined,
       });
       openGoals(g.id);
@@ -128,6 +136,15 @@ function NewGoal() {
         <label className="block text-xs text-[var(--color-text-muted)]">Finish line (empty: the goal above)
           <input className={`${INPUT} mt-1`} value={finishLine} onChange={(e) => setFinishLine(e.target.value)}
             placeholder="A shortlist of 3 with prices, weight and one pick, each with sources" />
+        </label>
+      )}
+      {!code && (
+        <label className="block text-xs text-[var(--color-text-muted)]">Folder to work on (optional)
+          <span className="mt-1 flex gap-1.5">
+            <input className={INPUT} value={copyFolder} onChange={(e) => setCopyFolder(e.target.value)} placeholder="Empty: results go on a board only" />
+            {!isRemote() && <button type="button" className={BTN} onClick={() => void pickCopy()}>Choose…</button>}
+          </span>
+          <span className="mt-1 block text-2xs">The workers get a copy. Your folder changes only when you review and apply.</span>
         </label>
       )}
       {code && <>
@@ -175,7 +192,7 @@ function NewGoal() {
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Workers at a time
           <select className={`${INPUT} mt-1`} value={workers} onChange={(e) => setWorkers(Number(e.target.value))}>
-            <option value={1}>1</option><option value={2}>2</option>{!code && <option value={3}>3</option>}
+            {Array.from({ length: code ? 2 : maxWorkers }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
           </select>
         </label>
       </div>
@@ -188,6 +205,40 @@ function NewGoal() {
           ? "Runs by itself, never pushes, and ends with a branch for you to merge."
           : "Runs by itself with the worker zone's tools; results go on a board."}</span>
       </div>
+    </section>
+  );
+}
+
+/** A folder-copy goal's changes: what the workers changed in their copy, to read before Apply writes them into the folder. */
+function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: string; stamp: string; onApplied: () => void }) {
+  const [c, setC] = useState<GoalChanges | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => { api.goalChanges(id).then(setC, () => setC(null)); }, [id, stamp]);
+  if (!c) return null;
+  const apply = () => {
+    setBusy(true);
+    void api.applyGoalChanges(id).then((r) => { setDone(`Applied ${r.applied.length} file(s) to ${folder}.`); onApplied(); }, reportError("Couldn't apply")).finally(() => setBusy(false));
+  };
+  return (
+    <section aria-labelledby="goal-changes" className="rounded-lg border border-[var(--color-border)] p-3">
+      <h2 id="goal-changes" className="text-sm font-semibold">Changes in the copy</h2>
+      <p className="mt-1 break-words text-xs text-[var(--color-text-muted)]">
+        The workers use a copy. <code>{folder}</code> changes only when you apply.
+      </p>
+      {c.files.length === 0 ? (
+        <p className="mt-2 text-sm text-[var(--color-text-muted)]">{done ?? "Nothing changed yet."}</p>
+      ) : (
+        <>
+          <p className="mt-2 text-sm" data-testid="changes-stat">{c.files.length} file{c.files.length === 1 ? "" : "s"} · +{c.added} −{c.removed}</p>
+          <ul className="mt-1 space-y-0.5 text-xs" aria-label="Changed files">{c.files.map((f) => <li key={f} className="break-all"><code>{f}</code></li>)}</ul>
+          <details className="mt-2">
+            <summary className="cursor-pointer text-xs text-[var(--color-text-muted)]">Read the changes</summary>
+            <pre className="mt-1 max-h-72 overflow-auto rounded bg-[var(--color-panel)] p-2 text-2xs">{c.patch}</pre>
+          </details>
+          <button type="button" className={`${BTN} mt-3`} disabled={busy} onClick={apply}><Check size={13} /> {busy ? "Applying…" : "Apply to my folder"}</button>
+        </>
+      )}
     </section>
   );
 }
@@ -277,7 +328,7 @@ function GoalView({ id }: { id: string }) {
       {asking && (
         <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[380px]">
           <div className="p-4">
-            <p className="mb-4 text-xs text-[var(--color-text-muted)]">Branches and chats stay. The goal's record goes.</p>
+            <p className="mb-4 text-xs text-[var(--color-text-muted)]">Branches and chats stay. The goal's record goes.{goal.folderCopy && " Changes in its copy that you haven't applied go too."}</p>
             <div className="flex flex-col gap-2">
               <button type="button" autoFocus onClick={() => remove(false)} className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"><span className="text-sm">Delete the goal</span>{goal.boardId && <span className="text-xs text-[var(--color-text-muted)]">Keep its results board</span>}</button>
               {goal.boardId && <button type="button" onClick={() => remove(true)} className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"><span className="text-sm">Delete the goal and its board</span><span className="text-xs opacity-80">Permanently removes the results board</span></button>}
@@ -286,6 +337,8 @@ function GoalView({ id }: { id: string }) {
           </div>
         </Modal>
       )}
+
+      {goal.folderCopy && <ChangesPanel id={id} folder={goal.folder} stamp={`${goal.updatedAt}:${goal.cards.length}:${goal.items.map((i) => i.status[0]).join("")}`} onApplied={reload} />}
 
       <section aria-labelledby="goal-plan">
         <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>

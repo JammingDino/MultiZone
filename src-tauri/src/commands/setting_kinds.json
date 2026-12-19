@@ -146,6 +146,8 @@
  "fontFamily": "string",
  "fontSize": "number",
  "fontSizeLinked": "boolean",
+ "goalMaxWorkers": "number",
+ "goalMinFreeGb": "number",
  "googleDrafts": "boolean",
  "googleOAuthClient": "string",
  "graphics": [

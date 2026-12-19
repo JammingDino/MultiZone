@@ -77,3 +77,15 @@ pub async fn answer_goal_card(app: AppHandle, id: String, rating: Option<i64>, t
 pub async fn retry_goal_item(app: AppHandle, id: String, item_id: String) -> AppResult<GoalItem> {
     goals::retry_item(&app, &id, &item_id).await
 }
+
+/// What a goal's workers changed in its copy of the user's folder (files, lines, the patch).
+#[tauri::command]
+pub async fn goal_changes(app: AppHandle, id: String) -> AppResult<Value> {
+    goals::changes(&app, &id).await
+}
+
+/// Apply those changes to the user's folder: the user's own yes.
+#[tauri::command]
+pub async fn apply_goal_changes(app: AppHandle, id: String) -> AppResult<Value> {
+    goals::apply_changes(&app, &id).await
+}

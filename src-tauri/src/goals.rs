@@ -111,6 +111,10 @@ impl Goal {
     pub fn general(&self) -> bool {
         self.kind == "general"
     }
+    /// A general goal that works on a private copy of the user's folder (changes are applied by the user).
+    pub fn has_copy(&self) -> bool {
+        self.general() && !self.folder.is_empty()
+    }
     fn finish_text(&self) -> &str {
         self.finish_line.as_deref().filter(|f| !f.trim().is_empty()).unwrap_or(&self.description)
     }
@@ -205,6 +209,54 @@ pub fn pace(spent: f64, cap: Option<f64>, start: i64, deadline: Option<i64>, now
         }
     }
     Pace::Go
+}
+
+/// How many workers a goal may run at once: what it asked for (default 1), within the app's ceiling
+/// (`goalMaxWorkers`, default 3). A code goal stays at two or fewer, as each worker is a worktree and a build.
+pub fn worker_limit(general: bool, asked: Option<i64>, ceiling: i64) -> i64 {
+    asked.unwrap_or(1).clamp(1, if general { ceiling.max(1) } else { ceiling.clamp(1, 2) })
+}
+
+/// Why no new worker may start: the disk has less free than the floor (`goalMinFreeGb`, 0 = no guard).
+/// An unknown amount of free space never holds anything.
+pub fn disk_hold(free: Option<u64>, floor_gb: i64) -> Option<String> {
+    let (free, floor) = (free?, floor_gb.max(0) as u64 * (1 << 30));
+    (floor > 0 && free < floor).then(|| {
+        format!(
+            "Waiting: the disk has {:.1} GB free, below the {floor_gb} GB floor. No new worker starts until there is room (free some space, or lower the floor in Settings, Chat); work in hand carries on.",
+            free as f64 / (1u64 << 30) as f64
+        )
+    })
+}
+
+/// Free bytes on the disk holding `dir` (its nearest existing parent); None when it can't be read.
+async fn free_bytes(dir: &Path) -> Option<u64> {
+    let mut d = dir;
+    while !d.exists() {
+        d = d.parent()?;
+    }
+    free_on(d).await
+}
+
+#[cfg(unix)]
+async fn free_on(d: &Path) -> Option<u64> {
+    let out = tokio::process::Command::new("df").arg("-Pk").arg(d).output().await.ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|k| k * 1024)
+}
+
+#[cfg(not(unix))]
+async fn free_on(d: &Path) -> Option<u64> {
+    let script = format!("(Get-Item -LiteralPath '{}').PSDrive.Free", d.to_string_lossy().replace('\'', "''"));
+    let mut cmd = tokio::process::Command::new("powershell");
+    cmd.args(["-NoProfile", "-Command", &script]);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    String::from_utf8_lossy(&cmd.output().await.ok()?.stdout).trim().parse().ok()
+}
+
+async fn setting_n(db: &SqlitePool, key: &str, default: i64) -> i64 {
+    crate::limit_resume::app_setting(db, key).await.as_i64().unwrap_or(default)
 }
 
 /// A branch-safe slug: lowercase letters, digits and single dashes.
@@ -439,6 +491,7 @@ pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     let mut v = serde_json::to_value(goal)?;
     v["spentUsd"] = json!(spent);
     v["tokens"] = json!(tokens);
+    v["folderCopy"] = json!(goal.has_copy());
     v["items"] = items_with_spend(db, goal).await?;
     v["leadSpentUsd"] = json!(chat_spend(db, goal.lead_chat_id.as_deref().unwrap_or("")).await);
     v["cards"] = serde_json::to_value(cards(db, &goal.id).await?)?;
@@ -893,9 +946,18 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
         None => if input.folder.trim().is_empty() { "general" } else { "code" }.to_string(),
     };
     let general = kind == "general";
-    // A general goal has no folder of its own: its lead and workers get scratch folders under the goal's.
+    // A general goal has no git folder: its lead and workers get scratch folders under the goal's, or, when
+    // it is given a folder, one private copy of it (the user's own is only written by Apply).
     let (folder, base) = if general {
-        (PathBuf::new(), String::new())
+        match input.folder.trim() {
+            "" => (PathBuf::new(), String::new()),
+            f => {
+                if let Some(problem) = folder_problem(f) {
+                    return Err(bad(&problem));
+                }
+                (PathBuf::from(f), String::new())
+            }
+        }
     } else {
         let folder = PathBuf::from(input.folder.trim());
         if let Some(problem) = folder_problem(&input.folder) {
@@ -918,8 +980,8 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
         return Err(bad("`capUsd` must be more than 0, or left out for no cap"));
     }
     let checkin = input.checkin_minutes.unwrap_or(60).clamp(5, 7 * 24 * 60);
-    // Code: one or two workers at a time (each a worktree and a build). General: up to three.
-    let max_workers = input.max_workers.unwrap_or(1).clamp(1, if general { 3 } else { 2 });
+    // Code: one or two workers at a time (each a worktree and a build). General: up to Settings' ceiling (3).
+    let max_workers = worker_limit(general, input.max_workers, setting_n(db, "goalMaxWorkers", 3).await);
     let title = input
         .title
         .as_deref()
@@ -942,7 +1004,15 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     let id = new_id();
     let dir = goal_root(app, &id)?.join("goal");
     let (goal_branch, board_id) = if general {
-        std::fs::create_dir_all(&dir)?;
+        if folder.as_os_str().is_empty() {
+            std::fs::create_dir_all(&dir)?;
+        } else {
+            if let Some(why) = disk_hold(free_bytes(&dir).await, setting_n(db, "goalMinFreeGb", 5).await) {
+                return Err(bad(&why));
+            }
+            let copy = crate::compete::isolate(&folder, &dir).await?;
+            std::fs::write(goal_root(app, &id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
+        }
         let finish = input.finish_line.as_deref().map(str::trim).filter(|f| !f.is_empty()).unwrap_or(&description);
         let head = json!({ "t": "text", "id": new_id(), "c": "ink", "x": 40, "y": 40, "size": 22, "s": format!("Goal: {title}\nDone when: {}", clip(finish, 300)) });
         let board = crate::commands::boards::create(db, &json!({ "title": format!("Goal: {title}"), "items": [head] })).await?;
@@ -1081,7 +1151,20 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         Pace::Go => {}
     }
     let working = all.iter().filter(|i| i.status == "working").count() as i64;
-    let free = (goal.max_workers - working).max(0) as usize;
+    let limit = worker_limit(goal.general(), Some(goal.max_workers), setting_n(&db, "goalMaxWorkers", 3).await);
+    let free = (limit - working).max(0) as usize;
+    if free > 0 && all.iter().any(|i| i.status == "pending") {
+        let root = goal_root(app, id)?;
+        if let Some(why) = disk_hold(free_bytes(&root).await, setting_n(&db, "goalMinFreeGb", 5).await) {
+            if !goal.note.as_deref().is_some_and(|n| n.starts_with("Waiting: the disk")) {
+                add_card(&db, id, None, "note", "Waiting for disk space", &why, None).await?;
+                announce(app, &db, &goal, Some((format!("{}: waiting for disk space", goal.title), why.clone()))).await;
+            }
+            set_note(&db, id, Some(&why)).await;
+            changed(app, id, None);
+            return Ok(());
+        }
+    }
     for it in all.iter().filter(|i| i.status == "pending").take(free) {
         if let Err(e) = start_worker(app, &goal, it).await {
             let why = format!("Couldn't start a worker: {e}");
@@ -1145,6 +1228,18 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
 }
 
 fn worker_brief(goal: &Goal, dir: &Path, branch: &str) -> String {
+    if goal.has_copy() {
+        return format!(
+            "You are a worker on the goal \"{}\": {}\n\nDo the one item you are given. You work in a private copy of the user's folder at {}; change files only there: \
+             the user's own folder is untouched until they review your changes and apply them. Other workers work in the same copy, so touch \
+             only the files your item needs and give new files names that belong to your item. Nobody is watching, so don't ask; decide \
+             sensibly and say what you assumed. Then reply with a short summary of what you did and found in plain Markdown, and end with a \
+             \"Sources:\" list of any links you used, one per line.",
+            goal.title,
+            clip(&goal.description, 800),
+            dir.display(),
+        );
+    }
     if goal.general() {
         return format!(
             "You are a worker on the goal \"{}\": {}\n\nDo the one item you are given with your tools (web search, the browser, \
@@ -1175,8 +1270,10 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
     let db = app.state::<AppState>().db.clone();
     let folder = Path::new(&goal.folder);
     let branch = it.branch.clone().unwrap_or_else(|| format!("{}--{}-{}", goal.goal_branch, it.position, slug(&it.title, 24)));
-    let dir = goal_root(app, &goal.id)?.join(format!("item-{}", it.position));
-    if goal.general() {
+    let dir = goal_root(app, &goal.id)?.join(if goal.has_copy() { "goal".to_string() } else { format!("item-{}", it.position) });
+    if goal.has_copy() {
+        // The goal's one copy of the user's folder: every worker works in it.
+    } else if goal.general() {
         std::fs::create_dir_all(&dir)?;
     } else if !dir.join(".git").exists() {
         let _ = git(folder, &["worktree", "prune"]).await;
@@ -1517,6 +1614,7 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
             goal.folder
         )
     };
+    let why = if goal.has_copy() { format!("{why} {}", copy_summary(app, goal).await) } else { why };
     set_status(&db, &goal.id, "done", Some(&why)).await?;
     enable_schedule(app, goal, false).await;
     // So the user can check the goal branch out in their own folder.
@@ -1532,6 +1630,63 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
     add_card(&db, &goal.id, None, "note", "Goal finished", &body, None).await?;
     announce(app, &db, goal, Some((format!("{}: finished", goal.title), why))).await;
     Ok(())
+}
+
+// ── Folder copies (a general goal given a folder) ────────────────────────────
+
+async fn load_copy(app: &AppHandle, goal: &Goal) -> AppResult<crate::compete::Copy> {
+    if !goal.has_copy() {
+        return Err(AppError::Invalid("this goal has no folder copy (it was started without a folder)".into()));
+    }
+    let raw = std::fs::read_to_string(goal_root(app, &goal.id)?.join("copy.json")).map_err(|_| AppError::Invalid("the goal's copy of the folder is gone".into()))?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+/// What the workers changed in the copy, against the folder as it was copied: files, lines and the patch.
+pub async fn changes(app: &AppHandle, id: &str) -> AppResult<Value> {
+    let goal = get(&app.state::<AppState>().db, id).await?;
+    let patch = crate::compete::diff(&load_copy(app, &goal).await?).await?;
+    let stat = crate::compete::diff_stat(&patch);
+    Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000) }))
+}
+
+async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
+    match changes(app, &goal.id).await {
+        Ok(c) if c["files"].as_array().is_some_and(|f| !f.is_empty()) => format!(
+            "{} file(s) changed in the copy (+{} -{}). Your folder {} is untouched: review the changes on this page, then Apply.",
+            c["files"].as_array().map_or(0, Vec::len),
+            c["added"],
+            c["removed"],
+            goal.folder
+        ),
+        Ok(_) => "The workers changed no files in the copy.".into(),
+        Err(e) => format!("The copy's changes couldn't be read: {e}"),
+    }
+}
+
+/// The user's yes: put the copy's changes into their folder, all or none (`git apply` checks every hunk first),
+/// as checkpointed changes of the lead's chat. The copy then counts as the new starting point.
+pub async fn apply_changes(app: &AppHandle, id: &str) -> AppResult<Value> {
+    let db = app.state::<AppState>().db.clone();
+    let lock = lock_for(id);
+    let _guard = lock.lock().await;
+    let goal = get(&db, id).await?;
+    let mut copy = load_copy(app, &goal).await?;
+    if !Path::new(&goal.folder).is_dir() {
+        return Err(AppError::Invalid(format!("{} isn't a folder any more", goal.folder)));
+    }
+    let patch = crate::compete::diff(&copy).await?;
+    let lead = goal.lead_chat_id.clone().unwrap_or_default();
+    let files = crate::compete::run::apply_diff(&db, &lead, &new_id(), goal.lead_zone_id.as_deref(), &goal.folder, &patch, false)
+        .await
+        .map_err(|e| AppError::Invalid(format!("nothing was applied: {e} (your folder changed since it was copied, in a file the workers also changed)")))?;
+    if !files.is_empty() {
+        copy.base = crate::compete::snapshot(&copy.dir).await?;
+        std::fs::write(goal_root(app, id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
+        add_card(&db, id, None, "note", "Changes applied", &format!("{} file(s) written to {}: {}", files.len(), goal.folder, files.join(", ")), None).await?;
+        changed(app, id, None);
+    }
+    Ok(json!({ "applied": files }))
 }
 
 async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
@@ -1671,8 +1826,15 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
 /// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept; the results board too unless `with_board`.
 pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
-    let board = get(&db, id).await?.board_id;
+    let goal = get(&db, id).await?;
+    let board = goal.board_id.clone();
     cancel(app, id).await?;
+    if goal.has_copy() {
+        if let Ok(root) = goal_root(app, id) {
+            remove_worktree(Path::new(&goal.folder), &root.join("goal")).await;
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
     sqlx::query("DELETE FROM goals WHERE id = ?1").bind(id).execute(&db).await?;
     // The results board only on request: it holds the user's work, and they may have drawn on it.
     if let Some(b) = board.filter(|_| with_board) {
@@ -1828,6 +1990,55 @@ mod tests {
     fn sh(dir: &Path, script: &str) {
         let ok = std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success();
         assert!(ok, "{script}");
+    }
+
+    #[test]
+    fn workers_follow_the_ceiling_and_a_low_disk_holds_new_ones() {
+        assert_eq!(worker_limit(true, None, 3), 1, "a goal asks for one by default");
+        assert_eq!(worker_limit(true, Some(9), 3), 3, "the ceiling is today's 3");
+        assert_eq!(worker_limit(true, Some(9), 8), 8, "raised in Settings");
+        assert_eq!(worker_limit(true, Some(0), 8), 1);
+        assert_eq!(worker_limit(false, Some(9), 8), 2, "code stays at two");
+        assert_eq!(worker_limit(true, Some(2), 0), 1, "a ceiling below 1 still lets one run");
+        let gb = 1u64 << 30;
+        assert!(disk_hold(Some(2 * gb), 5).unwrap().contains("2.0 GB free, below the 5 GB floor"));
+        assert!(disk_hold(Some(5 * gb), 5).is_none(), "at the floor is enough");
+        assert!(disk_hold(Some(0), 0).is_none(), "0 is no guard");
+        assert!(disk_hold(None, 5).is_none(), "unknown free space holds nothing");
+    }
+
+    #[tokio::test]
+    async fn a_folder_copy_changes_nothing_in_the_folder_until_applied() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dest) = (t.path().join("notes"), t.path().join("copy"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        let copy = crate::compete::isolate(&src, &dest).await.unwrap();
+        assert!(crate::compete::diff(&copy).await.unwrap().trim().is_empty(), "no change yet");
+        std::fs::write(dest.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+        std::fs::write(dest.join("b.txt"), "new\n").unwrap();
+        let patch = crate::compete::diff(&copy).await.unwrap();
+        let stat = crate::compete::diff_stat(&patch);
+        assert_eq!((stat.files.len(), stat.added, stat.removed), (2, 2, 1));
+        assert_eq!(std::fs::read_to_string(src.join("a.txt")).unwrap(), "one\ntwo\nthree\n", "the folder is untouched");
+        assert!(!src.join("b.txt").exists());
+
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        // The user edited the same line meanwhile: nothing is written, not even the new file.
+        std::fs::write(src.join("a.txt"), "one\nmine\nthree\n").unwrap();
+        let src_s = src.to_string_lossy();
+        assert!(crate::compete::run::apply_diff(&db, "lead", "t1", None, &src_s, &patch, false).await.is_err());
+        assert!(!src.join("b.txt").exists(), "all or none");
+        std::fs::write(src.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        let files = crate::compete::run::apply_diff(&db, "lead", "t2", None, &src_s, &patch, false).await.unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(std::fs::read_to_string(src.join("a.txt")).unwrap(), "one\nTWO\nthree\n");
+        assert_eq!(std::fs::read_to_string(src.join("b.txt")).unwrap(), "new\n");
+        // After applying, the copy's new starting point shows no change.
+        let mut copy = copy;
+        copy.base = crate::compete::snapshot(&copy.dir).await.unwrap();
+        assert!(crate::compete::diff(&copy).await.unwrap().trim().is_empty());
     }
 
     #[test]

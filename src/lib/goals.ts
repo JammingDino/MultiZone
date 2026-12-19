@@ -29,10 +29,13 @@ export type Goal = {
   kind: GoalKind; finishLine: string | null; boardId: string | null; finishChecks: number;
 };
 
+/** What a folder-copy goal's workers changed in the copy, against the folder as it was copied. */
+export type GoalChanges = { folder: string; files: string[]; added: number; removed: number; patch: string };
+
 export type GoalKind = "code" | "general";
 
 export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; openCards: number };
-export type GoalDetail = Goal & { tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
+export type GoalDetail = Goal & { folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
 
 export type GoalInput = {
   description: string; folder: string; title?: string; baseBranch?: string; leadZoneId?: string; workerZoneId?: string;

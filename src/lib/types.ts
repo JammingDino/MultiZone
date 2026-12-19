@@ -1517,6 +1517,10 @@ export interface AppSettings {
   gridCardUpdatesPerSecond: number;
   /** How many chat cards and windows on a board are real at once (1 to 8): the last you used; the rest are still cards and pictures. */
   gridLiveWindows: number;
+  /** The most workers a goal that isn't code may run at once (1 to 12); a goal asks for its own number within it. */
+  goalMaxWorkers: number;
+  /** GB of free disk below which no new goal worker starts (0 = no guard). */
+  goalMinFreeGb: number;
   /** Paper for new boards. */
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
@@ -2251,6 +2255,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardUndo: 200,
   gridCardUpdatesPerSecond: 4,
   gridLiveWindows: 4,
+  goalMaxWorkers: 3,
+  goalMinFreeGb: 5,
   boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
   boardTouch: "auto",
