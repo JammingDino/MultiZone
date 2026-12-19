@@ -3503,6 +3503,9 @@ export interface BoardShape {
   size?: number;
   /** A line or arrow's ends: the `id`s of the items it stays attached to, which it follows. */
   a?: string; b?: string;
+  /** Connected (The Grid, step 4): an arrow into a chat card that hands what it starts on to that chat's next message.
+   * Set when the board's owner draws it into the card, or with Connect; an agent's or a guest's save can't set it (src-tauri handover.rs). */
+  cn?: boolean;
   /** A wire's ends tied to a part: which of its terminals (a key of the symbol's pins). */
   ap?: string; bp?: string;
   /** Where on `a` / `b` an end that was put on its edge is held, as fractions of its unturned box (the original's snap "on"); without, the end faces the other end. */

@@ -973,6 +973,11 @@ pub fn private_card(i: &Value) -> Value {
     for k in ["x", "y", "w", "h", "u", "pg", "g", "lk"] {
         if let Some(v) = i.get(k).filter(|v| !v.is_null()) { o.insert(k.into(), v.clone()); }
     }
+    // The board's own short name for it, which arrows tie to (so a guest's save keeps them tied); never one that could say which chat.
+    let named = |c: &str| !c.is_empty() && i["id"].as_str().is_some_and(|id| id.contains(c));
+    if let Some(id) = i["id"].as_str().filter(|id| id.len() <= 16 && !named(i["chat"].as_str().unwrap_or("")) && !named(i["goal"].as_str().unwrap_or(""))) {
+        o.insert("id".into(), json!(id));
+    }
     Value::Object(o)
 }
 
@@ -1030,6 +1035,7 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         if it["t"] != "chat" { return true; }
         let Some(held) = it["u"].as_str().and_then(|u| cards.get(u)).copied() else { return false };
         let mut kept = private_card(it); // where the guest put it, and nothing else of theirs
+        match held.get("id") { Some(id) => kept["id"] = id.clone(), None => { if let Some(o) = kept.as_object_mut() { o.remove("id"); } } } // the host's name for it, which arrows tie to
         if held["t"] == "goal" {
             if let Some(o) = kept.as_object_mut() { o.remove("chat"); o.insert("t".into(), json!("goal")); }
             kept["goal"] = held["goal"].clone();
@@ -1088,6 +1094,7 @@ pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<Gu
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a picture can be at most 4 MB, and a new one goes through the picture route");
     }
     keep_hidden(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
+    crate::handover::gate(current.items.as_ref().unwrap_or(&Value::Null), &mut items); // a guest's arrow is a line until the owner connects it
     let mut patch = json!({ "items": items, "baseRev": body.base_rev, "knows": body.knows });
     if let Some(p) = body.pages {
         patch["pages"] = p;

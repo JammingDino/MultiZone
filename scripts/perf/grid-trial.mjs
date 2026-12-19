@@ -11,6 +11,7 @@
 //              the writing ones on the chats that stream; layers: each card its own still layer, words in the page (the design); canvas: every card drawn into one picture
 //              over the board, a changed card repainting only its own rectangle (the "words in the tiles" fallback); none: the
 //              board alone, for comparison
+//   --arrows   (with --mode real) this many connected arrows, each from a card into the next (The Grid, step 4: they hand over)
 //   --goal     (with --mode real) a goal frame of that goal under the cards, its sub-agents working as they are (The Grid, step 3)
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
 //   --paras    paragraphs already in each card (6, about 400 words; fewer: a card keeps only the end that shows)
@@ -50,13 +51,14 @@ const realItems = async () => {
     let chat = w >= 0 ? chats[w] : all.find((c) => c.title === `Grid quiet ${q}`);
     if (!chat) { chat = await api("/chats", "POST", { title: `Grid quiet ${q}`, zoneId: zone.id }); await api(`/chats/${chat.id}/messages?wait=true`, "POST", { text: `mix=${2 + (q % 4)} tokens=${300 + (q % 5) * 80} delay=0 Card ${q}` }); }
     if (w < 0) q++;
-    items.push({ t: "chat", chat: chat.id, x: (i % 6) * 500, y: Math.floor(i / 6) * 380, w: 440, h: 320 });
+    items.push({ t: "chat", id: `c${i}`, chat: chat.id, x: (i % 6) * 500, y: Math.floor(i / 6) * 380, w: 440, h: 320 });
   }
+  for (let i = 0; i < Math.min(+opt("arrows", 0), CFG.n - 1); i++) { const [a, b] = [items[i], items[i + 1]]; items.push({ t: "shape", k: "arrow", c: "ink", w: 2, x1: a.x + 220, y1: a.y + 160, x2: b.x + 220, y2: b.y + 160, a: a.id, b: b.id, cn: true, id: `a${i}` }); }
   const goal = opt("goal");
   if (goal) items.push({ t: "goal", goal, x: 0, y: Math.ceil(CFG.n / 6) * 380 + 100, w: 2260, h: 900 });
   return [...BOARDS.full.items(), ...items];
 };
-const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${opt("goal") ? `, goal ${opt("goal")}` : ""}` : "Grid trial board";
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}` : "Grid trial board";
 const board = (await api("/boards")).find((b) => b.title === TITLE) ?? (await api("/boards", "POST", { title: TITLE, items: REAL ? await realItems() : BOARDS.full.items() }));
 const talk = () => chats.forEach((c) => void api(`/chats/${c.id}/messages?wait=true`, "POST", { text: "tokens=20000 delay=25 go" }).catch(() => {}));
 const hush = () => Promise.all(chats.map((c) => api(`/chats/${c.id}/cancel`, "POST").catch(() => {})));
