@@ -14,6 +14,10 @@
 //   --arrows   (with --mode real) this many connected arrows, each from a card into the next (The Grid, step 4: they hand over)
 //   --reviews  (with --mode real) this many of the quiet cards are chats waiting on a question (ask_user), so each has a
 //              review card beside it (The Grid, step 5)
+//   --frames   (with --mode real) the same cards, but placed by frames that fill themselves (The Grid, step 6): the chats in one
+//              project, a frame six across that holds the project's chats, and a "running now" frame that fills and empties as
+//              the writing ones run (at most 24 cards a frame, so use --cards 24 for the same count by hand); --no-running leaves
+//              that frame out, for the same cards as by hand
 //   --goal     (with --mode real) a goal frame of that goal under the cards, its sub-agents working as they are (The Grid, step 3)
 //   --live     how many of the writing cards show new words; the rest only say "Writing" (the "fewer live" fallback)
 //   --paras    paragraphs already in each card (6, about 400 words; fewer: a card keeps only the end that shows)
@@ -65,8 +69,18 @@ const realItems = async () => {
   if (goal) items.push({ t: "goal", goal, x: 0, y: Math.ceil(CFG.n / 6) * 380 + 100, w: 2260, h: 900 });
   return [...BOARDS.full.items(), ...items];
 };
-const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}` : "Grid trial board";
-const board = (await api("/boards")).find((b) => b.title === TITLE) ?? (await api("/boards", "POST", { title: TITLE, items: REAL ? await realItems() : BOARDS.full.items() }));
+const FRAMES = REAL && argv.includes("--frames"), RUNNING = !argv.includes("--no-running");
+const TITLE = REAL ? `Grid trial board, ${CFG.n} real cards${FRAMES ? (RUNNING ? " in frames" : " in a frame") : ""}${opt("goal") ? `, goal ${opt("goal")}` : ""}${+opt("arrows", 0) ? `, ${opt("arrows")} arrows` : ""}${REVIEWS ? `, ${REVIEWS} review cards` : ""}` : "Grid trial board";
+const framed = async () => { // the cards realItems would place, but by a project frame's rule, and a frame of what is running
+  const cards = (await realItems()).filter((i) => i.t === "chat");
+  const project = (await api("/projects")).find((p) => p.name === "Grid trial") ?? (await api("/projects", "POST", { name: "Grid trial" }));
+  for (const c of cards) await api(`/chats/${c.chat}/project`, "POST", { projectId: project.id });
+  const b = await api("/boards", "POST", { title: TITLE, items: BOARDS.full.items() });
+  await api(`/boards/${b.id}/grid`, "POST", { rule: "project", id: project.id, x: 0, y: 0, w: 6 * 464 + 24 });
+  if (RUNNING) await api(`/boards/${b.id}/grid`, "POST", { rule: "running", x: 6 * 464 + 120, y: 0 });
+  return b;
+};
+const board = (await api("/boards")).find((b) => b.title === TITLE) ?? (FRAMES ? await framed() : await api("/boards", "POST", { title: TITLE, items: REAL ? await realItems() : BOARDS.full.items() }));
 // Each asking chat waits on a question (no timeout), so its review card stays for the whole trial.
 for (const c of asking) if (!(await api(`/chats/${c.id}/questions`)).length) void api(`/chats/${c.id}/messages`, "POST", { text: "ask script=" + JSON.stringify([{ tool: "ask_user", args: { questions: [{ question: "Which colour for the header?", options: ["Teal", "Amber"] }] } }, { text: "Thanks." }]) }).catch(() => {});
 const talk = () => chats.forEach((c) => void api(`/chats/${c.id}/messages?wait=true`, "POST", { text: "tokens=20000 delay=25 go" }).catch(() => {}));
@@ -195,7 +209,7 @@ async function open(capped, cpu = CPU) {
   return b;
 }
 /** Puts the cards in, or says why it couldn't: a silent failure would time the bare board. */
-const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") < CFG.n) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n);
+const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") < Math.min(CFG.n, FRAMES ? 24 : CFG.n)) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n);
   for (let i = 0; i < 100 && REVIEWS && (await b.evaluate("document.querySelectorAll('.mz-rc').length")) < REVIEWS; i++) await sleep(100);
   if (REVIEWS) console.log("review cards", await b.evaluate("JSON.stringify([...document.querySelectorAll('.mz-rc')].map((e) => e.dataset.lv ?? '-'))"));
   return; }

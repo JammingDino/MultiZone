@@ -156,14 +156,7 @@ pub async fn forget(db: &SqlitePool, board_id: &str) {
 /// What the host sent, as items fit to keep: checked like any save, no `pdf` path
 /// (this app's Everything reads the file a path names), and a chat card only as the empty box it is to a guest.
 pub fn clean_items(items: &Value) -> Value {
-    let mut items: Vec<Value> = items.as_array().cloned().unwrap_or_default();
-    for i in &mut items {
-        if crate::remote::share::is_card(i) { *i = crate::remote::share::private_card(i); }
-        if let Some(o) = i.as_object_mut() {
-            o.remove("pdf");
-        }
-    }
-    Value::Array(items)
+    Value::Array(items.as_array().into_iter().flatten().filter_map(crate::remote::share::for_others).collect())
 }
 
 /// Write the local copy at the host's revision (no version kept, no event: the caller says).

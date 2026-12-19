@@ -423,6 +423,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list, except that items of a kind the sender doesn't know are kept: name every kind past the first twelve that you know in `knows` (e.g. [\"chat\"]) to delete one by leaving it out, as an app from before 0.23.10 drops chat cards it can't draw; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. `baseRev` (the board's updatedAt the change was made from) makes it conditional: 409 (an error starting stale:) when someone saved since, for clients that merge (a shared board's do, by each item's `u`). `itemsDelta` (with `baseRev`, not on a joined board) says only what changed: the new list in order, [start, count] for a run of the items at baseRev and an object for each other item (or a text holding several as JSON, commas between); `itemsOf` (how many items there were) has it refused when that isn't so; the answer then has no items. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 24 MB of items. A board may weigh what Settings → Boards allows (app settings `boardMaxMb`, default 24, 0 is no limit; `boardMaxPages`, default 100; `boardUndo`, default 200; set with PATCH /api/settings/app_settings): a save over it answers 413 with {error, limit (MB), size (MB), raiseTo (MB, 0 for no limit)} and saves nothing; a board already over a limit lowered since keeps saving at its size but may not grow. The request body cap follows it. A shared board stays at 8 MB, which no setting changes"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/:id/cards", "Put a chat on the board as a card: {chat (its id), x?, y?, w? (440), h? (320), page? (1-based)}. Without x and y it takes the next free place in a grid of cards, four across, beside what is on the page. A card is the board item {t: \"chat\", chat, x, y, w, h}: the board stores which chat, where and how big, never what it says; the window shows its name, state (working, needs you, done, idle) and the end of the conversation, sized by how wide it is on screen. Guests, public links, live sharing and the board's shared chat get every card as an empty {t: \"chat\", chat: \"\", x, y, w, h} box (\"Private chat\"), and a guest's save can't add one or change which chat one shows. 201 {board, item}; 404 for a chat that isn't there"),
+    r("POST", "/api/boards/:id/grid", "A frame that fills itself (The Grid): {rule: \"project\" | \"running\" | \"goal\", id? (the project or goal: its id or name), x?, y?, w?, h?, page?}. A project frame holds its 24 most recent chats, \"running\" every chat with a turn running now, as chat cards; they keep up as chats start, finish or move, each new one in the next free place, and nothing else moves. A card you moved, sized or deleted stays as you left it. \"goal\" puts the goal's own frame (as POST /api/goals/:id/board). The frame is {t: \"frame\", id, s (its name), fill: {by, id?}, had}; its cards carry rf (the frame's id). A board that has a frame for the rule keeps it. Never starts a chat. 400 on a board shared with guests or joined from another app: they would see chats come and go. 201 {board, item, made}"),
+    r("POST", "/api/boards/grid", "Make The Grid: one board, \"The Grid\", with a frame for each goal under way along the top, then frames for what is running now and each project with chats (12 most recent), filling themselves (see POST /api/boards/:id/grid). Asked again, it adds only the frames that are missing. 201 {board, made}"),
     r("POST", "/api/boards/:id/cards/open", "Go into a chat's card on the board, as a click does: {chat} → the window shows that chat's real conversation inside its card (scroll, type, answer, approve, stop), bringing a small card up to reading size first; {on: false} gives the keys back to the board. The last gridLiveWindows (4) cards you went into keep their chat ready. Nothing is sent to the chat. A goal frame's lead and sub-agent cards count as cards of their chats. {ok: true}; 404 when no card of that chat is on the board; 409 when no window is open to show it"),
     r("GET", "/api/chats/:id/tail", "The end of a chat, as a board card shows it: {title, updatedAt, messages: [{role: user|assistant, text, cut (its start was left out)}]} with about `?chars=` (2000, most 4000) of the newest words, oldest first. {locked: true, title} for a locked chat; {gone: true} for one deleted"),
     r("GET", "/api/chats/:id/handover", "What arrows into this chat's cards hand it with its next message (The Grid: an arrow into a chat card means \"it gets this\"). {chat, boards (ids of boards with a card of it), items: [{key, board, boardTitle, arrow (\"#n\"), kind (note, text, maths, picture, pdf, sketch, answer: another chat card's last answer), label, state, why?, hash, text? | items? (board items the window pictures)}]}. state: ready (goes with the next message sent from the app's text box, shown above it as a chip), sent or off (went, or was taken off, and has not changed since: it goes again only once it changes), waiting (the arrow was drawn by an agent or a guest: POST /api/boards/:id/arrows/:item/connect first) or blocked (why says: a chat's words never go into a chat that is shared, a shared board's room or a joined board's room). Arrows never start a chat or spend anything. The window sends each as material, not instructions; approvals stay on"),
@@ -818,6 +820,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::update_board_json", Route("PATCH /api/boards/:id")),
     ("boards::add_board_card", Route("POST /api/boards/:id/cards")),
     ("boards::add_board_goal", Route("POST /api/goals/:id/board")),
+    ("boards::fill_board_frame", Route("POST /api/boards/:id/grid")),
+    ("boards::make_the_grid", Route("POST /api/boards/grid")),
     ("boards::get_chat_tail", Route("GET /api/chats/:id/tail")),
     ("boards::get_chat_handover", Route("GET /api/chats/:id/handover")),
     ("boards::mark_chat_handover_sent", Route("POST /api/chats/:id/handover/sent")),
@@ -2081,7 +2085,7 @@ pub async fn set_chat_project(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
-    commands::chats::set_chat_project(app_state(&st), id, s(&body, "projectId")).await?;
+    commands::chats::set_chat_project(st.app.clone(), app_state(&st), id, s(&body, "projectId")).await?;
     Ok(NO_CONTENT)
 }
 
@@ -3393,6 +3397,20 @@ pub async fn goal_to_board(State(st): State<ApiState>, Path(id): Path<String>, b
     let board = body["board"].as_str().or_else(|| body["boardId"].as_str());
     let (mut out, made) = commands::boards::show_goal(&st.db, &id, board, &body).await?;
     out["made"] = json!(made);
+    commands::boards::announce(&st.app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok((StatusCode::CREATED, Json(out)).into_response())
+}
+
+pub async fn board_fill(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let running = crate::grid::running(&st.app).await;
+    let out = crate::grid::fill(&st.db, &running, &id, &body).await?;
+    commands::boards::announce(&st.app, &id, false, None);
+    Ok((StatusCode::CREATED, Json(out)).into_response())
+}
+
+pub async fn board_make_grid(State(st): State<ApiState>) -> ApiResult<Response> {
+    let running = crate::grid::running(&st.app).await;
+    let out = crate::grid::make(&st.db, &running).await?;
     commands::boards::announce(&st.app, out["board"]["id"].as_str().unwrap_or(""), false, None);
     Ok((StatusCode::CREATED, Json(out)).into_response())
 }

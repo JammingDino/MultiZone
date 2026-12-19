@@ -23,6 +23,14 @@ export async function newBoard(title = "Untitled board", projectId?: string): Pr
   return b.id;
 }
 
+/** The Grid (R29): one board with a frame for what is running, each goal and each project, filling themselves; opened. */
+export async function openTheGrid(): Promise<string> {
+  const { board } = await api.makeTheGrid();
+  useApp.setState((s) => ({ boards: [board, ...s.boards.filter((x) => x.id !== board.id)] }));
+  openBoard(board.id);
+  return board.id;
+}
+
 const showNotebook = () => useApp.getState().setAppSettings({ boardNotebookShown: true });
 /** Start a meeting notebook on a board of its own and open it, with its panel out. */
 export async function newNotebook(projectId?: string, title?: string): Promise<string> {

@@ -964,6 +964,22 @@ fn not_a_board() -> Response {
 /// chat, put beside its card (`from`, The Grid step 5): what it shows is the chat's.
 pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
 
+/// A chat card a frame's rule placed (The Grid, step 6, crate::grid): anyone but the owner gets none of these, not even a
+/// box, since boxes coming and going in a "running now" frame would say when the owner's chats run.
+pub fn ruled(i: &Value) -> bool { i["t"] == "chat" && i.get("rf").is_some_and(|f| !f.is_null()) }
+
+/// An item as anyone but the owner gets it: no rule a frame follows (it names a project, and the chats it placed), no
+/// PDF path, a chat's card as an empty box; none at all for a card a rule placed.
+pub fn for_others(i: &Value) -> Option<Value> {
+    if ruled(i) { return None; }
+    if is_card(i) { return Some(private_card(i)); }
+    let mut i = i.clone();
+    if let Some(o) = i.as_object_mut() {
+        for k in ["pdf", "fill", "had", "rf", "rp"] { o.remove(k); }
+    }
+    Some(i)
+}
+
 /// A chat card or a goal frame as anyone but the board's owner gets it: an empty box, "Private chat", where it is and how big.
 /// No chat or goal id, name, state or cost: nothing of a chat reaches a guest, a public link, a joined app or the board's
 /// shared chat by way of a board.
@@ -989,18 +1005,7 @@ pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
         .items
         .as_ref()
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .map(|i| {
-                    if is_card(i) { return private_card(i); }
-                    let mut i = i.clone();
-                    if let Some(o) = i.as_object_mut() {
-                        o.remove("pdf");
-                    }
-                    i
-                })
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(for_others).collect())
         .unwrap_or_default();
     json!({
         "id": b.id, "title": b.title, "updatedAt": b.updated_at, "paper": b.paper, "paperColor": b.paper_color,
@@ -1029,7 +1034,12 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         .unwrap_or_default();
     let cards: HashMap<&str, &Value> = current
         .as_array()
-        .map(|a| a.iter().filter(|i| is_card(i)).filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect())
+        .map(|a| a.iter().filter(|i| is_card(i) && !ruled(i)).filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect())
+        .unwrap_or_default();
+    // A frame that fills itself keeps its rule, its name for itself and what it placed, wherever the guest put it.
+    let ruled_frames: HashMap<&str, &Value> = current
+        .as_array()
+        .map(|a| a.iter().filter(|i| crate::grid::rule_of(i).is_some()).filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect())
         .unwrap_or_default();
     incoming.retain_mut(|it| {
         if it["t"] == "goal" { return false; } // a guest only ever sees a goal as a box
@@ -1053,18 +1063,27 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         true
     });
     if let Some(a) = current.as_array() {
-        incoming.extend(a.iter().filter(|i| is_card(i) && i.get("u").is_none()).cloned());
+        incoming.extend(a.iter().filter(|i| is_card(i) && !ruled(i) && i.get("u").is_none()).cloned());
     }
     for it in incoming.iter_mut() {
         let Some(o) = it.as_object_mut() else { continue };
         // A guest never names a file on the host's computer: theirs is dropped, the host's own kept.
         o.remove("pdf");
+        // Nor gives a frame a rule, or marks a card as a rule's: a guest's frame never fills with the host's chats.
+        for k in ["fill", "had", "rf", "rp"] { o.remove(k); }
+        if let Some(held) = o.get("u").and_then(Value::as_str).and_then(|u| ruled_frames.get(u)).copied().filter(|_| o.get("t").and_then(Value::as_str) == Some("frame")) {
+            for k in ["fill", "had", "id"] { if let Some(v) = held.get(k) { o.insert(k.into(), v.clone()); } }
+        }
         // Nor marks a picture of theirs as a chat's (the host's own come back whole, above).
         if o.get("t").and_then(Value::as_str) == Some("image") && !cards.contains_key(o.get("u").and_then(Value::as_str).unwrap_or("")) { o.remove("from"); }
         if let Some(p) = o.get("u").and_then(Value::as_str).and_then(|u| hidden.get(u)) {
             let p = (*p).clone();
             o.insert("pdf".into(), p);
         }
+    }
+    // The cards a rule placed, which the guest was never shown, stay as the host has them.
+    if let Some(a) = current.as_array() {
+        incoming.extend(a.iter().filter(|i| ruled(i)).cloned());
     }
 }
 
@@ -2049,6 +2068,48 @@ mod tests {
         assert_eq!(back[1]["pdf"], "/Users/me/secret.pdf");
         assert!(back[0].get("pdf").is_none() && back[2].get("pdf").is_none(), "a guest can't point an item at a file of the host's");
     }
+
+    #[tokio::test]
+    async fn a_frame_that_fills_itself_reaches_a_guest_as_a_plain_frame_with_none_of_its_cards_and_never_fills_while_shared() {
+        let db = board_db().await;
+        let run: HashSet<String> = ["other".to_string()].into();
+        crate::grid::fill(&db, &run, "b", &json!({ "rule": "running" })).await.unwrap();
+        start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        let held = b.items.clone().unwrap();
+        assert!(held.as_array().unwrap().iter().any(|i| i["chat"] == "other" && i["rf"].is_string()), "the owner's board has the rule's card: {held}");
+        let view = guest_board_view(&b);
+        let mirrored = crate::remote::joined::clean_items(&held);
+        for text in [view.to_string(), mirrored.to_string()] {
+            assert!(!text.contains("\"other\"") && !text.contains("\"fill\"") && !text.contains("\"had\"") && !text.contains("\"rf\""), "nothing of the rule or its chats: {text}");
+            assert!(!text.contains("\"t\":\"chat\""), "not even a box, which would come and go as chats run: {text}");
+            assert!(text.contains("Running now"), "the frame itself, as a frame: {text}");
+        }
+        // A guest moves the frame, and gives a frame of their own a rule and a card a rule's mark.
+        let mut items: Vec<Value> = view["items"].as_array().unwrap().clone();
+        let f = items.iter().position(|i| i["t"] == "frame").unwrap();
+        items[f]["x"] = json!(500);
+        items.push(json!({ "t": "frame", "u": "theirs", "id": "z", "x": 0, "y": 900, "w": 900, "h": 400, "fill": { "by": "running" } }));
+        items.push(json!({ "t": "note", "u": "n2", "x": 0, "y": 0, "w": 10, "h": 10, "s": "x", "bg": "#fff", "rf": "z" }));
+        keep_hidden(&held, &mut items);
+        let ruled: Vec<&Value> = items.iter().filter(|i| crate::grid::rule_of(i).is_some()).collect();
+        assert_eq!(ruled.len(), 1, "only the host's frame follows a rule: {items:?}");
+        assert_eq!(ruled[0]["x"], 500, "where the guest put it");
+        assert!(items.iter().any(|i| i["chat"] == "other" && i["rf"].is_string()), "the rule's card, never shown, stays");
+        assert!(items.iter().all(|i| i["t"] != "note" || i.get("rf").is_none()));
+        // While shared, the board neither fills nor is filled.
+        assert!(crate::grid::fill(&db, &run, "b", &json!({ "rule": "running" })).await.is_err());
+        assert!(!crate::grid::refill_board(&db, &["c".to_string()].into(), "b").await.unwrap());
+        // Nor can an agent in a chat its guests take part in fill a board, even the owner's own.
+        let (out, _) = crate::grid::tool(&json!({ "rule": "running", "board_id": "private" }), &db, &run, &share_room(&db).await).await.unwrap();
+        assert!(out.contains("error"), "{out}");
+        start(&db, "c", None, None).await.unwrap();
+        let (out, _) = crate::grid::tool(&json!({ "rule": "grid" }), &db, &run, "c").await.unwrap();
+        assert!(out.contains("error"), "{out}");
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM boards WHERE title = 'The Grid'").fetch_one(&db).await.unwrap(), 0);
+    }
+
+    async fn share_room(db: &SqlitePool) -> String { active_board(db, "b").await.unwrap().unwrap().chat_id }
 
     #[tokio::test]
     async fn nothing_of_a_chat_reaches_a_guest_by_way_of_a_board() {

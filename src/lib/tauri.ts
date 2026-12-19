@@ -451,6 +451,12 @@ export const BOARD_KNOWS = ["chat", "goal"];
 /** Shows goal `goalId` on a board in detail: on `boardId`, else its own results board, else a new board named after it. */
 export const addBoardGoal = (goalId: string, boardId: string | null, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardGoal }>("add_board_goal", { goalId, boardId, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
+/** A frame on board `boardId` that fills itself by a rule (The Grid, step 6): a project's chats (`id`: its id or name), what
+ * is running now, or a goal (`id`) in detail. A frame there for the rule already is kept and filled. */
+export const fillBoardFrame = (boardId: string, rule: "project" | "running" | "goal", id: string | null, at: { x?: number; y?: number; page?: number } = {}) =>
+  invoke<{ board: Board; item: import("./types").BoardItem; made: boolean }>("fill_board_frame", { boardId, rule, id, x: at.x ?? null, y: at.y ?? null, page: at.page ?? null });
+/** The Grid: one board with a frame for what is running now, each goal under way and each project; asked again, it tops that one up. */
+export const makeTheGrid = () => invoke<{ board: Board; made: boolean }>("make_the_grid");
 export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardChat }>("add_board_card", { boardId, chatId, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Flag, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal } from "lucide-react";
+import { Flag, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useApp } from "@/store/app";
@@ -1530,6 +1530,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     setNote(`Put "${g.title}" on the board`);
   };
+  /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
+  const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number) => {
+    void api.fillBoardFrame(boardId, rule, id, { x: Math.round(x), y: Math.round(y), page: cur.current + 1 })
+      .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
+  };
   /** "N need you": the next card waiting for you, brought into view at reading size, its first button ready for the keyboard. */
   const needAt = useRef(0);
   const nextNeeding = () => {
@@ -2291,6 +2296,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             : A("Connect", Link2, () => connectSel(true), { hint: "Hand it to the chat" })] : []),
           ...(picked.some(askable) ? [A("Ask a new chat about this", MessageSquarePlus, askAbout)] : []),
           ...(one?.t === "goal" && one.goal ? [A("Open the goal", Flag, () => openGoals(one.goal))] : []),
+          ...(one?.t === "frame" && one.fill ? [A("Stop filling this frame", LayoutGrid, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "frame" ? (({ fill: _f, had: _h, ...rest }) => rest)(it) : it))), { hint: "Its cards stay" })] : []),
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
           A("Frame the selection", Frame, frameSel),
@@ -2389,6 +2395,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const recent = [...useApp.getState().chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
     return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}`, pic: () => frameThumb(f) })) }],
       chats: [{ k: "title", text: "Put a chat here" }, { k: "rows", items: recent.length ? recent.map((ch) => A(ch.title || "Untitled chat", MessageSquare, () => putChat(ch.id, c.bx, c.by))) : [A("No chats yet", MessageSquare, () => undefined, { off: true })] }, { k: "title", text: "Or drag one in from the sidebar" }],
+      fills: [{ k: "title", text: "A frame that fills itself" }, { k: "rows", items: [
+        A("What's running now", Activity, () => fillHere("running", null, c.bx, c.by)),
+        ...[...useApp.getState().projects].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12).map((p) => A(p.name || "Untitled project", Folder, () => fillHere("project", p.id, c.bx, c.by))),
+      ] }, { k: "title", text: "New chats join it; cards you move or remove stay as you left them" }],
       goals: [{ k: "title", text: "Show a goal here, in detail" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 12).map((g) => A(g.title || "Untitled goal", Flag, () => putGoal(g, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
@@ -2405,7 +2415,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
         A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
         A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
-        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem]),
+        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem, { label: "A frame that fills itself…", Icon: LayoutGrid, sub: "fills" } as MenuItem]),
         A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
         A("New page here", FileText, () => addPage()),
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),

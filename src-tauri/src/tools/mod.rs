@@ -563,7 +563,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "read"
         | "write" | "edit" | "list_zones" | "change_zone"
         | "spawn_subagent" | "send_subchat_message" | "compete" | "compete_pick"
-        | "update_skill" | "board_write"
+        | "update_skill" | "board_write" | "board_fill"
         | "glob" | "grep"
         | "move_file" | "copy_file" | "create_folder"
         | "compact_context"
@@ -872,6 +872,12 @@ async fn dispatch_inner(
         "board_read" => boards::read(args, db, chat_id, Some(sink.app())).await,
         "gmail_search" | "gmail_read_message" | "calendar_list_events" => crate::google::run_tool(name, args, db, http).await,
         n if always_asks(n) => Ok(run_outward(n, args, chat_id, db, http).await),
+        "board_fill" => {
+            let running = ctx.active_streams.read().await.keys().cloned().collect();
+            let (out, board) = crate::grid::tool(&args, db, &running, chat_id).await?;
+            if let Some(b) = board { crate::commands::boards::announce(sink.app(), &b, false, None); }
+            Ok(out)
+        }
         "board_write" => {
             // In a shared board's room the agent draws on that board only, and never makes another.
             let mut a = args.clone();

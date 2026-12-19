@@ -27,6 +27,7 @@ import {
   Package,
   Users,
   Cable,
+  LayoutGrid,
 } from "lucide-react";
 import { openGoals } from "@/components/Goals/openGoals";
 import { openPacks } from "@/lib/packs";
@@ -44,7 +45,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
-import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
+import { newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
 import { isTauri } from "@tauri-apps/api/core";
@@ -167,6 +168,8 @@ function Palette() {
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
       { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
+      { id: "act:grid", label: "The Grid", detail: "A board of your chats: what's running, each goal and each project, kept up to date", group: "Actions", icon: <LayoutGrid size={14} />,
+        run: go(() => void openTheGrid().catch(reportError("Couldn't make The Grid"))) },
       { id: "act:goal", label: "New goal…", detail: "A multi-day goal: a lead plans, workers do it, you review cards", group: "Actions", icon: <Flag size={14} />,
         run: go(() => openGoals()) },
       { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,
