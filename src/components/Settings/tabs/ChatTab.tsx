@@ -209,6 +209,22 @@ export function ChatTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Goals</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          How many workers a goal that isn't code may run at once, and the free disk space under which no new worker starts (code goals stay at two).
+        </p>
+        <div className="flex flex-wrap items-start gap-6">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--color-text-muted)]">Most workers at once</span>
+            <NumberField value={appSettings.goalMaxWorkers} min={1} max={12} onCommit={(goalMaxWorkers) => setAppSettings({ goalMaxWorkers })} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--color-text-muted)]">Keep free, GB (0: no guard)</span>
+            <NumberField value={appSettings.goalMinFreeGb} min={0} max={1000} onCommit={(goalMinFreeGb) => setAppSettings({ goalMinFreeGb })} />
+          </label>
+        </div>
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Changed files</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           What each turn changed in the chat's folders, including files made by commands.

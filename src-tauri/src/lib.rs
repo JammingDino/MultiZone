@@ -763,6 +763,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::goals::get_goal,
         commands::goals::create_goal,
         commands::goals::pause_goal,
+        commands::goals::goal_changes,
+        commands::goals::apply_goal_changes,
         commands::goals::resume_goal,
         commands::goals::cancel_goal,
         commands::goals::delete_goal,

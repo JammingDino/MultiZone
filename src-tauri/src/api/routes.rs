@@ -167,9 +167,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/guest/board/cursor", "Guest token of a board share only: {x, y, pg?, sel?} → everyone sees the guest's cursor and selection"),
     // Goals (docs/GOALS.md): multi-day code goals a lead plans and workers build in git worktrees
     r("GET", "/api/goals", "Every goal, newest first, with itemsTotal, itemsMerged, openCards and spentUsd"),
-    r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true), kind? (code|general: a goal with no folder is general), finishLine?}. An agent must give capUsd and may not raise it later. Example: {\"description\":\"Tidy the docs\",\"folder\":\"/abs/git/repo\",\"capUsd\":5,\"testCommand\":\"npm test\"}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
+    r("POST", "/api/goals", "Start a goal: {description, folder (a git folder; for kind general an optional folder to work on a private copy of, changed only by POST /api/goals/:id/apply), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2 for code; for a goal that isn't code up to app setting goalMaxWorkers, default 3, max 12), sandboxed? (true), kind? (code|general: a goal with no folder is general), finishLine?}. An agent must give capUsd and may not raise it later. Example: {\"description\":\"Tidy the docs\",\"folder\":\"/abs/git/repo\",\"capUsd\":5,\"testCommand\":\"npm test\"}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
     r("GET", "/api/goals/:id", "One goal: its fields (status planning|running|paused|done|capped|cancelled, goalBranch, note), items (the plan; each with status pending|working|merged|failed|skipped, branch, workDir, chatId (the worker's chat), attempts, note), cards (newest first) and spentUsd/tokens"),
     r("DELETE", "/api/goals/:id", "Cancel a goal if it is live and delete its record (branches and chats are kept; a general goal's results board is kept unless ?deleteBoard=true)"),
+    r("GET", "/api/goals/:id/changes", "A goal that works on a copy of a folder (`folderCopy` true; started as {kind: \"general\", folder}): what its workers changed in the copy against the folder as it was copied: {folder, files, added, removed, patch}. The user's own folder is not touched"),
+    r("POST", "/api/goals/:id/apply", "Apply a folder-copy goal's changes to the user's folder, all or none (a file the user changed since it was copied, which the workers also changed, makes it refuse and write nothing); checkpointed on the lead's chat. The user's own yes: an agent's is refused. {applied: [files]}"),
     r("POST", "/api/goals/:id/pause", "Pause: workers finish the item in hand, nothing new starts, check-ins stop"),
     r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap; the user's to do, an agent's is refused)"),
     r("POST", "/api/goals/:id/cancel", "Cancel: workers stop, worktrees are removed, branches kept"),
@@ -672,6 +674,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("goals::get_goal", Route("GET /api/goals/:id")),
     ("goals::delete_goal", Route("DELETE /api/goals/:id")),
     ("goals::pause_goal", Route("POST /api/goals/:id/pause")),
+    ("goals::goal_changes", Route("GET /api/goals/:id/changes")),
+    ("goals::apply_goal_changes", Route("POST /api/goals/:id/apply")),
     ("goals::resume_goal", Route("POST /api/goals/:id/resume")),
     ("goals::cancel_goal", Route("POST /api/goals/:id/cancel")),
     ("goals::check_in_goal", Route("POST /api/goals/:id/checkin")),
@@ -1675,6 +1679,14 @@ pub async fn get_goal(State(st): State<ApiState>, Path(id): Path<String>) -> Api
 pub async fn delete_goal(State(st): State<ApiState>, Path(id): Path<String>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<StatusCode> {
     commands::goals::delete_goal(st.app.clone(), id, Some(q.get("deleteBoard").is_some_and(|v| v == "true" || v == "1"))).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn goal_changes(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::goal_changes(st.app.clone(), id).await?).into_response())
+}
+
+pub async fn apply_goal_changes(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::apply_goal_changes(st.app.clone(), id).await?).into_response())
 }
 
 pub async fn pause_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {

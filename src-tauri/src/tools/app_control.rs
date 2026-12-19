@@ -136,6 +136,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/boards/") && p.contains("/arrows/") && p.ends_with("/connect") {
         return Some("connecting an arrow into a chat is the user's yes: ask them to right-click it and pick Connect");
     }
+    if p.starts_with("/api/goals/") && p.ends_with("/apply") && method.eq_ignore_ascii_case("POST") {
+        return Some("applying a goal's changes to the user's folder is their yes: ask them to review and Apply on the goal's page");
+    }
     if p.starts_with("/api/goal-cards/") && !method.eq_ignore_ascii_case("GET") {
         return Some("a goal's cards are the user's review: only they rate, tick and answer them");
     }
@@ -364,6 +367,7 @@ mod tests {
         assert!(refusal("POST", "/api/google/connect").unwrap().contains("Google"));
         assert!(refusal("POST", "/api/google/disconnect").is_some());
         assert!(refusal("POST", "/api/goal-cards/c1").unwrap().contains("cards"));
+        assert!(refusal("POST", "/api/goals/g1/apply").unwrap().contains("Apply") && refusal("GET", "/api/goals/g1/changes").is_none());
         assert!(refusal("GET", "/api/google").is_none());
         for p in ["/api/connections/find", "/api/connections/check", "/api/connections/check?x=1#y"] {
             assert!(refusal("POST", p).unwrap().contains("Settings → Connections"), "{p}");

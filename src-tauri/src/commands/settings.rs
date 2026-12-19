@@ -309,6 +309,8 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
         if num(k).is_some_and(|n| n.fract() != 0.0 || !(0.0..=most).contains(&n)) { bad.push(format!("{k} is a whole number from 0 to {most}; 0 is no limit")); }
     }
     if num("gridCardUpdatesPerSecond").is_some_and(|n| !(1.0..=60.0).contains(&n)) { bad.push("gridCardUpdatesPerSecond is between 1 and 60".into()); }
+    if num("goalMaxWorkers").is_some_and(|n| n.fract() != 0.0 || !(1.0..=12.0).contains(&n)) { bad.push("goalMaxWorkers is a whole number from 1 to 12".into()); }
+    if num("goalMinFreeGb").is_some_and(|n| n.fract() != 0.0 || !(0.0..=1000.0).contains(&n)) { bad.push("goalMinFreeGb is a whole number of GB from 0 to 1000; 0 is no guard".into()); }
     if num("gridLiveWindows").is_some_and(|n| n.fract() != 0.0 || !(1.0..=8.0).contains(&n)) { bad.push("gridLiveWindows is a whole number from 1 to 8".into()); }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
     if num("boardHoldDelay").is_some_and(|n| !(200.0..=1500.0).contains(&n)) { bad.push("boardHoldDelay is between 200 and 1500".into()); }

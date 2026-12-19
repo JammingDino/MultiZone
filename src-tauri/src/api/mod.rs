@@ -491,6 +491,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/goals", get(h::list_goals).post(h::create_goal))
         .route("/api/goals/:id", get(h::get_goal).delete(h::delete_goal))
         .route("/api/goals/:id/pause", post(h::pause_goal))
+        .route("/api/goals/:id/changes", get(h::goal_changes))
+        .route("/api/goals/:id/apply", post(h::apply_goal_changes))
         .route("/api/goals/:id/resume", post(h::resume_goal))
         .route("/api/goals/:id/cancel", post(h::cancel_goal))
         .route("/api/goals/:id/checkin", post(h::check_in_goal))
