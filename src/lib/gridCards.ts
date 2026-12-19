@@ -536,5 +536,5 @@ export function autoStates(nodes: AutoNode[], r: TriggerRun | null): Record<stri
 /** An automation frame's size for `n` nodes. Mirrors src-tauri commands/boards.rs auto_size. */
 export function autoSize(n: number): [number, number] {
   const k = Math.max(2, n);
-  return [Math.min(6000, 80 + k * 260 + (k - 1) * 70), 440];
+  return [Math.min(6000, 190 + k * 260 + (k - 1) * 70), 440]; // and room after the last node for "+ Step" and "+ Tick"
 }

@@ -1696,7 +1696,7 @@ pub async fn add_goal(db: &SqlitePool, id: &str, goal: &str, at: &Value) -> AppR
 /// Mirrors src/lib/gridCards.ts autoSize.
 pub fn auto_size(n: usize) -> (f64, f64) {
     let n = n.max(2) as f64;
-    ((80.0 + n * 260.0 + (n - 1.0) * 70.0).min(6000.0), 440.0)
+    ((190.0 + n * 260.0 + (n - 1.0) * 70.0).min(6000.0), 440.0)
 }
 
 /// Puts automation `trigger` on the board as a frame of its nodes (`{t: "auto", trigger, x, y, w, h}`, The Grid step 8): the

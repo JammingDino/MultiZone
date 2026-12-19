@@ -1724,7 +1724,7 @@ html.glass .mz-splash-tile {
 .mz-an-form { pointer-events: auto; display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
 .mz-an-text { flex: 1; min-height: 3em; resize: none; font: 12.5px/1.4 inherit; color: var(--gc-text); background: color-mix(in srgb, var(--gc-edge) 14%, transparent); border: 1px solid var(--gc-edge); border-radius: 6px; padding: 5px 7px; user-select: text; }
 .mz-an-zonepick { font: 12px inherit; color: var(--gc-text); background: var(--gc-fill); border: 1px solid var(--gc-edge); border-radius: 6px; padding: 3px 5px; }
-.mz-an-add { position: absolute; transform: translateY(-50%); display: flex; flex-direction: column; gap: 6px; pointer-events: auto; --gc-edge: color-mix(in srgb, var(--goal-ink) 30%, transparent); --gc-fill: var(--ink-paper, var(--color-bg)); --gc-text: var(--goal-ink); }
+.mz-an-add { position: absolute; transform: translateY(-50%); display: flex; white-space: nowrap; flex-direction: column; gap: 6px; pointer-events: auto; --gc-edge: color-mix(in srgb, var(--goal-ink) 30%, transparent); --gc-fill: var(--ink-paper, var(--color-bg)); --gc-text: var(--goal-ink); }
 .mz-auto-on { pointer-events: auto; cursor: pointer; border: 0; }
 .mz-auto-dots { display: inline-flex; align-items: center; gap: .3em; flex-shrink: 0; }
 .mz-auto-dot { pointer-events: auto; width: .62em; height: .62em; min-width: 8px; min-height: 8px; padding: 0; border: 0; border-radius: 99px; cursor: pointer; background: color-mix(in srgb, var(--goal-ink) 35%, transparent); }
