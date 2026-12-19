@@ -36,7 +36,7 @@ const KINDS: { id: TriggerKind; label: string; fields: string; example: string }
   { id: "imap", label: "New email (IMAP)", fields: "{{from}} {{subject}} {{body}} {{date}}", example: "Summarise this email from {{from}} in two lines: {{subject}}\n\n{{body}}" },
   { id: "gmail", label: "New Gmail message", fields: "{{from}} {{subject}} {{body}} {{snippet}}", example: "Summarise this email from {{from}}: {{subject}}\n\n{{body}}" },
   { id: "github", label: "GitHub issue, PR, label or comment", fields: "{{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}}", example: "A GitHub {{kind}} #{{number}} was opened: {{title}}\n\n{{body}}\n\nDraft a plan to fix it." },
-  { id: "calendar", label: "Google Calendar event", fields: "{{summary}} {{start}} {{location}} {{description}} {{attendees}}", example: "Brief me for \"{{summary}}\" at {{start}}: who is coming and what to prepare." },
+  { id: "calendar", label: "Calendar event", fields: "{{title}} {{start}} {{end}} {{location}} {{description}} (Google also {{attendees}})", example: "Brief me for \"{{summary}}\" at {{start}}: who is coming and what to prepare." },
 ];
 
 function when(ms: number | null | undefined): string {
@@ -50,7 +50,7 @@ function blank(kind: TriggerKind = "folder"): TriggerInput {
     : kind === "imap" ? { host: "", port: 993, tls: true, username: "", folder: "INBOX", from: "", subject: "", pollMinutes: 5 }
     : kind === "gmail" ? { query: "", pollMinutes: 5 }
     : kind === "github" ? { repo: "", event: "issue", label: "", word: "", pollMinutes: 5 }
-    : kind === "calendar" ? { mode: "soon", minutesBefore: 15, calendarId: "primary", pollMinutes: 5 }
+    : kind === "calendar" ? { mode: "soon", minutesBefore: 15, calendarId: "primary", icsUrl: "", pollMinutes: 5 }
     : { public: false };
   return { name: "", kind, prompt: KINDS.find((k) => k.id === kind)!.example, config, steps: [], enabled: true, maxPerHour: 20 };
 }
@@ -64,7 +64,7 @@ function describe(t: Trigger): string {
     case "imap": return `Mail to ${c.username} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;
     case "gmail": return `Gmail matching “${c.query || "anything"}”`;
     case "github": return `GitHub ${c.repo}: ${({ issue: "a new issue", pr: "a new pull request", label: `label “${c.label}” added`, comment: `a comment mentioning “${c.word}”` } as Record<string, string>)[c.event] ?? c.event}`;
-    case "calendar": return c.mode === "new" ? "A calendar event is added" : `${c.minutesBefore} min before an event`;
+    case "calendar": return c.icsUrl ? `${c.minutesBefore} min before each event in a calendar link` : c.mode === "new" ? "A calendar event is added" : `${c.minutesBefore} min before an event`;
   }
 }
 
@@ -367,13 +367,16 @@ export function AutomationsTab() {
           )}
           {draft.kind === "calendar" && (
             <>
-              <Field label="Fire">
+              <Field label="Calendar link or file">
+                <input className={INPUT} value={draft.config.icsUrl ?? ""} onChange={(e) => setConfig({ icsUrl: e.target.value })} placeholder="https://… .ics, or leave empty to use Google" />
+              </Field>
+              {!draft.config.icsUrl && <Field label="Fire">
                 <SettingSelect value={draft.config.mode} onChange={(v) => setConfig({ mode: v })}>
                   <option value="soon">Before an event starts</option>
                   <option value="new">When an event is added</option>
                 </SettingSelect>
-              </Field>
-              {draft.config.mode !== "new" && (
+              </Field>}
+              {(draft.config.icsUrl || draft.config.mode !== "new") && (
                 <Field label="Minutes before">
                   <input type="number" min={1} className={INPUT} value={draft.config.minutesBefore ?? 15} onChange={(e) => setConfig({ minutesBefore: Number(e.target.value) })} />
                 </Field>

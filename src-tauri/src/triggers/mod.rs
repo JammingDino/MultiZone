@@ -17,6 +17,7 @@
 pub mod chain;
 pub mod folder;
 pub mod github;
+pub mod ics;
 pub mod imap;
 pub mod mail;
 pub mod restart;
@@ -203,7 +204,7 @@ fn config_keys(kind: &str) -> &'static [&'static str] {
         "imap" => &["host", "port", "tls", "username", "folder", "from", "subject", "pollMinutes"],
         "gmail" => &["query", "pollMinutes"],
         "github" => &["repo", "event", "label", "word", "pollMinutes"],
-        "calendar" => &["mode", "minutesBefore", "calendarId", "pollMinutes"],
+        "calendar" => &["mode", "minutesBefore", "calendarId", "icsUrl", "pollMinutes"],
         _ => &[],
     }
 }
@@ -286,6 +287,10 @@ pub fn check_config(kind: &str, config: &Value) -> AppResult<Value> {
             o.insert("mode".into(), json!(mode));
             let before = o.get("minutesBefore").and_then(|v| v.as_i64()).unwrap_or(15).clamp(1, 24 * 60);
             o.insert("minutesBefore".into(), json!(before));
+            let ics = s(o, "icsUrl");
+            if !ics.is_empty() {
+                ics::check(o, &ics).map_err(bad)?;
+            }
         }
         _ => return Err(bad(format!("kind must be one of {}", KINDS.join(", ")))),
     }
@@ -398,7 +403,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
 
 /// Where an email trigger signs in. Never through a pack, in or out: a password typed into an automation from someone
 /// else must not go to a server they chose, or unencrypted (the editor doesn't show `tls`).
-const MAIL_SERVER: [&str; 4] = ["host", "port", "tls", "username"];
+const MAIL_SERVER: [&str; 5] = ["host", "port", "tls", "username", "icsUrl"];
 
 /// A trigger as a pack carries it (docs/PACKS.md): no webhook address, mail server, password, account or history.
 pub fn for_pack(t: &Row) -> Value {
@@ -1530,6 +1535,7 @@ async fn poll(app: &AppHandle, t: Row) {
     let result = match t.kind.as_str() {
         "imap" => poll_imap(&db, &t, newest).await,
         "gmail" => crate::google::poll_gmail(app, &t, newest, now).await,
+        "calendar" if t.config()["icsUrl"].as_str().is_some_and(|u| !u.is_empty()) => ics::poll(&app.state::<AppState>().http, &t.config(), &t.state(), now).await,
         "calendar" => crate::google::poll_calendar(app, &t).await,
         "github" => poll_github(app, &db, &t, newest).await,
         _ => return,
@@ -1785,6 +1791,9 @@ mod tests {
         assert!(check_config("schedule", &json!({ "repeat": "daily" })).is_err());
         assert!(check_config("schedule", &json!({ "repeat": "interval", "intervalMinutes": 5 })).is_ok());
         assert_eq!(check_config("calendar", &json!({})).unwrap()["mode"], "soon");
+        let c = check_config("calendar", &json!({ "icsUrl": "https://example.com/a.ics", "mode": "new", "minutesBefore": 20, "pollMinutes": 60 })).unwrap();
+        assert_eq!((c["mode"].clone(), c["pollMinutes"].clone()), (json!("soon"), json!(20)));
+        assert!(check_config("calendar", &json!({ "icsUrl": "nope" })).is_err());
         assert!(check_config("imap", &json!({ "host": "imap.example.com" })).is_err());
         assert_eq!(check_config("imap", &json!({ "host": "h", "username": "u" })).unwrap()["pollMinutes"], 5);
         assert!(check_config("teleport", &json!({})).is_err());

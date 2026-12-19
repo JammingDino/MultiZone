@@ -447,7 +447,7 @@ function onBody(t: Pick<Trigger, "kind" | "config">): string {
     case "schedule": return c.repeat === "interval" ? `Every ${c.intervalMinutes ?? "?"} min` : c.repeat === "weekly" ? `Weekly at ${c.timeOfDay ?? "?"}` : `Daily at ${c.timeOfDay ?? "?"}`;
     case "imap": return [c.username, c.from && `from ${c.from}`, c.subject && `"${c.subject}"`].filter(Boolean).join(" · ");
     case "gmail": return c.query ?? "";
-    case "calendar": return c.mode === "new" ? "A new event" : `${c.minutesBefore ?? 15} min before an event`;
+    case "calendar": return c.icsUrl ? `${c.minutesBefore ?? 15} min before each event` : c.mode === "new" ? "A new event" : `${c.minutesBefore ?? 15} min before an event`;
     case "github": return [c.repo, c.event].filter(Boolean).join(" · ");
     default: return c.public ? "From anywhere" : "From this computer";
   }
