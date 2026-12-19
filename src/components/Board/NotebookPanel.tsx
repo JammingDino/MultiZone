@@ -19,6 +19,11 @@ const asLocal = (ms: number) => { const d = new Date(ms - new Date(ms).getTimezo
 const CONSENT_KEY = "mz.notebook.consentShown";
 /** When an entry was added: its moment in the recording, else the clock time. */
 const when = (e: NotebookEntry) => (e.ms !== null ? clock(e.ms) : new Date(e.at).toTimeString().slice(0, 5));
+/** "1:05" or "1:02:05" as ms; null when it is not a time. */
+export const parseClock = (t: string): number | null => {
+  const m = /^\s*(?:(\d+):)?(\d{1,2}):(\d{2})\s*$/.exec(t);
+  return m ? (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 : null;
+};
 const reading = (e: NotebookEntry) => [e.label, e.value ?? "", e.unit].filter((x) => x !== "").join(" ");
 
 /** A photo from the camera or a file, at most 1600 px across, as a JPEG data URL. */
@@ -180,6 +185,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
   const recs = usePageRecs(), mine = recs.get(notebookId), sent = mine?.sent ?? null;
   const [consent, setConsent] = useState(false);
   const [typed, setTyped] = useState("");
+  const [editing, setEditing] = useState<{ id: string; time: string; label: string; value: string; unit: string } | null>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
   /** The to-do whose "send on" menu is open, with what it can be sent to. */
   const [sendOn, setSendOn] = useState<{ id: string; zones: Zone[]; autos: Trigger[]; zoneId: string; autoId: string; note: string | null } | null>(null);
@@ -268,13 +274,22 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
   const addPhoto = (f: File | undefined) => {
     if (!f) return;
     setError(null);
-    void shrink(f).then((photo) => api.addNotebookEntry(notebookId, { photo, ...(typed.trim() ? { text: typed.trim() } : {}) })).then((n) => { setNb(n); setTyped(""); }).catch(fail);
+    void shrink(f).then((photo) => api.addNotebookEntry(notebookId, { photo, takenAt: f.lastModified, ...(typed.trim() ? { text: typed.trim() } : {}) })).then((n) => { setNb(n); setTyped(""); }).catch(fail);
   };
   /** Confirm a number read off a photo, as it is or as typed over it. */
   const confirm = (e: NotebookEntry) => {
     const t = edits[e.id]?.trim();
     void api.updateNotebookEntry(notebookId, e.id, t && t !== reading(e) ? { text: t } : { confirm: true }).then(setNb).catch(fail);
     setEdits(({ [e.id]: _, ...rest }) => rest);
+  };
+  const startEdit = (e: NotebookEntry) => setEditing({ id: e.id, time: e.ms !== null ? clock(e.ms) : "", label: e.label, value: String(e.value ?? ""), unit: e.unit });
+  const saveEdit = () => {
+    if (!editing) return;
+    const ms = parseClock(editing.time), value = Number(editing.value.replace(",", "."));
+    if (editing.value.trim() === "" || !Number.isFinite(value)) { setError("A reading needs a number."); return; }
+    if (editing.time.trim() && ms === null) { setError("Write the time as 1:05 (minutes and seconds)."); return; }
+    setError(null);
+    void api.updateNotebookEntry(notebookId, editing.id, { label: editing.label, value, unit: editing.unit, ...(ms !== null ? { ms } : {}) }).then((n) => { setNb(n); setEditing(null); }).catch(fail);
   };
   const dropEntry = (e: NotebookEntry) => void api.deleteNotebookEntry(notebookId, e.id).then(setNb).catch(fail);
   const hear = (ms: number) => { const a = player.current; if (!a) return; a.currentTime = ms / 1000; void a.play().catch(() => {}); };
@@ -422,11 +437,25 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
           </div>
           <table className="w-full tabular-nums">
             <tbody>
-              {readings.map((e) => (
+              {readings.map((e) => editing?.id === e.id ? (
+                <tr key={e.id} className="bg-[var(--color-panel-hover)]">
+                  <td colSpan={4} className="p-1">
+                    <form className="flex flex-wrap items-center gap-1" onSubmit={(ev) => { ev.preventDefault(); saveEdit(); }}>
+                      <input aria-label="Time" placeholder="0:00" value={editing.time} onChange={(ev) => setEditing({ ...editing, time: ev.target.value })} className="w-14 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
+                      <input aria-label="What" placeholder="What" value={editing.label} onChange={(ev) => setEditing({ ...editing, label: ev.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
+                      <input aria-label="Number" inputMode="decimal" value={editing.value} onChange={(ev) => setEditing({ ...editing, value: ev.target.value })} className="w-16 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
+                      <input aria-label="Unit" placeholder="Unit" value={editing.unit} onChange={(ev) => setEditing({ ...editing, unit: ev.target.value })} className="w-12 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
+                      <button type="submit" title="Save" className="rounded p-1 hover:text-[var(--color-accent)]"><Check size={13} /></button>
+                      <button type="button" title="Cancel" onClick={() => setEditing(null)} className="rounded p-1 hover:text-[var(--color-accent)]"><X size={13} /></button>
+                    </form>
+                  </td>
+                </tr>
+              ) : (
                 <tr key={e.id} onClick={() => { if (audio && e.ms !== null) hear(e.ms); }} title={audio && e.ms !== null ? "Hear this moment" : undefined} className={audio && e.ms !== null ? "cursor-pointer hover:bg-[var(--color-panel-hover)]" : ""}>
                   <td className="w-12 px-1 text-[var(--color-text-muted)]">{when(e)}</td>
                   <td className="px-1">{e.label || "-"}</td>
                   <td className="px-1 text-right font-medium">{e.value} {e.unit}</td>
+                  <td className="w-6 px-0.5"><button type="button" title="Change the time or number" aria-label="Edit reading" onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Pencil size={12} /></button></td>
                 </tr>
               ))}
             </tbody>

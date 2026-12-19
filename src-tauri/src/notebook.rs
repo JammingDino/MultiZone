@@ -324,16 +324,64 @@ pub fn parse_reading(text: &str) -> Option<(String, f64, String)> {
     Some((label, value, unit))
 }
 
-/// The vision model's answer: JSON `{label, value, unit}` (value a number or "12.3"; null when it could not read
-/// one), else words as `parse_reading` reads them.
-pub fn parse_vision(reply: &str) -> Option<(String, f64, String)> {
+/// The vision model's answer: JSON `{label, value, unit}`, or a list of them (or `{readings: [...]}`) when the
+/// display shows several numbers; value a number or "12.3", null when it could not read one. Else words as
+/// `parse_reading` reads them (one).
+pub fn parse_vision_all(reply: &str) -> Vec<(String, f64, String)> {
     let reply = crate::project_setup::after_thinking(reply);
-    if let Some(v) = reply.find('{').zip(reply.rfind('}')).and_then(|(a, b)| reply.get(a..=b)).and_then(|j| serde_json::from_str::<Value>(j).ok()) {
+    let json = [('[', ']'), ('{', '}')].iter().find_map(|(o, c)| reply.find(*o).zip(reply.rfind(*c)).and_then(|(a, b)| reply.get(a..=b)).and_then(|j| serde_json::from_str::<Value>(j).ok()));
+    let Some(v) = json else { return reply.lines().find_map(parse_reading).into_iter().collect() };
+    let items = match (&v, v["readings"].as_array()) { (_, Some(a)) => a.clone(), (Value::Array(a), _) => a.clone(), _ => vec![v.clone()] };
+    items.iter().filter_map(|v| {
         let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
-        let value = v["value"].as_f64().or_else(|| v["value"].as_str().and_then(parse_reading).map(|r| r.1));
-        return value.map(|n| (s("label"), n, s("unit")));
+        let value = v["value"].as_f64().or_else(|| v["value"].as_str().and_then(parse_reading).map(|r| r.1))?;
+        Some((s("label"), value, s("unit")))
+    }).collect()
+}
+
+/// The first number the vision model read (see `parse_vision_all`).
+pub fn parse_vision(reply: &str) -> Option<(String, f64, String)> { parse_vision_all(reply).into_iter().next() }
+
+/// Units said as words become their symbols, with what they measure when nothing else says.
+const SPOKEN_UNITS: &[(&str, &str, &str)] = &[
+    ("millivolts?", "mV", "Voltage"), ("volts?", "V", "Voltage"), ("milliamp(?:ere)?s?", "mA", "Current"), ("amp(?:ere)?s?", "A", "Current"),
+    ("kilo-?ohms?", "kΩ", "Resistance"), ("ohms?", "Ω", "Resistance"), ("watts?", "W", "Power"), ("kilohertz", "kHz", "Frequency"), ("hertz", "Hz", "Frequency"),
+    ("rpm", "rpm", "Speed"), ("percent", "%", ""), ("degrees? celsius|degrees? c|celsius", "°C", "Temperature"), ("degrees? fahrenheit", "°F", "Temperature"),
+    ("psi", "psi", "Pressure"), ("bar", "bar", "Pressure"), ("kilograms?", "kg", "Weight"), ("grams?", "g", "Weight"), ("millilit(?:re|er)s?", "mL", "Volume"), ("lit(?:re|er)s?", "L", "Volume"),
+];
+
+/// Readings said aloud in one line of the transcript: "pH 7.2", "14.3 volts", "twelve point five"-style words are
+/// not understood (the transcriber writes digits). A bare number with no unit word is not a reading.
+pub fn spoken_readings(text: &str) -> Vec<(String, f64, String)> {
+    let num = r"([-−]?\d+(?:[.,]\d+)?)";
+    let mut found: Vec<(usize, (String, f64, String))> = vec![];
+    let n = |s: &str| s.replace('−', "-").replace(',', ".").parse::<f64>().ok();
+    for c in regex::Regex::new(&format!(r"(?i)\bph\s*(?:is|of|at|was)?\s*{num}")).unwrap().captures_iter(text) {
+        if let Some(v) = n(&c[1]) { found.push((c.get(0).unwrap().start(), ("pH".into(), v, String::new()))); }
     }
-    reply.lines().find_map(parse_reading)
+    for (words, sym, label) in SPOKEN_UNITS {
+        for c in regex::Regex::new(&format!(r"(?i)(?:^|[^\w.,]){num}\s*(?:{words})\b")).unwrap().captures_iter(text) {
+            if let Some(v) = n(&c[1]) { found.push((c.get(1).unwrap().start(), (label.to_string(), v, sym.to_string()))); }
+        }
+    }
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|f| f.1).collect()
+}
+
+/// The readings said in the transcript, each at the moment of its line (ids `say-…`, so a new transcript replaces them).
+pub fn spoken_entries(segs: &[Seg], now: i64) -> Vec<Entry> {
+    segs.iter().flat_map(|s| spoken_readings(&s.text).into_iter().enumerate().map(move |(i, (label, v, unit))| {
+        let mut e = Entry { id: format!("say-{}-{i}", s.start), at: now, ms: Some(s.start), photo: false, label, value: Some(v), unit, text: String::new(), state: "ok".into(), note: Some("said aloud".into()) };
+        e.text = e.reading();
+        e
+    })).collect()
+}
+
+/// The moment (ms into the recording) a photo taken at `taken_at` (ms since 1970) falls at, when it was taken
+/// during the recording that began at `rec_started_at` and lasted `audio_ms`; none otherwise.
+pub fn moment_taken(taken_at: i64, rec_started_at: Option<i64>, audio_ms: Option<i64>) -> Option<i64> {
+    let ms = taken_at - rec_started_at?;
+    (ms >= 0 && audio_ms.is_none_or(|a| ms <= a + 2000)).then_some(ms)
 }
 
 /// Where something added at `now` falls in the recording: where the caller says, else, while recording, the
@@ -788,7 +836,8 @@ pub fn sweep(app: &AppHandle) {
 const MAX_PHOTO_CHARS: usize = 16 * 1024 * 1024;
 const VISION_PROMPT: &str = "You read the number shown on an instrument's display in a photo (a multimeter, a gauge, a scale, a screen). \
 Answer with ONLY a JSON object: {\"label\": \"what it measures, e.g. Voltage, Current, pH, Temperature\", \"value\": the number exactly as shown, \
-\"unit\": \"its unit as shown, e.g. V, mA, °C, or empty\"}. If the display shows no number you can read, answer {\"value\": null}. [notebook-vision]";
+\"unit\": \"its unit as shown, e.g. V, mA, °C, or empty\"}. If the display shows several numbers, answer a JSON list of those objects, one for each. \
+If the display shows no number you can read, answer {\"value\": null}. [notebook-vision]";
 
 /// The confirmed readings for the write-up, one a line, at their moment.
 fn readings_for_prompt(entries: &[Entry]) -> String {
@@ -852,7 +901,7 @@ async fn changed(app: &AppHandle, id: &str) -> AppResult<Notebook> {
     Ok(nb)
 }
 
-/// `{text?: "pH 7.2", photo?: a data URL, label?, value?, unit?, ms?, read?}`: a reading, a photo, or both,
+/// `{text?: "pH 7.2", photo?: a data URL, label?, value?, unit?, ms?, takenAt?, read?}`: a reading, a photo, or both,
 /// stamped now (and with its moment while recording, or at `ms`). A photo without a number is read by the
 /// vision model (unless `read: false`), and the number waits for the user to confirm it.
 pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook> {
@@ -868,7 +917,8 @@ pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
         return Err(AppError::Invalid("give a reading as {text: \"pH 7.2\"}, a photo as {photo: a data URL}, or both".into()));
     }
     let now = now_ts();
-    let mut e = Entry { id: new_id(), at: now, ms: stamp(now, nb.rec_started_at, nb.status == "recording", v["ms"].as_i64()), photo: photo.is_some(), label: String::new(), value: None, unit: String::new(), text: text.clone(), state: "ok".into(), note: None };
+    let taken = v["takenAt"].as_i64().filter(|t| *t > 0 && *t <= now);
+    let mut e = Entry { id: new_id(), at: taken.unwrap_or(now), ms: stamp(now, nb.rec_started_at, nb.status == "recording", v["ms"].as_i64().or_else(|| taken.and_then(|t| moment_taken(t, nb.rec_started_at, (nb.status != "recording").then_some(nb.audio_ms).filter(|a| *a > 0))))), photo: photo.is_some(), label: String::new(), value: None, unit: String::new(), text: text.clone(), state: "ok".into(), note: None };
     if !text.is_empty() {
         match parse_reading(&text) {
             Some((l, n, u)) => { e.label = l; e.value = Some(n); e.unit = u; }
@@ -971,9 +1021,19 @@ fn start_reading(app: &AppHandle, id: &str, eid: &str) {
         }.await;
         let r = edit_entries(&st.db, &id, |es| {
             let Some(e) = es.iter_mut().find(|e| e.id == eid && e.state == "reading") else { return Ok(()) }; // deleted or edited meanwhile
-            match got.as_deref().map(parse_vision) {
-                Ok(Some((l, n, u))) => { (e.label, e.value, e.unit, e.state) = (l, Some(n), u, "check".into()); e.text = e.reading(); }
-                Ok(None) => { e.state = "failed".into(); e.note = Some("no number could be read off the photo: type it".into()); }
+            match got.as_deref().map(parse_vision_all) {
+                Ok(all) if !all.is_empty() => {
+                    let mut all = all.into_iter();
+                    let (l, n, u) = all.next().unwrap();
+                    (e.label, e.value, e.unit, e.state) = (l, Some(n), u, "check".into());
+                    e.text = e.reading();
+                    let (at, ms) = (e.at, e.ms);
+                    // The rest of the numbers on the display: one entry each, at the photo's moment, to check.
+                    let more: Vec<Entry> = all.map(|(label, n, unit)| { let mut x = Entry { id: new_id(), at, ms, photo: false, label, value: Some(n), unit, text: String::new(), state: "check".into(), note: Some("read off the same photo".into()) }; x.text = x.reading(); x }).collect();
+                    let pos = es.iter().position(|x| x.id == eid).unwrap() + 1;
+                    es.splice(pos..pos, more);
+                }
+                Ok(_) => { e.state = "failed".into(); e.note = Some("no number could be read off the photo: type it".into()); }
                 Err(err) => { e.state = "failed".into(); e.note = Some(format!("reading the photo failed: {err}")); }
             }
             Ok(())
@@ -1124,6 +1184,8 @@ async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
         for (s, who) in segs.iter_mut().zip(diarise::speakers_for(&prints)) { s.speaker = who; }
     }
     save_segments(db, id, &segs).await?;
+    let said = spoken_entries(&segs, now_ts());
+    edit_entries(db, id, |es| { es.retain(|e| !e.id.starts_with("say-")); es.extend(said); Ok(()) }).await?;
     render(app, id).await?;
     write_up(app, id).await
 }
@@ -1245,8 +1307,8 @@ pub async fn start_notebook_recording(app: AppHandle, notebook_id: String, devic
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn add_notebook_entry(app: AppHandle, notebook_id: String, text: Option<String>, photo: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, read: Option<bool>) -> AppResult<Notebook> {
-    add_entry(&app, &notebook_id, &obj(&[("text", json!(text)), ("photo", json!(photo)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("read", json!(read))])).await
+pub async fn add_notebook_entry(app: AppHandle, notebook_id: String, text: Option<String>, photo: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, taken_at: Option<i64>, read: Option<bool>) -> AppResult<Notebook> {
+    add_entry(&app, &notebook_id, &obj(&[("text", json!(text)), ("photo", json!(photo)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("takenAt", json!(taken_at)), ("read", json!(read))])).await
 }
 
 /// shortcut: from the window a null `value` or `ms` reads as not given (the panel never clears them); the HTTP route takes null.
@@ -1469,6 +1531,39 @@ mod tests {
         assert_eq!(parse_vision("{\"value\": null}"), None);
         assert_eq!(parse_vision("<think>hm</think>The display reads 4.98 V"), Some(("The display reads".into(), 4.98, "V".into())));
         assert_eq!(parse_vision("I can't read it."), None);
+    }
+
+    #[test]
+    fn readings_said_aloud_become_readings_with_symbols() {
+        let r = |t: &str| spoken_readings(t).into_iter().map(|(l, v, u)| format!("{l}|{v}|{u}")).collect::<Vec<_>>();
+        assert_eq!(r("The pH is 7.2 now."), ["pH|7.2|"]);
+        assert_eq!(r("Okay, 14.3 volts across it"), ["Voltage|14.3|V"]);
+        assert_eq!(r("pH 7,2 and then 23.5 degrees Celsius"), ["pH|7.2|", "Temperature|23.5|°C"]);
+        assert_eq!(r("about 20 milliamps and 3 percent"), ["Current|20|mA", "|3|%"]);
+        assert!(r("we met 3 people at 5 o'clock, phase 2").is_empty(), "a number with no unit word is not a reading");
+        assert!(r("version 1.4 volts").len() == 1 && r("a 12 grammar book").is_empty(), "whole words only");
+        let segs = [Seg { start: 4000, end: 6000, speaker: 0, text: "pH 7.2 and 14.3 volts".into(), label: None }];
+        let es = spoken_entries(&segs, 9);
+        assert_eq!((es.len(), es[0].ms, es[1].id.as_str(), es[1].reading()), (2, Some(4000), "say-4000-1", "Voltage 14.3 V".to_string()));
+        assert!(es.iter().all(Entry::is_reading));
+    }
+
+    #[test]
+    fn a_photo_taken_during_the_recording_lands_at_its_taken_time() {
+        assert_eq!(moment_taken(15_000, Some(10_000), Some(60_000)), Some(5_000));
+        assert_eq!(moment_taken(15_000, Some(10_000), None), Some(5_000));
+        assert_eq!(moment_taken(9_000, Some(10_000), Some(60_000)), None, "before it began");
+        assert_eq!(moment_taken(80_000, Some(10_000), Some(60_000)), None, "after it ended");
+        assert_eq!(moment_taken(15_000, None, None), None);
+    }
+
+    #[test]
+    fn several_numbers_on_one_display_are_all_read() {
+        let all = parse_vision_all("[{\"label\":\"Voltage\",\"value\":12.3,\"unit\":\"V\"},{\"label\":\"Current\",\"value\":\"1.5\",\"unit\":\"A\"},{\"value\":null}]");
+        assert_eq!(all, vec![("Voltage".to_string(), 12.3, "V".to_string()), ("Current".to_string(), 1.5, "A".to_string())]);
+        assert_eq!(parse_vision_all("{\"readings\":[{\"value\":1},{\"value\":2}]}").len(), 2);
+        assert_eq!(parse_vision_all("{\"value\": null}").len(), 0);
+        assert_eq!(parse_vision_all("reads 4.98 V").len(), 1);
     }
 
     #[test]
