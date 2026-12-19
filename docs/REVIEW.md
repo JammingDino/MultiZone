@@ -171,6 +171,7 @@ All in 0.23.8 unless it says otherwise.
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
+- T105: Calendar automations now read time zones and monthly and yearly repeats properly. A time with a zone name in the feed (for example Auckland or New York) now becomes the right moment, even across daylight-saving changes, instead of being read as this computer's zone. Monthly repeats (by day of the month, last day, or like "second Tuesday" and "last Friday") and yearly repeats (with chosen months) work with interval, count, until, skipped days and moved ones, as daily and weekly already did. A feed that is too big is now stopped while it downloads. Adds one library (chrono-tz, the zone list). Not checked: a real Google, iCloud or Outlook feed, the zone list on Windows, hourly repeats and "nth of the set" rules (ignored) (20 Dec)
 
 ## 4. You okayed these
 

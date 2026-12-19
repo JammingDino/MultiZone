@@ -187,6 +187,7 @@ async-stream = "0.3"
 # OCR fallback for vision-incapable models (0.4.0); pure Rust, so the phone keeps it.
 ocrs = "0.12"
 rten = "0.24"
+chrono-tz = "0.10"
 
 # ─── Desktop only ────────────────────────────────────────────────────────────
 # BoringSSL (wreq), the microphone (cpal) and the window plugins.

@@ -2,13 +2,18 @@
 //! starts `minutesBefore` an event begins. No sign-in. Each event fires once,
 //! remembered as `uid@start` (a repeating event by occurrence).
 //!
-//! shortcut: a TZID is read as this computer's time zone (no zone database is
-//! installed); only FREQ=DAILY and WEEKLY repeat (INTERVAL, COUNT, UNTIL, BYDAY,
-//! EXDATE); upgrade with chrono-tz and more of RRULE if feeds need it.
+//! A TZID names a zone (chrono-tz database), so the instant is right across
+//! daylight-saving changes; an unknown name is read as this computer's zone.
+//! DAILY, WEEKLY, MONTHLY and YEARLY repeat (INTERVAL, COUNT, UNTIL, BYDAY with
+//! ordinals, BYMONTHDAY, BYMONTH, EXDATE, RECURRENCE-ID).
+//!
+//! shortcut: BYSETPOS, BYWEEKNO, BYYEARDAY and hourly repeats are ignored; a
+//! yearly BYDAY with no BYMONTH is read inside the start month.
 
 use super::Found;
 use crate::error::{AppError, AppResult};
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeZone};
+use chrono_tz::Tz;
 use serde_json::{json, Value};
 
 const MAX_BYTES: usize = 8 << 20;
@@ -28,16 +33,27 @@ pub struct Event {
     replaces: Option<i64>,
     cancelled: bool,
     local_start: Option<NaiveDateTime>,
-    utc: bool,
+    zone: Zone,
+}
+
+/// Where a wall-clock time is read: this computer, UTC, or a named zone.
+#[derive(Debug, Default, Clone, Copy)]
+enum Zone {
+    #[default]
+    Local,
+    Utc,
+    Named(Tz),
 }
 
 #[derive(Debug, Clone, Default)]
 struct Rule {
-    weekly: bool,
+    freq: char, // d, w, m, y
     interval: i64,
     count: Option<usize>,
     until: Option<i64>,
-    days: Vec<u32>, // 0 = Monday
+    days: Vec<(i32, u32)>, // (ordinal or 0, weekday with 0 = Monday)
+    month_days: Vec<i32>,
+    months: Vec<u32>,
 }
 
 /// Lines with their folds undone (a line starting with space or tab continues the one before).
@@ -67,10 +83,23 @@ fn unescape(v: &str) -> String {
     out
 }
 
-fn to_ms(n: NaiveDateTime, utc: bool) -> i64 {
-    if utc { return n.and_utc().timestamp_millis() }
+fn at_zone<T: TimeZone>(z: &T, n: NaiveDateTime) -> i64 {
     // A time that does not exist (the clocks went forward) is read an hour later.
-    Local.from_local_datetime(&n).earliest().or_else(|| Local.from_local_datetime(&(n + chrono::Duration::hours(1))).earliest()).map(|d| d.timestamp_millis()).unwrap_or(0)
+    z.from_local_datetime(&n).earliest().or_else(|| z.from_local_datetime(&(n + chrono::Duration::hours(1))).earliest()).map(|d| d.timestamp_millis()).unwrap_or(0)
+}
+
+fn to_ms(n: NaiveDateTime, zone: Zone) -> i64 {
+    match zone {
+        Zone::Utc => n.and_utc().timestamp_millis(),
+        Zone::Local => at_zone(&Local, n),
+        Zone::Named(tz) => at_zone(&tz, n),
+    }
+}
+
+/// The zone of a date-time property: `Z` means UTC, else a known TZID, else this computer.
+fn zone_of(utc: bool, params: &[&str]) -> Zone {
+    if utc { return Zone::Utc }
+    params.iter().find_map(|p| p.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("TZID"))).and_then(|(_, v)| v.trim_matches('"').parse::<Tz>().ok()).map_or(Zone::Local, Zone::Named)
 }
 
 /// `20261224`, `20261224T090000`, `20261224T090000Z` → (local time, is UTC, is a whole day).
@@ -85,23 +114,26 @@ fn when(v: &str) -> Option<(NaiveDateTime, bool, bool)> {
 
 fn rule(v: &str) -> Option<Rule> {
     let mut r = Rule { interval: 1, ..Default::default() };
-    let mut freq = "";
+    let mut freq = ' ';
     for p in v.split(';') {
         let Some((k, val)) = p.split_once('=') else { continue };
         match k.to_ascii_uppercase().as_str() {
-            "FREQ" => freq = if val.eq_ignore_ascii_case("DAILY") { "d" } else if val.eq_ignore_ascii_case("WEEKLY") { "w" } else { "" },
+            "FREQ" => freq = match val.to_ascii_uppercase().as_str() { "DAILY" => 'd', "WEEKLY" => 'w', "MONTHLY" => 'm', "YEARLY" => 'y', _ => ' ' },
             "INTERVAL" => r.interval = val.parse::<i64>().unwrap_or(1).max(1),
             "COUNT" => r.count = val.parse().ok(),
-            "UNTIL" => r.until = when(val).map(|(n, u, d)| if d { to_ms(n + chrono::Duration::days(1), false) } else { to_ms(n, u) }),
+            "UNTIL" => r.until = when(val).map(|(n, u, d)| if d { to_ms(n + chrono::Duration::days(1), Zone::Local) } else { to_ms(n, if u { Zone::Utc } else { Zone::Local }) }),
             "BYDAY" => r.days = val.split(',').filter_map(|d| {
-                // Ordinals ("1MO") are read as plain days.
-                ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].iter().position(|n| d.to_ascii_uppercase().ends_with(n)).map(|i| i as u32)
+                let d = d.trim().to_ascii_uppercase();
+                let wd = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].iter().position(|n| d.ends_with(n))? as u32;
+                Some((d[..d.len() - 2].parse().unwrap_or(0), wd))
             }).collect(),
+            "BYMONTHDAY" => r.month_days = val.split(',').filter_map(|d| d.trim().parse().ok()).filter(|d| *d != 0).collect(),
+            "BYMONTH" => r.months = val.split(',').filter_map(|d| d.trim().parse().ok()).collect(),
             _ => {}
         }
     }
-    r.weekly = freq == "w";
-    (!freq.is_empty()).then_some(r)
+    r.freq = freq;
+    (freq != ' ').then_some(r)
 }
 
 pub fn parse(text: &str) -> Vec<Event> {
@@ -111,7 +143,10 @@ pub fn parse(text: &str) -> Vec<Event> {
         let Some((head, val)) = line.split_once(':') else { continue };
         let mut parts = head.split(';');
         let name = parts.next().unwrap_or("").to_ascii_uppercase();
-        let date_only = parts.any(|p| p.eq_ignore_ascii_case("VALUE=DATE"));
+        let params: Vec<&str> = parts.collect();
+        let date_only = params.iter().any(|p| p.eq_ignore_ascii_case("VALUE=DATE"));
+        // (ms, zone) of a date-time value in this property's zone.
+        let ms_of = |v: &str| when(v).map(|(n, u, _)| to_ms(n, zone_of(u, &params)));
         match (name.as_str(), &mut cur) {
             ("BEGIN", _) if val.eq_ignore_ascii_case("VEVENT") => cur = Some(Event::default()),
             ("END", _) if val.eq_ignore_ascii_case("VEVENT") => {
@@ -127,31 +162,90 @@ pub fn parse(text: &str) -> Vec<Event> {
             ("STATUS", Some(e)) => e.cancelled = val.trim().eq_ignore_ascii_case("CANCELLED"),
             ("DTSTART", Some(e)) => {
                 if let Some((n, utc, day)) = when(val) {
-                    (e.local_start, e.utc, e.all_day, e.start) = (Some(n), utc, day || date_only, to_ms(n, utc));
+                    let z = zone_of(utc, &params);
+                    (e.local_start, e.zone, e.all_day, e.start) = (Some(n), z, day || date_only, to_ms(n, z));
                 }
             }
-            ("DTEND", Some(e)) => e.end = when(val).map(|(n, u, _)| to_ms(n, u)),
+            ("DTEND", Some(e)) => e.end = ms_of(val),
             ("RRULE", Some(e)) => e.rule = rule(val),
-            ("EXDATE", Some(e)) => e.exdates.extend(val.split(',').filter_map(when).map(|(n, u, _)| to_ms(n, u))),
-            ("RECURRENCE-ID", Some(e)) => e.replaces = when(val).map(|(n, u, _)| to_ms(n, u)),
+            ("EXDATE", Some(e)) => e.exdates.extend(val.split(',').filter_map(ms_of)),
+            ("RECURRENCE-ID", Some(e)) => e.replaces = ms_of(val),
             _ => {}
         }
     }
     out
 }
 
+fn month_len(y: i32, m: u32) -> u32 {
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    NaiveDate::from_ymd_opt(ny, nm, 1).and_then(|d| d.pred_opt()).map_or(28, |d| d.day())
+}
+
+/// The days of one month a MONTHLY/YEARLY rule picks, in order.
+fn month_dates(r: &Rule, y: i32, m: u32, first_day: u32) -> Vec<NaiveDate> {
+    let len = month_len(y, m) as i32;
+    let wd = |d: u32| NaiveDate::from_ymd_opt(y, m, d).map_or(7, |x| x.weekday().num_days_from_monday());
+    let mut days: Vec<u32> = if !r.month_days.is_empty() {
+        let mut v: Vec<u32> = r.month_days.iter().map(|&d| if d > 0 { d } else { len + d + 1 }).filter(|d| (1..=len).contains(d)).map(|d| d as u32).collect();
+        v.retain(|d| r.days.is_empty() || r.days.iter().any(|&(_, w)| w == wd(*d)));
+        v
+    } else if !r.days.is_empty() {
+        let mut v = Vec::new();
+        for &(n, w) in &r.days {
+            let all: Vec<u32> = (1..=len as u32).filter(|&d| wd(d) == w).collect();
+            match n {
+                0 => v.extend(all),
+                n if n > 0 => v.extend(all.get(n as usize - 1)),
+                n => v.extend(all.len().checked_sub(n.unsigned_abs() as usize).and_then(|i| all.get(i))),
+            }
+        }
+        v
+    } else if (first_day as i32) <= len { vec![first_day] } else { vec![] };
+    days.sort_unstable();
+    days.dedup();
+    days.into_iter().filter_map(|d| NaiveDate::from_ymd_opt(y, m, d)).collect()
+}
+
 /// Every start of this event up to `to` (ms), repeats included.
 fn starts(e: &Event, to: i64) -> Vec<i64> {
     let (Some(first), Some(r)) = (e.local_start, &e.rule) else { return vec![e.start] };
-    let wd0 = first.weekday().num_days_from_monday();
-    let days: Vec<u32> = if r.days.is_empty() && r.weekly { vec![wd0] } else { r.days.clone() };
     let mut out = Vec::new();
+    let done = |ms: i64, out: &Vec<i64>| ms > to || r.until.is_some_and(|u| ms > u) || r.count.is_some_and(|c| out.len() >= c);
+    if r.freq == 'm' || r.freq == 'y' {
+        let step = if r.freq == 'y' { 12 } else { 1 } * r.interval;
+        let base = first.year() as i64 * 12 + first.month0() as i64;
+        for k in 0..20_000i64 {
+            let idx = base + k * step;
+            let (y, m0) = ((idx / 12) as i32, (idx % 12) as u32);
+            let period = NaiveDate::from_ymd_opt(y, if r.freq == 'y' { 1 } else { m0 + 1 }, 1).unwrap().and_time(first.time());
+            if y > 9000 || done(to_ms(period, e.zone), &Vec::new()) { break }
+            let mut months: Vec<u32> = match (r.freq, r.months.is_empty()) {
+                ('y', true) => vec![first.month()],
+                ('y', false) => r.months.clone(),
+                (_, true) => vec![m0 + 1],
+                (_, false) => r.months.iter().copied().filter(|&m| m == m0 + 1).collect(),
+            };
+            months.sort_unstable();
+            for m in months {
+                for d in month_dates(r, y, m, first.day()) {
+                    let n = d.and_time(first.time());
+                    if n < first { continue }
+                    let ms = to_ms(n, e.zone);
+                    if done(ms, &out) { return out }
+                    out.push(ms);
+                }
+            }
+        }
+        return out;
+    }
+    let wd0 = first.weekday().num_days_from_monday();
+    let days: Vec<u32> = if r.days.is_empty() && r.freq == 'w' { vec![wd0] } else { r.days.iter().map(|d| d.1).collect() };
     for d in 0..100_000i64 {
         let n = first + chrono::Duration::days(d);
-        let ms = to_ms(n, e.utc);
-        if ms > to || r.until.is_some_and(|u| ms > u) || r.count.is_some_and(|c| out.len() >= c) { break }
+        let ms = to_ms(n, e.zone);
+        if done(ms, &out) { break }
         let wd = n.weekday().num_days_from_monday();
-        let in_step = if r.weekly { (d + wd0 as i64) / 7 % r.interval == 0 } else { d % r.interval == 0 };
+        let in_step = if r.freq == 'w' { (d + wd0 as i64) / 7 % r.interval == 0 } else { d % r.interval == 0 };
         if in_step && (days.is_empty() || days.contains(&wd)) {
             out.push(ms);
         }
@@ -183,6 +277,10 @@ pub fn due(events: &[Event], now: i64, ahead: i64, fired: &mut Vec<String>) -> V
     found.into_iter().map(|(_, key, v)| { fired.insert(0, key); (v[0].as_str().unwrap_or("").to_string(), v[1].clone()) }).collect()
 }
 
+fn too_big() -> AppError {
+    AppError::Other("That isn't a calendar (ICS) feed, or it is too big.".into())
+}
+
 /// The feed's text from a link or a file path.
 pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
     let src = src.trim();
@@ -192,13 +290,25 @@ pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
         if !r.status().is_success() {
             return Err(AppError::Other(format!("The calendar link said {}.", r.status())));
         }
-        r.text().await.map_err(|e| AppError::Other(format!("The calendar link broke off: {e}")))?
+        if r.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
+            return Err(too_big());
+        }
+        let mut r = r;
+        let mut buf = Vec::new();
+        while let Some(c) = r.chunk().await.map_err(|e| AppError::Other(format!("The calendar link broke off: {e}")))? {
+            buf.extend_from_slice(&c);
+            if buf.len() > MAX_BYTES { return Err(too_big()) }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
     } else {
-        let bytes = tokio::fs::read(src.trim_start_matches("file://")).await.map_err(|e| AppError::Other(format!("Can't read the calendar file: {e}")))?;
-        String::from_utf8_lossy(&bytes).into_owned()
+        use tokio::io::AsyncReadExt;
+        let f = tokio::fs::File::open(src.trim_start_matches("file://")).await.map_err(|e| AppError::Other(format!("Can't read the calendar file: {e}")))?;
+        let mut buf = Vec::new();
+        f.take(MAX_BYTES as u64 + 1).read_to_end(&mut buf).await.map_err(|e| AppError::Other(format!("Can't read the calendar file: {e}")))?;
+        String::from_utf8_lossy(&buf).into_owned()
     };
     if text.len() > MAX_BYTES || !text.contains("BEGIN:VCALENDAR") {
-        return Err(AppError::Other("That isn't a calendar (ICS) feed, or it is too big.".into()));
+        return Err(too_big());
     }
     Ok(text)
 }
@@ -233,7 +343,7 @@ mod tests {
 
     fn ms(s: &str) -> i64 {
         let (n, u, _) = when(s).unwrap();
-        to_ms(n, u)
+        to_ms(n, if u { Zone::Utc } else { Zone::Local })
     }
 
     #[test]
@@ -263,7 +373,71 @@ mod tests {
         let w = s(&one("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=3", "")[0]);
         assert_eq!(w, vec![ms("20300107T090000Z"), ms("20300109T090000Z"), ms("20300121T090000Z")]);
         assert_eq!(s(&one("FREQ=WEEKLY;COUNT=2", "")[0])[1], ms("20300114T090000Z"));
-        assert_eq!(s(&one("FREQ=MONTHLY", "")[0]).len(), 1);
+    }
+
+    fn tz(zone: &str, start: &str, rrule: &str, extra: &str) -> Event {
+        parse(&format!("BEGIN:VEVENT\nUID:z\nDTSTART;TZID={zone}:{start}\nRRULE:{rrule}\n{extra}\nEND:VEVENT")).remove(0)
+    }
+
+    fn utc(s: &str) -> i64 {
+        ms(&format!("{s}Z"))
+    }
+
+    #[test]
+    fn a_named_zone_gives_the_right_instant_across_a_dst_change() {
+        // Auckland is UTC+13 in January (summer), +12 in July; New York -5 / -4.
+        let e = parse("BEGIN:VEVENT\nUID:a\nDTSTART;TZID=Pacific/Auckland:20300115T090000\nEND:VEVENT\nBEGIN:VEVENT\nUID:b\nDTSTART;TZID=Pacific/Auckland:20300715T090000\nEND:VEVENT\nBEGIN:VEVENT\nUID:c\nDTSTART;TZID=\"America/New_York\":20300715T090000\nEND:VEVENT");
+        assert_eq!(e[0].start, utc("20300114T200000"));
+        assert_eq!(e[1].start, utc("20300714T210000"));
+        assert_eq!(e[2].start, utc("20300715T130000"));
+        // A daily 09:00 New York event keeps 09:00 local over the US change (10 Mar 2030): -5 then -4.
+        let d = starts(&tz("America/New_York", "20300309T090000", "FREQ=DAILY;COUNT=3", ""), utc("20301231T000000"));
+        assert_eq!(d, vec![utc("20300309T140000"), utc("20300310T130000"), utc("20300311T130000")]);
+        // EXDATE in the same zone matches.
+        let x = tz("America/New_York", "20300309T090000", "FREQ=DAILY;COUNT=3", "EXDATE;TZID=America/New_York:20300310T090000");
+        assert_eq!(x.exdates, vec![utc("20300310T130000")]);
+    }
+
+    #[test]
+    fn monthly_by_day_and_by_nth_weekday() {
+        let to = utc("20311231T000000");
+        // The 31st skips short months.
+        let m = starts(&one("FREQ=MONTHLY;BYMONTHDAY=31;COUNT=4", "").remove(0), to);
+        assert_eq!(m, vec![utc("20300131T090000"), utc("20300331T090000"), utc("20300531T090000"), utc("20300731T090000")]);
+        // Start is 7 Jan 2030, the first Monday; "2TU" is the second Tuesday, "-1FR" the last Friday.
+        let t = starts(&one("FREQ=MONTHLY;BYDAY=2TU,-1FR;COUNT=4", "").remove(0), to);
+        assert_eq!(t, vec![utc("20300108T090000"), utc("20300125T090000"), utc("20300212T090000"), utc("20300222T090000")]);
+        // Every second month on the 7th (the start day), and the last day of the month.
+        assert_eq!(starts(&one("FREQ=MONTHLY;INTERVAL=2;COUNT=3", "").remove(0), to), vec![utc("20300107T090000"), utc("20300307T090000"), utc("20300507T090000")]);
+        let l = starts(&one("FREQ=MONTHLY;BYMONTHDAY=-1;UNTIL=20300401T000000Z", "").remove(0), to);
+        assert_eq!(l, vec![utc("20300131T090000"), utc("20300228T090000"), utc("20300331T090000")]);
+        // Every Monday of the month.
+        assert_eq!(starts(&one("FREQ=MONTHLY;BYDAY=MO;COUNT=6", "").remove(0), to).len(), 6);
+    }
+
+    #[test]
+    fn yearly_with_month_and_weekday() {
+        let to = utc("20401231T000000");
+        assert_eq!(starts(&one("FREQ=YEARLY;COUNT=3", "").remove(0), to), vec![utc("20300107T090000"), utc("20310107T090000"), utc("20320107T090000")]);
+        // Third Thursday of November, every year (US Thanksgiving is the fourth).
+        let t = starts(&one("FREQ=YEARLY;BYMONTH=11;BYDAY=4TH;COUNT=2", "").remove(0), to);
+        assert_eq!(t, vec![utc("20301128T090000"), utc("20311127T090000")]);
+        // Two months, every second year, on the 1st.
+        let b = starts(&one("FREQ=YEARLY;INTERVAL=2;BYMONTH=3,9;BYMONTHDAY=1;COUNT=4", "").remove(0), to);
+        assert_eq!(b, vec![utc("20300301T090000"), utc("20300901T090000"), utc("20320301T090000"), utc("20320901T090000")]);
+        // 29 Feb start only comes in leap years.
+        let e = parse("BEGIN:VEVENT\nUID:l\nDTSTART:20280229T090000Z\nRRULE:FREQ=YEARLY;COUNT=2\nEND:VEVENT").remove(0);
+        assert_eq!(starts(&e, to), vec![utc("20280229T090000"), utc("20320229T090000")]);
+    }
+
+    #[test]
+    fn monthly_exdate_and_moved_occurrence() {
+        let evs = parse("BEGIN:VEVENT\nUID:m\nSUMMARY:M\nDTSTART:20300107T090000Z\nRRULE:FREQ=MONTHLY\nEXDATE:20300207T090000Z\nEND:VEVENT\nBEGIN:VEVENT\nUID:m\nSUMMARY:Moved\nRECURRENCE-ID:20300307T090000Z\nDTSTART:20300308T090000Z\nEND:VEVENT");
+        let ten = 600_000;
+        assert!(due(&evs, utc("20300207T090000") - ten, 900_000, &mut vec![]).is_empty());
+        assert!(due(&evs, utc("20300307T090000") - ten, 900_000, &mut vec![]).is_empty());
+        assert_eq!(due(&evs, utc("20300308T090000") - ten, 900_000, &mut vec![])[0].1["title"], "Moved");
+        assert_eq!(due(&evs, utc("20300407T090000") - ten, 900_000, &mut vec![])[0].1["title"], "M");
     }
 
     #[test]
