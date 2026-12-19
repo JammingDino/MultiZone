@@ -67,7 +67,7 @@ impl Row {
     pub fn config(&self) -> Value {
         serde_json::from_str(&self.config).unwrap_or_else(|_| json!({}))
     }
-    fn steps(&self) -> Vec<Value> {
+    pub fn steps(&self) -> Vec<Value> {
         serde_json::from_str(&self.steps).unwrap_or_default()
     }
     fn state(&self) -> Value {
@@ -1245,6 +1245,36 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
     changed(app, json!({ "id": run.trigger_id, "runId": run_id }));
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&db).await?;
     Ok(as_run(run_row(&db, run_id).await?, name.unwrap_or_default()))
+}
+
+/// Retry: a run that failed goes on again from the step that failed (a fresh try of it), as the user's Retry on an
+/// automation's board frame does. Inside today's spend cap; 409 for a run that didn't fail.
+pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
+    let db = app.state::<AppState>().db.clone();
+    let run = run_row(&db, run_id).await?;
+    if run.status != "failed" {
+        return Err(AppError::Conflict(format!("Only a run that failed is retried (this one is {}).", run.status)));
+    }
+    let t = get_row(&db, &run.trigger_id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {}", run.trigger_id)))?;
+    if cap_reached(&db, &t).await {
+        return Err(bad("This automation reached today's spend cap, so nothing was retried. Raise the cap in Settings → Automations, or retry tomorrow."));
+    }
+    let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
+    let at = log.iter().position(|e| e["status"] == "failed").unwrap_or(log.len());
+    log.truncate(at);
+    let claimed = sqlx::query("UPDATE trigger_runs SET status = 'running', step = ?1, steps_log = ?2, error = NULL, finished_at = NULL, resumes = 0, in_call = NULL WHERE id = ?3 AND status = 'failed'")
+        .bind(at as i64)
+        .bind(Value::Array(log).to_string())
+        .bind(run_id)
+        .execute(&db)
+        .await?;
+    if claimed.rows_affected() == 0 {
+        return Err(AppError::Conflict("That run is already being retried.".into()));
+    }
+    let (a, id, going) = (app.clone(), run_id.to_string(), Going::new(&run.trigger_id));
+    tauri::async_runtime::spawn(async move { advance(&a, &id, going).await });
+    changed(app, json!({ "id": run.trigger_id, "runId": run_id }));
+    Ok(as_run(run_row(&db, run_id).await?, t.name))
 }
 
 // ─── The clock and the pollers ──────────────────────────────────────────────

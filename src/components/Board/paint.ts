@@ -659,6 +659,7 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "chat") paintChat(ctx, it, ink);
   else if (it.t === "goal") paintGoal(ctx, it, ink);
+  else if (it.t === "auto") paintGoal(ctx, { t: "goal", goal: "", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the same ground; the window lays the nodes over it
   else if (it.t === "widget" || it.t === "window") paintChat(ctx, { t: "chat", chat: "-", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the box under it; the window lays the widget or window over it
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);

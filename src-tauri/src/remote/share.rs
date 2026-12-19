@@ -963,8 +963,8 @@ fn not_a_board() -> Response {
 /// A card of the owner's own: a chat card, a goal frame (its lead and sub-agents' chats), a picture an agent made in a
 /// chat, put beside its card (`from`, The Grid step 5), or a widget (step 7: a list of the owner's chats, what needs them,
 /// their spend, a goal's progress; its filter can name a project or words), or a window (a tab of the owner's: a terminal, a
-/// browser, files, a goal, a file's path): what it shows is the owner's.
-pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || i["t"] == "widget" || i["t"] == "window" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
+/// browser, files, a goal, a file's path), or an automation frame (step 8: its steps, prompts and runs): what it shows is the owner's.
+pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || i["t"] == "widget" || i["t"] == "window" || i["t"] == "auto" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
 
 /// A chat card a frame's rule placed (The Grid, step 6, crate::grid): anyone but the owner gets none of these, not even a
 /// box, since boxes coming and going in a "running now" frame would say when the owner's chats run.
@@ -994,7 +994,7 @@ pub fn private_card(i: &Value) -> Value {
     }
     // The board's own short name for it, which arrows tie to (so a guest's save keeps them tied); never one that could say which chat.
     let named = |c: &str| !c.is_empty() && i["id"].as_str().is_some_and(|id| id.contains(c));
-    if let Some(id) = i["id"].as_str().filter(|id| id.len() <= 16 && !named(i["chat"].as_str().unwrap_or("")) && !named(i["goal"].as_str().unwrap_or(""))) {
+    if let Some(id) = i["id"].as_str().filter(|id| id.len() <= 16 && !named(i["chat"].as_str().unwrap_or("")) && !named(i["goal"].as_str().unwrap_or("")) && !named(i["trigger"].as_str().unwrap_or(""))) {
         o.insert("id".into(), json!(id));
     }
     Value::Object(o)
@@ -1044,7 +1044,7 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         .map(|a| a.iter().filter(|i| crate::grid::rule_of(i).is_some()).filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect())
         .unwrap_or_default();
     incoming.retain_mut(|it| {
-        if it["t"] == "goal" || it["t"] == "widget" || it["t"] == "window" { return false; } // a guest only ever sees a goal, a widget or a window as a box
+        if it["t"] == "goal" || it["t"] == "widget" || it["t"] == "window" || it["t"] == "auto" { return false; } // a guest only ever sees a goal, a widget, a window or an automation as a box
         if it["t"] != "chat" { return true; }
         let Some(held) = it["u"].as_str().and_then(|u| cards.get(u)).copied() else { return false };
         let mut kept = private_card(it); // where the guest put it, and nothing else of theirs
@@ -1052,7 +1052,7 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         if held["t"] == "goal" {
             if let Some(o) = kept.as_object_mut() { o.remove("chat"); o.insert("t".into(), json!("goal")); }
             kept["goal"] = held["goal"].clone();
-        } else if held["t"] == "image" || held["t"] == "widget" || held["t"] == "window" { // an agent's picture, a widget or a window: the host's, where the guest put the box
+        } else if held["t"] == "image" || held["t"] == "widget" || held["t"] == "window" || held["t"] == "auto" { // an agent's picture, a widget or a window: the host's, where the guest put the box
             let mut pic = held.clone();
             for k in ["x", "y", "w", "h", "pg", "g", "lk"] {
                 match kept.get(k) { Some(v) => pic[k] = v.clone(), None => { if let Some(o) = pic.as_object_mut() { o.remove(k); } } }
@@ -2224,6 +2224,36 @@ mod tests {
         // The board's own chat and its agent: the goal is a frame of nobody's chats.
         let text = crate::tools::boards::read_text_named(&b, &HashMap::new());
         assert!(!text.contains("Secret") && !text.contains("g1"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_automation_frame_reaches_a_guest_only_as_an_empty_box() {
+        let db = board_db().await;
+        sqlx::query(r#"INSERT INTO triggers (id, name, kind, prompt, config, steps, created_at, updated_at) VALUES ('t-mail', 'Secret replies', 'imap', 'Answer the boss', '{}', '[{"type":"approval","if":{"type":"contains","text":"x"}}]', 1, 1)"#).execute(&db).await.unwrap();
+        let out = crate::commands::boards::add_auto(&db, "b", "t-mail", &json!({ "x": 10, "y": 20 })).await.unwrap();
+        // Only which automation and where: what it does stays in the automation. Four nodes: on, the run, the "only if", the tick.
+        assert_eq!((out["item"]["trigger"].as_str(), out["item"]["w"].as_f64(), out["item"].get("prompt")), (Some("t-mail"), Some(crate::commands::boards::auto_size(4).0), None));
+        assert!(crate::commands::boards::add_auto(&db, "b", "nope", &json!({})).await.is_err(), "an automation that isn't there");
+        start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        let held = b.items.clone().unwrap();
+        for text in [guest_board_view(&b).to_string(), crate::remote::joined::clean_items(&held).to_string()] {
+            assert!(!text.contains("t-mail") && !text.contains("auto") && !text.contains("Secret"), "{text}");
+        }
+        let u = held.as_array().unwrap().iter().find(|i| i["t"] == "auto").unwrap()["u"].as_str().unwrap().to_string();
+        let boxed = guest_board_view(&b)["items"].as_array().unwrap().iter().find(|i| i["u"] == u.as_str()).cloned().unwrap();
+        assert_eq!((boxed["t"].as_str(), boxed["chat"].as_str()), (Some("chat"), Some("")));
+        // A guest moves the box: it stays the owner's automation where they put it; one of their own is dropped.
+        let mut moved = boxed.clone();
+        moved["x"] = json!(300);
+        let mut back = vec![moved, json!({ "t": "auto", "trigger": "t-mail", "x": 0, "y": 0, "w": 10, "h": 10, "u": "planted" })];
+        keep_hidden(&held, &mut back);
+        assert_eq!(back.iter().filter(|i| i["u"] == "planted").count(), 0, "a guest can't add one: {back:?}");
+        let mine = back.iter().find(|i| i["u"] == u.as_str()).unwrap();
+        assert_eq!((mine["t"].as_str(), mine["trigger"].as_str(), mine["x"].as_f64()), (Some("auto"), Some("t-mail"), Some(300.0)));
+        let room = share_room(&db).await;
+        let said = crate::tools::boards::read_named_for(&room, &b, &HashMap::new());
+        assert!(said.contains("automation frame") && !said.contains("t-mail") && !said.contains("boss"), "{said}");
     }
 
     #[tokio::test]

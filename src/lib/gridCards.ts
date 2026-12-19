@@ -1,4 +1,4 @@
-import type { BoardChat, BoardItem, BoardWidget, UsageDay, WidgetFilter } from "./types";
+import type { BoardChat, BoardItem, BoardWidget, Trigger, TriggerRun, UsageDay, WidgetFilter } from "./types";
 import { bounds } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
@@ -131,10 +131,10 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
  * chat card an empty "Private chat" box, unless it was given its name to show (an export that includes the chats).
  */
 export function pictureItems(items: BoardItem[]): BoardItem[] {
-  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || it.t === "window" || (it.t === "image" && it.from))) return items;
+  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || (it.t === "image" && it.from))) return items;
   // shortcut: a goal frame is always a private box in a picture, even when the chats are included; draw its cards once asked
   const shown = new Set(items.flatMap((it) => (it.t === "chat" && it.title !== undefined ? [it.chat] : []))); // an agent's picture shows when its chat does
-  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || it.t === "window" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
 }
 
 // ── Step 2: cards you use (the real chat inside a card) ──
@@ -167,7 +167,7 @@ export function overCards(items: BoardItem[]): { items: number[]; cards: number[
   const cards: number[] = [], out: number[] = [];
   items.forEach((it, i) => {
     if (it.t === "chat" || it.t === "widget" || it.t === "window") { cards.push(i); return; }
-    if (!cards.length || it.t === "frame" || it.t === "goal") return;
+    if (!cards.length || it.t === "frame" || it.t === "goal" || it.t === "auto") return;
     const b = bounds(it);
     if (cards.some((k) => { const c = items[k] as BoardChat; return b[0] < c.x + c.w && b[2] > c.x && b[1] < c.y + c.h && b[3] > c.y; })) out.push(i);
   });
@@ -180,7 +180,7 @@ export function onCards(items: BoardItem[], sel: number[]): number[] {
   if (!cs.length) return [];
   const own = new Set(sel);
   return items.flatMap((it, i) => {
-    if (own.has(i) || it.t === "chat" || it.t === "frame" || it.t === "goal") return [];
+    if (own.has(i) || it.t === "chat" || it.t === "frame" || it.t === "goal" || it.t === "auto") return [];
     const b = bounds(it);
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     return cs.some((k) => { const c = items[k] as BoardChat; return k < i && cx >= c.x && cx <= c.x + c.w && cy >= c.y && cy <= c.y + c.h; }) ? [i] : [];
@@ -418,4 +418,123 @@ export function ripen<T extends { key: string; shown: boolean }>(live: T[], ente
   const over = live.length + add.length - max;
   const spare = live.filter((l) => !l.shown && l !== entered).reverse();
   return { add, drop: over > 0 ? spare.slice(0, over) : [] };
+}
+
+// ── Step 8: automations on a board ──
+// An automation on a board is a frame ({t: "auto", trigger, np?}) of nodes read left to right: what sets it off, its first
+// run, then each step (a zone and its prompt, or an approval that waits for your tick), each "only if" check as a node
+// before its step. The arrows between them are the order. Laid out here from the automation; the frame stores only the
+// trigger's id and the places of nodes moved by hand.
+
+export type AutoNodeKind = "on" | "run" | "ok" | "if";
+/** A node: `key` names it in the frame's `np` (on, s1, s2…, if2…), `step` its step number (1 is the automation's own run,
+ * 0 what sets it off), `i` its index in the trigger's steps (-1 for on and s1). */
+export interface AutoNode { key: string; kind: AutoNodeKind; step: number; i: number; title: string; body: string; zoneId: string | null }
+export type AutoState = "idle" | "working" | "done" | "failed" | "waiting" | "skipped";
+export interface AutoBox { key: string; x: number; y: number; w: number; h: number }
+
+/** The frame's band at its top (name, on or off, last runs), in board units. */
+export const AUTO_HEAD = 64;
+const AUTO_PAD = 40, AUTO_GAP = 70;
+
+const ON_WORDS: Record<string, string> = { folder: "A file in a folder", webhook: "A web call", schedule: "On a schedule", imap: "An email", gmail: "An email", calendar: "A calendar event", github: "On GitHub" };
+
+/** What sets automation `t` off, in a few words: the folder, the time, the repo. */
+function onBody(t: Pick<Trigger, "kind" | "config">): string {
+  const c = t.config ?? {};
+  switch (t.kind) {
+    case "folder": return [c.path, Array.isArray(c.globs) && c.globs.length ? c.globs.join(", ") : ""].filter(Boolean).join(" · ");
+    case "schedule": return c.repeat === "interval" ? `Every ${c.intervalMinutes ?? "?"} min` : c.repeat === "weekly" ? `Weekly at ${c.timeOfDay ?? "?"}` : `Daily at ${c.timeOfDay ?? "?"}`;
+    case "imap": return [c.username, c.from && `from ${c.from}`, c.subject && `"${c.subject}"`].filter(Boolean).join(" · ");
+    case "gmail": return c.query ?? "";
+    case "calendar": return c.mode === "new" ? "A new event" : `${c.minutesBefore ?? 15} min before an event`;
+    case "github": return [c.repo, c.event].filter(Boolean).join(" · ");
+    default: return c.public ? "From anywhere" : "From this computer";
+  }
+}
+
+/** Only if…, in words. */
+export function ifWords(c: { type: string; text?: string; question?: string; step?: number }): string {
+  const of = c.step ? `step ${c.step}'s answer` : "the answer";
+  return c.type === "model" ? `The model says yes: ${c.question ?? ""}` : `${of} ${c.type === "notContains" ? "doesn't contain" : "contains"} "${c.text ?? ""}"`;
+}
+
+/** The nodes of automation `t`, in order. */
+export function autoNodes(t: Pick<Trigger, "kind" | "config" | "prompt" | "zoneId" | "steps">): AutoNode[] {
+  const out: AutoNode[] = [
+    { key: "on", kind: "on", step: 0, i: -1, title: ON_WORDS[t.kind] ?? "When it happens", body: onBody(t), zoneId: null },
+    { key: "s1", kind: "run", step: 1, i: -1, title: "Step 1", body: t.prompt, zoneId: t.zoneId },
+  ];
+  (t.steps ?? []).forEach((st, i) => {
+    const n = i + 2;
+    if (st.if) out.push({ key: `if${n}`, kind: "if", step: n, i, title: "Only if", body: ifWords(st.if), zoneId: null });
+    if (st.type === "approval") out.push({ key: `s${n}`, kind: "ok", step: n, i, title: "Wait for your tick", body: st.message ?? "", zoneId: null });
+    else out.push({ key: `s${n}`, kind: "run", step: n, i, title: `Step ${n}`, body: st.prompt, zoneId: st.zoneId ?? t.zoneId });
+  });
+  return out;
+}
+
+const NODE_W: Record<AutoNodeKind, number> = { on: 260, run: 260, ok: 260, if: 260 };
+const NODE_H: Record<AutoNodeKind, number> = { on: 150, run: 210, ok: 150, if: 130 };
+
+/** Where each node of frame `f` goes (board units): in a row along the middle, or where it was moved to (`np`, from the frame's corner). */
+export function autoLayout(f: { x: number; y: number; w: number; h: number; np?: Record<string, [number, number]> }, nodes: AutoNode[]): AutoBox[] {
+  const mid = f.y + AUTO_HEAD + Math.max(0, f.h - AUTO_HEAD) / 2;
+  let x = f.x + AUTO_PAD;
+  return nodes.map((n) => {
+    const w = NODE_W[n.kind], h = Math.min(NODE_H[n.kind], Math.max(60, f.h - AUTO_HEAD - 24));
+    const p = f.np?.[n.key];
+    const b = p && p.every(Number.isFinite) ? { key: n.key, x: f.x + p[0], y: f.y + p[1], w, h } : { key: n.key, x, y: mid - h / 2, w, h };
+    x += w + AUTO_GAP;
+    return b;
+  });
+}
+
+/** The arrows between the nodes, in order (board units): from each one's right side to the next one's left. */
+export function autoLines(boxes: AutoBox[]): { into: string; d: string; head: [number, number, number] }[] {
+  const out: { into: string; d: string; head: [number, number, number] }[] = [];
+  for (let i = 0; i + 1 < boxes.length; i++) {
+    const a = boxes[i]!, b = boxes[i + 1]!;
+    const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, k = Math.max(30, Math.abs(x2 - x1) / 2);
+    const d = Math.abs(y2 - y1) < 0.5 && x2 > x1 ? `M${x1} ${y1}H${x2 - 2}` : `M${x1} ${y1}C${x1 + k} ${y1} ${x2 - k} ${y2} ${x2 - 2} ${y2}`;
+    out.push({ into: b.key, d, head: [x2, y2, 0] });
+  }
+  return out;
+}
+
+/** How each node did in run `r` (none: nothing has run): its state, a word, and the chat it ran in. */
+export function autoStates(nodes: AutoNode[], r: TriggerRun | null): Record<string, { state: AutoState; word: string; chat?: string }> {
+  const out: Record<string, { state: AutoState; word: string; chat?: string }> = {};
+  for (const n of nodes) out[n.key] = { state: "idle", word: n.kind === "ok" ? "Waits for your tick" : n.kind === "on" ? "Waiting for it" : "" };
+  if (!r) return out;
+  out.on = { state: "done", word: r.source };
+  for (const n of nodes) {
+    if (n.kind === "on") continue;
+    const e = r.steps[n.step - 1];
+    if (!e) continue;
+    if (n.kind === "if") {
+      const c = e.condition;
+      if (c) out[n.key] = c.result ? { state: "done", word: "Yes" } : { state: "skipped", word: "No: the step was skipped" };
+      continue;
+    }
+    const chat = e.chatId ?? e.attempts?.at(-1)?.chatId ?? undefined;
+    const st = e.status;
+    out[n.key] = st === "running" ? { state: "working", word: "Working", chat }
+      : st === "retrying" ? { state: "working", word: `Trying again (${(e.attempts?.length ?? 0) + 1})`, chat }
+      : st === "waiting" ? { state: "waiting", word: e.message ? "Waiting for your tick" : "Waiting for you", chat }
+      : st === "done" ? { state: "done", word: "✓ Done", chat }
+      : st === "approved" ? { state: "done", word: "✓ Ticked", chat }
+      : st === "skipped" ? { state: "skipped", word: "Skipped", chat }
+      : st === "rejected" ? { state: "failed", word: "Turned down", chat }
+      : st === "stopped" ? { state: "failed", word: "Stopped", chat }
+      : st === "cut_off" ? { state: "waiting", word: "Cut off: it asks you", chat }
+      : { state: "failed", word: e.error ? `Failed: ${e.error}` : "Failed", chat };
+  }
+  return out;
+}
+
+/** An automation frame's size for `n` nodes. Mirrors src-tauri commands/boards.rs auto_size. */
+export function autoSize(n: number): [number, number] {
+  const k = Math.max(2, n);
+  return [Math.min(6000, 80 + k * 260 + (k - 1) * 70), 440];
 }

@@ -18,6 +18,7 @@ export interface RouteBinding {
 }
 
 export const ROUTE_MAP: Record<string, RouteBinding> = {
+  add_board_auto: { method: "POST", path: "/api/triggers/:id/board" },
   add_board_card: { method: "POST", path: "/api/boards/:id/cards" },
   add_board_goal: { method: "POST", path: "/api/goals/:id/board" },
   add_chat_tag: { method: "POST", path: "/api/chats/:id/tags" },
@@ -319,6 +320,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   resume_goal: { method: "POST", path: "/api/goals/:id/resume" },
   resume_run: { method: "POST", path: "/api/chats/:id/resume" },
   retry_goal_item: { method: "POST", path: "/api/goals/:id/items/:itemId/retry" },
+  retry_trigger_run: { method: "POST", path: "/api/trigger-runs/:id/retry" },
   return_zone: { method: "POST", path: "/api/zones/:id/return", unwrap: "wasDown" },
   review_study_card: { method: "POST", path: "/api/study/cards/:id/review" },
   revoke_chat_path: { method: "DELETE", path: "/api/chats/:id/paths", unwrap: "removed" },

@@ -446,7 +446,7 @@ export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: 
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** The item kinds past the first twelve this app draws, sent with every save: a save that leaves one of them out deletes it,
  * where an older app's (which can't draw it, so never sends it) keeps it. */
-export const BOARD_KNOWS = ["chat", "goal", "widget", "window"];
+export const BOARD_KNOWS = ["chat", "goal", "widget", "window", "auto"];
 /** Put a chat on a board as a live card: at x, y (board units), else in the next free place of a grid of cards. */
 /** Shows goal `goalId` on a board in detail: on `boardId`, else its own results board, else a new board named after it. */
 export const addBoardGoal = (goalId: string, boardId: string | null, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
@@ -457,6 +457,11 @@ export const fillBoardFrame = (boardId: string, rule: "project" | "running" | "g
   invoke<{ board: Board; item: import("./types").BoardItem; made: boolean }>("fill_board_frame", { boardId, rule, id, x: at.x ?? null, y: at.y ?? null, page: at.page ?? null });
 /** The Grid: one board with a frame for what is running now, each goal under way and each project; asked again, it tops that one up. */
 export const makeTheGrid = () => invoke<{ board: Board; made: boolean }>("make_the_grid");
+/** Shows automation `triggerId` on a board as a frame of its nodes: on `boardId`, else ("new" or null) a new board named after it. */
+export const addBoardAuto = (triggerId: string, boardId: string | null, at: { x?: number; y?: number; page?: number } = {}) =>
+  invoke<{ board: Board; item: import("./types").BoardAuto }>("add_board_auto", { triggerId, boardId, x: at.x ?? null, y: at.y ?? null, page: at.page ?? null });
+/** Retry a run that failed, from the step that failed. */
+export const retryTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("retry_trigger_run", { id });
 export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardChat }>("add_board_card", { boardId, chatId, tab: null, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });

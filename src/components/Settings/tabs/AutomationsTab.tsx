@@ -1,6 +1,8 @@
 import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
-import { useEffect, useState } from "react";
-import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ExternalLink, History, LayoutDashboard, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { Popover } from "@/components/common/Popover";
+import { boardTab, openTab } from "@/lib/tabLayout";
 import { EmptyState } from "@/components/common/EmptyState";
 import { More } from "@/components/common/ClampText";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -482,6 +484,7 @@ export function AutomationsTab() {
                   <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
                     {t.enabled ? <Pause size={14} /> : <Check size={14} />}
                   </button>
+                  <ShowOnBoard id={t.id} />
                   <button title="Run history" onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
                   <button title="Edit" onClick={() => setDraft({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp })} className={ICON}><Pencil size={14} /></button>
                   <button title="Delete" onClick={() => setAskDelete(t)} className={ICON}><Trash2 size={14} /></button>
@@ -678,5 +681,31 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
         </div>
       )}
     </section>
+  );
+}
+
+/** "Show on a board": the automation as a frame of its nodes on a board (The Grid, step 8), then that board opened. The
+ * board and this list are two views of the one automation: a change on either is the same change. */
+function ShowOnBoard({ id }: { id: string }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const boards = useApp((s) => s.boards);
+  const show = (board: string | null) => {
+    setOpen(false);
+    void api.addBoardAuto(id, board).then((r) => { void useApp.getState().loadBoards(); useApp.getState().updateTabLayout((l) => openTab(l, boardTab(r.board.id))); if (useApp.getState().settingsOpen) useApp.getState().closeSettings(); }, reportError("Couldn't put the automation on a board"));
+  };
+  return (
+    <>
+      <button ref={btn} title="Show on a board" aria-label="Show on a board" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={ICON}><LayoutDashboard size={14} /></button>
+      <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className="min-w-[220px] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
+        <div role="menu" aria-label="Show on a board">
+          <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its steps as nodes, lit while it runs</p>
+          {boards.filter((b) => !b.joined).slice(0, 10).map((b) => (
+            <button key={b.id} type="button" role="menuitem" className="block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => show(b.id)}>{b.title || "Untitled board"}</button>
+          ))}
+          <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-sm font-medium text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => show("new")}>A new board</button>
+        </div>
+      </Popover>
+    </>
   );
 }
