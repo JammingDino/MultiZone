@@ -343,7 +343,8 @@ function GoalView({ id }: { id: string }) {
   );
 }
 
-function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => void }) {
+/** One review card of a goal's: on the goal's page, and beside its frame on a board (The Grid, step 5). */
+export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => void }) {
   const [comment, setComment] = useState(card.comment ?? "");
   useEffect(() => setComment(card.comment ?? ""), [card.comment]);
   const answer = (a: { rating?: number; ticked?: boolean; comment?: string }) => void api.answerGoalCard(card.id, a).then(onSaved, reportError("Couldn't save your answer"));
