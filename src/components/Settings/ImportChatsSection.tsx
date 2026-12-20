@@ -60,17 +60,17 @@ export function ImportChatsSection() {
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
         From ChatGPT or Claude.ai exports (the zip or conversations.json), or a Claude Code or Codex session file. Importing twice adds nothing.
       </p>
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-        <label className="flex items-center gap-1.5">
+      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+        <label className="flex items-center gap-2">
           Zone
-          <select value={zoneId} onChange={(e) => setZoneId(e.target.value)} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1">
+          <select value={zoneId} onChange={(e) => setZoneId(e.target.value)} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1 min-w-24">
             <option value="">None</option>
             {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
           </select>
         </label>
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-2">
           Project
-          <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1">
+          <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1 min-w-24">
             <option value="">None</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -79,7 +79,7 @@ export function ImportChatsSection() {
       <button
         onClick={() => fileRef.current?.click()}
         disabled={busy}
-        className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-10 disabled:opacity-50"
+        className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-11 disabled:opacity-50"
       >
         {busy ? "Importing…" : "Choose a file…"}
       </button>
