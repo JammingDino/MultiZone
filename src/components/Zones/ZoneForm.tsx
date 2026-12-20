@@ -1283,7 +1283,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             />
           )}
           {/* "Asked instead of acted": `nudge_ask` in the tool config; no key means unattended runs only. */}
-          <label className="mb-2 flex items-center justify-between gap-3 text-sm">
+          <label className="-mx-2 flex items-center justify-between gap-3 px-2 py-1.5 text-sm">
             <span>
               Nudge it to act
               <span className="block text-2xs text-[var(--color-text-muted)]">
@@ -1309,7 +1309,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           </label>
           {/* The shell sandbox (docs/SANDBOX.md): `shell_sandbox` in the tool config; no key follows Settings → Chat. */}
           {(tools.includes("shell_exec") || tools.includes("code_exec")) && (
-            <label className="mb-2 flex items-center justify-between gap-3 text-sm">
+            <label className="-mx-2 flex items-center justify-between gap-3 px-2 py-1.5 text-sm">
               <span>
                 Sandbox shell commands
                 <span className="block text-2xs text-[var(--color-text-muted)]">
@@ -1342,7 +1342,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           )}
           {/* MCP tool search: `mcp_tool_search` in the tool config; no key means automatic. */}
           {tools.some((t) => t.startsWith("mcp__")) && (
-            <label className="mb-2 flex items-center justify-between gap-3 text-sm">
+            <label className="-mx-2 flex items-center justify-between gap-3 px-2 py-1.5 text-sm">
               <span>
                 Load MCP tools on demand
                 <span className="block text-2xs text-[var(--color-text-muted)]">

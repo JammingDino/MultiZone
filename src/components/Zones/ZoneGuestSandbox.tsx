@@ -18,7 +18,7 @@ export function ZoneGuestTools({ toolConfig, setToolConfig }: Props) {
   const toggle = (id: string, on: boolean) =>
     setToolConfig(setZoneGuestTools(toolConfig, on ? [...shown, id] : shown.filter((x) => x !== id)));
   return (
-    <div className="mb-2" data-testid="zone-guest-tools">
+    <div className="-mx-2 px-2 py-1.5" data-testid="zone-guest-tools">
       <div className="text-sm">
         Tools for guests in a shared chat
         <span className="block text-2xs text-[var(--color-text-muted)]">
@@ -57,7 +57,7 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
     } catch { /* no native dialog here: type the path */ }
   };
   return (
-    <div className="mb-2" data-testid="zone-sandbox-folders">
+    <div className="-mx-2 px-2 py-1.5" data-testid="zone-sandbox-folders">
       <div className="text-sm">
         Folders sandboxed commands may write in
         <span className="block text-2xs text-[var(--color-text-muted)]">Commands can always write in the project, temp and tool caches. Add folders here; never your home folder or wider.</span>
@@ -96,7 +96,7 @@ export function ZoneSecrets({ toolConfig, setToolConfig }: Props) {
   };
   if (!names) return null;
   return (
-    <div className="mb-2" data-testid="zone-secrets">
+    <div className="-mx-2 px-2 py-1.5" data-testid="zone-secrets">
       <div className="text-sm">
         Secrets this zone may use
         <span className="block text-2xs text-[var(--color-text-muted)]">
