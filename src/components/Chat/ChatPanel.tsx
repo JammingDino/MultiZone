@@ -1026,24 +1026,18 @@ function ToolApprovalBanner({
               <IntentVisual name={toolName} args={parsedArgs} />
             )}
           </div>
-          <button
-            onClick={() => setShowArgs((v) => !v)}
-            className="mb-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] narrow:hidden"
-          >
-            {showArgs ? "Hide" : "Show"} raw arguments
-          </button>
           {showArgs && (
             <pre className="mb-3 overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs font-mono leading-relaxed text-[var(--color-text-muted)]">
               {argsDisplay}
             </pre>
           )}
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <button
               // A narrowed approval sends the selection; an untouched one sends
               // nothing, so the call runs exactly as the model wrote it.
               onClick={() => onApprove(partial ? [...taken].sort((a, b) => a - b) : undefined)}
               disabled={partial && taken.size === 0}
-              className={`rounded-lg px-5 py-2 text-[13px] font-medium coarse:min-h-11 ${PRIMARY_ACTION}`}
+              className={`rounded-lg px-5 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}
             >
               {partial ? `Apply ${taken.size} of ${hunkCount} hunks` : "Approve"}
             </button>
@@ -1055,7 +1049,7 @@ function ToolApprovalBanner({
             </button>
             <button
               onClick={() => setShowArgs((v) => !v)}
-              className="ml-auto hidden text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] narrow:inline"
+              className="ml-auto rounded-lg px-2 text-xs coarse:min-h-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             >
               {showArgs ? "Hide" : "Show"} raw arguments
             </button>
@@ -1066,14 +1060,14 @@ function ToolApprovalBanner({
               standing rule about every future command starting this way is not
               something to agree to by pressing a button labelled "always". */}
           {chosenPrefix && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-border)] pt-2 text-2xs">
+            <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/50 px-3 py-2.5 text-xs">
               <span className="text-[var(--color-text-muted)]">Rule for</span>
               {prefixes.length > 1 ? (
                 <select
                   value={chosenPrefix}
                   onChange={(e) => setRulePrefix(e.target.value)}
                   // Its widest option is the whole command, which ran past the card.
-                  className="max-w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 font-mono text-2xs"
+                  className="max-w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-xs"
                 >
                   {prefixes.map((p) => (
                     <option key={p} value={p}>
@@ -1110,7 +1104,7 @@ function ToolApprovalBanner({
             </div>
           )}
           {mcpServer && (
-            <div data-testid="mcp-server-rule" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-border)] pt-2 text-2xs">
+            <div data-testid="mcp-server-rule" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/50 px-3 py-2.5 text-xs">
               <span className="text-[var(--color-text-muted)]">Rule for all of <span className="font-medium text-[var(--color-text)]">{mcpServer.name}</span>'s tools</span>
               <button
                 onClick={() => addServerRule("allow")}
