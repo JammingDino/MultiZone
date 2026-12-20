@@ -43,9 +43,10 @@ export function useStart(): [Start, (s: Start) => void] {
 /** The five starts, on top of the box like tabs. Arrow keys move along them. */
 export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Start) => void }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const shown = TABS.filter((t) => t.id !== "goal" || !phoneStandalone());
   return (
     <div role="tablist" aria-label="Start" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
-      {TABS.filter((t) => t.id !== "goal" || !phoneStandalone()).map((t, i) => {
+      {shown.map((t, i) => {
         const on = t.id === value;
         return (
           <button key={t.id} ref={(el) => { refs.current[i] = el; }} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={t.hint}
@@ -53,8 +54,8 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
             onKeyDown={(e) => {
               if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
               e.preventDefault();
-              const j = (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
-              onChange(TABS[j].id);
+              const j = (i + (e.key === "ArrowRight" ? 1 : shown.length - 1)) % shown.length;
+              onChange(shown[j].id);
               refs.current[j]?.focus();
             }}
             className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[13px] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-2 ${

@@ -590,7 +590,7 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
 }
 
 async fn set_status(db: &SqlitePool, id: &str, status: &str, note: Option<&str>) -> AppResult<()> {
-    sqlx::query("UPDATE goals SET status = ?2, note = ?3, updated_at = ?4 WHERE id = ?1")
+    sqlx::query("UPDATE goals SET status = ?2, note = ?3, updated_at = ?4, finished_at = CASE WHEN ?2 = 'done' THEN ?4 ELSE finished_at END WHERE id = ?1")
         .bind(id)
         .bind(status)
         .bind(note)
@@ -1897,6 +1897,8 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     for it in items(&db, id).await? {
         if it.status == "working" {
             chats.extend(it.chat_id.clone());
+            // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
+            snapshot(&db, &it.id).await;
             sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
         }
         if let Some(d) = &it.work_dir {
@@ -1995,7 +1997,10 @@ pub fn start(app: AppHandle) {
             for it in all.iter().filter(|i| i.status == "working") {
                 match left_at(&db, it).await {
                     // Its turn was cut off: carry it on, rather than doing the item from the top again.
-                    Some(LeftAt::MidTurn(chat)) => spawn_worker_turn(&app, &g, &it.id, &chat, None),
+                    Some(LeftAt::MidTurn(chat)) => {
+                        add_active(&db, &it.id, lost_ms(&db, &chat).await).await;
+                        spawn_worker_turn(&app, &g, &it.id, &chat, None)
+                    }
                     // Its turn had ended: only the merge (or the result) was left.
                     Some(LeftAt::TurnOver(error)) => {
                         let (app, goal, item) = (app.clone(), g.id.clone(), it.id.clone());
@@ -2024,6 +2029,22 @@ pub fn start(app: AppHandle) {
 enum LeftAt {
     MidTurn(String),
     TurnOver(Option<String>),
+}
+
+/// The running time a restart cut off: from the last turn's start to the last thing the chat logged.
+/// shortcut: the last event stands in for the moment of the crash; fine to a few seconds, upgrade if a turn can sit silent for minutes.
+async fn lost_ms(db: &SqlitePool, chat: &str) -> i64 {
+    sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT MAX(created_at) - (SELECT MAX(created_at) FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL)
+           FROM session_events WHERE chat_id = ?1",
+    )
+    .bind(chat)
+    .fetch_one(db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(0)
+    .max(0)
 }
 
 async fn left_at(db: &SqlitePool, it: &GoalItem) -> Option<LeftAt> {
@@ -2431,6 +2452,17 @@ mod tests {
         sqlx::query("DELETE FROM chat_usage").execute(&db).await.unwrap();
         let it = item(&db, &id).await.unwrap();
         assert_eq!((it.cost_micros, it.tokens), (Some(2_500_000), Some(120)), "kept after the usage is gone");
+    }
+
+    #[tokio::test]
+    async fn a_restart_settles_the_time_the_cut_off_turn_ran() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        assert_eq!(lost_ms(&db, "w").await, 0);
+        for (kind, at) in [("turn_start", 1000), ("tool", 4500)] {
+            sqlx::query("INSERT INTO session_events (id, chat_id, kind, label, created_at) VALUES (?1, 'w', ?2, '', ?3)").bind(kind).bind(kind).bind(at).execute(&db).await.unwrap();
+        }
+        assert_eq!(lost_ms(&db, "w").await, 3500);
     }
 
     #[tokio::test]
