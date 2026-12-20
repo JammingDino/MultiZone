@@ -258,6 +258,12 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Blind marking, before against after (38 pairs: all laptop, 4K and phone for home, sidebar, settings, palette, Goals; dark and light; random sides, Sonnet marker, Read and Write only, rubric only): **new 7.26, old 7.03**; new better in 22, old in 0, the same in 16 (pairs that look alike apart from test data). Marker's reasons: sentence-case section labels, and a calmer light theme.
 - Pictures: `scratchpad/polish/round13/` (before/ and after/, 60 each), marks in `blind13-marks.md`. Not done: Windows and a real 4K screen (the 4K check is a 3840 px viewport at 1x), the 125% default not checked against a saved value on an upgraded profile beyond the unit logic, other themes' (Daylight, Paper) borders untouched.
 
+**Round 20 (the workspace Context, Study and Review panels).** None had been looked at in any round.
+- Context panel: by touch the "Rolling limit" box, its number box, the two Compact cards, the expandable breakdown rows, the team bars and "View the exact request..." are 44 px tall. Every drop-down in the app is now 44 px by touch (the global floor was 36 px).
+- Study and Review panels with nothing to show: a bare grey sentence became the app's usual empty state (icon, title, one line saying what to do). Study's now says what the panel is for.
+- Maker's marks (own, not blind): Context panel on a phone 7.0 to 7.4, Study panel empty 5.8 to 7.0, Review panel empty 5.8 to 7.0.
+- Pictures: `scratchpad/polish/round20/` (before/ and after/; laptop, 4K and phone, dark). Not done: light theme, a study project with real notes, the approval queue, update prompt and What's New (not reached), Windows, a real finger. On a phone the Workspace drawer has no Study or Review tab in its short rail, so those two were shot at laptop and 4K only.
+
 **Blind marking of rounds 12-17 against round 11 (16 light-theme pairs).** Round 11 pictures against the newest matching shot (home, Settings Appearance, Chat, Providers and the palette at laptop, 4K and phone; zones list at laptop). Random sides, a Sonnet marker with Read and Write only, rubric only: newer better in 12, older in 0, the same in 4 (phone pairs that look alike apart from test data); mean 6.60 to 6.89. Every gain is the sentence-case labels from round 13 (and roomier zone cards, round 16); no surface got worse. Rounds 12, 14, 15 and 17 have no round-11 picture to pair with, so they are not covered. Marks in `blind14-marks.md`.
 
 ## Question for the user

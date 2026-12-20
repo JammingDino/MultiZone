@@ -240,7 +240,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
                   key={a.chatId}
                   onClick={() => setActiveChat(a.chatId)}
                   title={`${a.messages} message(s), ${formatTokens(a.overheadTokens)} baseline — open this chat`}
-                  className="rounded text-left hover:bg-[var(--color-panel-hover)]"
+                  className="rounded text-left coarse:flex coarse:min-h-11 coarse:flex-col coarse:justify-center hover:bg-[var(--color-panel-hover)]"
                   style={{ paddingLeft: `${Math.min(a.depth, 4) * 10}px` }}
                 >
                   <MiniBar
@@ -309,7 +309,7 @@ function PartRow({ part, max, color, depth = 0 }: { part: OverheadPart; max: num
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-1 rounded text-left hover:bg-[var(--color-panel-hover)]"
+        className="flex w-full items-center gap-1 rounded text-left coarse:min-h-11 hover:bg-[var(--color-panel-hover)]"
         style={{ paddingLeft: depth * 12 }}
       >
         <ChevronRight
