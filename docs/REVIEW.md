@@ -10,36 +10,36 @@ From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9
 
 | # | What you said | Where it is |
 |---|---|---|
-| R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | Built, for the next release (0.23.10). Yours to judge once you have it. Opacity is there too. |
-| R4 | The main page is overloaded and needs a redesign | Built, for the next release (0.23.10): your mix of A and B (Q8), no + button. Yours to judge once you have it |
-| R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | Built, for the next release (0.23.10): **Open window** in the Browser pane, or the agent opens it, and you use the same page with mouse, keyboard, pen or touch. Not yet tried on Windows: the list is in BROWSER.md |
-| R6 | An agent must be able to set up all of automations, and of goals | Built, for the next release (0.23.10): an agent can find and set up every part of both. You still approve each one |
-| R7 | Labels and descriptions are too wordy | Built, for the next release (0.23.10): about 3,000 words cut, a quarter of the text in Settings. The home screen waits for Q8 |
-| R8 | Connecting things should be easier and more obvious | Built, for the next release (0.23.10). Yours to judge once you have it. Settings → Connections lists everything, takes a pasted key, link, command or config, and ends by asking which zones get it |
-| R9 | The guest's chat page works, but needs better styling, your themes and steps that open | Built, for the next release (0.23.10): your theme, proper formatting, steps that open |
-| R10 | A guest's name and icon should be remembered in their browser | Built, for the next release (0.23.10) |
-| R11 | Guest and user messages should look better | Built, for the next release (0.23.10): name, icon and colour on guests' messages |
-| R12 | Nowhere to set token cost for zones | Built, for the next release (0.23.10): a Cost section in the zone editor, under the model |
-| R13 | The notebook panel on a board can't be hidden or selected: "no good" | Built, for the next release (0.23.10). Yours to judge once you have it. It hides completely, moves to either side, and Stop stays in reach. |
+| R3 | Pen panel has fewer settings than Workings: pressure, smoothing, hold to snap, scribble to erase | In 0.23.10 (released 20 Dec). Yours to judge once you have it. Opacity is there too. |
+| R4 | The main page is overloaded and needs a redesign | In 0.23.10 (released 20 Dec): your mix of A and B (Q8), no + button. Yours to judge once you have it |
+| R5 | The agent's browser works, but you can't use it directly. Wants a tool that shows its window | In 0.23.10 (released 20 Dec): **Open window** in the Browser pane, or the agent opens it, and you use the same page with mouse, keyboard, pen or touch. Not yet tried on Windows: the list is in BROWSER.md |
+| R6 | An agent must be able to set up all of automations, and of goals | In 0.23.10 (released 20 Dec): an agent can find and set up every part of both. You still approve each one |
+| R7 | Labels and descriptions are too wordy | In 0.23.10 (released 20 Dec): about 3,000 words cut, a quarter of the text in Settings. The home screen waits for Q8 |
+| R8 | Connecting things should be easier and more obvious | In 0.23.10 (released 20 Dec). Yours to judge once you have it. Settings → Connections lists everything, takes a pasted key, link, command or config, and ends by asking which zones get it |
+| R9 | The guest's chat page works, but needs better styling, your themes and steps that open | In 0.23.10 (released 20 Dec): your theme, proper formatting, steps that open |
+| R10 | A guest's name and icon should be remembered in their browser | In 0.23.10 (released 20 Dec) |
+| R11 | Guest and user messages should look better | In 0.23.10 (released 20 Dec): name, icon and colour on guests' messages |
+| R12 | Nowhere to set token cost for zones | In 0.23.10 (released 20 Dec): a Cost section in the zone editor, under the model |
+| R13 | The notebook panel on a board can't be hidden or selected: "no good" | In 0.23.10 (released 20 Dec). Yours to judge once you have it. It hides completely, moves to either side, and Stop stays in reach. |
 | R14 | Look through t3-grid's release notes, and bring "The Grid" into boards | Yes (Q11), with more: see R29. Speed trial first, then built |
-| R15 | Board export lacks Workings' settings | Built, for the next release (0.23.10). Yours to judge once you have it. There is a live preview of every page. |
-| R20 | **Touch:** hold, slide to a tool and let go selects text and brings up a copy menu instead (T1) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
-| R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | Built, for the next release (0.23.10). Only your touch screen can confirm it |
+| R15 | Board export lacks Workings' settings | In 0.23.10 (released 20 Dec). Yours to judge once you have it. There is a live preview of every page. |
+| R20 | **Touch:** hold, slide to a tool and let go selects text and brings up a copy menu instead (T1) | In 0.23.10 (released 20 Dec). Only your touch screen can confirm it |
+| R21 | **Urgent:** one- and two-finger pans move for a moment, then stutter and stop until you drag again. Pen in hand, middle finger to pan, finger and thumb to zoom "doesn't work in this app". A quick fling and the trackpad are fine (T4) | In 0.23.10 (released 20 Dec). Only your touch screen can confirm it |
 | R22 | The zoom panel and the page bar overlap (maybe only your setup) | Not seen on the Mac at any width from 700 to 1,700, with 1 to 12 pages, touch on or off. A photo or screenshot of it would let us fix it |
 | R23 | The graph tool isn't intuitive: placing one should open its window, movable and attached to the graph. Straight lines work, arcs can't be drawn (T12) | Built, not yet okayed: a placed graph is selected and its window opens beside it; the window has a grip to drag, follows pan/zoom/move and closes on deselect or delete. Arcs: `arc(cx, cy, r, from°, to°)` is a graph line; the window's "Draw an arc" takes three taps (pen, touch or mouse); agents write the same text in `functions` (board_write / PATCH items). Checked at 1600x1067@1.5, 4K and 390 px with mouse; pen and touch share the same tap path, not tried on real hardware |
-| R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | Built, for the next release (0.23.10): see T74 |
-| R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | Built for the phone, for the next release (0.23.10): opening the chat, tapping the notice or coming back to the app clears it. On Windows its toasts are grouped by chat and removed natively when the chat opens (untested on real Windows) |
-| R27 | Start the app with or without the graphics card, for battery life on laptops | Built, for the next release (0.23.10): see T73 |
+| R24 | Approving each MCP server's command: let you approve them all once, or have Claude review them, so they never ask again (T30) | In 0.23.10 (released 20 Dec): see T74 |
+| R25 | Notifications never clear, on the phone or the computer. Opening the chat should clear them | In 0.23.10 (released 20 Dec) for the phone: opening the chat, tapping the notice or coming back to the app clears it. On Windows its toasts are grouped by chat and removed natively when the chat opens (untested on real Windows) |
+| R27 | Start the app with or without the graphics card, for battery life on laptops | In 0.23.10 (released 20 Dec): see T73 |
 | R28 | Your 0.23.9 speed report: 11 frames over 50 ms (worst 484 ms), every click over 16 ms (worst 112 ms) | Start-up now draws the tab you're looking at first, so it blocks the page about 80 ms instead of 250 at your laptop's speed and the chat shows 16% sooner, but frames over 50 ms remain (6 at start, 50 to 110 ms when a board or chat first opens) (T86, [numbers](PERFORMANCE.md#frames-over-50-ms-r28-19-december)) |
-| R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Building option A (Q19). Steps 1 to 5 of 8 built for the next release (0.23.10): cards you watch, private to guests (T88), cards you use, with the real chat inside, the Chat tool, pen and touch, and the phone (T89), goals in detail (T90), step 4, arrows that hand a note, picture, sketch or another chat's answer to a chat, with Connect and Ask (T91), and step 5, review cards beside the work and agents' pictures beside their chat (T92), and step 6, frames that fill themselves, The Grid and an agent setting it up (T93). Steps 1 to 7 built: step 7's widgets (T94) and windows (T96); step 8, automations on a board, built too (T97): all 8 steps built |
-| R30 | Boards need generous limits that you can raise, not limits you hit | Built, both options, for the next release (0.23.10): see T75 and T77 |
+| R29 | The Grid done fully: ask an agent to set it up; goals show their sub-agents in detail, greyed out when finished, with the lines between them lit while they work; review cards and pictures in the grid; automations as a visual, n8n-style editor on a board; widgets (a chat list you can filter) and whole windows on a board that work when zoomed in | Building option A (Q19). Steps 1 to 5 of 8 built in 0.23.10 (released 20 Dec): cards you watch, private to guests (T88), cards you use, with the real chat inside, the Chat tool, pen and touch, and the phone (T89), goals in detail (T90), step 4, arrows that hand a note, picture, sketch or another chat's answer to a chat, with Connect and Ask (T91), and step 5, review cards beside the work and agents' pictures beside their chat (T92), and step 6, frames that fill themselves, The Grid and an agent setting it up (T93). Steps 1 to 7 built: step 7's widgets (T94) and windows (T96); step 8, automations on a board, built too (T97): all 8 steps built |
+| R30 | Boards need generous limits that you can raise, not limits you hit | In 0.23.10 (released 20 Dec), both options: see T75 and T77 |
 
 Said earlier, still open:
 
 | # | What you said | Where it is |
 |---|---|---|
-| R16 | The app uses too much processor and memory while open (16 Dec) | Both cut, for the next release (0.23.10). Processor: streaming while covered 34% to 7% of a core, moving backdrop 16% to 6%. Memory after an hour's use: 12% less in the Mac window, 38% less in the engine Windows uses; hidden for six minutes, 35 to 40% less. Our Mac tests; your laptop's Speed report (Settings > Data) after about an hour will show the real Windows result |
-| R17 | Switching chats didn't improve much (16 Dec) | Third try, for the next release (0.23.10): with a mouse the chat now opens as the button goes down, so when it comes up a chat you've seen is already there (26 to 4 ms in our 4K test, slowed 3 times) and a new one nearly is (72 to 22 ms); from the press it shows about 100 ms sooner. A tap, the keyboard and the tab strip are no faster (14 to 24 ms). See T87 |
+| R16 | The app uses too much processor and memory while open (16 Dec) | Both cut, in 0.23.10 (released 20 Dec). Processor: streaming while covered 34% to 7% of a core, moving backdrop 16% to 6%. Memory after an hour's use: 12% less in the Mac window, 38% less in the engine Windows uses; hidden for six minutes, 35 to 40% less. Our Mac tests; your laptop's Speed report (Settings > Data) after about an hour will show the real Windows result |
+| R17 | Switching chats didn't improve much (16 Dec) | Third try, in 0.23.10 (released 20 Dec): with a mouse the chat now opens as the button goes down, so when it comes up a chat you've seen is already there (26 to 4 ms in our 4K test, slowed 3 times) and a new one nearly is (72 to 22 ms); from the press it shows about 100 ms sooner. A tap, the keyboard and the tab strip are no faster (14 to 24 ms). See T87 |
 | R18 | The whole app 100x faster, at startup and in use (15 Dec) | Part done in 0.23.8. Other native frameworks still to be tried |
 | R19 | Smart search barely ever works (16 Dec) | Better in 0.23.8. You chose (Q3): keep the free engines, paid search only as a switch or your own key through MCP |
 
@@ -55,7 +55,7 @@ Nothing here changes until you say.
 
 ## 3. Built, but you haven't okayed it
 
-All in 0.23.8 unless it says otherwise.
+Everything marked (0.23.10) is in 0.23.10, released 20 Dec; the rest is in 0.23.8 unless it says otherwise.
 
 **Boards**
 
@@ -176,7 +176,7 @@ All in 0.23.8 unless it says otherwise.
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
-- T111: Polish round 12 (Goals, notebook, automations): "Copy" on a goal template now works in a browser and on a phone (it was refused before); the "This week" box, template list, blanks, estimate and cap warning look finished; touch targets are 44 px; the notebook's live words sit in a quiet "Live" panel; the calendar-link automation says what the link does (0.23.10)
+- T113: Polish round 12 (Goals, notebook, automations): "Copy" on a goal template now works in a browser and on a phone (it was refused before); the "This week" box, template list, blanks, estimate and cap warning look finished; touch targets are 44 px; the notebook's live words sit in a quiet "Live" panel; the calendar-link automation says what the link does (0.23.10)
 - T112: Panes take less room and are easier to drag. The gap between panes is now 2 px (was 6), so the chats get more of the window; you can still change it in Settings → Appearance → Panes. Dividers are easier to grab: a finger can be 14 px off the line. A pane can't be squeezed below about 180 px wide. Escape now puts a dragged divider (or a chat from the sidebar) back. Dropping a tab onto a pane's edge says "Open beside". Holding a finger on a tab, then dragging, now works (it used to be cancelled), and holding still still opens the tab's menu. Reordering tabs in a narrow pane lands where you let go. Not checked on real Windows, with a real pen or on a real touch screen (touch was simulated). Dragging the divider can still drop frames on a 240 Hz screen. Notes: docs/designs/panes-feel.md
 
 ## 4. You okayed these
