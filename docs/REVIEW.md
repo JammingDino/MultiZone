@@ -49,7 +49,6 @@ Nothing here changes until you say.
 
 | # | Question | Claude suggests |
 |---|---|---|
-| Q20 | Type is small on a 4K screen at 100%: scale it up there by default (A), ask once on first run with a preview (B), or leave it and point to the setting (C)? (docs/designs/polish-benchmark.md, "Question for the user") | A: start at 125% on screens 2560 px wide or more at 1x, settable back in Settings → Appearance |
 | Q21 | Goals learning (phase 4): time and cost estimates per task from past tasks, a weekly summary (Goals page, phone, board widget) and goal templates. Okay the 7 decisions? (docs/designs/goals-p4-learning.md, "Decisions for you"). Built on 20 Dec with these suggestions while you were away (T105, T108-T110); any can still change | Yes to all 7 as recommended: ranges only after 3 similar tasks, a summary built from numbers only, a Monday 8:00 phone notice, a warning when the cost is likely over the cap, 5 built-in templates. About 21 worker hours, 8% of a week |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
@@ -182,6 +181,8 @@ All in 0.23.8 unless it says otherwise.
 
 | When | What | Your words |
 |---|---|---|
+| 20 Dec | Q20 option A (4K starts at 125%, settable back), sentence-case headings across the app, darker light-theme borders | "You are good to go ahead with the changes you mentioned above" |
+| 20 Dec | New: window/pane sizes and scales and how they drag should feel intuitive, not "a cool ideal"; less space between panes | "the spacing between windows is a bit to big for my liking as it means you get less space to actually use the app" |
 | 19 Dec | Q19: The Grid, option A: all of R29 in eight steps (docs/designs/r29-grid.md), with a look after step 3 | "Yeah go with A" |
 | 18 Dec | Q16: a Graphics choice in Settings → Data (default as today), and taskbar entries to start with or without the graphics card | "Yes to all of these" |
 | 18 Dec | Q17: Approve all, Always allow a server's tools, and an optional "Claude checks them" mode; default stays Ask me | "Yes to all of these" |
