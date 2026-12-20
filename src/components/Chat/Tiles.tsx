@@ -1,7 +1,7 @@
 import { openConnections } from "@/lib/connections";
 import { openFind } from "@/lib/chatFind";
 import "@danfessler/trellis/style.css";
-import { memo, startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, startTransition, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { afterPaint } from "@/lib/afterPaint";
 import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
 import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
@@ -39,7 +39,7 @@ import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, samePanes, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
@@ -65,11 +65,20 @@ export function followDrag(
   const x0 = e.clientX, y0 = e.clientY;
   let moved = false;
   dragged.current = false;
+  // A finger in a list (20 Dec): a swipe up or down still scrolls it, while moving sideways (the row lets the browser pan
+  // only up and down: `touch-pan-y`) or holding still for a moment first picks the item up. The browser decides on each
+  // move whether it scrolls, so from then on a move is refused it. A phone has no panes to drop on: as before there.
+  const finger = e.pointerType === "touch" && !phoneNow();
+  let held = false;
+  const hold = finger ? window.setTimeout(() => { held = true; el.setAttribute("data-held", ""); }, HOLD_MS) : 0;
+  const noScroll = (ev: TouchEvent) => { if (held || moved) ev.preventDefault(); };
   const move = (ev: PointerEvent) => {
     if (ev.pointerId !== id) return;
     if (!moved) {
       // A finger or pen wobbles more than a mouse: the same dead zones as a drag in the tiles (trellis-patch.ts).
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < (ev.pointerType === "touch" ? 10 : ev.pointerType === "pen" ? 8 : 6)) return;
+      // Up or down before the hold: a scroll, which the browser takes (and cancels this pointer).
+      if (finger && !held && Math.abs(ev.clientY - y0) >= Math.abs(ev.clientX - x0)) return stop();
       moved = dragged.current = true;
       try { el.setPointerCapture(id); } catch { /* released already */ }
       onStart?.();
@@ -79,6 +88,9 @@ export function followDrag(
   };
   let last = { x: x0, y: y0 };
   const stop = () => {
+    clearTimeout(hold);
+    el.removeAttribute("data-held");
+    window.removeEventListener("touchmove", noScroll);
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
@@ -97,11 +109,17 @@ export function followDrag(
     stop();
     if (moved) onDrag(last.x, last.y, "cancel");
   };
+  if (finger) window.addEventListener("touchmove", noScroll, { passive: false });
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
   window.addEventListener("keydown", key, true);
 }
+const COARSE = typeof window === "undefined" ? null : window.matchMedia("(pointer: coarse)");
+const coarseNow = () => !!COARSE?.matches;
+const onCoarse = (cb: () => void) => { COARSE?.addEventListener("change", cb); return () => COARSE?.removeEventListener("change", cb); };
+/** How long a finger rests on a row before a move in any direction drags it: under the browser's long press (the menu). */
+const HOLD_MS = 250;
 
 /** The tiles on screen, for drags that start outside them. */
 let tilesDrag: ((tab: string, x: number, y: number, phase: Phase) => void) | null = null;
@@ -173,7 +191,6 @@ const TOKENS: Record<string, string> = {
   "--trellis-border": "var(--color-border)",
   "--trellis-accent": "var(--color-accent)",
   "--trellis-font": "inherit",
-  "--trellis-font-size": "12px",
 };
 
 /**
@@ -197,11 +214,15 @@ export function Tiles({ renderTab, renderBar }: {
   const paneRadius = useApp((s) => s.theme.paneRadius);
   // The interface size (the root font size, set from these by the store before this renders) sets the smallest pane.
   const uiSize = useApp((s) => `${s.appSettings.uiFontSize}/${s.appSettings.fontSize}/${s.appSettings.fontSizeLinked}`);
-  // Tokens rather than a stylesheet rule: Trellis re-reads its gap and minimums for the layout maths only when they change.
+  const coarse = useSyncExternalStore(onCoarse, coarseNow);
+  // Tokens rather than a stylesheet rule: Trellis re-reads its gap, bar height and minimums for the layout maths only when
+  // they change. In px: it reads them with parseFloat, so a rem would be taken for pixels.
   const tokens = useMemo(() => {
-    const min = paneMinimums(parseFloat(getComputedStyle(document.documentElement).fontSize));
-    return { ...TOKENS, ...paneTokens({ paneGap, paneRadius }), "--mz-pane-min-w": `${min.w}px`, "--mz-pane-min-h": `${min.h}px` };
-  }, [paneGap, paneRadius, uiSize]); // eslint-disable-line react-hooks/exhaustive-deps
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const min = paneMinimums(root), bar = tabBarMetrics(root, coarse);
+    return { ...TOKENS, ...paneTokens({ paneGap, paneRadius }), "--mz-pane-min-w": `${min.w}px`, "--mz-pane-min-h": `${min.h}px`,
+      "--trellis-tabbar-height": `${bar.bar}px`, "--trellis-font-size": `${bar.font}px`, "--trellis-tab-max-width": `${bar.tabMax}px` };
+  }, [paneGap, paneRadius, uiSize, coarse]); // eslint-disable-line react-hooks/exhaustive-deps
   const narrow = useIsNarrow();
   const shown = narrow ? withoutPanels(layout) : layout;
   const narrowRef = useRef(narrow);

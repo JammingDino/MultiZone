@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatTab, initialLayout, navigate, openTab, studySetTab } from "../src/lib/tabLayout.ts";
-import { dropZone, evenPanels, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, toDocument } from "../src/lib/trellisLayout.ts";
+import { dropZone, evenPanels, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, tabBarMetrics, toDocument } from "../src/lib/trellisLayout.ts";
 import { layoutRects } from "@danfessler/trellis";
 
 const A = chatTab("a"), B = chatTab("b");
@@ -121,6 +121,15 @@ test("the smallest pane grows with the interface size, and a bad size reads as 1
   assert.deepEqual(paneMinimums(12), { w: 135, h: 90 });
   assert.deepEqual(paneMinimums(NaN), paneMinimums(16));
   assert.deepEqual(paneMinimums(0), paneMinimums(16));
+});
+
+test("the tab bar is Trellis's at 100%, grows only by its text with the interface size, and is a whole touch target under a finger", () => {
+  assert.deepEqual(tabBarMetrics(16, false), { bar: 34, font: 12, tabMax: 220 });
+  assert.deepEqual(tabBarMetrics(20, false), { bar: 37, font: 15, tabMax: 275 });
+  assert.deepEqual(tabBarMetrics(24, false), { bar: 40, font: 18, tabMax: 330 });
+  assert.deepEqual(tabBarMetrics(16, true), { bar: 44, font: 12, tabMax: 220 });
+  assert.deepEqual(tabBarMetrics(20, true), { bar: 44, font: 15, tabMax: 275 });
+  assert.deepEqual(tabBarMetrics(NaN, false), tabBarMetrics(16, false));
 });
 
 test("Trellis keeps every pane at the minimum, and splits keep their ratio at any window size", () => {

@@ -98,3 +98,36 @@ did that on both builds at the same gap. The rest is the browser laying out and 
 
 Screenshots: `scratchpad/panes-feel/` (before-/after- laptop, 4k, 4k-125, phone, and drop-laptop, a tab partway
 onto a pane's edge).
+
+## Follow-up (T115, 20 Dec)
+
+The three things left above. Checks: `pw/w3-pperf.mjs` (divider drag frames, only while the divider is held, plus
+the 400 ms after letting go), `pw/w3-styletrace.mjs drop`, `pw/w3-heldprobe.mjs`, `pw/w3-sbtouch.mjs` and
+`pw/w3-tabbar.mjs` in the harness, on three 32-turn mock chats, production builds of the commit before and after.
+
+**Divider drag.** While a divider is held (Trellis marks its root `data-resizing`), `MessageThread` only keeps the
+reader's place, or follows the bottom, and runs its full measuring pass once when the divider is let go. Its scroll
+handlers return before reading any layout, which a scroll event did ahead of the frame's own layout. Trellis's
+`user-select`, `pointer-events` and `cursor` for a held divider are all inherited, so picking it up and letting it go
+restyled every element. One transparent sheet over the panes (`.trellis[data-resizing]::after`, styles.css) now takes
+the pointer and shows the cursor instead.
+
+| Work per frame (ms), mouse | Before p50 / p95 | After p50 / p95 | Over 4.17 ms, before → after | Letting go, worst frame |
+|---|---|---|---|---|
+| Laptop (half speed), chats at the bottom | 6.0 / 10.4 | 5.0 / 10.1 | 63% → 62% | 29-43 → 14-20 |
+| Laptop, chats scrolled up | 5.8 / 8.4 | 4.9 / 8.0 | 61% → 59% | 25-37 → 12-23 |
+| 4K, chats at the bottom | 3.9 / 4.7 | 3.2 / 4.0 | 24% → 4% | 30-33 → 16-20 |
+| 4K, chats scrolled up | 4.0 / 5.1 | 3.4 / 4.2 | 36% → 5% | 37-43 → 13-17 |
+
+Per frame on a long laptop drag, the scroll handlers went from 0.5-0.8 ms to 0.01 and style from 0.9-1.0 to 0.3. The
+laptop is still over 4.17 ms on most frames: the rest is the browser re-wrapping both chats' text (about 0.9 ms layout
+and 0.6 ms paint a frame at half speed). Only holding the text at its old width until the divider is let go would
+remove that; it would look clipped mid-drag, so it was left for the user to decide.
+
+**A finger on a sidebar chat.** The row lets the browser pan only up and down (`touch-pan-y`, not on a phone), so a
+sideways move reaches the drag. A rest of 250 ms (under the browser's long press) marks the row held; after that a
+`touchmove` listener refuses the browser its scroll, so a move in any direction drags. A swipe up or down before that
+scrolls as before.
+
+**Tab bars.** `tabBarMetrics()` (trellisLayout.ts): 34 px and 12 px at 100%; text 12 × size, bar 22 + text (37 px at
+125%), at least 44 px under a coarse pointer, where the close and pane-menu buttons also get a 44 px press.

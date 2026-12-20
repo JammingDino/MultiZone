@@ -178,6 +178,18 @@ export function paneMinimums(rootPx: number): { w: number; h: number } {
 }
 
 /**
+ * A pane's tab bar for an interface size (20 Dec): Trellis's 34 px bar and 12 px tabs at 100%. Above that the text
+ * grows with the rest of the window (at 125% the tabs stayed 12 px beside 17.5 px text everywhere else), and the bar
+ * only by as much as the text, so it stays as tight as the panes. At least 44 px tall where the pointer is a finger, so
+ * a tab is a whole touch target (the chat's own buttons there are 40 px already).
+ */
+export function tabBarMetrics(rootPx: number, coarse: boolean): { bar: number; font: number; tabMax: number } {
+  const s = Number.isFinite(rootPx) && rootPx > 0 ? rootPx / 16 : 1;
+  const font = Math.round(24 * s) / 2;
+  return { bar: Math.max(Math.round(22 + font), coarse ? 44 : 0), font, tabMax: Math.round(220 * s) };
+}
+
+/**
  * Where a drop at (x, y) lands on a pane's rect: within `edge` (a share of the pane's size) of a side splits that
  * side, the middle joins the pane as a tab. The nearest side wins, so the corners split along the closer edge.
  */

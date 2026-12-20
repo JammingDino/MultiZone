@@ -120,10 +120,40 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     const el = rowEls().find((r) => r.getBoundingClientRect().bottom > top);
     anchorRef.current = el?.dataset.key ? { key: el.dataset.key, top: el.getBoundingClientRect().top - top } : null;
   }, []);
+  /** Put the turn the reader's place hangs on back where it was in the view. */
+  const holdPlace = useCallback(() => {
+    const c = containerRef.current, a = anchorRef.current;
+    if (!c || !a || pinnedRef.current) return;
+    const el = rowEls().find((r) => r.dataset.key === a.key);
+    const d = el ? el.getBoundingClientRect().top - c.getBoundingClientRect().top - a.top : 0;
+    if (Math.abs(d) >= 0.5) c.scrollTop += d;
+  }, []);
+  // While a divider or a floating pane is dragged (Trellis marks its root `data-resizing`) the chat is resized every frame,
+  // and measuring every turn and redrawing the range then cost up to tens of ms a frame (docs/designs/panes-feel.md). Only
+  // the reader's place is held (or the bottom followed) until it is let go; then the full pass runs once.
+  const settleRef = useRef<MutationObserver | null>(null);
+  const settleAfter = useCallback((held: Element) => {
+    if (settleRef.current) return;
+    const mo = (settleRef.current = new MutationObserver(() => {
+      if (held.hasAttribute("data-resizing")) return;
+      mo.disconnect();
+      settleRef.current = null;
+      layoutPassRef.current("resize");
+    }));
+    mo.observe(held, { attributes: true, attributeFilter: ["data-resizing"] });
+  }, []);
   /** Measure the drawn turns, hold the reader's place, and draw what the view now needs. */
   const layoutPass = useCallback((from: "commit" | "frame" | "scroll" | "resize") => {
     const c = containerRef.current, rows = rowsRef.current;
-    if (!c || !rows || c.clientHeight === 0 || jumpingRef.current) return;
+    if (!c || !rows || jumpingRef.current) return;
+    // Before any read of the layout: a scroll event comes ahead of the frame's own layout, so a read here does it early.
+    const held = from === "scroll" || from === "resize" ? c.closest("[data-resizing]") : null;
+    if (held) {
+      settleAfter(held);
+      if (from === "resize") holdPlace(); // the follow observer below snaps to the bottom
+      return;
+    }
+    if (c.clientHeight === 0) return;
     rows.removeAttribute("data-wait"); // measured now, so laid out now (see the effect below)
     // Reaching the bottom follows again before the turns drawn there change its height (the listener below says the same).
     if (from === "scroll") pinnedRef.current = afterScroll(pinnedRef.current, lastGeomRef.current, geomOf(c));
@@ -148,13 +178,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       el.style.containIntrinsicSize = standIn(h);
       el.setAttribute("data-seen", "");
     }
-    const a = anchorRef.current;
     // A scroll is the reader's (or focus moving up a turn while following, left where it went, as before).
-    if (from !== "scroll" && !pinnedRef.current && a) {
-      const el = rowEls().find((r) => r.dataset.key === a.key);
-      const d = el ? el.getBoundingClientRect().top - c.getBoundingClientRect().top - a.top : 0;
-      if (Math.abs(d) >= 0.5) c.scrollTop += d;
-    }
+    if (from !== "scroll") holdPlace();
     if (!pinnedRef.current) recordAnchor();
     const sizes = sizesNow();
     const rowsTop = rows.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
@@ -168,7 +193,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     if (cur.start <= view.start && cur.end >= view.end) startTransition(set);
     else if (from === "scroll" || from === "frame") flushSync(set);
     else set();
-  }, [sizesNow, recordAnchor]);
+  }, [sizesNow, recordAnchor, holdPlace, settleAfter]);
   const layoutPassRef = useRef(layoutPass);
   layoutPassRef.current = layoutPass;
   useLayoutEffect(() => {
@@ -203,6 +228,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     c.addEventListener("focusin", onFocus);
     c.addEventListener("focusout", onBlur);
     return () => {
+      settleRef.current?.disconnect();
       c.removeEventListener("scroll", onScroll);
       c.removeEventListener("focusin", onFocus);
       c.removeEventListener("focusout", onBlur);
@@ -406,6 +432,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       if (c.contains(a) || ((!a || a === document.body) && clickedInside)) upIntent();
     };
     const onScroll = () => {
+      // A divider being dragged: reading the geometry here would lay the page out ahead of the frame. The follow
+      // observer's sync() keeps up instead.
+      if (c.closest("[data-resizing]")) return;
       const g = geomOf(c);
       pinnedRef.current = afterScroll(pinnedRef.current, lastGeomRef.current, g);
       lastGeomRef.current = g;
