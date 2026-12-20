@@ -105,7 +105,7 @@ export function ApprovalQueue() {
     <div className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10">
       <div className="flex items-center gap-2.5 px-3.5 py-2.5">
         <ShieldQuestion size={16} className="shrink-0 text-[var(--color-accent)]" />
-        <div className="min-w-0 flex-1 text-sm">
+        <div className="min-w-0 flex-1 text-sm leading-snug">
           {queue.length === 1 ? (
             <>
               <span className="font-medium">“{toolName(first.tool)}”</span> is waiting for you{where(first)}
@@ -120,7 +120,7 @@ export function ApprovalQueue() {
         {queue.length > 1 ? (
           <button
             onClick={() => setExpanded((v) => !v)}
-            className="shrink-0 rounded border border-[var(--color-border)] p-1.5"
+            className="shrink-0 rounded-lg border border-[var(--color-border)] p-1.5 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
             aria-label={expanded ? "Collapse" : "Expand"}
           >
             {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -131,11 +131,11 @@ export function ApprovalQueue() {
       </div>
 
       {expanded && (
-        <div className="flex flex-col gap-1 px-3.5 pb-3">
+        <div className="flex flex-col gap-1.5 px-3.5 pb-3">
           {queue.map((item) => (
             <div
               key={item.key}
-              className="flex items-center gap-2.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2"
+              className="flex items-center gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2"
             >
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-medium">{toolName(item.tool)}</div>
@@ -170,7 +170,7 @@ function Answer({
         disabled={busy}
         // Deny is first and plain; approve is the coloured one but not the
         // bigger one. The dangerous tap should not be the easy tap.
-        className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 disabled:opacity-50"
+        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 disabled:opacity-50 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
         aria-label={`Deny ${item.tool}`}
       >
         <X size={14} />
@@ -178,7 +178,7 @@ function Answer({
       {outward ? (
         <button
           onClick={() => void useApp.getState().setActiveChat(item.chatId)}
-          className="rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/15 px-2.5 py-1.5 text-xs text-[var(--color-accent)]"
+          className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)]/15 px-3 py-1.5 text-xs font-medium text-[var(--color-accent)] coarse:min-h-11"
         >
           Read it
         </button>
@@ -186,7 +186,7 @@ function Answer({
         <button
           onClick={() => onAnswer(item, true)}
           disabled={busy}
-          className="rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/15 p-2 text-[var(--color-accent)] disabled:opacity-50"
+          className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)]/15 p-2 text-[var(--color-accent)] disabled:opacity-50 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
           aria-label={`Approve ${item.tool}`}
         >
           <Check size={14} />

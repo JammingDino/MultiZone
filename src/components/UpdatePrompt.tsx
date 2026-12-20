@@ -156,7 +156,7 @@ export function UpdatePrompt() {
         )}
       </div>
 
-      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t narrow:flex-col-reverse narrow:items-stretch border-[var(--color-border)] px-5 py-3">
         {u.stage === "available" && (
           <>
             <button
@@ -164,19 +164,19 @@ export function UpdatePrompt() {
                 if (offered) writeSkipped(offered);
                 setDismissed(true);
               }}
-              className="rounded-lg px-3 py-1.5 text-[12.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+              className="rounded-lg px-3 py-1.5 text-[12.5px] coarse:min-h-11 text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
             >
               Skip this version
             </button>
             <button
               onClick={() => setDismissed(true)}
-              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] font-medium transition hover:bg-[var(--color-panel-hover)]"
+              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
             >
               Later
             </button>
             <button
               onClick={() => void u.downloadAndInstall()}
-              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] coarse:min-h-11 font-semibold ${PRIMARY_ACTION}`}
             >
               <Download size={14} /> Download &amp; install
             </button>
@@ -193,13 +193,13 @@ export function UpdatePrompt() {
           <>
             <button
               onClick={() => setDismissed(true)}
-              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] font-medium transition hover:bg-[var(--color-panel-hover)]"
+              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
             >
               Restart later
             </button>
             <button
               onClick={() => void u.restart()}
-              className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}
+              className={`rounded-lg px-3.5 py-1.5 text-[12.5px] coarse:min-h-11 font-semibold ${PRIMARY_ACTION}`}
             >
               Restart now
             </button>
@@ -209,7 +209,7 @@ export function UpdatePrompt() {
         {u.stage === "error" && (
           <button
             onClick={() => setDismissed(true)}
-            className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] font-medium transition hover:bg-[var(--color-panel-hover)]"
+            className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
           >
             Close
           </button>

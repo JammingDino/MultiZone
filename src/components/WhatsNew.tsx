@@ -65,7 +65,7 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
         {tries.length > 0 && (
           <div ref={tryRef} className="mt-4 border-t border-[var(--color-border)] pt-3" data-testid="whatsnew-try">
             <div className="mb-2 text-[13px] font-semibold">Try it</div>
-            <ul className="space-y-2">
+            <ul className="space-y-3">
               {tries.map((t) => (
                 <li key={t.id} className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
@@ -75,7 +75,7 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
                   <button
                     data-testid={`try-${t.id}`}
                     onClick={() => { onClose(); openTry(t.id); }}
-                    className="shrink-0 rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:py-2.5"
+                    className="shrink-0 rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-11"
                   >
                     Try it
                   </button>
@@ -86,8 +86,8 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
         )}
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--color-border)] px-5 py-3">
-        {tries.length > 0 ? <button onClick={() => tryRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline coarse:py-2">Try the new things ↓</button> : <span />}
-        <button onClick={onClose} className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}>
+        {tries.length > 0 ? <button onClick={() => tryRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline coarse:min-h-11">Try the new things ↓</button> : <span />}
+        <button onClick={onClose} className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
           Got it
         </button>
       </div>
