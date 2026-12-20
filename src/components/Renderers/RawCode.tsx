@@ -47,7 +47,6 @@ export function RawCode({ language, code }: { language: string; code: string }) 
         className="mz-hl"
         customStyle={{
           margin: 0,
-          background: "transparent",
           padding: "0.75rem",
           fontSize: "13px",
         }}
