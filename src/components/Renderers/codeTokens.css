@@ -5,6 +5,15 @@
    (oneDark's and oneLight's comment greys read under 3:1 on our panels). */
 .mz-hl { color: var(--color-text); text-align: left; white-space: pre; word-spacing: normal; word-break: normal; line-height: 1.5; tab-size: 2; hyphens: none; overflow: auto; }
 
+/* A code block wider than its pane: a soft edge on the side that has more to scroll to (a touch screen shows no scrollbar). The panel-coloured covers scroll with the text and hide the shadows once an end is reached. */
+.mz-code .mz-hl {
+  background:
+    linear-gradient(to right, var(--color-panel) 30%, transparent) left / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--color-panel) 30%, transparent) right / 24px 100% no-repeat local,
+    linear-gradient(to right, color-mix(in srgb, var(--color-text) 30%, transparent), transparent) left / 14px 100% no-repeat scroll,
+    linear-gradient(to left, color-mix(in srgb, var(--color-text) 30%, transparent), transparent) right / 14px 100% no-repeat scroll;
+}
+
 .mz-hl .comment { color: var(--color-text-muted); font-style: italic; }
 .mz-hl .prolog { color: var(--color-text-muted); }
 .mz-hl .cdata { color: var(--color-text-muted); }
