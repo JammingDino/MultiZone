@@ -103,7 +103,7 @@ export function ApprovalQueue() {
 
   return (
     <div className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10">
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+      <div className="flex items-center gap-2.5 px-3.5 py-2.5 coarse:gap-3 coarse:px-4 coarse:py-3.5">
         <ShieldQuestion size={16} className="shrink-0 text-[var(--color-accent)]" />
         <div className="min-w-0 flex-1 text-sm leading-snug">
           {queue.length === 1 ? (
@@ -113,7 +113,7 @@ export function ApprovalQueue() {
           ) : (
             <>{queue.length} tool calls are waiting for you</>
           )}
-          <span className="ml-1.5 text-xs text-[var(--color-text-muted)]">
+          <span className="ml-1.5 whitespace-nowrap text-xs text-[var(--color-text-muted)]">
             {first.expiresInSecs === null ? "" : formatRemaining(first.expiresInSecs)}
           </span>
         </div>
@@ -131,17 +131,17 @@ export function ApprovalQueue() {
       </div>
 
       {expanded && (
-        <div className="flex flex-col gap-1.5 px-3.5 pb-3">
+        <div className="flex flex-col gap-1.5 px-3.5 pb-3 coarse:gap-2.5 coarse:px-4 coarse:pb-4">
           {queue.map((item) => (
             <div
               key={item.key}
-              className="flex items-center gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2"
+              className="flex items-center gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:gap-3 coarse:px-4 coarse:py-3"
             >
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-medium">{toolName(item.tool)}</div>
-                <div className="truncate text-2xs text-[var(--color-text-muted)]">
-                  {summarize(item)}{where(item)} · {formatRemaining(item.expiresInSecs)}
-                </div>
+                <div className="truncate text-2xs text-[var(--color-text-muted)]">{summarize(item)}{where(item)}</div>
+                {/* Its own line: the summary truncates, the countdown must not. */}
+                <div className="whitespace-nowrap text-2xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
             </div>
@@ -164,7 +164,7 @@ function Answer({
   // A draft, comment or label is approved where its whole text is shown: the chat's card.
   const outward = OUTWARD.includes(item.tool);
   return (
-    <div className="flex shrink-0 gap-1.5">
+    <div className="flex shrink-0 gap-1.5 coarse:gap-2.5">
       <button
         onClick={() => onAnswer(item, false)}
         disabled={busy}
@@ -178,7 +178,7 @@ function Answer({
       {outward ? (
         <button
           onClick={() => void useApp.getState().setActiveChat(item.chatId)}
-          className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)]/15 px-3 py-1.5 text-xs font-medium text-[var(--color-accent)] coarse:min-h-11"
+          className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)]/15 px-3 py-1.5 text-xs font-medium text-[var(--color-accent)] coarse:min-h-11 coarse:px-4 coarse:text-sm"
         >
           Read it
         </button>
