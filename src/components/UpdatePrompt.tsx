@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { AlertTriangle, CheckCircle2, Download, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Loader2, Sparkles } from "lucide-react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { useUpdater } from "@/lib/useUpdater";
@@ -137,7 +137,7 @@ export function UpdatePrompt() {
         {downloading && (
           <div className="text-[13px] text-[var(--color-text-muted)]">
             <div className="flex items-baseline justify-between gap-3">
-              <span>{u.progress == null ? "Starting the download…" : "Downloading"}</span>
+              <span className="flex items-center gap-1.5"><Loader2 size={14} className="animate-spin" />Downloading{u.progress == null && "…"}</span>
               {u.progress != null && <span className="font-medium tabular-nums text-[var(--color-text)]">{u.progress}%</span>}
             </div>
             <div

@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronUp, ShieldQuestion, X } from "lucide-react";
+import { PRIMARY_ACTION } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
@@ -103,27 +104,23 @@ export function ApprovalQueue() {
 
   return (
     <div className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10">
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5 coarse:gap-3 coarse:px-4 coarse:py-3.5">
-        <ShieldQuestion size={16} className="shrink-0 text-[var(--color-accent)]" />
-        <div className="min-w-0 flex-1 text-sm leading-snug">
-          {queue.length === 1 ? (
-            <>
-              <span className="font-medium">“{toolName(first.tool)}”</span> is waiting for you{where(first)}
-            </>
-          ) : (
-            <>{queue.length} tool calls are waiting for you</>
+      <div className="flex items-center gap-3 px-4 py-3 coarse:py-3.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
+        <div className="min-w-0 flex-1 leading-snug">
+          <div className="text-[15px] font-semibold">
+            {queue.length === 1 ? <>“{toolName(first.tool)}” is waiting for you{where(first)}</> : <>{queue.length} tool calls are waiting for you</>}
+          </div>
+          {first.expiresInSecs !== null && (
+            <div className="mt-0.5 whitespace-nowrap text-[13px] text-[var(--color-text-muted)]">{formatRemaining(first.expiresInSecs)}</div>
           )}
-          <span className="ml-1.5 whitespace-nowrap text-xs text-[var(--color-text-muted)]">
-            {first.expiresInSecs === null ? "" : formatRemaining(first.expiresInSecs)}
-          </span>
         </div>
         {queue.length > 1 ? (
           <button
             onClick={() => setExpanded((v) => !v)}
-            className="shrink-0 rounded-lg border border-[var(--color-border)] p-1.5 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
+            className="shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
             aria-label={expanded ? "Collapse" : "Expand"}
           >
-            {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         ) : (
           <Answer item={first} busy={answering === first.key} onAnswer={answer} />
@@ -131,17 +128,17 @@ export function ApprovalQueue() {
       </div>
 
       {expanded && (
-        <div className="flex flex-col gap-1.5 px-3.5 pb-3 coarse:gap-2.5 coarse:px-4 coarse:pb-4">
+        <div className="flex flex-col gap-2 px-4 pb-4 coarse:gap-2.5">
           {queue.map((item) => (
             <div
               key={item.key}
-              className="flex items-center gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:gap-3 coarse:px-4 coarse:py-3"
+              className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-3 coarse:px-4"
             >
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium">{toolName(item.tool)}</div>
-                <div className="truncate text-2xs text-[var(--color-text-muted)]">{summarize(item)}{where(item)}</div>
-                {/* Its own line: the summary truncates, the countdown must not. */}
-                <div className="whitespace-nowrap text-2xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
+              <div className="min-w-[14rem] flex-1">
+                <div className="truncate text-[13px] font-semibold">{toolName(item.tool)}{where(item)}</div>
+                {/* The command on its own line, in a box; the countdown below it never truncates. */}
+                <div className="mt-1 truncate rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs">{summarize(item)}</div>
+                <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
             </div>
@@ -164,21 +161,21 @@ function Answer({
   // A draft, comment or label is approved where its whole text is shown: the chat's card.
   const outward = OUTWARD.includes(item.tool);
   return (
-    <div className="flex shrink-0 gap-1.5 coarse:gap-2.5">
+    <div className="flex shrink-0 gap-2">
       <button
         onClick={() => onAnswer(item, false)}
         disabled={busy}
         // Deny is first and plain; approve is the coloured one but not the
         // bigger one. The dangerous tap should not be the easy tap.
-        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 disabled:opacity-50 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
+        className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-[13px] font-medium disabled:opacity-50 coarse:min-h-11 coarse:px-4"
         aria-label={`Deny ${item.tool}`}
       >
-        <X size={14} />
+        <X size={14} />Deny
       </button>
       {outward ? (
         <button
           onClick={() => void useApp.getState().setActiveChat(item.chatId)}
-          className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)]/15 px-3 py-1.5 text-xs font-medium text-[var(--color-accent)] coarse:min-h-11 coarse:px-4 coarse:text-sm"
+          className={`rounded-lg px-3.5 py-2 text-[13px] font-medium ${PRIMARY_ACTION} coarse:px-4`}
         >
           Read it
         </button>
@@ -186,10 +183,10 @@ function Answer({
         <button
           onClick={() => onAnswer(item, true)}
           disabled={busy}
-          className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)]/15 p-2 text-[var(--color-accent)] disabled:opacity-50 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
+          className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-medium coarse:px-4 ${PRIMARY_ACTION}`}
           aria-label={`Approve ${item.tool}`}
         >
-          <Check size={14} />
+          <Check size={14} />Approve
         </button>
       )}
     </div>
