@@ -2017,6 +2017,13 @@ body,
     clip-path: inset(50%);
   }
 }
+/* Polish round 14: at ~420 px the title, meter number, "Share" and zone fought and "Share" was cut to "Shar". */
+@container mz-tabbar (max-width: 480px) {
+  .mz-share-label,
+  .mz-meter-num {
+    display: none;
+  }
+}
 @container mz-tabbar (max-width: 220px) {
   .mz-meter {
     display: none;
