@@ -311,7 +311,7 @@ function EverythingBody() {
                 const heading = timeline && (i === 0 || weekOf(shown[i - 1].at) !== weekOf(h.at));
                 return (
                   <li key={`${h.kind}:${h.sourceId}:${h.ref}:${i}`}>
-                    {heading && <div className="mb-1 mt-2 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Week of {day(weekOf(h.at))}</div>}
+                    {heading && <div className="mb-1 mt-2 text-2xs font-medium text-[var(--color-text-muted)]">Week of {day(weekOf(h.at))}</div>}
                     <button onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="w-full rounded-md px-2 py-1.5 text-left transition hover:bg-[var(--color-panel-hover)]">
                       <div className="flex items-center gap-1.5 text-sm">
                         <KindIcon kind={h.kind} />

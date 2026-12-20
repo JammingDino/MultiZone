@@ -45,7 +45,7 @@ export function ReviewCard({ chatId, messageIds }: { chatId: string; messageIds:
       <ul className="mt-1.5 space-y-1">
         {findings.slice(0, SHOWN).map((f, i) => (
           <li key={i} className="flex gap-1.5">
-            <span className={`shrink-0 font-medium uppercase ${f.severity === "high" ? "text-red-600 dark:text-red-400" : "text-[var(--color-text-muted)]"}`}>
+            <span className={`shrink-0 font-medium ${f.severity === "high" ? "text-red-600 dark:text-red-400" : "text-[var(--color-text-muted)]"}`}>
               {f.severity}
             </span>
             <span className="min-w-0">

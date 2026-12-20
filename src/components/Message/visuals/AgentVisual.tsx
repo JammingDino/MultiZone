@@ -144,7 +144,7 @@ function AgentCard({
 
       {task && (
         <div className="border-b border-[var(--color-border)] px-2 py-1.5">
-          <div className="mb-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="mb-0.5 text-2xs text-[var(--color-text-muted)]">
             Task
           </div>
           <div className="line-clamp-3 whitespace-pre-wrap break-words text-2xs leading-relaxed text-[var(--color-text-muted)]">
@@ -155,7 +155,7 @@ function AgentCard({
 
       {body && (
         <div className="max-h-[220px] overflow-auto px-2 py-1.5">
-          <div className="mb-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="mb-0.5 text-2xs text-[var(--color-text-muted)]">
             {failed ? "Error" : "Reply"}
           </div>
           <div

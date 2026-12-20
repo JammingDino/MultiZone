@@ -251,7 +251,7 @@ export function Flashcard({
           large ? "min-h-[260px] px-8 py-8" : "min-h-[120px] px-4 py-4"
         }`}
       >
-        <span className="absolute right-2 top-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+        <span className="absolute right-2 top-1.5 text-2xs text-[var(--color-text-muted)]">
           {flipped ? "Answer" : "Question"}
         </span>
         <div className={large ? "text-base" : "text-sm"}>

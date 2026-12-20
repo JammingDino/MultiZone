@@ -195,7 +195,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
         <div id="settings-search-results" role="listbox" aria-label="Matching settings" className="flex max-w-2xl flex-col gap-4">
           {groups.map((g) => (
             <div key={g.tab} role="group" aria-labelledby={`settings-group-${g.tab}`}>
-              <p id={`settings-group-${g.tab}`} className="mb-1 px-2 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+              <p id={`settings-group-${g.tab}`} className="mb-1 px-2 text-2xs text-[var(--color-text-muted)]">
                 {g.tabLabel}
               </p>
               {g.hits.map((h) => {

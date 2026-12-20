@@ -501,7 +501,7 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
           <li key={c.name} className="flex items-start gap-1.5">
             <span className={c.ok ? "text-green-500" : "text-red-500"}>{c.ok ? "✓" : "✕"}</span>
             <span className="min-w-0">
-              <span className="font-mono text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">{c.name}</span>{" "}
+              <span className="font-mono text-2xs text-[var(--color-text-muted)]">{c.name}</span>{" "}
               <span className="whitespace-pre-wrap break-words">{c.detail}</span>
             </span>
           </li>
@@ -624,7 +624,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
       ) : (
         [...byCategory.entries()].map(([category, entries]) => (
           <section key={category} className="flex flex-col gap-2">
-            <div className="text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{category}</div>
+            <div className="text-2xs font-medium text-[var(--color-text-muted)]">{category}</div>
             {entries.map((e) => (
               <div key={e.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
                 <div className="flex items-start justify-between gap-3">
@@ -850,7 +850,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
       {open && (
         <div className="mt-2 border-t border-[var(--color-border)] pt-2">
           {tool.description && <div className="mb-2 text-[var(--color-text-muted)]">{tool.description}</div>}
-          <div className="mb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">Input schema</div>
+          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Input schema</div>
           <pre className="max-h-40 overflow-auto rounded bg-[var(--color-bg)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
             {tool.inputSchema ? prettyJson(tool.inputSchema) : "(none)"}
           </pre>

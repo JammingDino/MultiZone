@@ -231,7 +231,7 @@ function PlanRows({
           {done} of {steps.length} done
         </span>
         {planHalted(plan) && (
-          <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+          <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
             {plan.status === "paused" ? "paused" : "stopped"}
           </span>
         )}

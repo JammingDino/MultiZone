@@ -468,7 +468,7 @@ function Palette() {
               return (
                 <li key={it.id} role="presentation">
                   {header && (
-                    <p aria-hidden="true" className="px-3 pb-1 pt-2 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+                    <p aria-hidden="true" className="px-3 pb-1 pt-2 text-2xs text-[var(--color-text-muted)]">
                       {header}
                     </p>
                   )}

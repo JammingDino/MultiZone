@@ -521,7 +521,7 @@ function TurnHistory({
         className="w-[300px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2.5 text-xs shadow-lg"
       >
         <div>
-          <p className="pb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+          <p className="pb-1 text-2xs text-[var(--color-text-muted)]">
             Files at this point
           </p>
           {later.length > 0 ? (
@@ -579,7 +579,7 @@ function TurnHistory({
               this is the other question about what this point in the run
               carries. */}
           <div className="my-2 border-t border-[var(--color-border)]" />
-          <p className="pb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+          <p className="pb-1 text-2xs text-[var(--color-text-muted)]">
             A branch from here carries
           </p>
           {FORK_SCOPES.map((sc) => (

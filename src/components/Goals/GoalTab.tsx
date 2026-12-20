@@ -445,7 +445,7 @@ function GoalView({ id }: { id: string }) {
         {goal.cards.length === 0 && <p className="text-sm text-[var(--color-text-muted)]">Cards appear here as items finish and the lead checks in.</p>}
         {cardsByDay(goal.cards).map((g) => (
           <div key={g.label} className="mb-4">
-            <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{g.label}</h3>
+            <h3 className="mb-1.5 text-xs font-medium text-[var(--color-text-muted)]">{g.label}</h3>
             <div className="space-y-2">{g.cards.map((c) => <CardView key={c.id} card={c} onSaved={reload} />)}</div>
           </div>
         ))}

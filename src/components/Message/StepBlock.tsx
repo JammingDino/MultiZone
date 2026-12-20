@@ -238,7 +238,7 @@ function ToolStepView({
             </span>
           )}
           {pending && (
-            <span className="ml-1 text-2xs uppercase tracking-wide text-[var(--color-accent)]">
+            <span className="ml-1 text-2xs text-[var(--color-accent)]">
               streaming
             </span>
           )}
@@ -258,7 +258,7 @@ function ToolStepView({
       {/* Live streaming args — visible while the model is still generating them */}
       {pending && open && (
         <div className="border-t border-[var(--color-border)] p-2 text-xs">
-          <div className="mb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">
             Building arguments…
           </div>
           <pre className="max-h-[150px] overflow-y-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
@@ -464,7 +464,7 @@ function capitalize(s: string): string {
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+      <div className="mb-1 text-2xs text-[var(--color-text-muted)]">
         {label}
       </div>
       {children}
@@ -755,7 +755,7 @@ export function AskUserCard({
             >
               {multi && <span className="mr-1">{picks[idx]?.includes(opt) ? "☑" : "☐"}</span>}
               {opt}
-              {q.recommended === opt && <span className="ml-1.5 text-2xs uppercase tracking-wide text-[var(--color-accent)]">recommended</span>}
+              {q.recommended === opt && <span className="ml-1.5 text-2xs text-[var(--color-accent)]">recommended</span>}
             </button>
           ))}
         </div>

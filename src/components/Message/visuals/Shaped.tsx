@@ -101,7 +101,7 @@ function ShapedArray({ items, depth }: { items: unknown[]; depth: number }) {
               {keys.map((k) => (
                 <th
                   key={k}
-                  className="border-b border-[var(--color-border)] px-2 py-1 text-left font-medium uppercase tracking-wide text-2xs text-[var(--color-text-muted)]"
+                  className="border-b border-[var(--color-border)] px-2 py-1 text-left font-medium text-2xs text-[var(--color-text-muted)]"
                 >
                   {k}
                 </th>

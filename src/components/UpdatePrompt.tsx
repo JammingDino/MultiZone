@@ -129,7 +129,7 @@ export function UpdatePrompt() {
 
         {u.notes && u.stage !== "error" && (
           <div className="min-h-0 max-h-[46vh] overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3">
-            <div className="mb-2 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="mb-2 text-2xs font-semibold text-[var(--color-text-muted)]">
               What's new
             </div>
             <Markdown source={u.notes} fontSize="13px" plainTables />

@@ -1937,7 +1937,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Token usage, all time",
     "description": "",
     "keywords": [
-      "See Usage",
+      "See usage",
       "Input",
       "Output",
       "Total",

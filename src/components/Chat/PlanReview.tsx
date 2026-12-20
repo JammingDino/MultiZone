@@ -625,7 +625,7 @@ function CompactRow({
 
 function SectionLabel({ icon, text }: { icon: React.ReactNode; text: string }) {
   return (
-    <div className="mb-1.5 flex items-center gap-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+    <div className="mb-1.5 flex items-center gap-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
       {icon}
       {text}
     </div>

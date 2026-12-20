@@ -1402,7 +1402,7 @@ function PerspectivePicker({
         className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
-            <div className="px-3 py-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
               Answer alongside the primary
             </div>
             {addable.length === 0 && (
@@ -1484,7 +1484,7 @@ function LeaderPicker({
         className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
-            <div className="px-3 py-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
               Response Leader for this session
             </div>
             {leaderZones.map((z) => {
@@ -1569,7 +1569,7 @@ function SubagentPicker({
         className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
-            <div className="px-3 py-1.5 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+            <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
               Specialists the leader can delegate to
             </div>
             {addable.length === 0 && (

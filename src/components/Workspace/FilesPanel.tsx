@@ -105,7 +105,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
     <div className="flex min-h-0 flex-1 flex-col text-xs">
       {granted.length > 0 && (
         <div className="shrink-0 border-b border-[var(--color-border)] py-1">
-          <div className="px-2.5 pb-0.5 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
+          <div className="px-2.5 pb-0.5 text-2xs font-medium text-[var(--color-text-muted)]">
             Granted
           </div>
           <ul>
@@ -125,7 +125,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
                   <span className="min-w-0 flex-1 truncate font-mono text-2xs text-[var(--color-text-muted)]">
                     <RootLabel path={g.path} />
                   </span>
-                  {!g.exists && <span className="shrink-0 text-2xs uppercase text-[var(--color-danger)]">stale</span>}
+                  {!g.exists && <span className="shrink-0 text-2xs text-[var(--color-danger)]">stale</span>}
                 </button>
                 {g.exists && (
                   <IconButton title="Show in the file manager" onClick={() => api.revealPath(g.path).catch(reportError("Couldn't show it"))}>

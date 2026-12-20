@@ -83,7 +83,7 @@ export function PackLibrary() {
 
   return (
     <section aria-label="Your library" className="mt-6">
-      <div className="mb-3 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+      <div className="mb-3 text-2xs font-semibold text-[var(--color-text-muted)]">
         From your library{view?.name ? ` · ${view.name}` : ""}
       </div>
       {!view?.source ? (
@@ -189,7 +189,7 @@ export function PackLibrary() {
 }
 
 function Tag({ children }: { children: React.ReactNode }) {
-  return <span className="mr-1 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">{children}</span>;
+  return <span className="mr-1 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs text-[var(--color-text-muted)]">{children}</span>;
 }
 
 function Warn({ lines }: { lines: string[] }) {

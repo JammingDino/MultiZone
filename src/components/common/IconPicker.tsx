@@ -182,7 +182,7 @@ export function IconPicker({
                 <div className="flex flex-col gap-3">
                   {groups.map((group) => (
                     <div key={group.label}>
-                      <div className="mb-1 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+                      <div className="mb-1 text-2xs font-medium text-[var(--color-text-muted)]">
                         {group.label}
                       </div>
                       {grid(group.icons)}

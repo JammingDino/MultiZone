@@ -3566,7 +3566,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const pageStrip = (down = false) => <div className="min-w-0 max-w-full">{roomBar}<PageStrip brief={narrow || (tight && !compact)} down={down} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} /></div>;
   const fewActions = narrow || (coarse && compact); // the top bar's less used buttons sit behind More
   const fingerWords = !narrow && (compact || !tight || !coarse);
-  const head = (t: string) => <h4 className="mb-1.5 mt-3 text-2xs font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
+  const head = (t: string) => <h4 className="mb-1.5 mt-3 text-2xs font-semibold text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
   /** A slider as the original's: its name, its value, the track. One that changes what is chosen (`held`) is a single undo step, taken as it is let go. */
   const slider = (label: string, shows: string, r: { min: number; max: number; step: number; value: number }, set: (v: number) => void, held = false) => (
     <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">

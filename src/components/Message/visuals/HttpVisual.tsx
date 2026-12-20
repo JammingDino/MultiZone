@@ -88,7 +88,7 @@ function Fold({ label, value }: { label: string; value: unknown }) {
     <div className="border-b border-[var(--color-border)]">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="w-full px-2 py-1 text-left text-2xs uppercase tracking-wide text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        className="w-full px-2 py-1 text-left text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
         {open ? "▾" : "▸"} {label}
       </button>
