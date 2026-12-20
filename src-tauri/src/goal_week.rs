@@ -52,7 +52,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     .await?;
     let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_items WHERE status IN ('pending', 'working') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
     let cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE answered_at IS NULL AND kind IN ('item', 'question') AND (?1 IS NULL OR goal_id = ?1)").bind(goal).fetch_one(db).await?;
-    let done = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM goals WHERE status = 'done' AND updated_at >= ?1 AND updated_at < ?2 AND (?3 IS NULL OR id = ?3)")
+    let done = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM goals WHERE status = 'done' AND finished_at >= ?1 AND finished_at < ?2 AND (?3 IS NULL OR id = ?3)")
         .bind(from)
         .bind(to)
         .bind(goal)
@@ -96,6 +96,23 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
         per[i].3 += r.6;
         if ok { per[i].4 += 1 } else { per[i].5 += 1 }
     }
+    // The lead's spend: chat_usage keeps no dates, so each goal's lead cost is shared by the items that ended
+    // (shortcut: this week's share of them, so the weeks add up to the whole; a lead that spent unevenly shows evenly).
+    let mut lead = 0i64;
+    for p in per.iter_mut() {
+        let (cost, ended): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE((SELECT reported_cost_micros FROM chat_usage WHERE chat_id = g.lead_chat_id), 0),
+                    (SELECT COUNT(*) FROM goal_items WHERE goal_id = g.id AND status IN ('merged', 'done', 'failed') AND finished_at IS NOT NULL)
+               FROM goals g WHERE g.id = ?1",
+        )
+        .bind(&p.0)
+        .fetch_one(db)
+        .await?;
+        let share = if ended > 0 { cost * (p.4 + p.5) / ended } else { 0 };
+        p.2 += share;
+        lead += share;
+    }
+    micros += lead;
     per.sort_by_key(|p| std::cmp::Reverse(p.2));
     let usd = |m: i64| (m as f64 / 1e4).round() / 1e2;
     let this = label(Local::now().date_naive().iso_week());
@@ -103,7 +120,7 @@ pub async fn summary(db: &SqlitePool, goal: Option<&str>, week: Option<&str>) ->
     Ok(json!({
         "week": label(start.iso_week()), "from": from, "to": to, "prev": prev, "next": (label(start.iso_week()) < this).then_some(next),
         "finished": finished, "failed": failed, "open": open, "goalsDone": done, "cardsWaiting": cards,
-        "spentUsd": usd(micros), "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
+        "spentUsd": usd(micros), "leadUsd": usd(lead), "activeMs": active, "fixRounds": fix, "hitTryLimit": limit,
         "priciest": priciest.map(|(r, c)| json!({ "goalId": r.0, "goal": r.1, "itemId": r.2, "title": r.3, "usd": usd(c) })),
         "estimate": { "scored": scored, "inRange": in_range, "timeOverPct": (!over.is_empty()).then(|| (over.iter().sum::<f64>() / over.len() as f64 * 100.0).round() as i64) },
         "goals": per.iter().map(|p| json!({ "goalId": p.0, "title": p.1, "spentUsd": usd(p.2), "activeMs": p.3, "finished": p.4, "failed": p.5 })).collect::<Vec<_>>(),
@@ -217,5 +234,19 @@ mod tests {
         assert_eq!(s["estimate"]["timeOverPct"].as_i64(), Some(100)); // (0% + 200%) / 2
         assert_eq!(s["goals"][0]["failed"].as_i64(), Some(1));
         assert!(summary(&db, Some("other"), Some("2026-W51")).await.unwrap()["finished"] == 0);
+    }
+
+    #[tokio::test]
+    async fn the_lead_is_shared_by_the_weeks_items_and_done_uses_the_finish_time() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('L', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('L', 4000000, 0)").execute(&db).await.unwrap();
+        // Done in W51 although touched again in W52.
+        sqlx::query("UPDATE goals SET lead_chat_id = 'L', status = 'done', finished_at = ?1, updated_at = ?2 WHERE id = 'g'").bind(at(2026, 12, 15, 9)).bind(at(2026, 12, 22, 9)).execute(&db).await.unwrap();
+        item(&db, "a", "merged", at(2026, 12, 15, 12), 1, 1000, 1_000_000, None).await;
+        item(&db, "b", "merged", at(2026, 12, 8, 12), 1, 1000, 0, None).await;
+        let s = summary(&db, Some("g"), Some("2026-W51")).await.unwrap();
+        assert_eq!((s["leadUsd"].as_f64(), s["spentUsd"].as_f64(), s["goalsDone"].as_i64()), (Some(2.0), Some(3.0), Some(1)));
+        assert_eq!(summary(&db, Some("g"), Some("2026-W52")).await.unwrap()["goalsDone"].as_i64(), Some(0));
     }
 }

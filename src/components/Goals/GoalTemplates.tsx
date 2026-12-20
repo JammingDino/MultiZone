@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookmarkPlus, LayoutTemplate, Trash2 } from "lucide-react";
+import { BookmarkPlus, Copy, LayoutTemplate, Trash2 } from "lucide-react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { reportError } from "@/lib/reportError";
@@ -41,6 +41,9 @@ export function TemplateList({ onPick }: { onPick: (t: GoalTemplate) => void }) 
               {t.kind === "code" ? "Code" : "Research or writing"}{t.items.length > 0 && ` · ${t.items.length} steps`}{t.blanks.length > 0 && ` · you fill in ${t.blanks.join(", ")}`}{templateHistory(t) && ` · ${templateHistory(t)}`}
             </span>
           </button>
+          {t.builtin && (
+            <button type="button" className={BTN} aria-label={`Copy template ${t.name}`} title="Make your own copy to change" onClick={() => void api.copyGoalTemplate(t.id, `${t.name} (copy)`).then(load, reportError("Couldn't copy the template"))}><Copy size={13} /> Copy</button>
+          )}
           {!t.builtin && (
             <button type="button" className={BTN} aria-label={`Delete template ${t.name}`} onClick={() => void ask({ name: t.name, action: "Delete", detail: "Goals made from it stay." }).then((ok) => { if (ok) void api.deleteGoalTemplate(t.id).then(load, reportError("Couldn't delete the template")); })}><Trash2 size={13} /></button>
           )}

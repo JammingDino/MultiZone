@@ -134,7 +134,7 @@ export const STATUS_LABEL: Record<GoalStatus, string> = {
 export type WeekSummary = {
   week: string; from: number; to: number; prev: string; next: string | null;
   finished: number; failed: number; open: number; goalsDone: number; cardsWaiting: number;
-  spentUsd: number; activeMs: number; fixRounds: number; hitTryLimit: number;
+  spentUsd: number; leadUsd?: number; activeMs: number; fixRounds: number; hitTryLimit: number;
   priciest: { goalId: string; goal: string; itemId: string; title: string; usd: number } | null;
   estimate: { scored: number; inRange: number; timeOverPct: number | null };
   goals: { goalId: string; title: string; spentUsd: number; activeMs: number; finished: number; failed: number }[];
@@ -144,7 +144,7 @@ export type WeekSummary = {
 export function weekLines(s: WeekSummary): string[] {
   const out: string[] = [];
   out.push(`${s.finished} finished${s.failed ? `, ${s.failed} failed` : ""}, ${s.open} still open${s.goalsDone ? `, ${s.goalsDone} goal${s.goalsDone === 1 ? "" : "s"} done` : ""}`);
-  if (s.spentUsd > 0 || s.activeMs > 0) out.push(`$${s.spentUsd.toFixed(2)} spent over ${s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`} of work`);
+  if (s.spentUsd > 0 || s.activeMs > 0) out.push(`$${s.spentUsd.toFixed(2)}${s.leadUsd ? ` ($${s.leadUsd.toFixed(2)} of it the lead)` : ""} spent over ${s.activeMs >= 5_400_000 ? `${(s.activeMs / 3_600_000).toFixed(1)} h` : `${Math.max(1, Math.round(s.activeMs / 60_000))} min`} of work`);
   if (s.estimate.scored > 0) {
     const o = s.estimate.timeOverPct;
     out.push(`${s.estimate.inRange} of ${s.estimate.scored} landed in their range${o != null && o !== 0 ? `; time ran ${Math.abs(o)}% ${o > 0 ? "over" : "under"} on average` : ""}`);
