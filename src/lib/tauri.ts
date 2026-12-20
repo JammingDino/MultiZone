@@ -426,7 +426,7 @@ export const estimateGoal = (plan: { kind?: string; items: { title: string; deta
   invoke<import("./goals").PlanEstimate>("estimate_goal", { plan });
 export const listGoalTemplates = () => invoke<import("./goals").GoalTemplate[]>("list_goal_templates");
 /** A copy of a template (a built-in too) that can be changed. */
-export const copyGoalTemplate = (from: string, name: string) => invoke<import("./goals").GoalTemplate>("create_goal_template", { template: { from, name } });
+export const copyGoalTemplate = (from: string, name: string) => { const template = { from, name }; return invoke<import("./goals").GoalTemplate>("create_goal_template", { template }); };
 export const deleteGoalTemplate = (id: string) => invoke<void>("delete_goal_template", { id });
 /** Keep a goal as a template: its form and the plan's item titles. The folder is left blank unless `keepFolder`. */
 export const saveGoalTemplate = (id: string, name: string, keepFolder?: boolean) => invoke<import("./goals").GoalTemplate>("save_goal_template", { id, name, keepFolder });

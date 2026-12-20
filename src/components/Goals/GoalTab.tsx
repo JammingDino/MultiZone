@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { Check, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2 } from "lucide-react";
+import { Check, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -10,7 +10,7 @@ import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
-import { SaveAsTemplate, TemplateList, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
+import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
 import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
@@ -19,7 +19,7 @@ import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 import { GoalWeek } from "./GoalWeek";
-const INPUT = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none";
+const INPUT = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] coarse:min-h-11 focus:border-[var(--color-accent)] focus:outline-none";
 const money = (n: number) => `$${n.toFixed(2)}`;
 
 /** A goal tab: `goal:all` lists goals and starts one; `goal:<id>` is one goal's plan and review page. */
@@ -158,13 +158,13 @@ function NewGoal() {
       <div className="space-y-2">
         <TemplateToggle open={listOpen} onClick={() => setListOpen((v) => !v)} />
         {listOpen && <TemplateList onPick={pick} />}
-        {template && !listOpen && <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-template-chosen">From the template “{template.name}”. Change anything below before you start.</p>}
+        {template && !listOpen && <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-template-chosen">From the template “{plainName(template.name)}”. Change anything below before you start.</p>}
       </div>
       {template && template.blanks.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2" aria-label="Blanks to fill in">
+        <div className="grid gap-3 rounded-lg bg-[var(--color-panel)] p-3 sm:grid-cols-2" role="group" aria-label="Blanks to fill in">
           {template.blanks.map((b) => (
-            <label key={b} className="block text-xs text-[var(--color-text-muted)]">{b}
-              <input className={`${INPUT} mt-1`} value={blanks[b] ?? ""} onChange={(e) => setBlanks({ ...blanks, [b]: e.target.value })} placeholder={`Fill in: ${b}`} />
+            <label key={b} className="block text-xs font-medium text-[var(--color-text)]">{b.charAt(0).toUpperCase() + b.slice(1)}
+              <input className={`${INPUT} mt-1 font-normal`} value={blanks[b] ?? ""} onChange={(e) => setBlanks({ ...blanks, [b]: e.target.value })} placeholder={`Fill in the ${b}`} />
             </label>
           ))}
         </div>
@@ -199,7 +199,7 @@ function NewGoal() {
       {recent.length > 0 && (
         <div className="flex flex-wrap gap-1 text-2xs text-[var(--color-text-muted)]">
           {recent.map((f) => (
-            <button key={f} type="button" className="rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:text-[var(--color-text)]" onClick={() => setFolder(f)}>
+            <button key={f} type="button" className="rounded-full border border-[var(--color-border)] px-2.5 py-0.5 hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3" onClick={() => setFolder(f)}>
               {f.split(/[\\/]/).pop()}
             </button>
           ))}
@@ -238,11 +238,15 @@ function NewGoal() {
           </select>
         </label>
       </div>
-      {guessText && <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-guess">A task like this: {guessText.replace(/^About /, "about ")}.</p>}
-      {guessCap && <p role="status" className="text-xs text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning">{guessCap}</p>}
+      {(guessText || guessCap) && (
+        <div className="space-y-1 rounded-lg bg-[var(--color-panel)] px-3 py-2 text-xs">
+          {guessText && <p className="text-[var(--color-text-muted)]" data-testid="goal-guess">A task like this: {guessText.replace(/^About /, "about ")}.</p>}
+          {guessCap && <p role="status" className="flex items-start gap-1.5 text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning"><TriangleAlert size={13} className="mt-0.5 shrink-0" />{guessCap}</p>}
+        </div>
+      )}
       {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
-      <div className="flex items-center gap-2">
-        <button type="button" className={BTN} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button type="button" className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
         <span className="text-2xs text-[var(--color-text-muted)]">{code
@@ -321,7 +325,7 @@ function GoalView({ id }: { id: string }) {
   return (
     <div className="space-y-5">
       <header className="space-y-2">
-        <button type="button" className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]" onClick={() => openGoals()}>← All goals</button>
+        <button type="button" className="-ml-1 rounded px-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11" onClick={() => openGoals()}>← All goals</button>
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> {goal.title}</h1>
         <p className="text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{STATUS_LABEL[goal.status]}</span>
@@ -331,10 +335,12 @@ function GoalView({ id }: { id: string }) {
         </p>
         {goal.note && <p className="text-sm">{goal.note}</p>}
         <GoalWeek goal={id} />
-        {!review && goal.estimate && estimateText(goal.estimate) && (
-          <p className="text-xs text-[var(--color-text-muted)]" data-testid="goal-estimate">Still to do: {estimateText(goal.estimate)!.replace(/^About /, "likely ")}{totalNote(goal.estimate)}</p>
+        {!review && ((goal.estimate && estimateText(goal.estimate)) || capWarning(goal.estimate, goal.capUsd)) && (
+          <div className="space-y-1 rounded-lg bg-[var(--color-panel)] px-3 py-2 text-xs">
+            {goal.estimate && estimateText(goal.estimate) && <p className="text-[var(--color-text-muted)]" data-testid="goal-estimate">Still to do: {estimateText(goal.estimate)!.replace(/^About /, "likely ")}{totalNote(goal.estimate)}</p>}
+            {capWarning(goal.estimate, goal.capUsd) && <p role="status" className="flex items-start gap-1.5 text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning"><TriangleAlert size={13} className="mt-0.5 shrink-0" />{capWarning(goal.estimate, goal.capUsd)}</p>}
+          </div>
         )}
-        {!review && capWarning(goal.estimate, goal.capUsd) && <p role="status" className="text-xs text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning">{capWarning(goal.estimate, goal.capUsd)}</p>}
         {!review && <div className="flex flex-wrap gap-1.5">
           {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
@@ -467,7 +473,7 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Rating, 1 to 10">
             {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
               <button key={n} type="button" aria-pressed={card.rating === n} onClick={() => answer({ rating: n })}
-                className={`h-7 w-7 rounded-md border text-xs coarse:h-9 coarse:w-9 ${card.rating === n ? "border-[var(--color-accent)] bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>{n}</button>
+                className={`h-7 w-7 rounded-md border text-xs coarse:h-11 coarse:w-11 ${card.rating === n ? "border-[var(--color-accent)] bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>{n}</button>
             ))}
             <button type="button" aria-pressed={card.ticked} onClick={() => answer({ ticked: !card.ticked })}
               className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
