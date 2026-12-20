@@ -88,6 +88,30 @@ curl -s -X POST "$API/api/goals" -H "Authorization: Bearer $TOKEN" -H 'Content-T
   -d '{"kind":"general","description":"Find the best mirrorless camera under $1500 for travel","finishLine":"A shortlist of 3 with prices and weight, and one pick, each with sources","capUsd":5,"maxWorkers":3}'
 ```
 
+## Learning (phase 4)
+
+Design: [designs/goals-p4-learning.md](designs/goals-p4-learning.md). All plain sums over rows the app keeps; no model call, nothing sent anywhere.
+
+- **Recording.** When an item ends it keeps its real numbers (migration 410): `started_at`, `active_ms` (worker turns actually running, summed over tries), `cost_micros`, `tokens`, `model_used`, and the estimate it was given at the start. Older items get approximate values once, marked `backfilled`. Skipped and cancelled items get no snapshot.
+- **Estimates** (`goal_estimate.rs`). Each unfinished item shows "About 10-25 min, $0.40-0.70": the 25th to 75th percentile of the closest 8 finished items of the same goal kind, ranked by shared title and detail words, then by model. With fewer than 3 like it: "No estimate yet (n like it so far)", and with none, nothing. "1 in 4 like this failed" shows as a risk. The goal shows a total for what is left (time shared among the workers, plus the lead's usual cost). If the likely cost is over the cap, the start form and goal page warn; the cap still does the stopping. The lead gets one read-only line per item when it plans. A start form prices its description as one task.
+- **Weekly summary** (`goal_week.rs`). Monday to Sunday, local time, worked out on request: items finished, failed and open, goals done, spend and working time per goal, the dearest item, fix rounds, items that hit the try limit, cards waiting, and the estimate score ("7 of 9 landed in their range; time ran 20% over"). It is the "This week" strip at the top of the Goals page and on each goal page (arrows for earlier weeks), and the `goals-week` board widget (optional `goal` filter). A notice goes out Mondays at 08:00 on the scheduled-runs clock. Two app settings, over `PATCH /api/settings/app_settings`: `goalWeeklySummary` (default true; false turns the notice off) and `goalWeeklyAt` (`HH:MM`, default `08:00`).
+- **Templates** (`goal_templates.rs`). A saved New-goal form plus a starting plan. Five are built in and read-only (fix the failing tests, add a feature with tests, tidy up and update dependencies, research and shortlist `{{thing}}`, write a draft of `{{doc}}`); yours are in `goal_templates`. Text may hold `{{blanks}}`, filled in when you use it (the same blanks as saved runs); the form asks for each. "Save as template" on any goal page keeps its description, finish line, test command, cap, interval, workers, zones, models and the plan's item titles (the folder only if you tick "keep the folder"). If a template has items, the lead starts from them. A template shows "used n times, usually $a-b, x-y h" once two of its goals have finished. Use one from the "From a template" button on the New goal form or the palette's "New goal from template…". Agents may list, make, change and start from templates; only you delete one (refused through `app_control`). Templates reach the phone computer-to-phone only.
+
+New routes (each also listed by `GET /api/routes`):
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/goals/:id` | Now also `estimate` on the goal (the total) and on each unfinished item `{lowMs, highMs, lowUsd, highUsd, basis, failShare}` or `{basis}` |
+| `POST /api/goals/estimate` | Price a plan before starting: `{kind?, items: [{title, detail?, model?}], model?, maxWorkers?, capUsd?}` |
+| `GET /api/goals/summary?week=2026-W51` | The week's summary of all goals (default this week) |
+| `GET /api/goals/:id/summary?week=` | The same for one goal |
+| `GET /api/goal-templates`, `POST /api/goal-templates` | List (built-ins first, with `blanks`, `uses`, `history`); make one |
+| `PATCH /api/goal-templates/:id`, `DELETE /api/goal-templates/:id` | Change or delete one of yours (400 for a built-in) |
+| `POST /api/goals/:id/template` | Save a goal as a template: `{name, keepFolder?}` |
+| `POST /api/goals` | Also takes `{templateId, params: {blank: value}}`; fields given beside it win |
+
+Proved end to end on the mock with `pw/goals-p4.mjs` in the harness.
+
 ## How it is built
 
 `src-tauri/src/goals.rs` is the engine; tables `goals`, `goal_items`, `goal_cards` (migration 102; `kind`, `finish_line`, `board_id`, `finish_checks` in 180). It reuses what exists: worker chats are compete-style sub-agent chats (`agent_spec` + `work_dir`, run by `subchat::run_turn_boxed`); merges and checks use `compete::git` and `compete::run_tests`; check-ins are a `scheduled_runs` row that `schedule::fire_inner` hands to `goals::check_in`, so the weekly-plan hold and "run now" apply; plan items are parsed with the plan tool's `plans::sanitize_steps` (`plan_items`); a general goal's results go on an ordinary board (`commands::boards`), its sources are the links in the worker's reply (`sources`), and the lead's `goal_finish` verdict is read by `finish_verdict`; notices go out as the window's own notifications (desktop and paired phone, from the `goals-changed` event) and through `phone_notify` on a standalone phone. The page is `src/components/Goals/GoalTab.tsx` (tabs `goal:all` and `goal:<id>`).
@@ -100,6 +124,6 @@ A standalone phone gets `goals`, `goal_items` and `goal_cards` through phone syn
 
 ## Not built yet
 
-The lead reviewing a diff before the merge (the tests are the gate), time estimates; applying only some files of a folder copy (all or none today). Proved end to end on the mock with `pw/w2-goals-copy.mjs`: five workers at once, a copy changed then applied, a disk floor holding a worker.
+The lead reviewing a diff before the merge (the tests are the gate); applying only some files of a folder copy (all or none today). Proved end to end on the mock with `pw/w2-goals-copy.mjs`: five workers at once, a copy changed then applied, a disk floor holding a worker.
 
 **Per-item model, downloads, automations.** An item may carry its own `model` (in `POST /api/goals/:id/items`, or the "Model" field on a waiting item on the goal page); empty uses the goal's `workerModel`, then the worker zone's, and a re-plan by the lead keeps it for items it names again. What a worker's browser downloaded (kept in its chat's files) is listed by name and path under its result on the board and on its card. A result note on the board is sized from its words (the board's own wrapping rule), so a long one no longer runs past its note. An automation step can't start a goal (`POST /api/goals` through `app_control` is refused there): a goal's spend would sit outside the automation's daily cap.
