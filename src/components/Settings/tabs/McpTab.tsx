@@ -192,9 +192,9 @@ export function McpTab() {
           Browse the catalog, add one by hand, or bring yours from Claude Code.
         </EmptyState>
       ) : (
-        <div className="flex flex-col gap-3 coarse:gap-5">
+        <div className="flex flex-col gap-4 coarse:gap-5">
           {mcpServers.map((s) => (
-            <div key={s.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-5">
+            <div key={s.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-4 coarse:p-5">
               {/* Five actions and four badges fit a 980px panel and not a phone
                   (0.17.3). Unwrapped, the name column collapsed to nothing and
                   the buttons still ran off the right edge — the screenshot that
@@ -222,7 +222,7 @@ export function McpTab() {
                     <div className="mt-1 text-2xs text-[var(--color-danger)]">{s.status.error}</div>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1 coarse:gap-2.5 narrow:flex-wrap">
+                <div className="flex shrink-0 items-center gap-1.5 coarse:gap-2.5 narrow:flex-wrap">
                   {s.trust.state !== "needsComputer" && <>
                   <button
                     onClick={() => connect(s)}
@@ -402,7 +402,7 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
 /** A command waiting for the user's yes: what it runs, in full, and the one button that lets it. */
 export function ApproveCommand({ server: s, onApprove }: { server: McpServerView; onApprove: () => void }) {
   return (
-    <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 coarse:mt-3 coarse:p-3.5 text-2xs">
+    <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 p-3 coarse:p-3.5 text-2xs">
       <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
       {s.trust.reason && <div className="mt-1">{whyWaiting(s.trust.reason)}</div>}
       <div className="mt-1 text-[var(--color-text-muted)]">
