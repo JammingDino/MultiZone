@@ -52,7 +52,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
   const winTone = winPct >= 0.95 ? "var(--color-danger)" : winPct >= 0.8 ? "#f59e0b" : "var(--color-accent)";
 
   return (
-    <div className="flex flex-col gap-3 coarse:gap-5 text-xs">
+    <div className="flex flex-col gap-5 coarse:gap-6 text-xs">
       {/* ── Window ────────────────────────────────────────────────────── */}
       <div>
         <Heading
@@ -117,7 +117,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
         <div className="mt-1 text-right"><FirstRequestButton chatId={chatId} /></div>
         <Legend items={composition} total={u.chatTotal} />
         {u.current && (
-          <div className="mt-2 flex flex-col gap-0.5 coarse:mt-3 coarse:gap-1.5">
+          <div className="mt-3 flex flex-col gap-1.5 coarse:gap-2">
             <PartRow
               part={{ label: "System prompt", tokens: systemTokens, parts: u.current.overheadParts }}
               max={u.chatTotal}
@@ -159,7 +159,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
             right={<span className="font-mono text-[var(--color-text)]">{formatTokens(u.chatSpent.totalTokens)}</span>}
             sub={`${u.chatSpent.requests} request${u.chatSpent.requests === 1 ? "" : "s"}`}
           />
-          <div className="flex flex-col gap-1 coarse:gap-2">
+          <div className="flex flex-col gap-2 coarse:gap-2.5">
             <MiniBar
               label={`Input${u.chatSpent.cachedInputTokens > 0 ? ` · ${formatTokens(u.chatSpent.cachedInputTokens)} cached${hitRate(u.chatSpent)}` : ""}`}
               value={u.chatSpent.inputTokens}
@@ -231,7 +231,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
             right={<span className="font-mono text-[var(--color-text)]">{formatTokens(u.sessionTotal ?? 0)}</span>}
             sub={`${u.usage.agents.length} agents`}
           />
-          <div className="flex flex-col gap-1 coarse:gap-2">
+          <div className="flex flex-col gap-2 coarse:gap-2.5">
             {u.usage.agents.map((a) => {
               const value = a.isCurrent ? u.chatTotal : a.totalTokens;
               const max = Math.max(...u.usage!.agents.map((x) => (x.isCurrent ? u.chatTotal : x.totalTokens)), 1);
@@ -319,7 +319,7 @@ function PartRow({ part, max, color, depth = 0 }: { part: OverheadPart; max: num
         <div className="min-w-0 flex-1">{bar}</div>
       </button>
       {open && (
-        <div className="mt-0.5 flex flex-col gap-0.5 coarse:gap-1.5">
+        <div className="mt-1 flex flex-col gap-1.5 coarse:gap-2">
           {kids.map((k) => (
             <PartRow key={k.label} part={k} max={part.tokens} color={color} depth={depth + 1} />
           ))}
@@ -336,7 +336,7 @@ function PlanUseSection({ chatId }: { chatId: string }) {
   return (
     <div className="w-full" data-testid="plan-use-section">
       <Heading title="Plan use" sub={plan.name} />
-      <div className="flex flex-col gap-1.5 coarse:gap-3">
+      <div className="flex flex-col gap-2.5 coarse:gap-3">
         {plan.windows.map((w) => {
           const tone = w.pct >= 90 ? "#f59e0b" : "var(--color-accent)";
           return (
