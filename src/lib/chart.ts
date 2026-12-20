@@ -43,7 +43,7 @@ const LIGHT_CHART_THEME: ChartTheme = {
   mode: "light",
   bg: "#fafafa",
   panel: "#ffffff",
-  border: "#d8dde4",
+  border: "#bcc3cd",
   text: "#1f2329",
   muted: "#5b6573",
   accent: "#2f80ed",

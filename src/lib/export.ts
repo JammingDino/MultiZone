@@ -626,7 +626,7 @@ export async function exportChatMarkdown(data: ExportChatData): Promise<void> {
 
 const PALETTE = {
   dark: { bg: "#0b0d10", panel: "#14171c", border: "#2d333d", text: "#e4e6eb", muted: "#8b929e", code: "#1b1f25" },
-  light: { bg: "#fafafa", panel: "#ffffff", border: "#d8dde4", text: "#1f2329", muted: "#5b6573", code: "#f0f2f5" },
+  light: { bg: "#fafafa", panel: "#ffffff", border: "#bcc3cd", text: "#1f2329", muted: "#5b6573", code: "#f0f2f5" },
 };
 
 /** Fixed layout width (px) for the print document; the page height is sized to

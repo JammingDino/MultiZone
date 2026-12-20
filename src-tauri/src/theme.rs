@@ -43,7 +43,7 @@ pub const COLOR_KEYS: &[(&str, &str)] = &[
 /// The base palettes, mirroring the `:root` and `html.light` blocks in
 /// `styles.css`. Ordered as [`COLOR_KEYS`] is.
 pub const DARK_BASE: [&str; 6] = ["#0b0d10", "#14171c", "#242a33", "#2d333d", "#e4e6eb", "#8b929e"];
-pub const LIGHT_BASE: [&str; 6] = ["#fafafa", "#ffffff", "#e9edf2", "#d8dde4", "#1f2329", "#5b6573"];
+pub const LIGHT_BASE: [&str; 6] = ["#fafafa", "#ffffff", "#e9edf2", "#bcc3cd", "#1f2329", "#5b6573"];
 
 pub const BACKGROUND_EFFECTS: &[&str] = &[
     "none", "particles", "orbs", "aurora", "grid", "stars", "shooting", "waves", "fireflies",
