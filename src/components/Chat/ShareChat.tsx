@@ -98,7 +98,7 @@ export function ShareButton({ chatId }: { chatId: string }) {
           {typing.length > 0 && <span className="text-[var(--color-text-muted)]"> · {typing.join(", ")} typing…</span>}
         </span>
       ) : (
-        <span>Share</span>
+        <span className="mz-share-label">Share</span>
       )}
     </button>
   );
