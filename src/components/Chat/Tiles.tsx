@@ -68,7 +68,8 @@ export function followDrag(
   const move = (ev: PointerEvent) => {
     if (ev.pointerId !== id) return;
     if (!moved) {
-      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      // A finger or pen wobbles more than a mouse: the same dead zones as a drag in the tiles (trellis-patch.ts).
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < (ev.pointerType === "touch" ? 10 : ev.pointerType === "pen" ? 8 : 6)) return;
       moved = dragged.current = true;
       try { el.setPointerCapture(id); } catch { /* released already */ }
       onStart?.();
@@ -973,8 +974,11 @@ function DropPreview({ target: { rect: r, zone } }: { target: Target }) {
   const half = { left: { w: 0.5, h: 1, x: 0, y: 0 }, right: { w: 0.5, h: 1, x: 0.5, y: 0 }, top: { w: 1, h: 0.5, x: 0, y: 0 }, bottom: { w: 1, h: 0.5, x: 0, y: 0.5 }, center: { w: 1, h: 1, x: 0, y: 0 } }[zone];
   return (
     <div
-      className="pointer-events-none fixed z-40 rounded border-2 border-[var(--color-accent)] bg-[var(--color-accent)]/15 transition-all duration-100"
+      className="pointer-events-none fixed z-40 grid place-items-center rounded border-2 border-[var(--color-accent)] bg-[var(--color-accent)]/15 transition-all duration-100"
       style={{ left: r.left + half.x * r.width, top: r.top + half.y * r.height, width: half.w * r.width, height: half.h * r.height }}
-    />
+    >
+      {/* What the drop does, worded as Trellis's own drops are (styles.css draws both alike). */}
+      <span className="mz-drop-label">{zone === "center" ? "Add as tab" : "Open beside"}</span>
+    </div>
   );
 }
