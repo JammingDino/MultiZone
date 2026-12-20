@@ -128,6 +128,7 @@ export const BODY_IS_ARGUMENT: Record<string, string> = {
   upsert_trigger: "trigger",
   create_goal: "goal",
   estimate_goal: "plan",
+  create_goal_template: "template",
   upsert_library_entry: "entry",
   install_connector: "input",
   import_connectors: "input",

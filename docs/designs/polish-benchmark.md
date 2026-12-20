@@ -243,6 +243,14 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Pictures: `scratchpad/polish/round11/` (before/ all surfaces; after/ chat, long chat, settings Chat at laptop and
   phone). Not done: 4K after pictures, sentence-case headings, 4K type size.
 
+**Round 12 (Goals pages, notebook bench, calendar automations).**
+- Copy template was broken from a browser or phone (the call wrapped its body, the server answered 400, nothing showed). Fixed in the route mapping, with a test. The Goals StartBox arrow keys were clicked through and work (focus and selection move together, wrapping at both ends).
+- Goals: "This week" has its title on the left and the arrows (44 px by touch) on the right, text on one edge; template names show "..." for a blank, not `{{thing}}`; the list and the blanks sit in tinted groups, blanks have capitalised labels ("Thing", "Fill in the thing"); the estimate and cap warning share one note with a warning icon (also on a goal's page); Start goal is the one filled button; inputs, folder chips, rating buttons and "All goals" are 44 px by touch.
+- Notebook: live words sit in a solid panel with a "Live" tag (was dashed); bench buttons and inputs are 44 px by touch.
+- Automations: the calendar-link field says what the link does; row icons and inputs are 44 px by touch.
+- Maker's marks (unchecked): Goals 7.2 to 7.5, Board: notebook 7.2 to 7.3, Automations 7.4 to 7.5. The Grid was looked at (laptop, 4K, phone) and left: its cards and goal frame are fine; the pen panel opening over it is the board's own default.
+- Pictures: `scratchpad/polish/round12/` (before/ and after/). Not done: light theme, blank-free templates at 4K not re-marked, no blind marking, notebook recording state not shot (no microphone), ICS import not run against a real link.
+
 ## Question for the user
 
 **The type is small on a 4K screen at 100%.** Everything is drawn at the same size as on a laptop at 150%, so on a

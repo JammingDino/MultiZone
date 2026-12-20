@@ -315,35 +315,35 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
         <div role="alertdialog" aria-label="Ask first" className="flex flex-col gap-1.5 rounded border border-[var(--color-border)] p-2">
           <p>Ask everyone before recording them. A red badge shows while recording.</p>
           <div className="flex gap-1.5">
-            <button type="button" onClick={() => { try { localStorage.setItem(CONSENT_KEY, "1"); } catch { /* private window */ } setConsent(false); void record(); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Everyone agreed, record</button>
-            <button type="button" onClick={() => setConsent(false)} className="rounded border border-[var(--color-border)] px-2 py-0.5">Not now</button>
+            <button type="button" onClick={() => { try { localStorage.setItem(CONSENT_KEY, "1"); } catch { /* private window */ } setConsent(false); void record(); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)] coarse:min-h-11">Everyone agreed, record</button>
+            <button type="button" onClick={() => setConsent(false)} className="rounded border border-[var(--color-border)] px-2 py-0.5 coarse:min-h-11">Not now</button>
           </div>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
         {recording
-          ? <button type="button" onClick={() => void stop()} className="flex items-center gap-1 rounded bg-[var(--color-danger,#e5484d)] px-2 py-1 text-white coarse:min-h-10"><Square size={12} fill="currentColor" />Stop</button>
-          : <button type="button" disabled={busy(nb.status) || !!mine?.src} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-2 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-10"><Mic size={13} />Record</button>}
-        <button type="button" disabled={recording || busy(nb.status) || !!mine?.src} onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-10"><FileAudio size={13} />Audio file…</button>
+          ? <button type="button" onClick={() => void stop()} className="flex items-center gap-1 rounded bg-[var(--color-danger,#e5484d)] px-2 py-1 text-white coarse:min-h-11"><Square size={12} fill="currentColor" />Stop</button>
+          : <button type="button" disabled={busy(nb.status) || !!mine?.src} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-2 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-11"><Mic size={13} />Record</button>}
+        <button type="button" disabled={recording || busy(nb.status) || !!mine?.src} onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11"><FileAudio size={13} />Audio file…</button>
         <input ref={fileRef} type="file" accept="audio/*,.wav" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
         {nb.hasAudio && !recording && (
           <>
-            <button type="button" disabled={busy(nb.status)} onClick={() => void api.processNotebook(notebookId).then(setNb).catch(fail)} title="Transcribe and write up again" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50"><RotateCw size={13} /></button>
-            <button type="button" onClick={dropAudio} title="The transcript and notes stay" className="ml-auto flex items-center gap-1 rounded px-1.5 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#e5484d)]"><Trash2 size={12} />Delete audio</button>
+            <button type="button" disabled={busy(nb.status)} onClick={() => void api.processNotebook(notebookId).then(setNb).catch(fail)} title="Transcribe and write up again" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50 coarse:min-h-11 coarse:min-w-11"><RotateCw size={13} /></button>
+            <button type="button" onClick={dropAudio} title="The transcript and notes stay" className="ml-auto flex items-center gap-1 rounded px-1.5 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#e5484d)] coarse:min-h-11"><Trash2 size={12} />Delete audio</button>
           </>
         )}
       </div>
       {recording && (nb.liveWords || mine?.live) ? (
-        <p aria-label="Live words" title="A preview: the transcript after Stop replaces it" className="max-h-24 overflow-y-auto rounded border border-dashed border-[var(--color-border)] px-2 py-1 text-[var(--color-text-muted)]">{nb.liveWords || mine?.live}</p>
+        <p aria-label="Live words" title="A preview: the transcript after Stop replaces it" className="max-h-24 overflow-y-auto rounded-md bg-[var(--color-panel)] px-2 py-1.5 text-[var(--color-text-muted)]"><span className="mr-1.5 text-2xs font-medium text-[var(--color-danger,#e5484d)]">Live</span>{nb.liveWords || mine?.live}</p>
       ) : recording && (nb.liveNote || mine?.liveNote) ? (
         <p className="text-[var(--color-text-muted)]">{nb.liveNote || mine?.liveNote}</p>
       ) : null}
       <div className="flex items-stretch gap-1.5" aria-label="Bench">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") addReading(); }}
           placeholder="A reading, e.g. pH 7.2" aria-label="A reading" maxLength={200}
-          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 outline-none focus:border-[var(--color-accent)]" />
-        <button type="button" disabled={!typed.trim()} onClick={addReading} title="Add the reading at this moment" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50"><Plus size={13} />Add</button>
-        <button type="button" onClick={() => photoRef.current?.click()} title="Take or choose a photo; you check the number read" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)]"><Camera size={13} />Photo</button>
+          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 outline-none focus:border-[var(--color-accent)] coarse:min-h-11" />
+        <button type="button" disabled={!typed.trim()} onClick={addReading} title="Add the reading at this moment" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11"><Plus size={13} />Add</button>
+        <button type="button" onClick={() => photoRef.current?.click()} title="Take or choose a photo; you check the number read" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] coarse:min-h-11"><Camera size={13} />Photo</button>
         <input ref={photoRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { addPhoto(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
       {nb.entries.some((e) => e.state !== "ok") && (
@@ -358,11 +358,11 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                 {e.state !== "reading" && (
                   <input aria-label={`Reading at ${when(e)}`} value={edits[e.id] ?? reading(e)} placeholder="Type the reading" maxLength={200}
                     onChange={(ev) => setEdits({ ...edits, [e.id]: ev.target.value })} onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Enter") confirm(e); }}
-                    className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+                    className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 outline-none focus:border-[var(--color-accent)] coarse:min-h-11" />
                 )}
               </div>
-              {e.state !== "reading" && <button type="button" onClick={() => confirm(e)} disabled={e.state === "failed" && !edits[e.id]?.trim()} title="Right: put it in the table" className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-1.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50"><Check size={12} />OK</button>}
-              <button type="button" onClick={() => dropEntry(e)} title="Remove" aria-label="Remove" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#e5484d)]"><X size={12} /></button>
+              {e.state !== "reading" && <button type="button" onClick={() => confirm(e)} disabled={e.state === "failed" && !edits[e.id]?.trim()} title="Right: put it in the table" className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-1.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-11"><Check size={12} />OK</button>}
+              <button type="button" onClick={() => dropEntry(e)} title="Remove" aria-label="Remove" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#e5484d)] coarse:min-h-11 coarse:min-w-11"><X size={12} /></button>
             </div>
           ))}
         </section>
@@ -370,7 +370,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       {error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{error}</p>}
       {mine?.error && (
         <div role="alert" className="flex items-center gap-2 text-[var(--color-danger,#e5484d)]"><span className="min-w-0 flex-1">The recording is kept here but not saved yet: {mine.error}</span>
-          <button type="button" onClick={() => void stop()} className="shrink-0 rounded border border-current px-2 py-1">Try again</button></div>
+          <button type="button" onClick={() => void stop()} className="shrink-0 rounded border border-current px-2 py-1 coarse:min-h-11">Try again</button></div>
       )}
       {nb.error && <p className="text-[var(--color-danger,#e5484d)]">{nb.error}</p>}
       {sent && (
@@ -388,9 +388,9 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
           {names.map((n, i) => naming?.speaker === i
             ? <input key={i} autoFocus aria-label={`Name for ${n}`} value={naming.value} maxLength={60} onChange={(e) => setNaming({ speaker: i, value: e.target.value })}
                 onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") rename(); if (e.key === "Escape") setNaming(null); }} onBlur={rename}
-                className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1 py-0.5 outline-none" />
+                className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1 py-0.5 outline-none coarse:min-h-11" />
             : <button key={i} type="button" title="Name this speaker everywhere" onClick={() => setNaming({ speaker: i, value: nb.speakers[String(i)] ?? "" })}
-                className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]"><span className={`h-2 w-2 rounded-full ${DOTS[i % DOTS.length]}`} />{n}<Pencil size={10} /></button>)}
+                className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] coarse:min-h-11"><span className={`h-2 w-2 rounded-full ${DOTS[i % DOTS.length]}`} />{n}<Pencil size={10} /></button>)}
         </div>
       )}
       {reminders.length > 0 && (
@@ -398,7 +398,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
           <h4 className="font-medium">To-dos (reminders)</h4>
           {reminders.map((r) => (
             <div key={r.id} className="flex flex-col gap-1">
-              <label className="flex items-start gap-1.5 rounded border border-[var(--color-border)] px-1.5 py-1">
+              <label className="flex items-start gap-1.5 rounded border border-[var(--color-border)] px-1.5 py-1 coarse:min-h-11">
                 <input type="checkbox" checked={r.done} onChange={(e) => void api.updateReminder(r.id, { done: e.target.checked }).catch(fail)} className="mt-0.5" />
                 <span className="min-w-0 flex-1">
                   <span className={`block ${r.done ? "line-through text-[var(--color-text-muted)]" : ""}`}>{r.title}</span>
@@ -408,24 +408,24 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                 </span>
                 <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onKeyDown={(e) => e.stopPropagation()}
                   onChange={(e) => { const t = new Date(e.target.value).getTime(); if (t) void api.updateReminder(r.id, { dueAt: t }).catch(fail); }}
-                  className="w-36 shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5" />
+                  className="w-36 shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 coarse:min-h-11" />
                 <button type="button" onClick={(e) => { e.preventDefault(); void openSendOn(r); }} title="Make this a schedule, or run an automation" aria-label={`Send on: ${r.title}`} aria-expanded={sendOn?.id === r.id}
-                  className="shrink-0 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Send size={12} /></button>
+                  className="shrink-0 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-11 coarse:min-w-11"><Send size={12} /></button>
               </label>
               {sendOn?.id === r.id && (
                 <div role="group" aria-label="Send this to-do on" className="flex flex-col gap-1 rounded border border-[var(--color-border)] p-1.5">
                   <div className="flex items-center gap-1.5">
-                    <select aria-label="Zone for the schedule" value={sendOn.zoneId} onChange={(e) => setSendOn({ ...sendOn, zoneId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5">
+                    <select aria-label="Zone for the schedule" value={sendOn.zoneId} onChange={(e) => setSendOn({ ...sendOn, zoneId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 coarse:min-h-11">
                       {sendOn.zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
                     </select>
-                    <button type="button" onClick={() => makeSchedule(r)} title="Schedule a run at the reminder time with this to-do" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">Make this a schedule</button>
+                    <button type="button" onClick={() => makeSchedule(r)} title="Schedule a run at the reminder time with this to-do" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] coarse:min-h-11">Make this a schedule</button>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <select aria-label="Automation to run" value={sendOn.autoId} onChange={(e) => setSendOn({ ...sendOn, autoId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5">
+                    <select aria-label="Automation to run" value={sendOn.autoId} onChange={(e) => setSendOn({ ...sendOn, autoId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 coarse:min-h-11">
                       {sendOn.autos.length === 0 && <option value="">No automations yet</option>}
                       {sendOn.autos.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                     </select>
-                    <button type="button" disabled={!sendOn.autoId} onClick={() => runAutomation(r)} title="Run now with this to-do's text" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] disabled:opacity-50">Run an automation</button>
+                    <button type="button" disabled={!sendOn.autoId} onClick={() => runAutomation(r)} title="Run now with this to-do's text" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11">Run an automation</button>
                   </div>
                   {sendOn.note && <p role="status" className="text-[var(--color-text-muted)]">{sendOn.note}</p>}
                 </div>
@@ -438,7 +438,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
         <section aria-label="Readings" className="flex flex-col gap-0.5">
           <div className="flex items-center gap-1">
             <h4 className="flex-1 font-medium">Readings</h4>
-            <button type="button" disabled={busy(nb.status) || recording} onClick={() => void api.processNotebook(notebookId, true).then(setNb).catch(fail)} title="Write it up with these readings" className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50"><FileText size={12} />{nb.summary ? "Write up again" : "Write up"}</button>
+            <button type="button" disabled={busy(nb.status) || recording} onClick={() => void api.processNotebook(notebookId, true).then(setNb).catch(fail)} title="Write it up with these readings" className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50 coarse:min-h-11"><FileText size={12} />{nb.summary ? "Write up again" : "Write up"}</button>
           </div>
           <table className="w-full tabular-nums">
             <tbody>
@@ -446,12 +446,12 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                 <tr key={e.id} className="bg-[var(--color-panel-hover)]">
                   <td colSpan={4} className="p-1">
                     <form className="flex flex-wrap items-center gap-1" onSubmit={(ev) => { ev.preventDefault(); saveEdit(); }}>
-                      <input aria-label="Time" placeholder="0:00" value={editing.time} onChange={(ev) => setEditing({ ...editing, time: ev.target.value })} className="w-14 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
-                      <input aria-label="What" placeholder="What" value={editing.label} onChange={(ev) => setEditing({ ...editing, label: ev.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
-                      <input aria-label="Number" inputMode="decimal" value={editing.value} onChange={(ev) => setEditing({ ...editing, value: ev.target.value })} className="w-16 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
-                      <input aria-label="Unit" placeholder="Unit" value={editing.unit} onChange={(ev) => setEditing({ ...editing, unit: ev.target.value })} className="w-12 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5" />
-                      <button type="submit" title="Save" className="rounded p-1 hover:text-[var(--color-accent)]"><Check size={13} /></button>
-                      <button type="button" title="Cancel" onClick={() => setEditing(null)} className="rounded p-1 hover:text-[var(--color-accent)]"><X size={13} /></button>
+                      <input aria-label="Time" placeholder="0:00" value={editing.time} onChange={(ev) => setEditing({ ...editing, time: ev.target.value })} className="w-14 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5 coarse:min-h-11" />
+                      <input aria-label="What" placeholder="What" value={editing.label} onChange={(ev) => setEditing({ ...editing, label: ev.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5 coarse:min-h-11" />
+                      <input aria-label="Number" inputMode="decimal" value={editing.value} onChange={(ev) => setEditing({ ...editing, value: ev.target.value })} className="w-16 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5 coarse:min-h-11" />
+                      <input aria-label="Unit" placeholder="Unit" value={editing.unit} onChange={(ev) => setEditing({ ...editing, unit: ev.target.value })} className="w-12 rounded border border-[var(--color-border)] bg-transparent px-1 py-0.5 coarse:min-h-11" />
+                      <button type="submit" title="Save" className="rounded p-1 hover:text-[var(--color-accent)] coarse:min-h-11 coarse:min-w-11"><Check size={13} /></button>
+                      <button type="button" title="Cancel" onClick={() => setEditing(null)} className="rounded p-1 hover:text-[var(--color-accent)] coarse:min-h-11 coarse:min-w-11"><X size={13} /></button>
                     </form>
                   </td>
                 </tr>
@@ -460,7 +460,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                   <td className="w-12 px-1 text-[var(--color-text-muted)]">{when(e)}</td>
                   <td className="px-1">{e.label || "-"}</td>
                   <td className="px-1 text-right font-medium">{e.value} {e.unit}</td>
-                  <td className="w-6 px-0.5"><button type="button" title="Change the time or number" aria-label="Edit reading" onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Pencil size={12} /></button></td>
+                  <td className="w-6 px-0.5"><button type="button" title="Change the time or number" aria-label="Edit reading" onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:min-w-11"><Pencil size={12} /></button></td>
                 </tr>
               ))}
             </tbody>
@@ -473,7 +473,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
           {nb.timeline.map((m, i) => {
             if (m.kind === "line") return (
               <button key={i} type="button" disabled={!audio} onClick={() => hear(m.ms)} title={audio ? "Hear this moment" : undefined}
-                className="flex gap-1.5 rounded px-1 py-0.5 text-left hover:bg-[var(--color-panel-hover)] disabled:cursor-default disabled:hover:bg-transparent">
+                className="flex gap-1.5 rounded px-1 py-0.5 text-left hover:bg-[var(--color-panel-hover)] disabled:cursor-default disabled:hover:bg-transparent coarse:min-h-11">
                 <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{clock(m.ms)}</span>
                 <span className="min-w-0"><span className="font-medium"><span className={`mr-1 inline-block h-2 w-2 rounded-full ${DOTS[m.speaker % DOTS.length]}`} />{m.name}:</span> {m.text}</span>
               </button>

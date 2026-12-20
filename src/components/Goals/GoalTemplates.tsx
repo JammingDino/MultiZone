@@ -7,12 +7,14 @@ import { plainError } from "@/lib/errors";
 import { templateHistory, type GoalTemplate } from "@/lib/goals";
 import * as api from "@/lib/tauri";
 
-const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:min-h-11 coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
 // "New goal from template..." in the palette opens the Goals page with the list already showing. The form may not be
 // mounted yet, so the ask is kept until it is, and also sent as an event for a form that is.
 let asked = false;
 const EVENT = "mz-goal-template";
+/** A blank written {{thing}} reads as "…" in a list of names. */
+export const plainName = (n: string) => n.replace(/\{\{\w+\}\}/g, "…");
 export const askForTemplates = () => { asked = true; window.dispatchEvent(new Event(EVENT)); };
 export function useTemplatesAsked(open: () => void) {
   useEffect(() => {
@@ -32,11 +34,11 @@ export function TemplateList({ onPick }: { onPick: (t: GoalTemplate) => void }) 
   useEffect(load, []);
   if (!list) return null;
   return (
-    <ul aria-label="Templates" className="space-y-1.5" data-testid="goal-template-list">
+    <ul aria-label="Templates" className="space-y-1.5 rounded-lg bg-[var(--color-panel)] p-1.5" data-testid="goal-template-list">
       {list.map((t) => (
         <li key={t.id} className="flex items-stretch gap-1.5">
-          <button type="button" className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] px-2.5 py-1.5 text-left hover:border-[var(--color-accent)] coarse:py-2.5" onClick={() => onPick(t)}>
-            <span className="block truncate text-sm font-medium">{t.name}</span>
+          <button type="button" className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] px-2.5 py-1.5 text-left hover:border-[var(--color-accent)] coarse:min-h-11 coarse:py-2.5" onClick={() => onPick(t)}>
+            <span className="block truncate text-sm font-medium">{plainName(t.name)}</span>
             <span className="block truncate text-2xs text-[var(--color-text-muted)]">
               {t.kind === "code" ? "Code" : "Research or writing"}{t.items.length > 0 && ` · ${t.items.length} steps`}{t.blanks.length > 0 && ` · you fill in ${t.blanks.join(", ")}`}{templateHistory(t) && ` · ${templateHistory(t)}`}
             </span>

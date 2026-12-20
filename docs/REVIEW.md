@@ -176,6 +176,7 @@ All in 0.23.8 unless it says otherwise.
 - T57: In a chat a guest has written in, pictures from other websites show as links, so they can't give away anyone's address (0.23.10)
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
+- T111: Polish round 12 (Goals, notebook, automations): "Copy" on a goal template now works in a browser and on a phone (it was refused before); the "This week" box, template list, blanks, estimate and cap warning look finished; touch targets are 44 px; the notebook's live words sit in a quiet "Live" panel; the calendar-link automation says what the link does (0.23.10)
 
 ## 4. You okayed these
 
