@@ -128,8 +128,9 @@ export function surfaceVars(t: ThemePrefs): Record<string, string> {
   };
 }
 
-/** Trellis's own defaults (its style.css), so an untouched theme looks exactly as before. */
-export const PANE_GAP_DEFAULT = 6;
+/** A hairline between panes (20 Dec: the user found Trellis's 6 px took room from the app); the dividers' grab zone is
+ *  wider than the gap (styles.css, Tiles.tsx). The radius stays Trellis's own. */
+export const PANE_GAP_DEFAULT = 2;
 export const PANE_RADIUS_DEFAULT = 10;
 export const PANE_GAP_MAX = 24;
 export const PANE_RADIUS_MAX = 20;

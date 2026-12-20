@@ -1,5 +1,5 @@
 import type { LayoutDocument, LayoutNode, PanelNode, SplitNode } from "@danfessler/trellis";
-import { HOME_TAB, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, chatOf, initialLayout, isPanelTab, isStudyTab, planOf, boardOf, goalOf, sectionOf, type TabGroup, type TabLayout, type TabNode } from "./tabLayout.ts";
+import { HOME_TAB, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, chatOf, initialLayout, isPanelTab, isStudyTab, planOf, boardOf, goalOf, sectionOf, type DropZone, type TabGroup, type TabLayout, type TabNode } from "./tabLayout.ts";
 
 /**
  * The main column's layout as Trellis draws it (0.21.0), and back.
@@ -165,4 +165,42 @@ export function evenPanels(root: LayoutNode | null): LayoutNode | null {
  */
 export function clippedTabs(strip: { left: number; right: number }, tabs: { left: number; right: number }[]): number[] {
   return tabs.flatMap((t, i) => (t.left < strip.left - 0.5 || t.right > strip.right + 0.5 ? [i] : []));
+}
+
+/**
+ * The smallest a pane may be (20 Dec): wide enough for a chat's box and a readable line, tall enough for a few lines
+ * under its tab bar (`h` is on top of the bar). Trellis's own 80 px left a sliver nothing fitted in. In px for an
+ * interface size (the root font size, 16 at 100%), so a bigger interface gets bigger panes, not more cramped ones.
+ */
+export function paneMinimums(rootPx: number): { w: number; h: number } {
+  const s = Number.isFinite(rootPx) && rootPx > 0 ? rootPx / 16 : 1;
+  return { w: Math.round(180 * s), h: Math.round(120 * s) };
+}
+
+/**
+ * Where a drop at (x, y) lands on a pane's rect: within `edge` (a share of the pane's size) of a side splits that
+ * side, the middle joins the pane as a tab. The nearest side wins, so the corners split along the closer edge.
+ */
+export function dropZone(r: { left: number; top: number; width: number; height: number }, x: number, y: number, edge = 0.3): DropZone {
+  const bx = (x - r.left) / r.width, by = (y - r.top) / r.height;
+  const sides: [DropZone, number][] = [["left", bx], ["right", 1 - bx], ["top", by], ["bottom", 1 - by]];
+  const [zone, d] = sides.reduce((a, b) => (b[1] < a[1] ? b : a));
+  return d < edge ? zone : "center";
+}
+
+/**
+ * The divider a finger or pen pressed near (20 Dec): the gap between panes is a hairline, so a coarse pointer gets
+ * `reach` px either side of a divider's middle. The closest wins; null when none is in reach.
+ */
+export function nearDivider<T extends { axis: "x" | "y"; left: number; top: number; width: number; height: number }>(
+  dividers: T[], x: number, y: number, reach: number,
+): T | null {
+  let best: T | null = null, bestD = reach;
+  for (const d of dividers) {
+    const along = d.axis === "x" ? y >= d.top && y <= d.top + d.height : x >= d.left && x <= d.left + d.width;
+    if (!along) continue;
+    const dist = d.axis === "x" ? Math.abs(x - (d.left + d.width / 2)) : Math.abs(y - (d.top + d.height / 2));
+    if (dist <= bestD) { best = d; bestD = dist; }
+  }
+  return best;
 }

@@ -168,7 +168,7 @@ fn fields() -> Vec<Field> {
             doc: "What the OS does to the desktop behind a see-through window: none, blur (Acrylic on Windows, vibrancy on macOS) or mica (Windows 11 wallpaper tint; macOS window material)." },
         Field { name: "titleBar", kind: Enum(TITLE_BARS), default: json!("shown"),
             doc: "The window's title bar. shown: always there · autohide: collapsed to a strip along the top edge, slides in when the pointer reaches the top (or a title-bar control has keyboard focus) · hidden: no bar; the window buttons appear in a small cluster at the top-right when the pointer reaches the top edge, and the window is dragged from that edge or the cluster's grip." },
-        Field { name: "paneGap", kind: Number { min: 0.0, max: 24.0 }, default: json!(6),
+        Field { name: "paneGap", kind: Number { min: 0.0, max: 24.0 }, default: json!(2),
             doc: "The gap between panes (and around the edge of the window), in px. Layout, not palette: changing it keeps the built-in theme. The phone layout has no gaps and ignores it." },
         Field { name: "paneRadius", kind: Number { min: 0.0, max: 20.0 }, default: json!(10),
             doc: "How round the panes' corners are, in px (floating windows too); 0 is square. Layout, not palette: changing it keeps the built-in theme. The phone layout ignores it." },

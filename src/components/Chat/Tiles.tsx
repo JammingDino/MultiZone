@@ -39,7 +39,7 @@ import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, evenPanels, fromDocument, onScreen, resizePanel, samePanes, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, samePanes, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
@@ -73,18 +73,33 @@ export function followDrag(
       try { el.setPointerCapture(id); } catch { /* released already */ }
       onStart?.();
     }
+    last = { x: ev.clientX, y: ev.clientY };
     onDrag(ev.clientX, ev.clientY, "move");
   };
-  const end = (ev: PointerEvent) => {
-    if (ev.pointerId !== id) return;
+  let last = { x: x0, y: y0 };
+  const stop = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
+    window.removeEventListener("keydown", key, true);
+  };
+  const end = (ev: PointerEvent) => {
+    if (ev.pointerId !== id) return;
+    stop();
     if (moved) onDrag(ev.clientX, ev.clientY, ev.type === "pointerup" ? "drop" : "cancel");
+  };
+  // Escape puts it back, as in the tiles' own drags.
+  const key = (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    stop();
+    if (moved) onDrag(last.x, last.y, "cancel");
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
+  window.addEventListener("keydown", key, true);
 }
 
 /** The tiles on screen, for drags that start outside them. */
@@ -179,8 +194,13 @@ export function Tiles({ renderTab, renderBar }: {
   const mode = useApp((s) => s.theme.mode);
   const paneGap = useApp((s) => s.theme.paneGap);
   const paneRadius = useApp((s) => s.theme.paneRadius);
-  // Tokens rather than a stylesheet rule: Trellis re-reads its gap for the layout maths only when they change.
-  const tokens = useMemo(() => ({ ...TOKENS, ...paneTokens({ paneGap, paneRadius }) }), [paneGap, paneRadius]);
+  // The interface size (the root font size, set from these by the store before this renders) sets the smallest pane.
+  const uiSize = useApp((s) => `${s.appSettings.uiFontSize}/${s.appSettings.fontSize}/${s.appSettings.fontSizeLinked}`);
+  // Tokens rather than a stylesheet rule: Trellis re-reads its gap and minimums for the layout maths only when they change.
+  const tokens = useMemo(() => {
+    const min = paneMinimums(parseFloat(getComputedStyle(document.documentElement).fontSize));
+    return { ...TOKENS, ...paneTokens({ paneGap, paneRadius }), "--mz-pane-min-w": `${min.w}px`, "--mz-pane-min-h": `${min.h}px` };
+  }, [paneGap, paneRadius, uiSize]); // eslint-disable-line react-hooks/exhaustive-deps
   const narrow = useIsNarrow();
   const shown = narrow ? withoutPanels(layout) : layout;
   const narrowRef = useRef(narrow);
@@ -267,6 +287,58 @@ export function Tiles({ renderTab, renderBar }: {
     el.addEventListener("pointerdown", down, true);
     return () => el.removeEventListener("pointerdown", down, true);
   }, [ws]);
+
+  // A finger or pen (20 Dec). The gap between panes is a hairline, so a press within reach of a divider grabs it.
+  // A finger held on a tab: the browser's own long press cancelled the drag that followed it, so the tab bar takes
+  // the touch itself, and holding still opens the tab's menu as before (moving then drags the tab and shuts it).
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    let own = -1;
+    let hold: { id: number; x: number; y: number; timer: number } | null = null;
+    const stopHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+    const down = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" || e.button !== 0 || !e.isTrusted) return;
+      const t = e.target as Element;
+      if (!t.closest('[data-trellis-part="divider"], [data-trellis-part="tabbar"], [data-trellis-part="resize"]')) {
+        const box = (d: Element) => { const r = d.getBoundingClientRect(); return { el: d, axis: (d as HTMLElement).dataset.axis === "y" ? "y" as const : "x" as const, left: r.left, top: r.top, width: r.width, height: r.height }; };
+        const all = [...el.querySelectorAll<HTMLElement>('[data-trellis-part="divider"]')].filter((d) => d.style.display !== "none").map(box);
+        const near = nearDivider(all, e.clientX, e.clientY, e.pointerType === "touch" ? 14 : 10);
+        if (!near) return;
+        e.preventDefault();
+        e.stopPropagation();
+        own = e.pointerId;
+        near.el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY, button: 0, buttons: 1, isPrimary: e.isPrimary }));
+        return;
+      }
+      const tab = t.closest<HTMLElement>('[data-trellis-part="tab"]');
+      if (e.pointerType !== "touch" || !tab || t.closest('[data-trellis-part="tab-close"], button')) return;
+      own = e.pointerId;
+      stopHold();
+      hold = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: window.setTimeout(() => {
+        if (!hold || el.querySelector('.trellis[data-dragging]')) return;
+        tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: hold.x, clientY: hold.y, button: 2 }));
+        hold = null;
+      }, 500) };
+    };
+    // Pointer events come first: a touch taken above must not also scroll a pane or start the browser's long press.
+    const touch = (e: TouchEvent) => { if (own !== -1) e.preventDefault(); };
+    const move = (e: PointerEvent) => { if (hold?.id === e.pointerId && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) stopHold(); };
+    const up = (e: PointerEvent) => { if (e.pointerId === own) own = -1; if (hold?.id === e.pointerId) stopHold(); };
+    el.addEventListener("pointerdown", down, true);
+    el.addEventListener("touchstart", touch, { capture: true, passive: false });
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      stopHold();
+      el.removeEventListener("pointerdown", down, true);
+      el.removeEventListener("touchstart", touch, true);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
 
   // Moving around the panes from the keyboard (0.21.0).
   useEffect(() => {
@@ -894,10 +966,7 @@ function hit(x: number, y: number, host: HTMLElement | null): Target | null {
       : null;
   }
   const r = panel.getBoundingClientRect();
-  const bx = (x - r.left) / r.width, by = (y - r.top) / r.height;
-  const edges: [DropZone, number][] = [["left", bx], ["right", 1 - bx], ["top", by], ["bottom", 1 - by]];
-  const [zone, d] = edges.reduce((a, b) => (b[1] < a[1] ? b : a));
-  return { panelId: panel.dataset.panel ?? null, zone: d < 0.3 ? zone : "center", rect: r };
+  return { panelId: panel.dataset.panel ?? null, zone: dropZone(r, x, y), rect: r };
 }
 
 function DropPreview({ target: { rect: r, zone } }: { target: Target }) {
