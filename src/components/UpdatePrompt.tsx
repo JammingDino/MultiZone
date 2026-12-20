@@ -106,15 +106,15 @@ export function UpdatePrompt() {
         <div className="text-sm">
           {u.stage === "ready" ? (
             <span className="flex items-start gap-2">
-              <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-500" />
+              <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-emerald-500" />
               <span>
                 MultiZone {u.version} is installed. Restart to finish. Unsent messages and running turns are lost.
               </span>
             </span>
           ) : u.stage === "error" ? (
             <span className="flex items-start gap-2">
-              <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-500" />
-              <span className="text-[var(--color-text-muted)]">{u.error}</span>
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-500" />
+              <span className="leading-relaxed">{u.error}</span>
             </span>
           ) : (
             <span>
@@ -137,19 +137,28 @@ export function UpdatePrompt() {
         )}
 
         {downloading && (
-          <div className="text-xs text-[var(--color-text-muted)]">
-            Downloading {u.version}
-            {u.progress != null ? ` — ${u.progress}%` : "…"}
-            <div className="mt-1.5 h-1 w-full overflow-hidden rounded bg-[var(--color-border)]">
+          <div className="text-[13px] text-[var(--color-text-muted)]">
+            <div className="flex items-baseline justify-between gap-3">
+              <span>Downloading {u.version}{u.progress == null && "…"}</span>
+              {u.progress != null && <span className="font-medium tabular-nums text-[var(--color-text)]">{u.progress}%</span>}
+            </div>
+            <div
+              role="progressbar"
+              aria-label={`Downloading ${u.version}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={u.progress ?? undefined}
+              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--color-border)]"
+            >
               {u.progress != null ? (
                 <div
-                  className="h-full bg-[var(--color-accent)] transition-[width] duration-200"
+                  className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-200"
                   style={{ width: `${u.progress}%` }}
                 />
               ) : (
                 // No content-length from the server — there is no percentage to
                 // show, so the bar says "moving" rather than inventing one.
-                <div className="mz-indeterminate h-full w-1/3 rounded bg-[var(--color-accent)]" />
+                <div className="mz-indeterminate h-full w-1/3 rounded-full bg-[var(--color-accent)]" />
               )}
             </div>
           </div>
@@ -184,7 +193,7 @@ export function UpdatePrompt() {
         )}
 
         {downloading && (
-          <span className="text-[12.5px] text-[var(--color-text-muted)]">
+          <span className="text-[12.5px] text-[var(--color-text-muted)] narrow:text-center">
             Installing — this window closes on restart.
           </span>
         )}

@@ -196,12 +196,12 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             card{overview.dueCount === 1 ? "" : "s"} due · {overview.cardCount} in total
           </span>
         </div>
-        <div className="mt-2 flex gap-1.5">
+        <div className="mt-2 flex gap-1.5 coarse:gap-2">
           <button
             type="button"
             disabled={overview.dueCount === 0}
             onClick={() => setReviewing(true)}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-accent)] disabled:opacity-40"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs coarse:min-h-11 coarse:text-sm font-medium text-[var(--color-on-accent)] disabled:opacity-40"
           >
             <Play size={12} /> Review now
           </button>
@@ -210,7 +210,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             disabled={overview.dueCount === 0}
             onClick={() => openStudyTab(studyReviewTab(projectId), "Review")}
             title="Review in a tab, full size"
-            className="flex items-center justify-center rounded border border-[var(--color-border)] px-2 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
+            className="flex items-center justify-center rounded border border-[var(--color-border)] px-2 coarse:min-w-11 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
           >
             <SquareArrowOutUpRight size={12} />
           </button>
@@ -233,7 +233,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             disabled={adding}
             onClick={addSources}
             title="Copy files into the project and index them"
-            className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-2xs coarse:min-h-11 coarse:text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-60"
           >
             {adding ? <Loader2 size={12} className="animate-spin" /> : <FilePlus size={12} />}
             {adding ? "Copying and indexing…" : "Add sources"}
@@ -246,12 +246,12 @@ export function StudyPanel({ projectId }: { projectId: string }) {
           onChange={(e) => setLink(e.target.value)}
           placeholder="Or paste a link to a page"
           aria-label="Add a web page as a source"
-          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
+          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-2xs coarse:min-h-11 coarse:text-sm outline-none focus:border-[var(--color-accent)]"
         />
         <button
           type="submit"
           disabled={adding || !/^https?:\/\/\S+$/i.test(link.trim())}
-          className="shrink-0 rounded border border-[var(--color-border)] px-2 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
+          className="shrink-0 rounded border border-[var(--color-border)] px-2 text-2xs coarse:min-h-11 coarse:min-w-11 coarse:text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
         >
           Add
         </button>
@@ -305,7 +305,7 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
         <span className="font-medium text-[var(--color-text)]">Topics due for review: </span>
         {[...new Set(reviews.flatMap((r) => r.topics))].join(", ")}
       </div>
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 coarse:gap-2">
         {/* Most overdue first; a project with many level checks shows the first few. */}
         {reviews.slice(0, SHOWN_REVIEWS).map((r) => (
           <button
@@ -314,7 +314,7 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
             disabled={!r.chatId && !activeChatId}
             onClick={() => send(r)}
             title="A short recap and a new check question: right pushes the next review further off"
-            className="flex items-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-accent)] disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs coarse:min-h-11 font-medium text-[var(--color-on-accent)] disabled:opacity-40"
           >
             <Play size={12} /> Review: {r.step.topic}
           </button>
@@ -352,17 +352,17 @@ function StudyTools() {
       .catch(console.error);
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs coarse:mb-1.5 coarse:text-xs text-[var(--color-text-muted)]">
         <Sparkles size={12} /> From the sources
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-1 coarse:gap-2">
         {tools.map((t) => (
           <button
             key={t.kind}
             type="button"
             onClick={() => run(t)}
             title={`${t.ask.replace("{topic}", "these sources")} Answers only from the sources, cited.`}
-            className="rounded border border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="rounded border border-[var(--color-border)] px-2 py-1 text-2xs coarse:min-h-11 coarse:px-3 coarse:text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             {t.label}
           </button>
@@ -428,13 +428,13 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
               )}
               <button type="button" aria-label={`Open ${s.path} on the desk`} title="Open the source with a board beside it"
                 onClick={() => { setError(null); openOnDesk(projectId, s.path).catch((e) => setError(plainError(e))); }}
-                className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
+                className="flex shrink-0 items-center justify-center rounded p-0.5 coarse:size-11 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
                 <PenLine size={11} />
               </button>
               {/\.pdf$/i.test(s.path) && (
                 <button type="button" aria-label={`Put pages of ${s.path} on its board`} title="Put pages on the board to write over"
                   onClick={() => setPlacing(placing?.path === s.path ? null : { path: s.path, pages: "1" })}
-                  className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
+                  className="flex shrink-0 items-center justify-center rounded p-0.5 coarse:size-11 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
                   <ImagePlus size={11} />
                 </button>
               )}
@@ -470,13 +470,13 @@ function SetList({
 }) {
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs coarse:mb-1.5 coarse:text-xs text-[var(--color-text-muted)]">
         {icon} {title}
       </div>
       {sets.length === 0 ? (
         <p className="text-2xs text-[var(--color-text-muted)]">{empty}</p>
       ) : (
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-1 coarse:gap-2">
           {sets.map((s) => (
             <SetRow key={s.id} set={s} />
           ))}
@@ -512,11 +512,11 @@ function SetRow({ set }: { set: StudySet }) {
 
   return (
     <li className="rounded border border-[var(--color-border)]">
-      <div className="flex items-center gap-1.5 px-2 py-1.5">
+      <div className="flex items-center gap-1.5 px-2 py-1.5 coarse:py-0 coarse:pr-0">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-[var(--color-text)]"
+          className="flex min-h-0 coarse:min-h-11 min-w-0 flex-1 items-center gap-1.5 text-left hover:text-[var(--color-text)]"
         >
           {open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
           <span className="truncate text-[var(--color-text)]">{set.title}</span>
@@ -534,20 +534,20 @@ function SetRow({ set }: { set: StudySet }) {
           type="button"
           onClick={() => openStudyTab(studySetTab(set.id), set.title)}
           title="Open in its own tab beside the chat"
-          className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+          className="flex shrink-0 items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:size-11"
         >
           <SquareArrowOutUpRight size={11} />
         </button>
         {confirming ? (
-          <span className="flex shrink-0 items-center gap-1 text-2xs">
+          <span className="flex shrink-0 items-center gap-1 text-2xs coarse:text-xs">
             <button
               type="button"
               onClick={() => api.deleteStudySet(set.id)}
-              className="text-[var(--color-danger)] hover:underline"
+              className="text-[var(--color-danger)] hover:underline coarse:min-h-11 coarse:px-2"
             >
               Delete
             </button>
-            <button type="button" onClick={() => setConfirming(false)} className="hover:underline">
+            <button type="button" onClick={() => setConfirming(false)} className="hover:underline coarse:min-h-11 coarse:px-2">
               Keep
             </button>
           </span>
@@ -556,7 +556,7 @@ function SetRow({ set }: { set: StudySet }) {
             type="button"
             onClick={() => setConfirming(true)}
             title="Delete this set and its review history"
-            className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"
+            className="flex shrink-0 items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger)] coarse:size-11"
           >
             <Trash2 size={11} />
           </button>
