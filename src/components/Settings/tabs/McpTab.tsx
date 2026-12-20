@@ -192,9 +192,9 @@ export function McpTab() {
           Browse the catalog, add one by hand, or bring yours from Claude Code.
         </EmptyState>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 coarse:gap-4">
           {mcpServers.map((s) => (
-            <div key={s.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
+            <div key={s.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
               {/* Five actions and four badges fit a 980px panel and not a phone
                   (0.17.3). Unwrapped, the name column collapsed to nothing and
                   the buttons still ran off the right edge — the screenshot that
@@ -222,7 +222,7 @@ export function McpTab() {
                     <div className="mt-1 text-2xs text-[var(--color-danger)]">{s.status.error}</div>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1 narrow:flex-wrap">
+                <div className="flex shrink-0 items-center gap-1 coarse:gap-2 narrow:flex-wrap">
                   {s.trust.state !== "needsComputer" && <>
                   <button
                     onClick={() => connect(s)}
@@ -355,7 +355,7 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
           </li>
         ))}
       </ul>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-wrap gap-2 coarse:gap-3">
         <button onClick={() => void approveAll()} disabled={busy} className={`rounded px-3 py-1.5 coarse:min-h-11 ${PRIMARY_ACTION}`}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : `Approve all ${waiting.length}`}
         </button>
@@ -623,10 +623,10 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
         </div>
       ) : (
         [...byCategory.entries()].map(([category, entries]) => (
-          <section key={category} className="flex flex-col gap-2">
+          <section key={category} className="flex flex-col gap-2 coarse:gap-3">
             <div className="text-2xs font-medium text-[var(--color-text-muted)]">{category}</div>
             {entries.map((e) => (
-              <div key={e.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
+              <div key={e.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -641,7 +641,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{e.description}</div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1 coarse:gap-2">
                     <button
                       onClick={() => setChosen(e)}
                       className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
@@ -736,7 +736,7 @@ function ConnectorInstallForm({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Install {entry.name}</h3>
         <button onClick={onCancel} className="rounded px-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3">← Back</button>
@@ -1018,7 +1018,7 @@ export function McpServerEditor({
   } : null, [name, transport, command, url, env, headers, enabled]);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {!embedded && <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">{server ? "Edit MCP server" : "Add MCP server"}</h3>
         <button onClick={onCancel} className="rounded px-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3">← Back</button>
@@ -1088,9 +1088,9 @@ export function McpServerEditor({
           </>
         )}
       </div>
-      {!server && <p className="text-2xs text-[var(--color-text-muted)]">
+      <p className="text-2xs text-[var(--color-text-muted)]">
         A saved, enabled server connects and fetches its tools.
-      </p>}
+      </p>
     </div>
   );
 }
