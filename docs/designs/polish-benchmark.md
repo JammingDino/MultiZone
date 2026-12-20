@@ -251,6 +251,13 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Maker's marks (unchecked): Goals 7.2 to 7.5, Board: notebook 7.2 to 7.3, Automations 7.4 to 7.5. The Grid was looked at (laptop, 4K, phone) and left: its cards and goal frame are fine; the pen panel opening over it is the board's own default.
 - Pictures: `scratchpad/polish/round12/` (before/ and after/). Not done: light theme, blank-free templates at 4K not re-marked, no blind marking, notebook recording state not shot (no microphone), ICS import not run against a real link.
 
+**Round 13 (the three app-wide changes the user okayed on 20 Dec).**
+- Big screens: on a screen 2560 px or wider at 1x the interface starts at 125% (the existing Settings → Appearance "Interface" size, 20 px instead of 16). It is only the default: a saved choice wins, and it is the same `uiFontSize` setting over the API.
+- Sentence case: spaced capitals (CSS `uppercase` plus wide tracking) removed from 40 files (sidebar Projects/Boards/Chats, palette groups, settings, zone library, Goals, step blocks, help, and more); "Keyboard Shortcuts" and "See Usage" are now sentence case. Left alone: the file-type chip on a saved file, product and zone names, anything API or test related.
+- Light borders: `#d8dde4` to `#bcc3cd` (1.37:1 to 1.78:1 on white); the strong border `#b8bfc9` to `#a0a8b4` (1.85 to 2.3). Also in the agent-facing theme colours, charts and exports. Not taken to 3:1 for plain inputs: that would make every light card heavy.
+- Blind marking, before against after (38 pairs: all laptop, 4K and phone for home, sidebar, settings, palette, Goals; dark and light; random sides, Sonnet marker, Read and Write only, rubric only): **new 7.26, old 7.03**; new better in 22, old in 0, the same in 16 (pairs that look alike apart from test data). Marker's reasons: sentence-case section labels, and a calmer light theme.
+- Pictures: `scratchpad/polish/round13/` (before/ and after/, 60 each), marks in `blind13-marks.md`. Not done: Windows and a real 4K screen (the 4K check is a 3840 px viewport at 1x), the 125% default not checked against a saved value on an upgraded profile beyond the unit logic, other themes' (Daylight, Paper) borders untouched.
+
 ## Question for the user
 
 **The type is small on a 4K screen at 100%.** Everything is drawn at the same size as on a laptop at 150%, so on a
