@@ -389,7 +389,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
               one indent under "Zones": the library, a new zone, and every
               installed zone. */}
           {rail(
-            <div className="ml-3 flex flex-col gap-0.5 border-l border-[var(--color-border)] pl-1.5 narrow:ml-0 narrow:flex-row narrow:border-l-0 narrow:pl-0">
+            <div className="ml-2 flex flex-col gap-0.5 border-l border-[var(--color-border)] pl-1 narrow:ml-0 narrow:flex-row narrow:border-l-0 narrow:pl-0">
               <NavItem
                 active={view === "library" || view === "detail"}
                 icon={<Sparkles size={14} />}
