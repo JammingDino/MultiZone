@@ -10,6 +10,7 @@ import { THEME_PRESETS, presetPalette, presetPrefs } from "../../lib/themes";
 import { paintTheme } from "../../lib/themeDom";
 import type { GridPalette } from "../../lib/gridTheme";
 import { ChatCard, Widgets, type SampleChat } from "./Cards";
+import { RealChatCard } from "./RealChat";
 
 const Z = { work: { name: "Work", colour: "#5b8def" }, home: { name: "Home", colour: "#3fb68b" }, study: { name: "Study", colour: "#c77dff" } };
 const CHATS: SampleChat[] = [
@@ -62,9 +63,10 @@ function Page() {
       <h2 className="text-sm font-semibold">{which === "today" ? "Today" : "New: coloured by the theme"}</h2>
       {([2, 1, 0] as const).map((lv) => (
         <div key={lv} className="flex flex-col gap-2">
-          <span className={label}>{["Far out", "Middle", "Close up"][lv]}</span>
+          <span className={label}>{["Far out", "Middle", which === "new" ? "Close up: the real chat" : "Close up"][lv]}</span>
           <div className="flex flex-wrap items-start gap-3">
-            {(lv === 2 ? CHATS.slice(0, 3) : CHATS).map((c) => which === "today" ? <TodayCard key={c.title} c={c} light={light} level={lv} /> : <ChatCard key={c.title} c={c} level={lv} p={p} />)}
+            {(lv === 2 ? CHATS.slice(0, which === "new" ? 2 : 3) : CHATS).map((c, i) => which === "today" ? <TodayCard key={c.title} c={c} light={light} level={lv} />
+              : lv === 2 ? <RealChatCard key={c.title} chatId={`c${i}`} title={c.title} state={c.state} word={c.word} zone={c.zone} p={p} /> : <ChatCard key={c.title} c={c} level={lv} p={p} />)}
           </div>
         </div>
       ))}
