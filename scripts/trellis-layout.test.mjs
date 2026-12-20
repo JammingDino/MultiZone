@@ -4,7 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatTab, initialLayout, navigate, openTab, studySetTab } from "../src/lib/tabLayout.ts";
-import { evenPanels, fromDocument, kindOf, onScreen, resizePanel, toDocument } from "../src/lib/trellisLayout.ts";
+import { dropZone, evenPanels, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, toDocument } from "../src/lib/trellisLayout.ts";
+import { layoutRects } from "@danfessler/trellis";
 
 const A = chatTab("a"), B = chatTab("b");
 
@@ -111,4 +112,46 @@ test("picking, opening or closing a tab moves no pane; a split, a resize or a wi
   assert.ok(!samePanes(one, two));
   assert.ok(!samePanes(two, { ...two, root: { ...two.root, sizes: [0.7, 0.3] } }));
   assert.ok(!samePanes(one, { ...one, floating: [{ group: { kind: "group", id: "f", tabs: [B], active: B }, rect: { x: 0, y: 0, w: 0.5, h: 0.5 }, z: 1, layer: "stage" }] }), id);
+});
+
+// Panes feel (20 Dec): the smallest pane, where a drop lands, which divider a finger grabs.
+test("the smallest pane grows with the interface size, and a bad size reads as 100%", () => {
+  assert.deepEqual(paneMinimums(16), { w: 180, h: 120 });
+  assert.deepEqual(paneMinimums(20), { w: 225, h: 150 });
+  assert.deepEqual(paneMinimums(12), { w: 135, h: 90 });
+  assert.deepEqual(paneMinimums(NaN), paneMinimums(16));
+  assert.deepEqual(paneMinimums(0), paneMinimums(16));
+});
+
+test("Trellis keeps every pane at the minimum, and splits keep their ratio at any window size", () => {
+  const root = { kind: "split", id: "s", axis: "x", weights: [0.02, 0.6, 0.38], children: ["a", "b", "c"].map((id) => ({ kind: "panel", id, views: [id], selected: id })) };
+  const min = paneMinimums(16);
+  for (const width of [1067, 1600, 3840]) {
+    const rects = layoutRects(root, { width, height: 700, min: (n, axis) => (axis === "x" ? min.w : 34 + min.h) + 2 });
+    const px = (id) => rects.get(id).rect.w * width;
+    assert.ok(px("a") >= min.w, `${width}: the 2% pane is held at ${min.w} px, not ${px("a")}`);
+    // The others share what is left in their own ratio.
+    assert.ok(Math.abs(px("b") / px("c") - 0.6 / 0.38) < 0.01, `${width}: ${px("b")} / ${px("c")}`);
+  }
+});
+
+test("a drop near a pane's side splits it, the middle joins it, the nearer side wins in a corner", () => {
+  const r = { left: 100, top: 50, width: 400, height: 200 };
+  assert.equal(dropZone(r, 300, 150), "center");
+  assert.equal(dropZone(r, 110, 150), "left");
+  assert.equal(dropZone(r, 490, 150), "right");
+  assert.equal(dropZone(r, 300, 55), "top");
+  assert.equal(dropZone(r, 300, 245), "bottom");
+  assert.equal(dropZone(r, 105, 52), "top", "2 px from the top beats 5 px from the left");
+  assert.equal(dropZone(r, 100 + 400 * 0.31, 150), "center", "just past 30% is the middle");
+});
+
+test("a finger grabs the nearest divider within reach, along its length only", () => {
+  const v = { axis: "x", left: 196, top: 0, width: 8, height: 600, id: "v" };
+  const h = { axis: "y", left: 204, top: 296, width: 500, height: 8, id: "h" };
+  assert.equal(nearDivider([v, h], 210, 100, 14)?.id, "v", "10 px off the line");
+  assert.equal(nearDivider([v, h], 230, 100, 14), null, "30 px off is the pane");
+  assert.equal(nearDivider([v, h], 400, 310, 14)?.id, "h");
+  assert.equal(nearDivider([v, h], 210, 302, 14)?.id, "h", "where they meet, the closer one");
+  assert.equal(nearDivider([v], 205, 700, 14), null, "past the divider's end");
 });

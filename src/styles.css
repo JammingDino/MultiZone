@@ -1124,6 +1124,31 @@ html .trellis .trellis-menu {
 html:not(.shadows) .trellis .trellis-menu {
   box-shadow: 0 0 0 1px var(--color-border);
 }
+/* ===== Panes feel (20 Dec) =====
+ * The gap between panes is a hairline (2 px), the grab is not: a divider takes the mouse 6 px either side of its
+ * middle (a finger 14, a pen 10: Tiles.tsx), and its line shows at once on hover instead of after 150 ms.
+ * Where a drag will land is drawn in the accent, a split as plainly as a tab drop, with what it does written on it. */
+.trellis [data-trellis-part="divider"][data-axis="x"]::before { content: ""; position: absolute; inset: 0 -2px; }
+.trellis [data-trellis-part="divider"][data-axis="y"]::before { content: ""; position: absolute; inset: -2px 0; }
+.trellis [data-trellis-part="divider"]:hover::after { transition-delay: 60ms; }
+.trellis [data-trellis-part="drop-slot"][data-kind="tab"] {
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.trellis [data-trellis-part="drop-label"], .mz-drop-label {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--color-panel);
+  box-shadow: 0 0 0 1.5px var(--color-accent);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trellis [data-trellis-part="drop-label"]:empty { display: none; }
 /* ===== The composer =====
  * The prompt box is the one field in the window that is always there, so it
  * gets a deliberate surface of its own in every combination rather than

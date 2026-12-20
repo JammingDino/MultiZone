@@ -36,8 +36,8 @@ test("a fresh install is the Default theme, whatever glass style is lying around
   assert.equal(activePreset({ ...DEFAULTS, paneGap: 0, paneRadius: 16 }), "default");
 });
 
-test("pane gap and radius: Trellis's own 6px and 10px unless set, clamped to the slider range", () => {
-  assert.deepEqual(paneTokens({}), { "--trellis-gap": "6px", "--trellis-radius": "10px", "--trellis-tab-radius": "7px" });
+test("pane gap and radius: a 2px hairline (20 Dec) and Trellis's 10px unless set, clamped to the slider range", () => {
+  assert.deepEqual(paneTokens({}), { "--trellis-gap": "2px", "--trellis-radius": "10px", "--trellis-tab-radius": "7px" });
   assert.deepEqual(paneTokens({ paneGap: 0, paneRadius: 0 }), { "--trellis-gap": "0px", "--trellis-radius": "0px", "--trellis-tab-radius": "0px" });
   assert.deepEqual(paneTokens({ paneGap: 99, paneRadius: -3 }), { "--trellis-gap": "24px", "--trellis-radius": "0px", "--trellis-tab-radius": "0px" });
 });

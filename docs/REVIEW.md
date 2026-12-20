@@ -177,6 +177,7 @@ All in 0.23.8 unless it says otherwise.
 - T58: Guests see a chart only as a named step, and a diagram as its code (0.23.10)
 - T59: Settings opens on Connections, which looks for AI servers running on your computer each time it opens. It asks only your own computer, and sends no key (0.23.10)
 - T111: Polish round 12 (Goals, notebook, automations): "Copy" on a goal template now works in a browser and on a phone (it was refused before); the "This week" box, template list, blanks, estimate and cap warning look finished; touch targets are 44 px; the notebook's live words sit in a quiet "Live" panel; the calendar-link automation says what the link does (0.23.10)
+- T112: Panes take less room and are easier to drag. The gap between panes is now 2 px (was 6), so the chats get more of the window; you can still change it in Settings → Appearance → Panes. Dividers are easier to grab: a finger can be 14 px off the line. A pane can't be squeezed below about 180 px wide. Escape now puts a dragged divider (or a chat from the sidebar) back. Dropping a tab onto a pane's edge says "Open beside". Holding a finger on a tab, then dragging, now works (it used to be cancelled), and holding still still opens the tab's menu. Reordering tabs in a narrow pane lands where you let go. Not checked on real Windows, with a real pen or on a real touch screen (touch was simulated). Dragging the divider can still drop frames on a 240 Hz screen. Notes: docs/designs/panes-feel.md
 
 ## 4. You okayed these
 
