@@ -55,6 +55,7 @@ export function FallbackNotice({ zoneId }: { zoneId: string | null | undefined }
         <div className="text-[15px] font-semibold">Answered by {down.fallbackName}</div>
         <div className="text-[13px] text-[var(--color-text-muted)]">{down.zoneName} isn't responding</div>
       </div>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
       <button
         onClick={() => act(() => api.probeZone(down.zoneId), `Couldn't reach ${down.zoneName}`)}
         disabled={busy}
@@ -81,6 +82,7 @@ export function FallbackNotice({ zoneId }: { zoneId: string | null | undefined }
       >
         <X size={14} />
       </button>
+      </div>
     </div>
   );
 }
