@@ -24,7 +24,8 @@ try {
   const files = readdirSync(path.join(dist, "assets")), read = (ext) => files.filter((f) => f.endsWith(ext)).map((f) => readFileSync(path.join(dist, "assets", f), "utf8")).join("\n");
   const title = readFileSync(path.join(root, "index.html"), "utf8").match(/<title>(.*?)<\/title>/)?.[1] ?? name;
   // The artifact page wraps this in its own <html>/<head>, so only what goes inside <body> is written.
-  const js = read(".js").replace(/<\/script/gi, "<\\/script");
+  // U+FFFD written as its escape: a library holds it literally (in strings and patterns), and the artifact upload refuses it.
+  const js = read(".js").replace(/<\/script/gi, "<\\/script").replaceAll("\uFFFD", "\\uFFFD");
   writeFileSync(out, `<title>${title}</title>\n<style>${read(".css")}</style>\n<div id="root"></div>\n<script type="module">${js}</script>\n`);
   console.log(`${out}: ${(statSync(out).size / 1024).toFixed(0)} KB`);
 } finally { rmSync(dist, { recursive: true, force: true }); }
