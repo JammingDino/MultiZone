@@ -48,12 +48,12 @@ export function FallbackNotice({ zoneId }: { zoneId: string | null | undefined }
       data-fallback-notice
       role="status"
       title={down.lastProbeError ?? down.error}
-      className="mx-auto mt-2 flex w-full max-w-[min(34rem,calc(100%-2rem))] shrink-0 items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-notice)_40%,transparent)] bg-[var(--color-panel)] px-3 py-2.5 shadow-sm"
+      className="mx-auto mt-2 flex w-full flex-wrap max-w-[min(34rem,calc(100%-2rem))] shrink-0 items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-notice)_40%,transparent)] bg-[var(--color-panel)] px-3 py-2.5 shadow-sm"
     >
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-notice)]/15 text-[var(--color-notice)]"><Shuffle size={18} /></span>
-      <div className="min-w-0 flex-1 leading-snug">
-        <div className="truncate text-[15px] font-semibold">Answered by {down.fallbackName}</div>
-        <div className="truncate text-[13px] text-[var(--color-text-muted)]">{down.zoneName} isn't responding</div>
+      <div className="min-w-[11rem] flex-1 leading-snug">
+        <div className="text-[15px] font-semibold">Answered by {down.fallbackName}</div>
+        <div className="text-[13px] text-[var(--color-text-muted)]">{down.zoneName} isn't responding</div>
       </div>
       <button
         onClick={() => act(() => api.probeZone(down.zoneId), `Couldn't reach ${down.zoneName}`)}
