@@ -135,10 +135,10 @@ export function UpdatePrompt() {
         )}
 
         {downloading && (
-          <div className="text-[13px] text-[var(--color-text-muted)]">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="flex items-center gap-1.5"><Loader2 size={14} className="animate-spin" />Downloading{u.progress == null && "…"}</span>
-              {u.progress != null && <span className="font-medium tabular-nums text-[var(--color-text)]">{u.progress}%</span>}
+          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3 text-[13px] text-[var(--color-text-muted)]">
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2 font-medium"><Loader2 size={16} className="animate-spin text-[var(--color-accent)]" />Downloading{u.progress == null && "…"}</span>
+              {u.progress != null && <span className="text-xl font-semibold leading-none tabular-nums text-[var(--color-text)]">{u.progress}%</span>}
             </div>
             <div
               role="progressbar"
@@ -146,7 +146,7 @@ export function UpdatePrompt() {
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={u.progress ?? undefined}
-              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--color-border)]"
+              className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-[var(--color-border)]"
             >
               {u.progress != null ? (
                 <div

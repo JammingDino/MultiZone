@@ -90,8 +90,8 @@ function UnsentCard({ chatId }: { chatId: string }) {
         <Tile tone="amber"><Hourglass size={18} /></Tile>
         <div className="min-w-0 flex-1">
           <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">Will send when connected</div>
-          <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1 text-xs">{unsent.text}</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">{failed ? `${headline}. ${hint}` : hint}</div>
+          <div className="mt-2 line-clamp-3 whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-[13px] leading-snug">{unsent.text}</div>
+          <div className="mt-2 text-[13px] leading-snug text-[var(--color-text-muted)]">{failed ? `${headline}. ${hint}` : hint}</div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button onClick={send} className={CARD_PRIMARY}><RotateCw size={12} />Send now</button>
             {mac && (
