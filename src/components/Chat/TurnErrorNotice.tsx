@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
 import { openConnections } from "@/lib/connections";
 import { useApp } from "@/store/app";
-import { CHROME_QUIET } from "@/lib/chrome";
+import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { friendlyError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
@@ -12,7 +12,14 @@ import { activeConnection } from "@/lib/remote/connections";
 import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
 import { onConnectionChange } from "@/lib/remote/transport";
 
-const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 coarse:px-3.5 text-[13px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+
+const CARD_PRIMARY = "mz-tap flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 coarse:min-h-11 coarse:px-4 text-[13px] font-medium " + PRIMARY_ACTION;
+
+/** Icon in a soft tile, as the update prompt does. */
+function Tile({ tone, children }: { tone: "danger" | "amber"; children: React.ReactNode }) {
+  return <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone === "danger" ? "bg-[var(--color-danger)]/15 text-[var(--color-danger)]" : "bg-amber-400/15 text-amber-400"}`}>{children}</span>;
+}
 
 /** Run `fn` when the network comes back or the app returns to the front. */
 function useWhenBackOnline(fn: () => void, computerToo = false) {
@@ -48,14 +55,14 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
   };
   useWhenBackOnline(retry);
   return (
-    <div className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3" data-testid="model-unreachable">
-      <div className="flex items-start gap-2.5">
-        <AlertCircle size={16} className="mt-px shrink-0 text-[var(--color-danger)]" />
+    <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5" data-testid="model-unreachable">
+      <div className="flex items-start gap-3">
+        <Tile tone="danger"><AlertCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-[var(--color-danger)]">{headline}</div>
-          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">{hint}</div>
-          <div className="mt-2">
-            <button disabled={busy} onClick={retry} className={CARD_BUTTON}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : "Retrying…") : u.cutOff ? "Continue" : "Retry"}</button>
+          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">{headline}</div>
+          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{hint}</div>
+          <div className="mt-3">
+            <button disabled={busy} onClick={retry} className={CARD_PRIMARY}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : "Retrying…") : u.cutOff ? "Continue" : "Retry"}</button>
           </div>
         </div>
         <button onClick={onDismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}><X size={13} /></button>
@@ -78,15 +85,15 @@ function UnsentCard({ chatId }: { chatId: string }) {
   const mac = isPhoneApp() ? activeConnection()?.mac : undefined;
   const { headline, hint } = unreachableText({ kind: "computer", host: null, tailscale: false });
   return (
-    <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="unsent-message">
-      <div className="flex items-start gap-2.5">
-        <Hourglass size={16} className="mt-px shrink-0 text-amber-400" />
+    <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="unsent-message">
+      <div className="flex items-start gap-3">
+        <Tile tone="amber"><Hourglass size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-amber-400">Will send when connected</div>
+          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">Will send when connected</div>
           <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1 text-xs">{unsent.text}</div>
           <div className="mt-1 text-xs text-[var(--color-text-muted)]">{failed ? `${headline}. ${hint}` : hint}</div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button onClick={send} className={CARD_BUTTON}><RotateCw size={12} />Send now</button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button onClick={send} className={CARD_PRIMARY}><RotateCw size={12} />Send now</button>
             {mac && (
               <button
                 onClick={() => wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"))}
@@ -202,20 +209,19 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
     setBusy(true);
     void f(chatId).catch(reportError("Couldn't change the usage-limit wait")).finally(() => setBusy(false));
   };
-  const button =
-    "flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+  const button = CARD_BUTTON;
   return (
-    <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="limit-resume">
-      <div className="flex items-start gap-2.5">
-        <Hourglass size={16} className="mt-px shrink-0 text-amber-400" />
+    <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="limit-resume">
+      <div className="flex items-start gap-3">
+        <Tile tone="amber"><Hourglass size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-amber-400">Usage limit reached — continues at {whenLocal(at)}</div>
-          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">
+          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">Usage limit reached — continues at {whenLocal(at)}</div>
+          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">
             At the reset a continue message is sent so the model carries on
             {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
           </div>
-          <div className="mt-2 flex gap-2">
-            <button disabled={busy} onClick={act(runNow)} className={button}>
+          <div className="mt-3 flex gap-2">
+            <button disabled={busy} onClick={act(runNow)} className={CARD_PRIMARY}>
               <Play size={12} />
               Run now
             </button>
@@ -240,28 +246,28 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
   const dismiss = useApp((s) => s.dismissInterrupted);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="interrupted-run">
-      <div className="flex items-start gap-2.5">
-        <PauseCircle size={16} className="mt-px shrink-0 text-amber-400" />
+    <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="interrupted-run">
+      <div className="flex items-start gap-3">
+        <Tile tone="amber"><PauseCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-amber-400">
+          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
             {reason === "stopped"
               ? "You stopped this run"
               : reason === "outage" ? "The run stopped when the provider went away" : "This run was interrupted when MultiZone closed"}
           </div>
-          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">
+          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">
             {reason === "stopped"
               ? "Continue picks up from above, including a stopped command's output."
               : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.`}
           </div>
-          <div className="mt-2">
+          <div className="mt-3">
             <button
               disabled={busy}
               onClick={() => {
                 setBusy(true);
                 void resume(chatId).finally(() => setBusy(false));
               }}
-              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+              className={CARD_PRIMARY}
             >
               <Play size={12} />
               {reason === "stopped" ? "Continue" : "Resume"}
@@ -293,14 +299,14 @@ function RunawayCard({
   onDismiss: () => void;
 }) {
   return (
-    <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3">
-      <div className="flex items-start gap-2.5">
-        <AlertTriangle size={16} className="mt-px shrink-0 text-amber-400" />
+    <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5">
+      <div className="flex items-start gap-3">
+        <Tile tone="amber"><AlertTriangle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-amber-400">
+          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
             {zoneName ? `${zoneName} was going in circles` : "This run was going in circles"}
           </div>
-          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">{message}.</div>
+          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{message}.</div>
           <div className="mt-1 text-xs text-[var(--color-text-muted)]">
             Tools were withdrawn for the rest of the turn.
           </div>
@@ -333,27 +339,27 @@ function ErrorCard({
   const { headline, hint, action } = friendlyError(message, TURN_FAILED);
 
   return (
-    <div className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3">
-      <div className="flex items-start gap-2.5">
-        <AlertCircle size={16} className="mt-px shrink-0 text-[var(--color-danger)]" />
+    <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5">
+      <div className="flex items-start gap-3">
+        <Tile tone="danger"><AlertCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-[var(--color-danger)]">
+          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
             {zoneName ? `${zoneName}: ${headline.charAt(0).toLowerCase()}${headline.slice(1)}` : headline}
           </div>
-          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">{hint}</div>
+          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{hint}</div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-3">
+          <div className="mt-3 flex flex-wrap items-center gap-3">
             {action === "settings" && (
               <button
                 onClick={onOpenSettings}
-                className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                className={CARD_BUTTON}
               >
                 <SettingsIcon size={12} />
                 Open Connections
               </button>
             )}
             {action === "retry" && (
-              <button disabled={busy} onClick={retry} className={CARD_BUTTON}>
+              <button disabled={busy} onClick={retry} className={CARD_PRIMARY}>
                 <RotateCw size={12} />
                 {busy ? "Retrying…" : "Retry"}
               </button>
@@ -368,7 +374,7 @@ function ErrorCard({
           </div>
 
           {showRaw && (
-            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] p-2 text-2xs text-[var(--color-text-muted)]">
+            <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 text-2xs text-[var(--color-text-muted)]">
               {message}
             </pre>
           )}

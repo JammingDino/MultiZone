@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Gauge } from "lucide-react";
 import { useApp } from "@/store/app";
 import { formatTokens } from "@/lib/format";
 import { hitRate, useContextUsage, type ContextUsage } from "@/lib/useContextUsage";
@@ -30,8 +30,14 @@ export function ContextPanel({ chatId }: { chatId: string }) {
 
   if (u.empty) {
     return (
-      <div className="flex flex-col items-start gap-1">
-        <p className="text-2xs text-[var(--color-text-muted)]">Nothing sent yet.</p>
+      <div className="flex flex-col items-start gap-2">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><Gauge size={18} /></span>
+          <div>
+            <div className="text-[15px] font-semibold leading-snug">Nothing sent yet</div>
+            <div className="text-[13px] leading-snug text-[var(--color-text-muted)]">The context fills in after the first message.</div>
+          </div>
+        </div>
         <FirstRequestButton chatId={chatId} />
         <PlanUseSection chatId={chatId} />
       </div>
@@ -52,9 +58,9 @@ export function ContextPanel({ chatId }: { chatId: string }) {
   const winTone = winPct >= 0.95 ? "var(--color-danger)" : winPct >= 0.8 ? "#f59e0b" : "var(--color-accent)";
 
   return (
-    <div className="flex flex-col gap-5 coarse:gap-6 text-xs">
+    <div className="flex flex-col gap-3 text-xs">
       {/* ── Window ────────────────────────────────────────────────────── */}
-      <div>
+      <div className={CARD}>
         <Heading
           title="Model window"
           right={
@@ -101,13 +107,13 @@ export function ContextPanel({ chatId }: { chatId: string }) {
       <PlanUseSection chatId={chatId} />
 
       {/* ── Compact ───────────────────────────────────────────────────── */}
-      <div>
+      <div className={CARD}>
         <Heading title="Compact" />
         <CompactControls chatId={chatId} />
       </div>
 
       {/* ── Next request ──────────────────────────────────────────────── */}
-      <div>
+      <div className={CARD}>
         <Heading
           title="Next request"
           right={<span className="font-mono text-[var(--color-text)]">{formatTokens(u.chatTotal)}</span>}
@@ -153,7 +159,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
 
       {/* ── Spent ─────────────────────────────────────────────────────── */}
       {u.hasSpend && u.chatSpent && (
-        <div>
+        <div className={CARD}>
           <Heading
             title={`Spent${u.spendIsMeasured ? "" : " (part est.)"}`}
             right={<span className="font-mono text-[var(--color-text)]">{formatTokens(u.chatSpent.totalTokens)}</span>}
@@ -181,7 +187,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
 
       {/* ── Session limit ─────────────────────────────────────────────── */}
       {u.limitState && (
-        <div>
+        <div className={CARD}>
           <Heading
             title="Session limit"
             right={
@@ -225,7 +231,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
 
       {/* ── Team ──────────────────────────────────────────────────────── */}
       {u.showTeam && u.usage && (
-        <div>
+        <div className={CARD}>
           <Heading
             title="Across the team"
             right={<span className="font-mono text-[var(--color-text)]">{formatTokens(u.sessionTotal ?? 0)}</span>}
@@ -334,7 +340,7 @@ function PlanUseSection({ chatId }: { chatId: string }) {
   const plan = usePlanUse(chatId);
   if (!plan) return null;
   return (
-    <div className="w-full" data-testid="plan-use-section">
+    <div className={`w-full ${CARD}`} data-testid="plan-use-section">
       <Heading title="Plan use" sub={plan.name} />
       <div className="flex flex-col gap-2.5 coarse:gap-3">
         {plan.windows.map((w) => {
@@ -358,10 +364,12 @@ function PlanUseSection({ chatId }: { chatId: string }) {
   );
 }
 
+const CARD = "rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-3.5";
+
 function Heading({ title, right, sub }: { title: string; right?: React.ReactNode; sub?: string }) {
   return (
-    <div className="mb-1 flex items-baseline gap-2">
-      <span className="font-medium text-[var(--color-text)]">{title}</span>
+    <div className="mb-2 flex items-baseline gap-2">
+      <span className="text-[13px] font-semibold text-[var(--color-text)]">{title}</span>
       {sub && <span className="text-2xs text-[var(--color-text-muted)]">{sub}</span>}
       <span className="ml-auto">{right}</span>
     </div>
