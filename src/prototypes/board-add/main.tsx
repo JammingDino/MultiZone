@@ -10,10 +10,8 @@ import { AddPanel } from "./AddPanel";
 import { ADD_GROUPS, countMain, menuFor, type AddCard, type Variant } from "./models";
 
 const WAYS: { v: Variant; name: string; says: string }[] = [
+  { v: "all", name: "New", says: "Right-click: Add here… opens grouped sub-menus, and things land where you clicked. The toolbar's Add button opens the same list as cards, with a search. Its side button keeps it docked at the side (a sheet on a phone), where you drag cards onto the board." },
   { v: "today", name: "Today", says: "Every Grid item is its own row, after the tools, pen setups, measuring and the board's commands." },
-  { v: "a", name: "A · One Add row", says: "The menu keeps paste, the tools and pen setups. Everything that puts something on the board sits behind one Add here… row, grouped. Measuring and the board's own commands get a row each." },
-  { v: "b", name: "B · Add on the toolbar", says: "A new Add button at the end of the toolbar opens a card grid. The menu's Add here… row opens the same grid, and things land where you clicked." },
-  { v: "c", name: "C · Add panel at the side", says: "Add opens a panel at the side (a sheet from the bottom on a phone), with a search. You drag cards onto the board, the way n8n adds steps. Most room to grow when automations get their own steps." },
 ];
 
 interface Placed { id: number; x: number; y: number; title: string; kind: string; Icon: LucideIcon }
@@ -32,7 +30,8 @@ function useHostTheme() { // the artifact viewer's theme: its data-theme when se
 
 function Page() {
   useHostTheme();
-  const [v, setV] = useState<Variant>("today");
+  const [v, setV] = useState<Variant>("all");
+  const [docked, setDocked] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; big: boolean } | null>(null);
   const [add, setAdd] = useState<{ x: number; y: number } | null>(null); // the Add panel, and where its things land
   const [placed, setPlaced] = useState<Placed[]>([]);
@@ -60,7 +59,7 @@ function Page() {
     <div className="flex h-dvh flex-col bg-[var(--color-bg)] text-[var(--color-text)]">
       <header className="flex flex-col gap-2 border-b border-[var(--color-border)] px-4 pb-3 pt-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-base font-semibold">Board menu: three slimmer ways</h1>
+          <h1 className="text-base font-semibold">Board Add menu</h1>
           <span className="text-xs text-[var(--color-text-muted)]">Right-click the board (or press and hold). Add a few things.</span>
         </div>
         <div role="tablist" aria-label="Which way" className="flex gap-1 overflow-x-auto">
@@ -76,7 +75,7 @@ function Page() {
         style={{ backgroundImage: "radial-gradient(color-mix(in srgb, var(--color-text) 16%, transparent) 1px, transparent 1px)", backgroundSize: "22px 22px", "--ink-now": "var(--color-text)", "--on-ink": "var(--color-bg)", touchAction: "none" } as React.CSSProperties}
         onContextMenu={(e) => { e.preventDefault(); const p = local(e); openMenu(p.x, p.y, false); }}
         onPointerDown={(e) => {
-          setMenu(null); if (v !== "c") setAdd(null);
+          setMenu(null); if (!docked) setAdd(null);
           if (e.pointerType !== "mouse") { const p = local(e); window.clearTimeout(hold.current); hold.current = window.setTimeout(() => openMenu(p.x, p.y, true), 450); }
         }}
         onPointerUp={() => window.clearTimeout(hold.current)} onPointerMove={() => window.clearTimeout(hold.current)}
@@ -92,21 +91,22 @@ function Page() {
         ))}
 
         {menu && <BoardMenu x={menu.x} y={menu.y} big={menu.big} model={model} onClose={() => setMenu(null)} />}
-        {add && v !== "today" && v !== "a" && (
-          <AddPanel groups={ADD_GROUPS} mode={v === "c" ? "side" : "pop"} onClose={() => setAdd(null)}
+        {add && v === "all" && (
+          <AddPanel groups={ADD_GROUPS} mode={docked ? "side" : "pop"} onDock={() => setDocked(!docked)} onClose={() => { setAdd(null); setDocked(false); }}
             onPick={(c: AddCard, row?: string) => put(c.key, row ?? c.label, c.Icon)} />
         )}
 
-        <div className={`pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2 ${add && v === "c" ? "pr-[19.5rem] narrow:pr-2" : ""}`}>
+        <div className={`pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2 ${add && docked ? "pr-[19.5rem] narrow:pr-2" : ""}`}>
           <div role="toolbar" aria-label="Board tools" className="mz-ink pointer-events-auto flex min-w-0 max-w-full items-center rounded-full bg-[var(--color-panel)] p-1.5">
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
               {tool(MousePointer2, "Select")}{tool(Pen, "Pen", true)}{tool(Highlighter, "Highlighter")}{tool(Eraser, "Eraser")}{gap}
               {tool(Circle, "Shapes and arrows")}{tool(Type, "Text")}{tool(StickyNote, "Sticky note")}{tool(MessageSquarePlus, "Chat")}{tool(ArrowUpRight, "Connectors")}{tool(Ruler, "Measuring")}{tool(Sigma, "Graphs, maths, symbols and frames")}{gap}
               {tool(Crosshair, "Laser pointer")}{tool(Hand, "Pan")}
-              {(v === "b" || v === "c") && <>{gap}
-                <button type="button" aria-label="Add to the board" aria-expanded={!!add} onPointerDown={(e) => e.stopPropagation()} onClick={() => setAdd(add ? null : middle())}
-                  className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ${add ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><Plus size={18} strokeWidth={2} />Add</button></>}
             </div>
+            {/* After the scrolling strip, so on a phone it never scrolls out of reach. */}
+            {v === "all" && <>{gap}
+              <button type="button" aria-label="Add to the board" aria-expanded={!!add} onPointerDown={(e) => e.stopPropagation()} onClick={() => { setMenu(null); setAdd(add ? null : middle()); }}
+                className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ${add ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><Plus size={18} strokeWidth={2} />Add</button></>}
           </div>
         </div>
         {note && <div role="status" className="mz-ink pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-[var(--color-panel)] px-3 py-1.5 text-xs">{note}</div>}

@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import type { MenuItem, MenuModel, MenuSection } from "../../components/Board/BoardMenu";
 
-export type Variant = "today" | "a" | "b" | "c";
+export type Variant = "today" | "all";
 export interface Acts { place: (kind: string, title: string, Icon: LucideIcon) => void; note: (text: string) => void; openAdd: () => void }
 
 /** One thing the Add list can put on the board; `pick` asks which one first (which chat, which goal…). */
@@ -94,13 +94,10 @@ export function menuFor(v: Variant, acts: Acts): MenuModel {
         ...boardRows,
       ] }, undo] };
   }
-  // A: everything that puts something on the board behind one "Add here…" row; the board's own commands behind "Board…".
-  if (v === "a") return { title: "Board", subs: { add: add.main, board: [{ k: "rows", items: boardRows }], measure: [{ k: "rows", items: measureRows }], ...add.subs }, main: [top, ...tools,
+  // Together: everything that puts something on the board behind one "Add here…" row (grouped sub-menus, landing where you
+  // clicked), measuring and the board's own commands behind a row each. The toolbar's Add button opens the same list as cards.
+  return { title: "Board", subs: { add: add.main, board: [{ k: "rows", items: boardRows }], measure: [{ k: "rows", items: measureRows }], ...add.subs }, main: [top, ...tools,
     { k: "rows", items: [{ label: "Add here…", Icon: LayoutGrid, sub: "add" }, { label: "Measure…", Icon: Ruler, sub: "measure" }, { label: "Board…", Icon: Info, sub: "board" }] },
-    ...pens, undo] };
-  // B and C: the menu keeps one way into Add (the same panel the toolbar's Add button opens), and the board's commands in a sub-menu.
-  return { title: "Board", subs: { board: [{ k: "rows", items: boardRows }], measure: [{ k: "rows", items: measureRows }] }, main: [top, ...tools,
-    { k: "rows", items: [A("Add here…", LayoutGrid, acts.openAdd), { label: "Measure…", Icon: Ruler, sub: "measure" }, { label: "Board…", Icon: Info, sub: "board" }] },
     ...pens, undo] };
 }
 

@@ -1,0 +1,12 @@
+/* The Grid's cards: the little motion that says a card is alive, at 10-15 frames a second (steps), never the screen's rate. Only on cards that are working or need you, and none
+   with Reduce Motion on. */
+.mz-gcard { transition: background-color 240ms ease, box-shadow 240ms ease, color 240ms ease; }
+.mz-gcard-run { background: linear-gradient(90deg, transparent, var(--gc-accent) 40%, var(--gc-accent) 60%, transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: mz-gcard-run 1.6s steps(24) infinite; }
+@keyframes mz-gcard-run { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+.mz-gcard-needs { animation: mz-gcard-ask 2.4s steps(24) infinite; }
+@keyframes mz-gcard-ask { 50% { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--gc-glow) 70%, transparent)); } }
+.mz-gcard-dots i { display: block; width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: mz-gcard-dot 1.2s steps(12) infinite; }
+.mz-gcard-dots i:nth-child(2) { animation-delay: 0.15s; } .mz-gcard-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes mz-gcard-dot { 0%, 60%, 100% { opacity: 0.35; } 30% { opacity: 1; } }
+.mz-gcard-seg { animation: mz-gcard-dot 1.8s steps(12) infinite; }
+@media (prefers-reduced-motion: reduce) { .mz-gcard-run, .mz-gcard-needs, .mz-gcard-dots i, .mz-gcard-seg { animation: none; } }

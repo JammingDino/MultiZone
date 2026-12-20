@@ -1,0 +1,40 @@
+// The Grid's cards take their colours from the theme (src/lib/gridTheme.ts): every theme, every state, still reads.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { contrast } from "../src/lib/color.ts";
+import { gridTone, hueOf, mix } from "../src/lib/gridTheme.ts";
+import { THEME_PRESETS, presetPalette, presetPrefs } from "../src/lib/themes.ts";
+
+const STATES = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
+
+test("mix goes from one colour to the other", () => {
+  assert.equal(mix("#000000", "#ffffff", 0), "#000000");
+  assert.equal(mix("#000000", "#ffffff", 1), "#ffffff");
+  assert.equal(mix("#000000", "#ffffff", 0.5), "#808080");
+});
+
+test("in every built-in theme, a card's title and state word read on its fill (4.5:1)", () => {
+  for (const preset of THEME_PRESETS) {
+    const prefs = presetPrefs(preset), p = { ...presetPalette(preset), mode: prefs.mode, accent: prefs.accent };
+    for (const s of STATES) {
+      const t = gridTone(s, p);
+      assert.ok(contrast(t.text, t.fill) >= 4.5, `${preset.name} ${s}: title ${t.text} on ${t.fill} is ${contrast(t.text, t.fill).toFixed(2)}`);
+      assert.ok(contrast(t.word, t.fill) >= 4.5, `${preset.name} ${s}: word ${t.word} on ${t.fill} is ${contrast(t.word, t.fill).toFixed(2)}`);
+    }
+  }
+});
+
+const palOf = (pr) => { const prefs = presetPrefs(pr); return { ...presetPalette(pr), mode: prefs.mode, accent: prefs.accent }; };
+test("a card follows the theme: Lagoon's working card is teal, Grove's green", () => {
+  assert.equal(gridTone("working", palOf(THEME_PRESETS.find((x) => x.id === "lagoon"))).edge, "#2bbfc4");
+  assert.equal(gridTone("working", palOf(THEME_PRESETS.find((x) => x.id === "grove"))).edge, "#5fbf7f");
+});
+
+test("in every theme a card that needs you never looks like a working one", () => {
+  for (const pr of THEME_PRESETS) {
+    const p = palOf(pr), needs = gridTone("needs", p), work = gridTone("working", p);
+    // a different hue, or the working one has gone quiet (no ring, a thinner edge) beside the ringed amber
+    assert.ok(hueGap(hueOf(needs.edge), hueOf(work.edge)) >= 40 || (work.glow === null && needs.glow !== null), `${pr.name}: needs ${needs.edge} vs working ${work.edge}`);
+  }
+});
+const hueGap = (a, b) => (a < 0 || b < 0 ? 180 : Math.min(Math.abs(a - b), 360 - Math.abs(a - b)));
