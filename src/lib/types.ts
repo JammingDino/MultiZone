@@ -2195,6 +2195,10 @@ export interface AppSettings {
   whatsNewSeenVersion: string;
 }
 
+// A 2560 px or wider screen at 1x starts at 125% (16 -> 20 px); anyone's saved choice replaces it.
+const BIG_SCREEN_UI_FONT_SIZE =
+  typeof window !== "undefined" && window.devicePixelRatio === 1 && window.screen?.width >= 2560 ? 20 : 16;
+
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   sendKey: "enter",
   chatClickOpens: "tab",
@@ -2213,7 +2217,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   expandThinkingByDefault: false,
   compactSteps: true,
   fontSize: 14,
-  uiFontSize: 16,
+  uiFontSize: BIG_SCREEN_UI_FONT_SIZE,
   fontSizeLinked: false,
   fontFamily: "",
   defaultDirectory: "",
