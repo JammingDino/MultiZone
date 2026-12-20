@@ -368,7 +368,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
 function Label({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="mb-1 flex items-center gap-2">
-      <span className="text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">{children}</span>
+      <span className="text-2xs font-medium text-[var(--color-text-muted)]">{children}</span>
       {right && <span className="ml-auto">{right}</span>}
     </div>
   );

@@ -41,7 +41,7 @@ export function PickList({
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
+        <span className="text-2xs font-medium text-[var(--color-text-muted)]">
           {title} ({count}/{rows.length})
         </span>
         <div className="flex gap-2 text-2xs">

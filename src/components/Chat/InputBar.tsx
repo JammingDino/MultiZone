@@ -876,7 +876,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               className="w-72 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-lg"
             >
                 <div>
-                  <div className="mb-2 text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+                  <div className="mb-2 text-2xs font-medium text-[var(--color-text-muted)]">
                     For this message only
                   </div>
 

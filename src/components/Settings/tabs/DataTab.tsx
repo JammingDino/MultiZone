@@ -213,7 +213,7 @@ export function DataTab() {
           <div className="mb-3 flex items-baseline justify-between">
             <h3 className="text-sm font-medium">Token usage, all time</h3>
             <button onClick={() => setSettingsTab("usage")} className="text-xs text-[var(--color-accent)] hover:underline">
-              See Usage
+              See usage
             </button>
           </div>
           <div className="grid grid-cols-3 gap-2">

@@ -184,7 +184,7 @@ export function InstalledZones({
             (compact ? (
               <NavGroup label={group.team ?? "Other zones"} />
             ) : (
-              <div className="px-2 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+              <div className="px-2 pb-1 pt-2 text-2xs font-semibold text-[var(--color-text-muted)]">
                 {group.team ?? "Other zones"}
               </div>
             ))}
@@ -280,7 +280,7 @@ export function InstalledZones({
                   <span className="block truncate text-2xs text-[var(--color-text-muted)]">
                     {zoneModel(z)}
                     {z.id === baseZoneId && (
-                      <span className="ml-1.5 rounded bg-[var(--color-panel-hover)] px-1 py-px text-2xs uppercase tracking-wide">
+                      <span className="ml-1.5 rounded bg-[var(--color-panel-hover)] px-1 py-px text-2xs">
                         base
                       </span>
                     )}

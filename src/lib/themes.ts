@@ -18,7 +18,7 @@ export type WindowBlur = "none" | "blur" | "mica";
  */
 export const BASE_PALETTE: Record<"dark" | "light", Record<ThemeColorKey, string>> = {
   dark:  { bg: "#0b0d10", panel: "#14171c", panelHover: "#242a33", border: "#2d333d", text: "#e4e6eb", textMuted: "#8b929e" },
-  light: { bg: "#fafafa", panel: "#ffffff", panelHover: "#e9edf2", border: "#d8dde4", text: "#1f2329", textMuted: "#5b6573" },
+  light: { bg: "#fafafa", panel: "#ffffff", panelHover: "#e9edf2", border: "#bcc3cd", text: "#1f2329", textMuted: "#5b6573" },
 };
 
 /**

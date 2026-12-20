@@ -526,7 +526,7 @@ function Chip({ children, color }: { children: React.ReactNode; color?: string }
 function Scope({ scope }: { scope: string }) {
   if (!scope) return null;
   return (
-    <span className="rounded bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-2xs uppercase tracking-wide text-[var(--color-accent)]">
+    <span className="rounded bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-accent)]">
       {scope}
     </span>
   );

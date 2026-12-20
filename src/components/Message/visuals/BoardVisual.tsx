@@ -170,7 +170,7 @@ function Frame({
 
 function Label({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mb-0.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+    <div className="mb-0.5 text-2xs text-[var(--color-text-muted)]">
       {children}
     </div>
   );

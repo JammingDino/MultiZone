@@ -16,7 +16,7 @@ function Section({ title, icon, count, children }: { title: string; icon: React.
   if (!count) return null;
   return (
     <section className="mt-4" data-testid={`entity-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
-      <h3 className="mb-1 flex items-center gap-1.5 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{icon} {title} ({count})</h3>
+      <h3 className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-[var(--color-text-muted)]">{icon} {title} ({count})</h3>
       <ul className="flex flex-col gap-0.5">{children}</ul>
     </section>
   );

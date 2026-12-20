@@ -352,7 +352,7 @@ function StudyTools() {
       .catch(console.error);
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
         <Sparkles size={12} /> From the sources
       </div>
       <div className="flex flex-wrap gap-1">
@@ -405,7 +405,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="mb-1 flex w-full items-center gap-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+        className="mb-1 flex w-full items-center gap-1.5 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
         <FileText size={12} /> Sources
         <span className="ml-auto normal-case tracking-normal">{studied} of {sources.length} studied</span>
       </button>
@@ -470,7 +470,7 @@ function SetList({
 }) {
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">
+      <div className="mb-1 flex items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
         {icon} {title}
       </div>
       {sets.length === 0 ? (

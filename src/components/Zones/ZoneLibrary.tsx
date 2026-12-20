@@ -752,7 +752,7 @@ function PageBtn({ disabled, onClick, children, label }: { disabled: boolean; on
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-3 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{children}</div>;
+  return <div className="mb-3 text-2xs font-semibold text-[var(--color-text-muted)]">{children}</div>;
 }
 
 /**
@@ -1080,13 +1080,13 @@ function DetailView({
 }
 
 function DetailLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2.5 mt-6 text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{children}</div>;
+  return <div className="mb-2.5 mt-6 text-2xs font-semibold text-[var(--color-text-muted)]">{children}</div>;
 }
 
 function MetaCell({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div>
-      <div className="text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">{label}</div>
+      <div className="text-2xs font-semibold text-[var(--color-text-muted)]">{label}</div>
       <div className={`mt-1 text-[12.5px] ${mono ? "font-mono" : ""}`}>{value}</div>
     </div>
   );

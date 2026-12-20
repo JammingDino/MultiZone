@@ -289,7 +289,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                       <button
                         onClick={() => toggleTurn(p.turn)}
                         aria-expanded={!folded.has(p.turn)}
-                        className="mt-1 flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-2xs font-medium uppercase tracking-wider text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                        className="mt-1 flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-2xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                         data-replay-turn={p.turn}
                       >
                         <ChevronDown size={11} className={folded.has(p.turn) ? "-rotate-90" : ""} />

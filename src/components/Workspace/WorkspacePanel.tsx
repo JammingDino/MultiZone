@@ -376,7 +376,7 @@ export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId:
   if (past.length === 0) return null;
   return (
     <section data-past-plans className="mt-3 opacity-60">
-      <h4 className="mb-1 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Past plans</h4>
+      <h4 className="mb-1 text-2xs font-medium text-[var(--color-text-muted)]">Past plans</h4>
       <ul className="flex flex-col gap-1">
         {past.map((p, i) => {
           const steps = parsePlanSteps(p);

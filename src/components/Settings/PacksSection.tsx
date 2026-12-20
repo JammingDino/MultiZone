@@ -172,7 +172,7 @@ export function PacksSection() {
           <ul className="flex flex-col gap-1.5">
             {pending.preview.items.map((it, i) => (
               <li key={i} className="min-w-0">
-                <span className="mr-1.5 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs uppercase tracking-wide text-[var(--color-text-muted)]">{KIND_LABEL[it.kind]}</span>
+                <span className="mr-1.5 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs text-[var(--color-text-muted)]">{KIND_LABEL[it.kind]}</span>
                 <span className="font-medium">{it.installAs}</span>
                 {it.installAs !== it.name.trim() && <span className="text-[var(--color-text-muted)]"> (you already have “{it.name}”)</span>}
                 {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}

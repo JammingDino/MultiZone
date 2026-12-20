@@ -284,7 +284,7 @@ function ConflictList({ plan }: { plan: ImportPlan }) {
 
   return (
     <div className="mt-3 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
-      <div className="mb-1.5 text-2xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">
+      <div className="mb-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
         Kept as-is
       </div>
       <div className="flex flex-col gap-1">

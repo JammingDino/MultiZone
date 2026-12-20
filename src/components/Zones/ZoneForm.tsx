@@ -62,7 +62,7 @@ function GroupToggle({
   }, [mixed]);
   return (
     <label
-      className={`flex cursor-pointer select-none items-center gap-2 rounded px-0.5 py-1 text-2xs font-medium uppercase tracking-wide hover:text-[var(--color-text)] ${
+      className={`flex cursor-pointer select-none items-center gap-2 rounded px-0.5 py-1 text-2xs font-medium hover:text-[var(--color-text)] ${
         emphasis ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"
       }`}
     >
@@ -97,7 +97,7 @@ function McpGapRow({ id, name, gap }: { id: string; name: string; gap: McpGap })
   return (
     <div className="flex items-center gap-2 rounded border border-dashed border-[var(--color-border)] px-2 py-1.5" data-testid="zone-mcp-gap">
       <div className="min-w-0 flex-1">
-        <div className="truncate text-2xs font-semibold uppercase tracking-wide">MCP · {name}</div>
+        <div className="truncate text-2xs font-semibold">MCP · {name}</div>
         <div className="break-words text-2xs text-[var(--color-text-muted)]">{busy ? "Connecting…" : gap.text}</div>
       </div>
       {gap.fix && (
@@ -173,7 +173,7 @@ function ToolGroup({
             size={12}
             className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? "" : "-rotate-90"}`}
           />
-          <span className="truncate text-2xs font-semibold uppercase tracking-wide">{label}</span>
+          <span className="truncate text-2xs font-semibold">{label}</span>
           <span className="ml-auto shrink-0 text-2xs font-normal text-[var(--color-text-muted)]">
             {count} of {total} on
           </span>
@@ -1611,7 +1611,7 @@ function Group({
 }) {
   return (
     <section className="mb-7">
-      <div className="mb-2.5 flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+      <div className="mb-2.5 flex items-center justify-between text-2xs font-semibold text-[var(--color-text-muted)]">
         <label htmlFor={labelFor}>{label}</label>
         {action}
       </div>
