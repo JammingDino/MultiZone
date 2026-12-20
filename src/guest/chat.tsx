@@ -70,7 +70,7 @@ function ModeButton({ theme }: { theme: ReturnType<typeof useTheme> }) {
 
 // ─── Who I am ───────────────────────────────────────────────────────────────
 
-const FIELD = "w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-panel)] px-3 py-2 text-base text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]";
+const FIELD = "min-h-11 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-panel)] px-3 py-2 text-base text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]";
 const BUTTON = `rounded-lg px-4 py-2 text-sm font-semibold ${PRIMARY_ACTION}`;
 const LABEL = "mb-1.5 block text-sm text-[var(--color-text-muted)]";
 
@@ -83,10 +83,10 @@ function WhoFields({ value, onChange, focus }: { value: Who; onChange: (w: Who) 
       </label>
       <fieldset className="mt-4">
         <legend className={LABEL}>Your icon</legend>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(2.5rem,1fr))] gap-1.5">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1.5">
           {[...GUEST_ICONS].map(([name, Icon]) => (
             <button key={name} type="button" aria-label={name} title={name} aria-pressed={value.icon === name} data-icon={name} onClick={() => onChange({ ...value, icon: name })}
-              className="mz-icon-pick flex h-10 items-center justify-center rounded-lg">
+              className="mz-icon-pick flex h-11 items-center justify-center rounded-lg">
               <Icon size={19} />
             </button>
           ))}
@@ -131,7 +131,7 @@ function Join({ theme, why, onIn }: { theme: ReturnType<typeof useTheme>; why: s
             <input id="code" className={FIELD} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" autoCapitalize="characters" placeholder="ABCD-EFGH-JKMN" required />
           </label>
         )}
-        <button id="joinBtn" type="submit" disabled={busy} autoFocus={known} className={`mt-6 w-full ${BUTTON} py-2.5 text-base`}>Join</button>
+        <button id="joinBtn" type="submit" disabled={busy} autoFocus={known} className={`mt-6 min-h-12 w-full ${BUTTON} py-2.5 text-base`}>Join</button>
         <p id="joinErr" role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{error}</p>
       </form>
     </main>

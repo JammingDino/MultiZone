@@ -53,12 +53,12 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
         <AlertCircle size={16} className="mt-px shrink-0 text-[var(--color-danger)]" />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-[var(--color-danger)]">{headline}</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{hint}</div>
+          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">{hint}</div>
           <div className="mt-2">
             <button disabled={busy} onClick={retry} className={CARD_BUTTON}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : "Retrying…") : u.cutOff ? "Continue" : "Retry"}</button>
           </div>
         </div>
-        <button onClick={onDismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}><X size={13} /></button>
+        <button onClick={onDismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}><X size={13} /></button>
       </div>
     </div>
   );
@@ -153,7 +153,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
         e.kind === "notice" ? (
           <div key={i} className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
             <span className="min-w-0 flex-1">{e.message}.</span>
-            <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}>
+            <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}>
               <X size={12} />
             </button>
           </div>
@@ -169,6 +169,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
         ) : (
           <ErrorCard
             key={i}
+            chatId={chatId}
             message={e.message}
             zoneName={e.zoneId ? zones.find((z) => z.id === laneZone(e.zoneId!))?.name ?? "A zone" : null}
             onDismiss={() => dismiss(chatId)}
@@ -209,7 +210,7 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
         <Hourglass size={16} className="mt-px shrink-0 text-amber-400" />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-amber-400">Usage limit reached — continues at {whenLocal(at)}</div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">
             At the reset a continue message is sent so the model carries on
             {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
           </div>
@@ -248,7 +249,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
               ? "You stopped this run"
               : reason === "outage" ? "The run stopped when the provider went away" : "This run was interrupted when MultiZone closed"}
           </div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">
             {reason === "stopped"
               ? "Continue picks up from above, including a stopped command's output."
               : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.`}
@@ -267,7 +268,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
             </button>
           </div>
         </div>
-        <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}>
+        <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}>
           <X size={13} />
         </button>
       </div>
@@ -299,7 +300,7 @@ function RunawayCard({
           <div className="text-sm font-medium text-amber-400">
             {zoneName ? `${zoneName} was going in circles` : "This run was going in circles"}
           </div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{message}.</div>
+          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">{message}.</div>
           <div className="mt-1 text-xs text-[var(--color-text-muted)]">
             Tools were withdrawn for the rest of the turn.
           </div>
@@ -307,7 +308,7 @@ function RunawayCard({
         <button
           onClick={onDismiss}
           aria-label="Dismiss"
-          className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}
+          className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}
         >
           <X size={13} />
         </button>
@@ -317,14 +318,18 @@ function RunawayCard({
 }
 
 function ErrorCard({
-  message, zoneName, onDismiss, onOpenSettings,
+  chatId, message, zoneName, onDismiss, onOpenSettings,
 }: {
+  chatId: string;
   message: string;
   zoneName: string | null;
   onDismiss: () => void;
   onOpenSettings: () => void;
 }) {
   const [showRaw, setShowRaw] = useState(false);
+  const resume = useApp((s) => s.resumeRun);
+  const [busy, setBusy] = useState(false);
+  const retry = () => { setBusy(true); onDismiss(); void resume(chatId).finally(() => setBusy(false)); };
   const { headline, hint, action } = friendlyError(message, TURN_FAILED);
 
   return (
@@ -335,7 +340,7 @@ function ErrorCard({
           <div className="text-sm font-medium text-[var(--color-danger)]">
             {zoneName ? `${zoneName}: ${headline.charAt(0).toLowerCase()}${headline.slice(1)}` : headline}
           </div>
-          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{hint}</div>
+          <div className="mt-0.5 text-[13px] text-[var(--color-text-muted)]">{hint}</div>
 
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {action === "settings" && (
@@ -348,14 +353,14 @@ function ErrorCard({
               </button>
             )}
             {action === "retry" && (
-              <span className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
+              <button disabled={busy} onClick={retry} className={CARD_BUTTON}>
                 <RotateCw size={12} />
-                Send the message again to retry
-              </span>
+                {busy ? "Retrying…" : "Retry"}
+              </button>
             )}
             <button
               onClick={() => setShowRaw((v) => !v)}
-              className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              className="mz-tap flex items-center gap-1 text-xs coarse:-ml-2 coarse:min-h-10 coarse:px-2 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             >
               {showRaw ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               {showRaw ? "Hide details" : "Show details"}
@@ -371,7 +376,7 @@ function ErrorCard({
         <button
           onClick={onDismiss}
           aria-label="Dismiss"
-          className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}
+          className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}
         >
           <X size={13} />
         </button>
