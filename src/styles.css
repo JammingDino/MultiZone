@@ -1488,7 +1488,7 @@ html.glass .mz-splash-tile {
    * grown by name, and controls that own their geometry opt in via `.mz-tap`.
    */
   select {
-    min-height: 2.25rem;
+    min-height: 2.75rem;
   }
 
   /* Checkboxes and radios grow their *target*, not their box (0.17.5).

@@ -4,6 +4,7 @@ import { ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap,
 import { useApp, type WorkspaceSection } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useIsNarrow } from "@/lib/useIsNarrow";
+import { EmptyState } from "@/components/common/EmptyState";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useBackDismiss } from "@/lib/useBackDismiss";
 import { usePersistentChoice } from "@/lib/uiState";
@@ -240,10 +241,12 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
         (studyProjectId ? (
           <StudyPanel projectId={studyProjectId} />
         ) : (
-          <p className="text-2xs text-[var(--color-text-muted)]">This chat is not in a study project.</p>
+          <EmptyState icon={<GraduationCap size={16} />} title="Not in a study project">
+            Study shows a project's notes and reading list. Put this chat in a study project to see them.
+          </EmptyState>
         ))}
       {section === "review" && (
-        <ReviewQueue chatId={chatId} embedded empty={<p className="text-2xs text-[var(--color-text-muted)]">Nothing to review. Staged edits will appear here for you to apply.</p>} />
+        <ReviewQueue chatId={chatId} embedded empty={<EmptyState icon={<ClipboardCheck size={16} />} title="Nothing to review">Staged edits will appear here for you to apply.</EmptyState>} />
       )}
       {section === "context" && <ContextPanel chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}

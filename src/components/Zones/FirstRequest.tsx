@@ -140,7 +140,7 @@ export function FirstRequestButton({ chatId }: { chatId: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="text-2xs text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
+        className="rounded px-1 py-0.5 coarse:inline-flex coarse:min-h-11 coarse:items-center text-2xs text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
       >
         View the exact request…
       </button>

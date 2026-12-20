@@ -104,7 +104,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
               const n = Math.round(Number(e.target.value));
               if (Number.isFinite(n) && n > 0 && n !== own) setLimit(n);
             }}
-            className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-0.5 text-xs"
+            className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-0.5 coarse:min-h-11 text-xs"
           />
         )}
       </div>
@@ -134,7 +134,7 @@ function Option({ title, body, busy, disabled, onClick }: {
     <button
       onClick={onClick}
       disabled={disabled}
-      className="flex-1 rounded border border-[var(--color-border)] px-2 py-1.5 text-left hover:border-[var(--color-accent)] disabled:opacity-50"
+      className="flex-1 rounded border border-[var(--color-border)] px-2 py-1.5 coarse:min-h-11 text-left hover:border-[var(--color-accent)] disabled:opacity-50"
     >
       <div className="flex items-center gap-1.5 text-xs font-medium">
         {busy && <Loader2 size={11} className="animate-spin" />}
