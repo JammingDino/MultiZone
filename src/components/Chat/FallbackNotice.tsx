@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { RotateCw, Undo2, X } from "lucide-react";
+import { RotateCw, Shuffle, Undo2, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import type { ZoneFallback } from "@/lib/types";
 import { CHROME_QUIET } from "@/lib/chrome";
@@ -48,39 +48,41 @@ export function FallbackNotice({ zoneId }: { zoneId: string | null | undefined }
       data-fallback-notice
       role="status"
       title={down.lastProbeError ?? down.error}
-      className="mx-auto mt-2 flex w-fit max-w-[calc(100%-2rem)] shrink-0 items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--color-notice)_40%,transparent)] bg-[var(--color-panel)] py-1 pl-3 pr-1 text-xs text-[var(--color-text-muted)] shadow-sm"
+      className="mx-auto mt-2 flex w-full flex-wrap max-w-[min(34rem,calc(100%-2rem))] shrink-0 items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-notice)_40%,transparent)] bg-[var(--color-panel)] px-3 py-2.5 shadow-sm"
     >
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-notice)]" />
-      <span className="min-w-0 truncate">
-        Answered by <span className="font-medium text-[var(--color-text)]">{down.fallbackName}</span>:{" "}
-        {down.zoneName} isn't responding
-      </span>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-notice)]/15 text-[var(--color-notice)]"><Shuffle size={18} /></span>
+      <div className="min-w-[11rem] flex-1 leading-snug">
+        <div className="text-[15px] font-semibold">Answered by {down.fallbackName}</div>
+        <div className="text-[13px] text-[var(--color-text-muted)]">{down.zoneName} isn't responding</div>
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
       <button
         onClick={() => act(() => api.probeZone(down.zoneId), `Couldn't reach ${down.zoneName}`)}
         disabled={busy}
         title={`Ask ${down.zoneName} now (it is checked again on its own${down.probes ? `; ${down.probes} tries so far` : ""})`}
         aria-label={`Check ${down.zoneName} now`}
-        className={`shrink-0 rounded-full p-1 ${CHROME_QUIET} disabled:opacity-40`}
+        className={`shrink-0 rounded-lg p-2 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center ${CHROME_QUIET} disabled:opacity-40`}
       >
-        <RotateCw size={11} className={busy ? "animate-spin" : ""} />
+        <RotateCw size={14} className={busy ? "animate-spin" : ""} />
       </button>
       <button
         onClick={() => act(() => api.returnZone(down.zoneId), `Couldn't switch back to ${down.zoneName}`)}
         disabled={busy}
         title={`Use ${down.zoneName} again from the next message`}
         aria-label={`Use ${down.zoneName} again`}
-        className={`shrink-0 rounded-full p-1 ${CHROME_QUIET} disabled:opacity-40`}
+        className={`shrink-0 rounded-lg p-2 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center ${CHROME_QUIET} disabled:opacity-40`}
       >
-        <Undo2 size={11} />
+        <Undo2 size={14} />
       </button>
       <button
         onClick={() => setDismissed(down.since)}
         aria-label="Dismiss"
         title="Dismiss"
-        className={`shrink-0 rounded-full p-1 ${CHROME_QUIET}`}
+        className={`shrink-0 rounded-lg p-2 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center ${CHROME_QUIET}`}
       >
-        <X size={11} />
+        <X size={14} />
       </button>
+      </div>
     </div>
   );
 }

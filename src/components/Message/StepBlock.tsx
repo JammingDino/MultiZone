@@ -219,19 +219,20 @@ function ToolStepView({
 
   return (
     <KeptScope id={stepKey}>
-    <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]">
+    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--color-panel-hover)]"
+        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <StepIcon
-          size={12}
-          className={`text-[var(--color-accent)]${pending ? " animate-pulse" : ""}`}
-        />
-        <span className="flex min-w-0 items-center gap-1.5 text-[var(--color-text-muted)]" title={name}>
-          <span className="shrink-0">Step {index} ·</span>
-          <span className="truncate text-[var(--color-text)]">{shown.label}</span>
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent)]/15">
+          <StepIcon
+            size={14}
+            className={`text-[var(--color-accent)]${pending ? " animate-pulse" : ""}`}
+          />
+        </span>
+        <span className="flex min-w-0 flex-col leading-snug" title={name}>
+          <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-medium text-[var(--color-text)]">{shown.label}</span>
           {shown.server && (
             <span className="shrink-0 rounded-full border border-[var(--color-border)] px-1.5 text-2xs leading-4">
               {shown.server}
@@ -242,14 +243,17 @@ function ToolStepView({
               streaming
             </span>
           )}
+          </span>
+          <span className="text-xs text-[var(--color-text-muted)]">Step {index}</span>
         </span>
-        <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex shrink-0 items-center gap-2">
           {changedCount > 0 && (
             <span className="text-2xs text-[var(--color-text-muted)]">
               {changedCount} file{changedCount === 1 ? "" : "s"} changed
             </span>
           )}
           {statusIcon}
+          <span className="text-[var(--color-text-muted)]">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
         </span>
       </button>
 
