@@ -258,6 +258,8 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Blind marking, before against after (38 pairs: all laptop, 4K and phone for home, sidebar, settings, palette, Goals; dark and light; random sides, Sonnet marker, Read and Write only, rubric only): **new 7.26, old 7.03**; new better in 22, old in 0, the same in 16 (pairs that look alike apart from test data). Marker's reasons: sentence-case section labels, and a calmer light theme.
 - Pictures: `scratchpad/polish/round13/` (before/ and after/, 60 each), marks in `blind13-marks.md`. Not done: Windows and a real 4K screen (the 4K check is a 3840 px viewport at 1x), the 125% default not checked against a saved value on an upgraded profile beyond the unit logic, other themes' (Daylight, Paper) borders untouched.
 
+**Blind marking of rounds 12-17 against round 11 (16 light-theme pairs).** Round 11 pictures against the newest matching shot (home, Settings Appearance, Chat, Providers and the palette at laptop, 4K and phone; zones list at laptop). Random sides, a Sonnet marker with Read and Write only, rubric only: newer better in 12, older in 0, the same in 4 (phone pairs that look alike apart from test data); mean 6.60 to 6.89. Every gain is the sentence-case labels from round 13 (and roomier zone cards, round 16); no surface got worse. Rounds 12, 14, 15 and 17 have no round-11 picture to pair with, so they are not covered. Marks in `blind14-marks.md`.
+
 ## Question for the user
 
 **The type is small on a 4K screen at 100%.** Everything is drawn at the same size as on a laptop at 150%, so on a
