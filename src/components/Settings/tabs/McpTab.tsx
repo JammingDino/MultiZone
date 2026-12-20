@@ -169,19 +169,19 @@ export function McpTab() {
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setBrowsing(true)}
-          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Library size={12} /> Browse catalog
         </button>
         <button
           onClick={() => setEditing("new")}
-          className="flex items-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add manually
         </button>
         {!ALONE && <button
           onClick={() => setImporting(true)}
-          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Download size={12} /> From Claude Code
         </button>}
@@ -227,7 +227,7 @@ export function McpTab() {
                   <button
                     onClick={() => connect(s)}
                     disabled={busyId === s.id}
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     {busyId === s.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
                     {s.status.state === "connected" ? "Refresh" : "Connect"}
@@ -236,16 +236,16 @@ export function McpTab() {
                     onClick={() => diagnose(s)}
                     disabled={busyId === s.id}
                     title="Run the checks and report the first failure"
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     <Stethoscope size={11} /> Diagnose
                   </button>
                   {s.status.state === "connected" && (
-                    <button onClick={() => disconnect(s)} className="rounded px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
+                    <button onClick={() => disconnect(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
                   )}
-                  <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-10 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
+                  <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   </>}
-                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:p-3 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
+                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -356,10 +356,10 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
         ))}
       </ul>
       <div className="mt-2 flex flex-wrap gap-2">
-        <button onClick={() => void approveAll()} disabled={busy} className={`rounded px-3 py-1.5 coarse:min-h-10 ${PRIMARY_ACTION}`}>
+        <button onClick={() => void approveAll()} disabled={busy} className={`rounded px-3 py-1.5 coarse:min-h-11 ${PRIMARY_ACTION}`}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : `Approve all ${waiting.length}`}
         </button>
-        <button onClick={() => setOneByOne(true)} className="rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-10 hover:border-[var(--color-accent)]">
+        <button onClick={() => setOneByOne(true)} className="rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 hover:border-[var(--color-accent)]">
           Choose one by one
         </button>
       </div>
@@ -373,7 +373,7 @@ function ApprovedBy({ server: s, onRevoke }: { server: McpServerView; onRevoke: 
   return (
     <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-2xs text-[var(--color-text-muted)]">
       <span>{s.trust.reviewedBy === "claude" ? `Approved by Claude${s.trust.reason ? `: ${s.trust.reason}` : ""}` : "Approved by you"}</span>
-      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger)] hover:underline coarse:min-h-10">Take back</button>
+      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger)] hover:underline coarse:min-h-11">Take back</button>
     </div>
   );
 }
@@ -410,7 +410,7 @@ export function ApproveCommand({ server: s, onApprove }: { server: McpServerView
         {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
       </div>
       <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
-      <button onClick={onApprove} className="mt-1.5 rounded border border-amber-500/60 px-2 py-1 coarse:min-h-10 hover:bg-amber-500/20">Approve this command</button>
+      <button onClick={onApprove} className="mt-1.5 rounded border border-amber-500/60 px-2 py-1 coarse:min-h-11 hover:bg-amber-500/20">Approve this command</button>
     </div>
   );
 }
@@ -492,7 +492,7 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
     <div className={`mt-2 rounded border p-2 text-2xs ${tone}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="font-medium">{diagnosis.summary}</div>
-        <button onClick={onDismiss} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]" title="Dismiss">
+        <button onClick={onDismiss} className="shrink-0 coarse:p-3 text-[var(--color-text-muted)] hover:text-[var(--color-text)]" title="Dismiss">
           <X size={11} />
         </button>
       </div>
@@ -644,7 +644,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       onClick={() => setChosen(e)}
-                      className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                      className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
                     >
                       {catalog.installed[e.id] ? "Reinstall" : "Install"}
                     </button>
@@ -928,7 +928,7 @@ function SecretRows({ label, value, onChange, name }: { label: string; value: st
           <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-w-10 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"><X size={13} /></button>
         </div>
       ))}
-      <button type="button" onClick={() => set([...rows, ["", ""]])} className="flex items-center gap-1 py-1 coarse:min-h-10 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Plus size={12} /> Add one</button>
+      <button type="button" onClick={() => set([...rows, ["", ""]])} className="flex items-center gap-1 py-1 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Plus size={12} /> Add one</button>
     </div>
   );
 }
