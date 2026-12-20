@@ -41,6 +41,7 @@ import {
 import { HomeScreen } from "./HomeScreen";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
+import { useToolName } from "@/lib/useToolName";
 import { ShareButton, ShareDialogHost } from "@/components/Chat/ShareChat";
 import { BoardOptionsHost } from "@/components/Sidebar/BoardOptions";
 import { resolveBaseModel } from "@/lib/baseZone";
@@ -910,6 +911,7 @@ function ToolApprovalBanner({
   onDeny: () => void;
 }) {
   const [showArgs, setShowArgs] = useState(false);
+  const shownTool = useToolName(toolName);
   const appSettings = useApp((s) => s.appSettings);
   const setAppSettings = useApp((s) => s.setAppSettings);
   // Everything is taken by default: the prompt asks whether to run the model's
@@ -985,15 +987,15 @@ function ToolApprovalBanner({
   return (
     // On a phone (a landscape one is ~390px tall) the card is compact, so the
     // conversation it asks about stays in view above it.
-    <div className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-3 narrow:p-2">
-          <div className="mb-2 flex items-center gap-2 narrow:mb-1">
-            <ShieldAlert size={14} className="shrink-0 text-[var(--color-accent)]" />
-            <span className="text-sm font-medium">Tool approval required</span>
-            {zoneName && (
-              <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text-muted)]">
-                {zoneName}
-              </span>
-            )}
+    <div className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
+          <div className="mb-3 flex items-center gap-3 narrow:mb-2">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
+            <div className="min-w-0 flex-1 leading-snug">
+              <div className="truncate text-[15px] font-semibold">Allow {shownTool.label}?</div>
+              <div className="text-[13px] text-[var(--color-text-muted)]">
+                {zoneName ? `${zoneName} is waiting for your answer.` : "It waits until you answer."}
+              </div>
+            </div>
           </div>
           {/* What the call will actually do, drawn the way the step card draws
               what it did (0.14.3). A diff, when the backend previewed one, is
@@ -1006,7 +1008,7 @@ function ToolApprovalBanner({
               {parsedArgs.submits}
             </p>
           )}
-          <div className="mb-2 narrow:max-h-[30vh] narrow:overflow-y-auto">
+          <div className="mb-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 narrow:max-h-[30vh] narrow:overflow-y-auto">
             {diff ? (
               <>
                 <DiffView
@@ -1041,13 +1043,13 @@ function ToolApprovalBanner({
               // nothing, so the call runs exactly as the model wrote it.
               onClick={() => onApprove(partial ? [...taken].sort((a, b) => a - b) : undefined)}
               disabled={partial && taken.size === 0}
-              className={`rounded px-4 py-1.5 text-xs ${PRIMARY_ACTION}`}
+              className={`rounded-lg px-5 py-2 text-[13px] font-medium coarse:min-h-11 ${PRIMARY_ACTION}`}
             >
               {partial ? `Apply ${taken.size} of ${hunkCount} hunks` : "Approve"}
             </button>
             <button
               onClick={onDeny}
-              className="rounded border border-[var(--color-border)] px-4 py-1.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+              className="rounded-lg border border-[var(--color-border)] px-5 py-2 text-[13px] coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
             >
               Deny
             </button>
