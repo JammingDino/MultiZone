@@ -1158,6 +1158,19 @@ html:not(.shadows) .trellis .trellis-menu {
 .trellis:is([data-resizing="x"], [data-resizing="y"])::after { content: ""; position: absolute; inset: 0; z-index: 4500; }
 .trellis[data-resizing="x"]::after { cursor: col-resize; }
 .trellis[data-resizing="y"]::after { cursor: row-resize; }
+/* A tab's icon follows its text (12 px at 100%, as drawn), so it keeps pace at a bigger interface size. */
+.trellis [data-trellis-part="tab-icon"] svg { width: 1em; height: 1em; }
+/* A finger: the tab bar is 44 px (tabBarMetrics, Tiles.tsx), and a tab's close and a pane's menu button take a 44 px press. */
+@media (pointer: coarse) {
+  .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"]) { position: relative; width: 28px; height: 28px; }
+  .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"])::before { content: ""; position: absolute; inset: -8px; }
+}
+/* A finger held on a sidebar chat: picked up, so a move now drags it into the panes (followDrag in Tiles.tsx). */
+[data-row-box][data-held] {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  color: var(--color-text);
+}
 /* ===== The composer =====
  * The prompt box is the one field in the window that is always there, so it
  * gets a deliberate surface of its own in every combination rather than
