@@ -1143,6 +1143,10 @@ html:not(.shadows) .trellis .trellis-menu {
   color: var(--color-text);
   font-size: 12px;
   font-weight: 550;
+  white-space: nowrap;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .trellis [data-trellis-part="drop-label"]:empty { display: none; }
 /* ===== The composer =====
