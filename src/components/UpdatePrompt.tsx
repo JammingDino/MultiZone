@@ -97,35 +97,33 @@ export function UpdatePrompt() {
         <>
           <Sparkles size={16} className="shrink-0 text-[var(--color-accent)]" />
           <ModalTitle>
-            {u.stage === "ready" ? "Update installed" : "Update available"}
+            {u.stage === "ready" ? "Update installed" : u.stage === "error" ? "Update problem" : "Update available"}
           </ModalTitle>
         </>
       }
     >
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4">
-        <div className="text-sm">
-          {u.stage === "ready" ? (
-            <span className="flex items-start gap-2">
-              <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-emerald-500" />
-              <span>
-                MultiZone {u.version} is installed. Restart to finish. Unsent messages and running turns are lost.
-              </span>
-            </span>
-          ) : u.stage === "error" ? (
-            <span className="flex items-start gap-2">
-              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-500" />
-              <span className="leading-relaxed">{u.error}</span>
-            </span>
-          ) : (
-            <span>
-              <span className="font-medium">MultiZone {u.version}</span> is available
-              {currentVersion && (
-                <span className="text-[var(--color-text-muted)]"> — you have {currentVersion}</span>
+        {(() => {
+          const t = u.stage === "ready"
+            ? { icon: <CheckCircle2 size={20} />, tile: "bg-emerald-500/15 text-emerald-500", head: `MultiZone ${u.version} is installed`, sub: "Restart to finish. Unsent messages and running turns are lost." }
+            : u.stage === "error"
+              ? { icon: <AlertTriangle size={20} />, tile: "bg-amber-500/15 text-amber-500", head: "The update didn't finish", sub: null }
+              : { icon: <Download size={20} />, tile: "bg-[var(--color-accent)]/15 text-[var(--color-accent)]", head: downloading ? `Downloading MultiZone ${u.version}` : `MultiZone ${u.version} is available`, sub: currentVersion ? `You have ${currentVersion}` : null };
+          return (
+            <>
+              <div className="flex items-center gap-3">
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${t.tile}`}>{t.icon}</span>
+                <div className="min-w-0">
+                  <div className="text-[15px] font-semibold leading-snug">{t.head}</div>
+                  {t.sub && <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{t.sub}</div>}
+                </div>
+              </div>
+              {u.stage === "error" && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[13px] leading-relaxed">{u.error}</div>
               )}
-              .
-            </span>
-          )}
-        </div>
+            </>
+          );
+        })()}
 
         {u.notes && u.stage !== "error" && (
           <div className="min-h-0 max-h-[46vh] overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3">
@@ -139,7 +137,7 @@ export function UpdatePrompt() {
         {downloading && (
           <div className="text-[13px] text-[var(--color-text-muted)]">
             <div className="flex items-baseline justify-between gap-3">
-              <span>Downloading {u.version}{u.progress == null && "…"}</span>
+              <span>{u.progress == null ? "Starting the download…" : "Downloading"}</span>
               {u.progress != null && <span className="font-medium tabular-nums text-[var(--color-text)]">{u.progress}%</span>}
             </div>
             <div

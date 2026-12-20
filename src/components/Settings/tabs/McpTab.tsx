@@ -155,8 +155,8 @@ export function McpTab() {
     <div className="flex flex-col gap-4">
       {askDialog}
       <section>
-        <h3 className="mb-1 text-sm font-medium">MCP servers</h3>
-        <p className="text-xs text-[var(--color-text-muted)]">
+        <h3 className="mb-1 text-base font-semibold">MCP servers</h3>
+        <p className="text-[13px] text-[var(--color-text-muted)]">
           {ALONE
             ? "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer."
             : "Local commands or remote endpoints. Enable tools per zone."}
@@ -169,19 +169,19 @@ export function McpTab() {
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setBrowsing(true)}
-          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Library size={12} /> Browse catalog
         </button>
         <button
           onClick={() => setEditing("new")}
-          className="flex items-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add manually
         </button>
         {!ALONE && <button
           onClick={() => setImporting(true)}
-          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Download size={12} /> From Claude Code
         </button>}
@@ -194,7 +194,7 @@ export function McpTab() {
       ) : (
         <div className="flex flex-col gap-4 coarse:gap-5">
           {mcpServers.map((s) => (
-            <div key={s.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-4 coarse:p-5">
+            <div key={s.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5">
               {/* Five actions and four badges fit a 980px panel and not a phone
                   (0.17.3). Unwrapped, the name column collapsed to nothing and
                   the buttons still ran off the right edge — the screenshot that
@@ -306,7 +306,7 @@ function CommandReview() {
   }
   return (
     <section data-testid="mcp-command-review">
-      <h3 className="mb-1 text-sm font-medium">New and changed commands</h3>
+      <h3 className="mb-1.5 text-sm font-semibold">New and changed commands</h3>
       <OptionCards
         value={mode}
         onChange={(v) => void choose(v)}
@@ -343,23 +343,22 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
     }
   }
   return (
-    <div data-testid="mcp-approve-all" className={`${className} rounded border border-amber-500/40 bg-amber-500/10 p-3 text-xs`}>
-      <div className="font-medium">{waiting.length} servers are waiting for your approval. They won't run until you approve.</div>
-      <ul className="mt-1.5 flex flex-col gap-1">
+    <div data-testid="mcp-approve-all" className={`${className} rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs`}>
+      <div className="text-[13px] font-semibold">{waiting.length} servers are waiting for your approval. They won't run until you approve.</div>
+      <ul className="mt-2.5 flex flex-col gap-2">
         {waiting.map((s) => (
           <li key={s.id} className="min-w-0 text-[var(--color-text-muted)]">
-            <span className="text-[var(--color-text)]">{s.name}</span>:{" "}
-            <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
-            {s.trust.envKeys.length > 0 && <> (uses <span className="font-mono">{s.trust.envKeys.join(", ")}</span>)</>}
+            <span className="font-medium text-[var(--color-text)]">{s.name}</span>
+            <span className="mt-0.5 block break-words rounded-md bg-black/15 px-2 py-1 font-mono text-[var(--color-text)]/85">{[s.trust.program, ...s.trust.args].join(" ")}{s.trust.envKeys.length > 0 && <> (uses {s.trust.envKeys.join(", ")})</>}</span>
             {s.trust.reason && <div className="text-2xs">{whyWaiting(s.trust.reason)}</div>}
           </li>
         ))}
       </ul>
-      <div className="mt-3 flex flex-wrap gap-2 coarse:gap-3">
-        <button onClick={() => void approveAll()} disabled={busy} className={`rounded px-3 py-1.5 coarse:min-h-11 ${PRIMARY_ACTION}`}>
+      <div className="mt-4 flex flex-wrap gap-2.5">
+        <button onClick={() => void approveAll()} disabled={busy} className={`rounded-lg px-4 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : `Approve all ${waiting.length}`}
         </button>
-        <button onClick={() => setOneByOne(true)} className="rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 hover:border-[var(--color-accent)]">
+        <button onClick={() => setOneByOne(true)} className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-[13px] font-medium coarse:min-h-11 hover:border-[var(--color-accent)]">
           Choose one by one
         </button>
       </div>
@@ -402,15 +401,18 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
 /** A command waiting for the user's yes: what it runs, in full, and the one button that lets it. */
 export function ApproveCommand({ server: s, onApprove }: { server: McpServerView; onApprove: () => void }) {
   return (
-    <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 p-3 coarse:p-3.5 text-2xs">
-      <div className="font-medium">Waiting for your approval. It won't run until you approve.</div>
+    <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
+      <div className="text-[13px] font-semibold">Waiting for your approval. It won't run until you approve.</div>
       {s.trust.reason && <div className="mt-1">{whyWaiting(s.trust.reason)}</div>}
-      <div className="mt-1 text-[var(--color-text-muted)]">
-        Runs: <span className="break-words font-mono">{[s.trust.program, ...s.trust.args].join(" ")}</span>
-        {s.trust.envKeys.length > 0 && <> with environment <span className="font-mono">{s.trust.envKeys.join(", ")}</span></>}
+      <div className="mt-2.5 text-[var(--color-text-muted)]">
+        Runs
+        <span className="mt-1 block break-words rounded-md bg-black/15 px-2.5 py-1.5 font-mono text-[var(--color-text)]/90">
+          {[s.trust.program, ...s.trust.args].join(" ")}
+          {s.trust.envKeys.length > 0 && <> with environment {s.trust.envKeys.join(", ")}</>}
+        </span>
       </div>
-      <div className="mt-1 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
-      <button onClick={onApprove} className="mt-1.5 rounded border border-amber-500/60 px-2 py-1 coarse:min-h-11 hover:bg-amber-500/20">Approve this command</button>
+      <div className="mt-2 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
+      <button onClick={onApprove} className={`mt-3 rounded-lg px-4 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>Approve this command</button>
     </div>
   );
 }

@@ -61,21 +61,21 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
       }
     >
       <div className="min-h-0 max-h-[60vh] overflow-y-auto px-5 py-4">
-        {notes ? <Markdown source={notes} fontSize="13px" plainTables /> : <span className="text-xs text-[var(--color-text-muted)]">No release notes for this version.</span>}
+        {notes ? <Markdown source={notes} fontSize="14px" plainTables /> : <span className="text-xs text-[var(--color-text-muted)]">No release notes for this version.</span>}
         {tries.length > 0 && (
           <div ref={tryRef} className="mt-5 border-t border-[var(--color-border)] pt-4" data-testid="whatsnew-try">
-            <div className="mb-2 text-[13px] font-semibold">Try it</div>
-            <ul className="space-y-4">
+            <div className="mb-3 text-base font-semibold">Try it</div>
+            <ul className="flex flex-col gap-2.5">
               {tries.map((t) => (
-                <li key={t.id} className="flex items-center gap-3">
+                <li key={t.id} className="flex items-center gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3">
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium">{t.title}</div>
-                    <div className="text-xs text-[var(--color-text-muted)]">{t.blurb}</div>
+                    <div className="text-sm font-semibold">{t.title}</div>
+                    <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{t.blurb}</div>
                   </div>
                   <button
                     data-testid={`try-${t.id}`}
                     onClick={() => { onClose(); openTry(t.id); }}
-                    className="shrink-0 rounded-lg border border-[var(--color-border)] px-4 py-1.5 text-[13px] font-medium hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-11"
+                    className="shrink-0 rounded-lg border border-[var(--color-accent)]/50 px-4 py-1.5 text-[13px] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 coarse:min-h-11"
                   >
                     Try it
                   </button>
