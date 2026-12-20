@@ -739,7 +739,7 @@ function ConnectorInstallForm({
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Install {entry.name}</h3>
-        <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
+        <button onClick={onCancel} className="rounded px-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3">← Back</button>
       </div>
       <p className="text-xs text-[var(--color-text-muted)]">{entry.description}</p>
 
@@ -753,24 +753,27 @@ function ConnectorInstallForm({
       )}
 
       {entry.docsUrl && (
-        <a href={entry.docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-2xs text-[var(--color-accent)] hover:underline">
+        <a href={entry.docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-2xs text-[var(--color-accent)] hover:underline coarse:min-h-11">
           <ExternalLink size={11} /> Setup guide
         </a>
       )}
 
       <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name in MultiZone</div>
-        <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" />
+        <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 text-sm outline-none focus:border-[var(--color-accent)]" />
       </label>
 
-      <div className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
-        {entry.transport === "stdio" ? entry.command : entry.url}
+      <div>
+        <div className="mb-1 text-xs text-[var(--color-text-muted)]">{entry.transport === "stdio" ? "Command" : "Address"}</div>
+        <div className="break-all rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-2xs text-[var(--color-text-muted)]">
+          {entry.transport === "stdio" ? entry.command : entry.url}
+        </div>
       </div>
 
       {entry.transport === "stdio" && (
         <label className="block">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Extra arguments <span className="opacity-60">(appended to the command)</span></div>
-          <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder="e.g. a directory the server may read" className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" />
+          <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder="e.g. a directory the server may read" className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 font-mono text-xs outline-none focus:border-[var(--color-accent)]" />
         </label>
       )}
 
@@ -785,11 +788,11 @@ function ConnectorInstallForm({
             type={f.secret ? "password" : "text"}
             value={values[f.key] ?? ""}
             onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-            className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]"
+            className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 font-mono text-xs outline-none focus:border-[var(--color-accent)]"
           />
           {f.description && <div className="mt-1 text-2xs text-[var(--color-text-muted)]">{f.description}</div>}
           {f.credentialUrl && (
-            <a href={f.credentialUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-2xs text-[var(--color-accent)] hover:underline">
+            <a href={f.credentialUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-2xs text-[var(--color-accent)] hover:underline coarse:min-h-11">
               <ExternalLink size={10} /> Where to get this
             </a>
           )}
@@ -797,7 +800,7 @@ function ConnectorInstallForm({
       ))}
 
       {alreadyInstalled && (
-        <label className="flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
+        <label className="flex items-center gap-2 text-2xs text-[var(--color-text-muted)] coarse:min-h-11">
           <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
           Update the installed server instead of adding another
         </label>
@@ -806,12 +809,12 @@ function ConnectorInstallForm({
       {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />}
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
-        <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+        <button onClick={onCancel} className="rounded px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
         <button
           onClick={install}
           disabled={saving || missing.length > 0}
           title={missing.length > 0 ? `Still needs: ${missing.join(", ")}` : undefined}
-          className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}
+          className={`rounded px-3 py-1.5 coarse:min-h-11 text-xs ${PRIMARY_ACTION}`}
         >
           {saving ? "Installing…" : "Install"}
         </button>
@@ -1018,12 +1021,12 @@ export function McpServerEditor({
     <div className="flex flex-col gap-3">
       {!embedded && <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">{server ? "Edit MCP server" : "Add MCP server"}</h3>
-        <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
+        <button onClick={onCancel} className="rounded px-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3">← Back</button>
       </div>}
 
       <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
-        <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. Filesystem" />
+        <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. Filesystem" />
       </label>
 
       {!ALONE && <label className="block">
@@ -1038,7 +1041,7 @@ export function McpServerEditor({
         <>
           <label className="block">
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">Command</div>
-            <input value={command} onChange={(e) => setCommand(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="npx -y @modelcontextprotocol/server-filesystem ." />
+            <input value={command} onChange={(e) => setCommand(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="npx -y @modelcontextprotocol/server-filesystem ." />
           </label>
           <SecretRows label="Environment variables" value={env} onChange={setEnv} name="API_KEY" />
         </>
@@ -1046,20 +1049,20 @@ export function McpServerEditor({
         <>
           <label className="block">
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">URL</div>
-            <input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="https://example.com/mcp" />
+            <input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="https://example.com/mcp" />
           </label>
           <label className="block">
               <div className="mb-1 text-xs text-[var(--color-text-muted)]">Access token <span className="opacity-60">(if the server needs one)</span></div>
-              <input type="password" autoComplete="off" value={bearerOf(headers)} onChange={(e) => setHeaders(withBearer(headers, e.target.value))} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="Paste the token, without the word Bearer" />
+              <input type="password" autoComplete="off" value={bearerOf(headers)} onChange={(e) => setHeaders(withBearer(headers, e.target.value))} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 coarse:min-h-11 font-mono text-xs outline-none focus:border-[var(--color-accent)]" placeholder="Paste the token, without the word Bearer" />
               <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
                 Browser sign-in isn't supported. Paste a token from the service. It is stored on this {ALONE ? "phone" : "computer"}, like your provider keys.
               </div>
             </label>
-          <details className="text-xs"><summary className="cursor-pointer py-1 text-[var(--color-text-muted)]">All headers</summary><SecretRows label="Sent with every request" value={headers} onChange={setHeaders} name="X-Api-Key" /></details>
+          <details className="text-xs"><summary className="cursor-pointer py-1 coarse:flex coarse:min-h-11 coarse:items-center text-[var(--color-text-muted)]">All headers</summary><SecretRows label="Sent with every request" value={headers} onChange={setHeaders} name="X-Api-Key" /></details>
         </>
       )}
 
-      <label className="flex cursor-pointer items-center gap-2 text-sm">
+      <label className="flex cursor-pointer items-center gap-2 text-sm coarse:min-h-11">
         <Toggle checked={enabled} onChange={() => setEnabled((v) => !v)} />
         <span>On: zones can be given its tools</span>
       </label>
@@ -1074,20 +1077,20 @@ export function McpServerEditor({
             <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
               {saving ? "Saving…" : "Changes save as you make them"}
             </span>
-            <button onClick={() => onDone()} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Done</button>
+            <button onClick={() => onDone()} className="rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">Done</button>
           </>
         ) : (
           <>
-            <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
-            <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
+            <button onClick={onCancel} className="rounded px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+            <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 coarse:min-h-11 text-xs ${PRIMARY_ACTION}`}>
               Add server
             </button>
           </>
         )}
       </div>
-      <p className="text-2xs text-[var(--color-text-muted)]">
+      {!server && <p className="text-2xs text-[var(--color-text-muted)]">
         A saved, enabled server connects and fetches its tools.
-      </p>
+      </p>}
     </div>
   );
 }
