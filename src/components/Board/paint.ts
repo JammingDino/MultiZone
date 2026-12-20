@@ -341,7 +341,8 @@ function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
   ctx.font = "600 15px Inter, system-ui, sans-serif";
   const name = it.title ?? (it.chat ? "" : "Private chat"); // the owner's own board: the live card lies over this box
   if (name) ctx.fillText(name, it.x + pad, it.y + pad, Math.max(10, it.w - 2 * pad));
-  if (it.state) { ctx.globalAlpha = 0.7; ctx.font = "12px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.word; ctx.fillText(it.state, it.x + pad, it.y + pad + 22, Math.max(10, it.w - 2 * pad)); ctx.globalAlpha = 1; }
+  const note = it.state ?? (!it.chat && it.title === undefined ? "Only the owner sees this" : ""); // a guest's box says why it is empty
+  if (note) { ctx.globalAlpha = 0.7; ctx.font = "12px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.word; ctx.fillText(note, it.x + pad, it.y + pad + 22, Math.max(10, it.w - 2 * pad)); ctx.globalAlpha = 1; }
   if (it.words) { // the end that fits, as the card shows it
     ctx.font = "13px Inter, system-ui, sans-serif"; ctx.fillStyle = tone.text;
     const top = it.y + pad + 46, lines = it.words.split(/\n+/).flatMap((p) => wrap(ctx, p, it.w - 2 * pad)), fit = Math.max(0, Math.floor((it.y + it.h - pad - top) / 19));
