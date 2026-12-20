@@ -1008,7 +1008,7 @@ function ToolApprovalBanner({
               {parsedArgs.submits}
             </p>
           )}
-          <div className="mb-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 narrow:max-h-[30vh] narrow:overflow-y-auto">
+          <div className="mb-3 narrow:max-h-[30vh] narrow:overflow-y-auto">
             {diff ? (
               <>
                 <DiffView
@@ -1091,7 +1091,7 @@ function ToolApprovalBanner({
                     ? `Edit anything inside "${chosenPrefix}" without asking, from now on`
                     : `Run anything starting with "${chosenPrefix}" without asking, from now on`
                 }
-                className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 Always allow
               </button>
@@ -1102,7 +1102,7 @@ function ToolApprovalBanner({
                     ? `Refuse every edit inside "${chosenPrefix}", from now on`
                     : `Refuse anything starting with "${chosenPrefix}", from now on`
                 }
-                className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
               >
                 Never allow
               </button>
@@ -1115,14 +1115,14 @@ function ToolApprovalBanner({
               <button
                 onClick={() => addServerRule("allow")}
                 title={`Run ${mcpServer.name}'s tools without asking, until the server is changed`}
-                className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 Always allow
               </button>
               <button
                 onClick={() => addServerRule("deny")}
                 title={`Refuse every one of ${mcpServer.name}'s tools, from now on`}
-                className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
               >
                 Never allow
               </button>
