@@ -189,6 +189,9 @@ Everything marked (0.23.10) is in 0.23.10, released 20 Dec; the rest is in 0.23.
 
 | When | What | Your words |
 |---|---|---|
+| 20 Dec | Board Add menu: all three ways together (right-click "Add here…" with grouped sub-menus; an Add button on the toolbar with a card grid and a search; a button to dock it at the side to drag from). Design page "Board Add menu", code in src/prototypes/board-add | "Do all of them together" |
+| 20 Dec | Grid chats and widgets coloured by the app theme and alive (src/lib/gridTheme.ts); a chat close up looks exactly like the real chat (drawn by its own message components). Design page "Grid cards" | "chats and other widgets… should be dynamic and coloured by your app themes"; "the chats should use the same styling as the actual chats" |
+| 20 Dec | Shared boards: guests see a chat drawn like the real chat only if you also shared that chat; the rest stay private boxes | "Only chats I share." |
 | 20 Dec | Q20 option A (4K starts at 125%, settable back), sentence-case headings across the app, darker light-theme borders | "You are good to go ahead with the changes you mentioned above" |
 | 20 Dec | New: window/pane sizes and scales and how they drag should feel intuitive, not "a cool ideal"; less space between panes | "the spacing between windows is a bit to big for my liking as it means you get less space to actually use the app" |
 | 19 Dec | Q19: The Grid, option A: all of R29 in eight steps (docs/designs/r29-grid.md), with a look after step 3 | "Yeah go with A" |
