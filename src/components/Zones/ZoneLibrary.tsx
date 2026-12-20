@@ -780,11 +780,11 @@ function TeamCard({
 
   return (
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-4">
-      <div className="flex items-start gap-3">
+      <div className="flex flex-wrap items-start gap-3">
         <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl shadow-sm" style={{ background: accent }}>
           <Users size={20} color="white" />
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-48">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="mz-zone-ink truncate text-[14px] font-semibold tracking-tight" style={nameInk(accent)}>{team.name}</span>
             <span className="flex-shrink-0 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text-muted)]">
