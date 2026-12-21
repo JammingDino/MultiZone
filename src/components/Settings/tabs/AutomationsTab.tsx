@@ -1,5 +1,6 @@
 import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
+import { useKept } from "@/lib/kept";
 import { Check, ExternalLink, History, LayoutDashboard, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { boardTab, openTab } from "@/lib/tabLayout";
@@ -108,8 +109,8 @@ function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
-  const [draft, setDraft] = useState<TriggerInput | null>(() => (startWith ? blank(startWith) : null));
-  useEffect(() => { startWith = null; }, []);
+  const [draft, setDraft] = useKept<TriggerInput | null>("automation", null);
+  useEffect(() => { if (startWith) setDraft(blank(startWith)); startWith = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);
   const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
   const zones = useApp((s) => s.zones);

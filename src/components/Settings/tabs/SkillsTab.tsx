@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useKept } from "@/lib/kept";
 import { ClampText } from "@/components/common/ClampText";
 import { MiddlePath } from "@/components/common/MiddlePath";
 import { onComputer } from "@/lib/remote/transport";
@@ -22,7 +23,7 @@ export function SkillsTab() {
   const refreshSkills = useApp((s) => s.refreshSkills);
   const fileRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<Skill | null>(null);
-  const [creating, setCreating] = useState<SkillSeed | null>(null);
+  const [creating, setCreating] = useKept<SkillSeed | null>("skill.new", null);
 
   useEffect(() => { refreshSkills().catch(reportError("Couldn't load skills")); }, [refreshSkills]);
 
@@ -60,6 +61,7 @@ export function SkillsTab() {
       <SkillEditor
         skill={editing}
         seed={creating}
+        onTyped={setCreating}
         onDone={async () => { setEditing(null); setCreating(null); await refreshSkills(); }}
         onCancel={() => { setEditing(null); setCreating(null); }}
       />
@@ -385,11 +387,13 @@ function CopyLine({ text, copied, onCopy }: { text: string; copied: boolean; onC
 function SkillEditor({
   skill,
   seed,
+  onTyped,
   onDone,
   onCancel,
 }: {
   skill: Skill | null;
   seed: SkillSeed | null;
+  onTyped: (seed: SkillSeed) => void;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -400,6 +404,7 @@ function SkillEditor({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const refreshSkills = useApp((s) => s.refreshSkills);
+  useEffect(() => { if (!skill) onTyped({ name, description, content }); }, [skill, name, description, content]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function onCreate() {
     if (!name.trim()) return;

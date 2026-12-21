@@ -1,4 +1,5 @@
 // What was typed and not sent outlives the box, a reload and a restart (T158).
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 const disk = new Map();
@@ -29,4 +30,13 @@ test("a deleted or locked chat keeps no draft; the new-chat screen's stays", asy
   pruneDrafts((id) => id === "here");
   await later();
   assert.deepEqual([...disk.keys()].sort(), ["ui.draft.here", "ui.draft.home"]);
+});
+
+test("an editor in Settings with a Save button keeps what was typed when Settings closes", () => {
+  const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
+  assert.equal(src("Settings/SettingsModal.tsx").match(/\{KEPT\(<SettingsBody/g)?.length, 2); // the dialog and the tab
+  for (const [f, draft] of [["AutomationsTab", "TriggerInput"], ["SchedulesTab", "ScheduleInput"], ["SavedRunsTab", "RunInput"], ["SkillsTab", "SkillSeed"]])
+    assert.match(src(`Settings/tabs/${f}.tsx`), new RegExp(`useKept<${draft} \\| null>`), f);
+  assert.match(src("Settings/tabs/MemoryTab.tsx"), /useKept\("memory\.text"/);
+  assert.match(src("Zones/ZoneForm.tsx"), /useKept<.*>\("zone\.new"/);
 });

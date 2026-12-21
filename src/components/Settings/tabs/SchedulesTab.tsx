@@ -1,5 +1,6 @@
 import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
+import { useKept } from "@/lib/kept";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { EmptyState } from "@/components/common/EmptyState";
 import { CalendarClock, Play, Pencil, Trash2, Plus } from "lucide-react";
@@ -56,7 +57,7 @@ function blank(): ScheduleInput {
  */
 export function SchedulesTab() {
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
-  const [draft, setDraft] = useState<ScheduleInput | null>(null);
+  const [draft, setDraft] = useKept<ScheduleInput | null>("schedule", null);
   const [askDelete, setAskDelete] = useState<ScheduledRun | null>(null);
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
