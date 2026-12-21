@@ -113,6 +113,10 @@
 .fe-node[data-kind="split"]:not([data-open]) .fe-card { padding-right: 46px !important; }
 [data-phone] .fe-node[data-kind="split"]:not([data-open]) .fe-card { padding-right: 11px !important; padding-bottom: 24px !important; }
 .fe-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.fe .mz-gc-chip, .fe-now { color: color-mix(in srgb, var(--gc-word) 55%, var(--color-text)); }
+.fe-tile[data-tone="finished"] :is(.fe-what p, .mz-gc-title), .fe-row-card[data-tone="finished"] :is(.fe-text, .fe-rhead b) { color: var(--color-text-muted); }
+.fe-row-card .fe-asks { color: color-mix(in srgb, var(--mz-needs-word) 55%, var(--color-text)); }
+[data-cards="colour"] .fe-linkish { color: color-mix(in srgb, var(--color-accent-ink) 45%, var(--color-text)); }
 .fe-l { fill: none; stroke: var(--fe-line); stroke-width: 1.75px; stroke-linecap: round; stroke-linejoin: round; }
 .fe-lines g[data-k="done"] .fe-l { stroke: color-mix(in srgb, var(--color-accent) 60%, var(--color-bg)); stroke-width: 2.25px; }
 .fe-lines g[data-k="lit"] .fe-l { stroke: var(--mz-working); stroke-width: 3px; }
@@ -245,7 +249,7 @@
 .fe-giv { padding: 0 12px; }
 .fe-in, .fe-prompt { font-size: 16px; }
 .fe-tile > .fe-acts .fe-btn { min-height: 44px; margin-bottom: -4px; }
-.fe-x, .fe-mv { width: 44px; height: 44px; margin: -10px -6px; }
+.fe-x, .fe-mv { width: 44px; flex-shrink: 0; height: 44px; margin: -10px -6px; }
 .fe-wrong { min-height: 44px; }
 .fe .mz-auto-dot::after { inset: -17px -6px; }
 .fe .mz-auto-dots { gap: 14px; }
@@ -354,13 +358,13 @@ html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .f
 [data-cards="colour"] .fe-tile .fe-ico { color: var(--color-accent-ink, var(--color-accent)); }
 [data-cards="colour"] .fe-node[data-kind="on"] .fe-tile:not([data-tone="needs"], [data-tone="failed"]) { background: var(--color-accent-fill); color: var(--color-on-accent); }
 [data-cards="colour"] .fe-node[data-kind="on"]:not([data-open]) .fe-tile:not([data-tone="needs"], [data-tone="failed"]) :is(.fe-ico, .fe-what p, .mz-gc-title) { color: inherit; }
-[data-cards="colour"] .fe-node[data-kind="on"] .fe-tile .mz-gc-chip { background: color-mix(in srgb, var(--color-on-accent) 22%, transparent); color: inherit; }
+[data-cards="colour"] .fe-node[data-kind="on"] .fe-tile .mz-gc-chip { background: transparent; color: inherit; }
 [data-cards="colour"] .fe-node[data-kind="on"][data-open] .fe-tile { background: color-mix(in srgb, var(--color-accent) 17%, var(--color-panel)); color: var(--color-text); }
 [data-cards="colour"] .fe-node:not([data-open]) .fe-tile[data-tone="needs"] { --ink: #1b1303; background: var(--mz-needs); color: var(--ink); box-shadow: none; }
-:root.light [data-cards="colour"] .fe-node:not([data-open]) .fe-tile[data-tone="needs"] { --ink: #fff; }
+:root.light[data-cards="colour"] .fe-node:not([data-open]) .fe-tile[data-tone="needs"] { --ink: #fff; background: color-mix(in srgb, var(--mz-needs) 84%, #000); }
 [data-cards="colour"] .fe-node:not([data-open]) .fe-tile[data-tone="needs"] :is(.fe-ico, .fe-what p, .fe-asks, .fe-badges, .fe-btn) { color: inherit; }
 [data-cards="colour"] .fe-node:not([data-open]) .fe-tile[data-tone="needs"] .fe-btn { background: transparent; border-color: color-mix(in srgb, var(--ink) 45%, transparent); }
-[data-cards="colour"] .fe-node:not([data-open]) .fe-tile[data-tone="needs"] .fe-btn.fe-main { background: var(--ink); color: var(--mz-needs); border-color: var(--ink); }
+[data-cards="colour"] .fe-node:not([data-open]) .fe-tile[data-tone="needs"] .fe-btn.fe-main { background: var(--ink); color: color-mix(in srgb, var(--mz-needs) 80%, #000); border-color: var(--ink); }
 [data-cards="colour"] .fe-tile[data-tone="needs"] .mz-gc-chip { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
 [data-cards="colour"] .fe-l { stroke: color-mix(in srgb, var(--color-accent) 45%, var(--color-bg)); stroke-width: 3px; }
 [data-cards="colour"] .fe-lines g[data-k="done"] .fe-l { stroke: var(--color-accent); stroke-width: 3px; }
