@@ -25,7 +25,7 @@ pub const NOBODY_KEY: &str = "run_unattended";
 #[derive(Debug, Clone, PartialEq)]
 pub enum Need {
     /// A file (or folder) in a place with saved keys, and what to allow in Settings: the key itself in `~/.ssh`, else the whole place.
-    Key { path: PathBuf, allow: String },
+    Key { path: PathBuf, allow: String, write: bool },
     /// A folder agents would reach from then on, and whether places with saved keys are in it.
     Folder { path: PathBuf, keys: bool },
 }
@@ -127,15 +127,15 @@ impl Guard {
         move |f| (near || f.is_symlink() || secret_places::second_name(f, &self.home)) && self.holding(f, false).is_some()
     }
 
-    fn key(&self, path: &Path, place: &Path) -> Need {
+    fn key(&self, path: &Path, place: &Path, write: bool) -> Need {
         // As `secret_places::refused_read`: one key in `~/.ssh`, else the place.
         let ssh = self.home.join(".ssh");
         let one = real(path).strip_prefix(real(&ssh)).ok().filter(|n| place == ssh && !n.as_os_str().is_empty()).map(|n| ssh.join(n));
-        Need::Key { path: path.into(), allow: short(one.as_deref().unwrap_or(place), &self.home) }
+        Need::Key { path: path.into(), allow: short(one.as_deref().unwrap_or(place), &self.home), write }
     }
 
     fn wants(&self, path: &Path, write: bool) -> Option<Need> {
-        self.holding(path, write).map(|place| self.key(path, place))
+        self.holding(path, write).map(|place| self.key(path, place, write))
     }
 }
 
@@ -295,13 +295,20 @@ pub fn approve(zone_config: &Value, needs: &[Need]) -> Value {
 
 /// What the approval card asks, in the user's words.
 pub fn question(tool: &str, needs: &[Need]) -> String {
-    let does = if category_for(tool) == Category::Edit { "Changes" } else { "Opens" };
     let home = secret_places::home();
+    let folder = |p: &Path| if real(p) == real(&home) { "your whole home folder".into() } else { short(p, &home) };
     let line = |n: &Need| match n {
-        Need::Key { path, .. } => format!("{does} {}, in a place where keys or passwords are saved", short(path, &home)),
-        Need::Folder { path, keys: true } if category_for(tool) == Category::Edit => format!("{does} {}, which has places in it where keys or passwords are saved", short(path, &home)),
-        Need::Folder { path, keys: true } => format!("Gives agents {}, with the places in it where your keys and passwords are saved", short(path, &home)),
-        Need::Folder { path, .. } => format!("Lets agents use {}", short(path, &home)),
+        Need::Key { path, write, .. } => {
+            let does = if *write { "Changes" } else { "Opens" };
+            // By a link, the name alone would not say what is being opened.
+            let to = real(path);
+            let by_link = !to.starts_with(real(path.parent().unwrap_or(path)));
+            let leads = if by_link { format!(" (a link to {})", short(&to, &real(&home))) } else { String::new() };
+            format!("{does} {}{leads}, in a place where keys or passwords are saved", short(path, &home))
+        }
+        Need::Folder { path, keys: true } if category_for(tool) == Category::Edit => format!("Changes {}, which has places in it where keys or passwords are saved", short(path, &home)),
+        Need::Folder { path, keys: true } => format!("Gives agents {}, with the places in it where your keys and passwords are saved", folder(path)),
+        Need::Folder { path, .. } => format!("Lets agents use {}", folder(path)),
     };
     needs.iter().map(line).collect::<Vec<_>>().join(". ")
 }
@@ -309,7 +316,7 @@ pub fn question(tool: &str, needs: &[Need]) -> String {
 /// The answer to a call that may not run, for the agent to pass on. Nothing ran.
 pub fn refusal(needs: &[Need], zone_config: &Value) -> String {
     let run = if alone(zone_config) { "in a sandboxed or unattended run agents" } else { "without the user's yes agents" };
-    let key = needs.iter().find_map(|n| match n { Need::Key { path, allow } => Some((path, allow)), _ => None });
+    let key = needs.iter().find_map(|n| match n { Need::Key { path, allow, .. } => Some((path, allow)), _ => None });
     match (key, needs.first()) {
         (Some((path, allow)), _) => {
             let what = format!("{} was not opened: {run} are kept out of places with saved keys and passwords. Nothing ran.", path.display());
@@ -430,7 +437,19 @@ mod tests {
         let n = asks("read", aws.clone(), &json!({})).await;
         let once = approve(&json!({}), &n);
         assert!(asks("read", aws, &once).await.is_empty() && !asks("read", json!({ "path": ".aws/sso/cache/a.json" }), &once).await.is_empty());
+        assert!(question("app_control", &[Need::Folder { path: home.join("."), keys: true }]).starts_with("Gives agents your whole home folder, with"));
         assert_eq!(question("read", &n), "Opens ~/.aws/credentials, in a place where keys or passwords are saved");
+        #[cfg(unix)]
+        {
+            let t = tempfile::tempdir().unwrap();
+            let link = t.path().join("notes.txt");
+            std::os::unix::fs::symlink(home.join(".aws/credentials"), &link).unwrap();
+            let asked = question("read", &[Need::Key { path: link, allow: "~/.aws".into(), write: false }]);
+            assert!(asked.contains("notes.txt (a link to ~/.aws/credentials), in a place"), "{asked}");
+        }
+        let copy = |from: &str, to: &str| json!({ "from": from, "to": to });
+        assert!(question("copy_file", &asks("copy_file", copy(".netrc", "code/x"), &json!({})).await).starts_with("Opens ~/.netrc"));
+        assert!(question("copy_file", &asks("copy_file", copy(".zshrc", ".netrc"), &json!({})).await).starts_with("Changes ~/.netrc"));
         let no: Value = serde_json::from_str(&refusal(&n, &json!({ NOBODY_KEY: true }))).unwrap();
         assert!(no["error"].as_str().unwrap().contains("sandboxed or unattended") && no["sandbox_allow_place"] == "~/.aws" && no["error_kind"] == "denied", "{no}");
     }
