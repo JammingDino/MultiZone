@@ -377,6 +377,7 @@ fn resumed_label(reason: &str) -> &'static str {
     match reason {
         "outage" => "Resumed the run the provider outage stopped",
         "stopped" => "Continued the run you stopped",
+        "failed" => "Retried the answer that failed",
         _ => "Resumed the run that was interrupted when MultiZone closed",
     }
 }
@@ -582,6 +583,12 @@ mod tests {
         give_back_if_not_started(&db, "c", "t1").await;
         let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE turn_id = 't1' AND kind = 'resumed'").fetch_one(&db).await.unwrap();
         assert_eq!(taken, 1);
+    }
+
+    #[test]
+    fn retrying_a_failed_answer_is_not_logged_as_a_close() {
+        assert_eq!(resumed_label("failed"), "Retried the answer that failed");
+        assert!(resumed_label("crash").contains("MultiZone closed"));
     }
 
     #[test]
