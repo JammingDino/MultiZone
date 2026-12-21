@@ -68,7 +68,7 @@ import { PlaceBar, GoalSheet, NeedsSheet, AutoSheet } from "./PhoneSheets";
 import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, freeSpot, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { worn } from "@/lib/gridTheme";
@@ -1600,7 +1600,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
       putChat(chat.id, at.bx, at.by);
       if (asked.length) { commit(tieAsked(strokes.current, asked, strokes.current.length - 1)); await save(); }
       setTool(more ? "chat" : "select");
-      if (more) setStarter({ bx: at.bx + 480, by: at.by }); // the next one beside it
+      if (more) { // the next one beside it
+        const [bx, by] = freeSpot({ x: at.bx + 480, y: at.by, w: 440, h: 320 }, strokes.current);
+        setStarter({ bx, by });
+      }
       const given = asked.length ? await handoverParts(chat.id) : { parts: [], sent: [] };
       if (given.sent.length) void api.markChatHandoverSent(chat.id, given.sent).catch(console.error);
       void api.sendMessage(chat.id, [{ type: "text", text }, ...given.parts]).catch((e) => setNote(`The chat started, but its message didn't go: ${e instanceof Error ? e.message : String(e)}`));
@@ -2396,10 +2399,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** How big one lands, in board units. */
   const addSize = (key: string, row?: string): [number, number] => {
-    const auto = autoRows.current.find((t) => t.id === row);
+    const auto = autoRows.current.find((t) => t.id === row), fills = key === "fill" && row ? Math.min(24, useApp.getState().chats.filter((c) => c.projectId === row && !c.parentChatId).length) : 0; // two across, as the app fills it (src-tauri/src/grid.rs)
     return key === "note" ? [190, 190] : key === "graph" ? [320, 220] : key === "frame" ? [400, 280] : key === "calc" ? [140, 80] : key === "new-chat" ? [440, 320]
       : key === "window" && !row?.startsWith("chat:") ? WINDOW_SIZE : key === "goal" ? goalSize(goalRows.current.find((g) => g.id === row)?.itemsTotal ?? 0)
-      : key === "auto" && auto ? autoSize(2 + auto.steps.length + auto.steps.filter((st) => st.if).length) : key === "fill" ? [960, 420] : key.startsWith("w-") ? WIDGET_SIZE[key.slice(2)] ?? [380, 320] : [440, 320];
+      : key === "auto" && auto ? autoSize(2 + auto.steps.length + auto.steps.filter((st) => st.if).length) : key === "fill" ? [952, 24 + 344 * Math.max(1, Math.ceil(fills / 2))] : key.startsWith("w-") ? WIDGET_SIZE[key.slice(2)] ?? [380, 320] : [440, 320];
   };
   /** Puts one on the board at a board point (`how`: see landing). */
   const addThing = (key: string, row: string | undefined, p: readonly [number, number], how: "corner" | "grip" | "middle") => {

@@ -349,6 +349,7 @@ export function askReach(c: Box, revs: Box[], W: number, H: number, pad = 48): B
   return !revs.length || revs.every((r) => reviewReads(r, z)) ? { x, y, w, h } : revs[0]!;
 }
 const RGAP = 24;
+const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 /** The word a review card says what it waits for with (colour is never the only sign). */
 export function reviewWord(kind: ReviewKind, n = 1): string {
   switch (kind) {
@@ -368,7 +369,6 @@ export function reviewWord(kind: ReviewKind, n = 1): string {
  */
 export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box[], prev: (Box | undefined)[] = []): Box[] {
   const out: Box[] = new Array(wants.length), cols: Box[] = [];
-  const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   const groups = new Map<Box, number[]>();
   wants.forEach((w, i) => { const g = groups.get(w.of); if (g) g.push(i); else groups.set(w.of, [i]); });
   for (const [of, idx] of groups) {
@@ -392,6 +392,24 @@ export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box
     for (const i of idx) { const [w, h] = REVIEW_SIZE[wants[i]!.kind]; out[i] = { x: col.x, y, w, h }; y += h + RGAP; }
   }
   return out;
+}
+
+/**
+ * Where a new thing goes when its place was not chosen: at `c` if that is free, else the nearest place beside what is in
+ * the way, never on anything there. A frame, a shape or a pen line that goes right round a place doesn't fill it. Nothing
+ * free after 500 tries (a page full of ink): under all of it.
+ */
+export function freeSpot(c: Box, items: readonly BoardItem[]): [number, number] {
+  const all = items.map((it) => { const [x, y, X, Y] = bounds(it); return { it, x, y, w: X - x, h: Y - y }; }).filter((b) => [b.x, b.y, b.w, b.h].every(Number.isFinite));
+  const round = ({ it, ...b }: (typeof all)[number], at: Box) => (it.t === "frame" || it.t === "shape" || it.t === "stroke") && b.x <= at.x && b.y <= at.y && b.x + b.w >= at.x + at.w && b.y + b.h >= at.y + at.h
+    && !(it.t === "stroke" && it.p.some((x, i) => i % 3 === 0 && x > at.x && x < at.x + at.w && it.p[i + 1]! > at.y && it.p[i + 1]! < at.y + at.h));
+  const far = (p: [number, number]) => Math.hypot(p[0] - c.x, p[1] - c.y), seen = new Set<string>(), next: [number, number][] = [[c.x, c.y]];
+  for (let n = 0; n < 500 && next.length; n++) {
+    const [p] = next.splice(next.reduce((best, q, i) => (far(q) < far(next[best]!) ? i : best), 0), 1), at = { ...c, x: p![0], y: p![1] }, b = all.find((t) => hits(at, t) && !round(t, at));
+    if (!b) return p!;
+    for (const q of [[b.x + b.w + RGAP, at.y], [b.x - RGAP - c.w, at.y], [at.x, b.y + b.h + RGAP], [at.x, b.y - RGAP - c.h]] as [number, number][]) if (!seen.has(`${q}`)) { seen.add(`${q}`); next.push(q); }
+  }
+  return [c.x, Math.max(...all.map((b) => b.y + b.h)) + RGAP];
 }
 
 // ── Step 7: widgets ──

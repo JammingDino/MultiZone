@@ -43,11 +43,27 @@ test("the menu: a group each, a sub-menu for what asks which one, at most twelve
   assert.deepEqual(put, [["fill", "p"], ["new-chat", undefined]]);
 });
 
-test("where it lands: corner at the click, head under the hand, middle of the view, and never exactly on the last one", () => {
-  assert.deepEqual(landing([100.4, 50], [440, 320], "corner"), [100, 50]);
-  assert.deepEqual(landing([100, 50], [440, 320], "grip"), [-120, 20]);
+test("where it lands: corner at the click, head under the hand, and in the middle of the view beside what is there", () => {
+  const note = (x, y, w, h) => ({ t: "note", x, y, w, h, s: "", bg: "#fff" }), there = [note(0, 0, 400, 300)];
+  assert.deepEqual(landing([100.4, 50], [440, 320], "corner", there), [100, 50], "a chosen place is kept, whatever is there");
+  assert.deepEqual(landing([100, 50], [440, 320], "grip", there), [-120, 20]);
   assert.deepEqual(landing([100, 50], [40, 20], "grip"), [80, 40], "a small thing is held by its middle");
-  const at = landing([0, 0], [200, 100], "middle");
-  assert.deepEqual(at, [-100, -50]);
-  assert.deepEqual(landing([0, 0], [200, 100], "middle", [{ x: -100, y: -50 }, { x: -76, y: -26 }, { t: "stroke" }]), [-52, -2]);
+  assert.deepEqual(landing([0, 0], [200, 100], "middle"), [-100, -50]);
+  assert.deepEqual(landing([200, 150], [380, 200], "middle", there), [10, 324], "under it: nearer than past its side");
+  const items = [], over = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  for (const [w, h] of [[380, 460], [380, 320], [190, 190], [440, 320], [560, 420], [140, 80], [1560, 900], [320, 200], [190, 190]]) {
+    const [x, y] = landing([0, 0], [w, h], "middle", items), it = note(x, y, w, h);
+    assert.ok(!items.some((o) => over(o, it)), `${w}x${h} is on nothing`);
+    items.push(it);
+  }
+});
+
+test("a frame or a ring of ink round the middle takes it in; ink across it, or a page full, does not", () => {
+  const at = (items) => landing([0, 0], [100, 100], "middle", items), ink = (...p) => ({ t: "stroke", c: "ink", w: 2, p: p.flatMap(([x, y]) => [x, y, 0.5]) });
+  assert.deepEqual(at([{ t: "frame", x: -200, y: -200, w: 400, h: 400 }]), [-50, -50]);
+  assert.deepEqual(at([ink([-200, 0], [0, -200], [200, 0], [0, 200])]), [-50, -50]);
+  assert.notDeepEqual(at([ink([-200, -200], [0, 0], [200, 200])]), [-50, -50]);
+  const page = Array.from({ length: 10000 }, (_, i) => ink([(i % 100) * 40 - 2000, Math.floor(i / 100) * 40 - 2000], [(i % 100) * 40 - 1970, Math.floor(i / 100) * 40 - 1970])), t0 = performance.now(), [, y] = at(page);
+  assert.ok(y > 1990, "under all of it");
+  assert.ok(performance.now() - t0 < 1000);
 });
