@@ -44,6 +44,16 @@ test("runs do not mix, and events are never changed in place", async () => {
   q.stop();
 });
 
+test("chats that write at once are one piece each, however their words come in turn", async () => {
+  const q = queue();
+  for (let i = 0; i < 20; i++) for (const c of ["d", "e", "f"]) q.push(token(c, `${i} `));
+  q.push({ chatId: "e", event: { type: "done" } }); q.push(token("e", "again"));
+  await later(40);
+  const all = Array.from({ length: 20 }, (_, i) => `${i} `).join("");
+  assert.deepEqual(q.got.flat().map((e) => [e.chatId, e.event.type, e.event.delta]), [["d", "token", all], ["e", "token", all], ["f", "token", all], ["e", "done", undefined], ["e", "token", "again"]]);
+  q.stop();
+});
+
 test("who is looking sets the pace", () => {
   const front = { hidden: false, focused: true };
   const waits = [textWait(true, front), textWait(true, { ...front, focused: false }), textWait(false, front), textWait(true, { hidden: true, focused: false })];
