@@ -78,7 +78,7 @@ interface AutoEl { key: string; it: BoardAuto; z: number; el: HTMLDivElement; L:
 /** A review card (step 5): what waits for your yes, beside the chat card or goal frame it belongs to (`of`), at `x, y, w, h`
  * on the board. Nothing of it is stored; it goes when it is answered. Drawn (`on`) only near the view and big enough on screen
  * to read; its body then holds the chat's own buttons (put in by the board through a portal). */
-interface Rev extends Box { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; on: boolean }
+interface Rev extends Box { ofAt: string; key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; on: boolean }
 /** A review card big enough to answer on: the board puts the chat's own approval, question, review queue or goal card into `body`. */
 export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; body: HTMLDivElement }
 /** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`. */
@@ -384,6 +384,10 @@ export class ChatCards {
     const onSpend = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
     spendWatch.add(onSpend);
     this.unsub.push(() => spendWatch.delete(onSpend));
+    const press = (ev: Event) => { this.down = ev.type === "pointerdown"; if (!this.down && this.revWait) release(); };
+    const release = () => { if (!this.revWait) return; this.revWait = false; this.revSig = ""; this.changed(); };
+    window.addEventListener("pointerdown", press, true); window.addEventListener("pointerup", press, true); window.addEventListener("pointercancel", press, true); window.addEventListener("focusout", release, true);
+    this.unsub.push(() => { for (const t of ["pointerdown", "pointerup", "pointercancel"]) window.removeEventListener(t, press, true); window.removeEventListener("focusout", release, true); });
     const onStaged = () => { this.revSig = ""; this.changed(); };
     stagedWatch.add(onStaged);
     this.unsub.push(() => stagedWatch.delete(onStaged));
@@ -748,11 +752,12 @@ export class ChatCards {
   private revs = new Map<string, Rev>();
   private revSig = "";
   private revHeld = false;
+  private down = false; private revWait = false;
 
   /** What waits for your yes now, as review cards beside what it belongs to. Cheap when nothing of it changed. */
   private syncReviews() {
     const s = useApp.getState(), byId = new Map(s.chats.map((c) => [c.id, c])), mine = new Set<string>();
-    const wants: Omit<Rev, "el" | "title" | "word" | "body" | "L" | "on" | keyof Box>[] = [];
+    const wants: Omit<Rev, "ofAt" | "el" | "title" | "word" | "body" | "L" | "on" | keyof Box>[] = [];
     const titles = new Map<string, string>();
     for (const c of this.cards.values()) {
       const chat = c.it.chat;
@@ -773,13 +778,15 @@ export class ChatCards {
     const nameOf = (w: (typeof wants)[number]) => titles.get(w.card?.id ?? w.chat) ?? "";
     const sig = wants.map((w) => `${w.key}/${w.n}/${w.of.x},${w.of.y},${w.of.w},${w.of.h}/${nameOf(w)}/${w.card ? `${w.card.rating}${w.card.ticked}${w.card.comment}` : ""}`).join("|");
     if (sig === this.revSig) return;
+    if (this.revs.size && (this.down || [...this.revs.values()].some((r) => r.el.contains(document.activeElement)))) { this.revWait = true; return; } // someone is drawing or typing: nothing moves under them; tried again when they stop
     this.revSig = sig;
-    const boxes = reviewPlaces(wants, wants.length ? (this.items ?? []).map((it) => { const [x, y, x1, y1] = bounds(it); return { x, y, w: x1 - x, h: y1 - y }; }) : []), keep = new Set<string>();
+    const ofAt = (w: (typeof wants)[number]) => `${w.of.x},${w.of.y},${w.of.w},${w.of.h}`;
+    const boxes = reviewPlaces(wants, wants.length ? (this.items ?? []).map((it) => { const [x, y, x1, y1] = bounds(it); return { x, y, w: x1 - x, h: y1 - y }; }) : [], wants.map((w) => { const r = this.revs.get(w.key); return r && r.ofAt === ofAt(w) ? r : undefined; })), keep = new Set<string>();
     wants.forEach((w, i) => {
       keep.add(w.key);
       const r = this.revs.get(w.key) ?? this.makeRev(w.key, w.kind, w.chat, w.goal);
       this.revs.set(w.key, r);
-      Object.assign(r, { n: w.n, card: w.card, of: w.of }, boxes[i]);
+      Object.assign(r, { n: w.n, card: w.card, of: w.of, ofAt: ofAt(w) }, boxes[i]);
       const title = nameOf(w), word = reviewWord(w.kind, w.n);
       if (r.title.textContent !== title) r.title.textContent = title;
       if (r.word.textContent !== word) { r.word.textContent = word; }
@@ -802,7 +809,7 @@ export class ChatCards {
     e.dataset.kind = kind; e.dataset.tone = "needs";
     e.style.display = "none"; // until it is placed near the view
     e.setAttribute("role", "region");
-    const r: Rev = { key, kind, chat, goal, card: null, of: null as unknown as BoardItem & Box, n: 0, x: 0, y: 0, w: 0, h: 0, el: e, title, word, body, L: null, on: false };
+    const r: Rev = { ofAt: "", key, kind, chat, goal, card: null, of: null as unknown as BoardItem & Box, n: 0, x: 0, y: 0, w: 0, h: 0, el: e, title, word, body, L: null, on: false };
     // The wheel scrolls what it is over if that can scroll that way, else moves the board; with Ctrl it zooms the board.
     e.addEventListener("wheel", (ev) => { if (ev.ctrlKey || ev.metaKey || !scrolls(ev.target, e, ev.deltaY)) { ev.preventDefault(); this.opts.wheel?.(ev); } }, { passive: false });
     for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) e.addEventListener(t, this.twoFingers, { passive: false });

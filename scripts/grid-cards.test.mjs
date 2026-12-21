@@ -174,6 +174,17 @@ test("an agent's picture goes out in a picture of the board only with its chat",
   assert.equal(pictureItems([own])[0], own, "a picture of the user's own stays as it is");
 });
 
+test("a review card stays where it is until something really lies on its place", () => {
+  const a = { x: 0, y: 0, w: 440, h: 320 }, wants = [{ kind: "approval", of: a }, { kind: "question", of: a }];
+  const [r1, r2] = reviewPlaces(wants, [a]);
+  const ink = { x: 600, y: 100, w: 40, h: 40 }; // lies on the right of it
+  assert.notDeepEqual(reviewPlaces(wants, [a, ink]).map((b) => b.x), [r1.x, r2.x], "with nothing remembered, it goes round the ink");
+  assert.deepEqual(reviewPlaces(wants, [a, { x: 2000, y: 0, w: 10, h: 10 }], [r1, r2]), [r1, r2], "something added beside it, not on it: it stays");
+  assert.notDeepEqual(reviewPlaces(wants, [a, ink], [r1, r2]), [r1, r2], "something now on it: it moves");
+  const [m] = reviewPlaces(wants.slice(0, 1), [a], [r1]);
+  assert.deepEqual(m, r1, "one of a pair gone: the other still stays");
+});
+
 test("review cards stand in a column beside what they belong to, clear of other cards", () => {
   const a = { x: 0, y: 0, w: 440, h: 320 }, b = { x: 480, y: 0, w: 440, h: 320 };
   const [r1, r2] = reviewPlaces([{ kind: "approval", of: b }, { kind: "question", of: b }], [a, b]);
