@@ -5,6 +5,8 @@ import {
   Activity, AppWindow, Bell, Calculator, CircleDollarSign, FileText, Flag, Folder, Frame, Globe, LayoutGrid, List, MessageSquare, MessageSquarePlus, StickyNote, Target, TerminalSquare, Zap,
 } from "lucide-react";
 import type { MenuSection } from "./BoardMenu";
+import { freeSpot } from "../../lib/gridCards.ts";
+import type { BoardItem } from "../../lib/types.ts";
 
 /** One of the things a card asks between: a chat, a goal, a window… */
 export interface AddRow { id: string; label: string; hint?: string; Icon?: LucideIcon }
@@ -93,9 +95,10 @@ export function addSections(groups: AddGroup[], place: (key: string, row?: strin
 /** How far down a dragged thing the pointer holds it: about its head, so a tall card isn't dropped mostly above the hand. */
 export const GRIP = 30;
 /** Where a new thing's top-left goes, in board units: "corner" at the point (the menu), "grip" with its head under it (a drag),
- * "middle" centred on it (a tap in the panel), stepped down and right past things put at just that place before. */
-export function landing([x, y]: readonly [number, number], [w, h]: readonly [number, number], how: "corner" | "grip" | "middle", taken: readonly object[] = []): [number, number] {
-  let px = Math.round(how === "corner" ? x : x - w / 2), py = Math.round(how === "corner" ? y : how === "grip" ? y - Math.min(GRIP, h / 2) : y - h / 2);
-  if (how === "middle") while (taken.some((t) => { const at = t as { x?: number; y?: number }; return at.x !== undefined && at.y !== undefined && Math.abs(at.x - px) < 1 && Math.abs(at.y - py) < 1; })) { px += 24; py += 24; }
-  return [px, py];
+ * "middle" centred on it (a tap in the panel), or the free place nearest that when something is there already. */
+export function landing([x, y]: readonly [number, number], [w, h]: readonly [number, number], how: "corner" | "grip" | "middle", taken: readonly BoardItem[] = []): [number, number] {
+  const px = Math.round(how === "corner" ? x : x - w / 2), py = Math.round(how === "corner" ? y : how === "grip" ? y - Math.min(GRIP, h / 2) : y - h / 2);
+  if (how !== "middle") return [px, py];
+  const [fx, fy] = freeSpot({ x: px, y: py, w, h }, taken);
+  return [Math.round(fx), Math.round(fy)];
 }

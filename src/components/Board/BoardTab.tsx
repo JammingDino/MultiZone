@@ -11,7 +11,7 @@ import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, MARKER_O, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -68,7 +68,7 @@ import { PlaceBar, GoalSheet, NeedsSheet, AutoSheet } from "./PhoneSheets";
 import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { worn } from "@/lib/gridTheme";
@@ -873,10 +873,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     saveTimer.current = 0;
     if (live.current) { live.current.save(); return Promise.resolve(); }
     const push = async () => { // one at a time, each from the revision the last one left
-      const items = allItems(), pages = pagesRef.current, t0 = performance.now(), landed = sending();
+      const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending();
       try {
-        const b = await put(items, pages);
-        agreed.current = { items, pages, rev: b.updatedAt, wire: items };
+        const b = await put(wire, pages);
+        agreed.current = { items, pages, rev: b.updatedAt, wire };
         saveMs.current = [...saveMs.current.slice(-4), performance.now() - t0]; // the last five: one slow save doesn't hold up the next
         if (b.size) setRoom(b.size);
         setRefused(null);
@@ -917,9 +917,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A whole board as the app has it, in place of what is here. */
   const setBoardAs = (b: Board) => {
     if (b.size) setRoom(b.size);
-    setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
+    setAll(readItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
     agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt, wire: b.items };
   };
+  /** What of the board as last read this app can't draw (undrawn): not shown, and part of every save. */
+  const odd = useRef<BoardItem[]>([]);
+  const readItems = (v: unknown) => { const l = cleanItems(v); odd.current = l.length === (v as unknown[] | undefined)?.length ? [] : undrawn(v); return l; };
+  const withOdd = (items: BoardItem[]) => (odd.current.length ? [...items, ...odd.current] : items);
   /** The same items and pages with the view, the page in front and the selection kept. */
   const show = (items: BoardItem[], pages: BoardPage[]) => {
     const had = sel.current.map((i) => strokes.current[i]).filter(Boolean);
@@ -936,7 +940,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save. */
   const take = (b: Board) => {
     if (b.size) setRoom(b.size);
-    const theirs = cleanItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
+    const theirs = readItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
     show(l ? merge3(was.items, withIds(mine), theirs) : mergeKnown(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
@@ -1110,8 +1114,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (on === !!live.current) { redraw(); return; }
     if (!on) { const l = live.current!; agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = null; redraw(); return; }
     live.current = new LiveSync({
-      get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: cleanItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
-      put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items, pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
+      get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
+      put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
       local: () => ({ items: allItems(), pages: pagesRef.current }),
       apply: show,
       idle,
@@ -1135,7 +1139,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setOffline(false);
     try { localStorage.removeItem(offKey); } catch { /* private window */ }
     void makeEditableCopy(boardId).then(async (c) => {
-      await api.updateBoard(c.id, { items: merge3(kept.base, kept.items, cleanItems(c.items)), pages: mergePages(kept.basePages, kept.pages, normPages(c.pages)) }, SOURCE);
+      await api.updateBoard(c.id, { items: [...merge3(kept.base, kept.items, cleanItems(c.items)), ...undrawn(c.items)], pages: mergePages(kept.basePages, kept.pages, normPages(c.pages)) }, SOURCE);
       setNote(`The host stopped sharing while you were offline. Your changes are in "${c.title}", a board of your own, in a tab beside this one.`);
     }).catch((e) => setNote(`The host stopped sharing and your waiting changes could not be copied: ${plainError(e)}`));
   }, [joinEnded]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters
@@ -1588,6 +1592,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (phone && (tool === "pen" || tool === "highlighter")) dropDots(strokes.current.indexOf(card.t === "chat" ? card.sub?.of ?? card : card), 1);
     enterKey(key);
   };
+  /** Brings something just added into sight, big enough to read (gridCards.ts landingView); `chosen`: where it is was picked by hand. */
+  const seeNew = (b: { x: number; y: number; w: number; h: number }, chosen = false) => {
+    const cv = canvasRef.current, to = cv && landingView(b, cv.clientWidth, cv.clientHeight, view.end, over * uiK, addOpen && addMode === "sheet" ? cv.clientHeight * SHEET : under * uiK, chosen);
+    if (!to) return;
+    if (strokes.current.length <= 1) view.current = to; // alone on the board: nothing to keep your bearings by
+    go(to, 110);
+  };
   /** The Chat tool's box was sent: a new chat in that zone, its card where you tapped, its first message on its way. With
    * `at.ask` (Ask), what was selected is tied to the card by connected arrows and goes with that first message. */
   const startChat = async (text: string, zoneId: string | null, more: boolean, at: { bx: number; by: number; ask?: BoardItem[] }) => {
@@ -1600,7 +1611,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
       putChat(chat.id, at.bx, at.by);
       if (asked.length) { commit(tieAsked(strokes.current, asked, strokes.current.length - 1)); await save(); }
       setTool(more ? "chat" : "select");
-      if (more) setStarter({ bx: at.bx + 480, by: at.by }); // the next one beside it
+      if (more) { // the next one beside it
+        const [bx, by] = freeSpot({ x: at.bx + 480, y: at.by, w: 440, h: 320 }, strokes.current);
+        setStarter({ bx, by }); seeNew({ x: bx, y: by, w: 440, h: 320 });
+      }
       const given = asked.length ? await handoverParts(chat.id) : { parts: [], sent: [] };
       if (given.sent.length) void api.markChatHandoverSent(chat.id, given.sent).catch(console.error);
       void api.sendMessage(chat.id, [{ type: "text", text }, ...given.parts]).catch((e) => setNote(`The chat started, but its message didn't go: ${e instanceof Error ? e.message : String(e)}`));
@@ -1658,7 +1672,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setNote(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
-  const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number) => {
+  const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
     const page = pagesRef.current[cur.current]?.id, had = new Set(strokes.current.map((it) => JSON.stringify(it)));
     void api.fillBoardFrame(boardId, rule, id, { x: Math.round(x), y: Math.round(y), page: cur.current + 1 })
       .then(async (r) => {
@@ -1667,6 +1681,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (pagesRef.current[cur.current]?.id !== page) return r;
         const now = strokes.current, was = now.filter((it) => had.has(JSON.stringify(it)));
         if (was.length < now.length) { undo.current = [...undo.current, { b: was, a: now }]; redo.current = []; setHist({ u: undo.current.length, r: 0 }); }
+        if (r.item.t === "frame") seeNew(r.item, chosen);
         return r;
       })
       .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
@@ -2396,20 +2411,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** How big one lands, in board units. */
   const addSize = (key: string, row?: string): [number, number] => {
-    const auto = autoRows.current.find((t) => t.id === row);
+    const auto = autoRows.current.find((t) => t.id === row), fills = key === "fill" && row ? Math.min(24, useApp.getState().chats.filter((c) => c.projectId === row && !c.parentChatId).length) : 0; // two across, as the app fills it (src-tauri/src/grid.rs)
     return key === "note" ? [190, 190] : key === "graph" ? [320, 220] : key === "frame" ? [400, 280] : key === "calc" ? [140, 80] : key === "new-chat" ? [440, 320]
       : key === "window" && !row?.startsWith("chat:") ? WINDOW_SIZE : key === "goal" ? goalSize(goalRows.current.find((g) => g.id === row)?.itemsTotal ?? 0)
-      : key === "auto" && auto ? autoSize(2 + auto.steps.length + auto.steps.filter((st) => st.if).length) : key === "fill" ? [960, 420] : key.startsWith("w-") ? WIDGET_SIZE[key.slice(2)] ?? [380, 320] : [440, 320];
+      : key === "auto" && auto ? autoSize(2 + auto.steps.length + auto.steps.filter((st) => st.if).length) : key === "fill" ? [952, 24 + 344 * Math.max(1, Math.ceil(fills / 2))] : key.startsWith("w-") ? WIDGET_SIZE[key.slice(2)] ?? [380, 320] : [440, 320];
   };
-  /** Puts one on the board at a board point (`how`: see landing). */
+  /** Puts one on the board at a board point (`how`: see landing), and brings the view to it if it can't be read from here. */
   const addThing = (key: string, row: string | undefined, p: readonly [number, number], how: "corner" | "grip" | "middle") => {
-    const [x, y] = landing(p, addSize(key, row), how, strokes.current);
+    const [w, h] = addSize(key, row), [x, y] = landing(p, [w, h], how, strokes.current);
     const put = (it: BoardItem) => { commit(it.t === "frame" ? [it, ...strokes.current] : [...strokes.current, it]); sel.current = [it.t === "frame" ? 0 : strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); };
     if (key === "new-chat") { setStarter({ bx: x, by: y }); setTool("chat"); }
     else if (key === "chat") putChat(row!, x, y);
     else if (key === "goal") { const g = goalRows.current.find((q) => q.id === row); if (g) putGoal(g, x, y); }
     else if (key === "auto") { const t = autoRows.current.find((q) => q.id === row); if (t) putAuto(t, x, y); }
-    else if (key === "fill") fillHere(row ? "project" : "running", row || null, x, y);
+    else if (key === "fill") fillHere(row ? "project" : "running", row || null, x, y, how !== "middle");
     else if (key === "window") putWindow(row!, sectionOf(row!) ? useApp.getState().activeChatId : null, x, y);
     else if (key === "w-goal") putWidget("goal", { goal: row! }, x, y);
     else if (key.startsWith("w-")) putWidget(key.slice(2) as WidgetKind, undefined, x, y);
@@ -2418,6 +2433,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     else if (key === "graph") put({ t: "graph", c: colour, x, y, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 });
     else if (key === "page") addPage();
     else if (key === "frame") put({ t: "frame", x, y, w: 400, h: 280 });
+    if (key !== "page" && key !== "fill") seeNew({ x, y, w, h }, how !== "middle"); // a filling frame, once the app has placed it
   };
   /** What the menu offers for what is chosen (or, on bare paper, for the board). */
   const buildMenu = (c: { bx: number; by: number; locked: number; held?: boolean }): MenuModel => {
@@ -3805,7 +3821,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         );
       })()}
       {starter && (() => { // the Chat tool: a zone, a message, Enter
-        const v = view.current, cv = canvasRef.current, W = (cv?.clientWidth ?? 800) / uiK, H = (cv?.clientHeight ?? 600) / uiK;
+        const v = view.end, cv = canvasRef.current, W = (cv?.clientWidth ?? 800) / uiK, H = (cv?.clientHeight ?? 600) / uiK;
         const px = (starter.bx * v.z + v.x) / uiK, py = (starter.by * v.z + v.y) / uiK, x = Math.max(8, Math.min(px, W - 352));
         const y = py + 230 > H - 110 ? Math.max(8, py - 230) : py; // below the tap, or above it near the tools at the bottom
         return <ChatStarter key={`${starter.bx},${starter.by}`} x={x} y={y} narrow={narrow} with={starter.ask && askedWords(starter.ask)} onClose={() => { setStarter(null); wrapRef.current?.focus({ preventScroll: true }); }}

@@ -211,6 +211,25 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
   return { x: W / 2 - (c.x + c.w / 2) * z, y: H / 2 - (c.y + c.h / 2) * z, z };
 }
 
+/** Under this zoom a card's words are too small to read (an ordinary card, 440 wide, then shows only its name: levelOf). */
+export const READ_ZOOM = 0.65;
+/**
+ * Where the view goes when `b` was just added, on a board W by H whose bars cover `top` and `bottom` of it. `null`: it stays.
+ * Things land at their own size on the board, as a card's words are laid out for it, and it is the view that comes to them:
+ * too far out to read, or too close to see all of it, to 100% or what fits; what can't be read whole, from its start.
+ * Just out of sight, it slides over at the same zoom, unless the place was chosen (`chosen`).
+ */
+export function landingView(b: Box, W: number, H: number, v: View, top: number, bottom: number, chosen: boolean): View | null {
+  const M = 12, room = H - top - bottom, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
+  const sx = v.x + b.x * v.z, sy = v.y + b.y * v.z, sw = b.w * v.z, sh = b.h * v.z;
+  if (v.z >= READ_ZOOM && sw <= W && sh <= room) {
+    const x = slide(sx, sw, 0, W), y = slide(sy, sh, top, H - bottom);
+    return chosen || (x === sx && y === sy) ? null : { x: v.x + x - sx, y: v.y + y - sy, z: v.z };
+  }
+  const wide = (W - 2 * M) / b.w, tall = (room - 2 * M) / b.h, fits = Math.min(wide, tall), z = Math.min(1, fits >= READ_ZOOM ? fits : Math.max(READ_ZOOM, wide));
+  const at = (size: number, lo: number, span: number) => lo + Math.max(M, (span - size) / 2);
+  return { x: at(b.w * z, 0, W) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
+}
 
 /**
  * What lies on top of a chat card (after it in the list, and over it): the board draws these again above the cards, so ink
@@ -349,6 +368,7 @@ export function askReach(c: Box, revs: Box[], W: number, H: number, pad = 48): B
   return !revs.length || revs.every((r) => reviewReads(r, z)) ? { x, y, w, h } : revs[0]!;
 }
 const RGAP = 24;
+const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 /** The word a review card says what it waits for with (colour is never the only sign). */
 export function reviewWord(kind: ReviewKind, n = 1): string {
   switch (kind) {
@@ -368,7 +388,6 @@ export function reviewWord(kind: ReviewKind, n = 1): string {
  */
 export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box[], prev: (Box | undefined)[] = []): Box[] {
   const out: Box[] = new Array(wants.length), cols: Box[] = [];
-  const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   const groups = new Map<Box, number[]>();
   wants.forEach((w, i) => { const g = groups.get(w.of); if (g) g.push(i); else groups.set(w.of, [i]); });
   for (const [of, idx] of groups) {
@@ -392,6 +411,24 @@ export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box
     for (const i of idx) { const [w, h] = REVIEW_SIZE[wants[i]!.kind]; out[i] = { x: col.x, y, w, h }; y += h + RGAP; }
   }
   return out;
+}
+
+/**
+ * Where a new thing goes when its place was not chosen: at `c` if that is free, else the nearest place beside what is in
+ * the way, never on anything there. A frame, a shape or a pen line that goes right round a place doesn't fill it. Nothing
+ * free after 500 tries (a page full of ink): under all of it.
+ */
+export function freeSpot(c: Box, items: readonly BoardItem[]): [number, number] {
+  const all = items.map((it) => { const [x, y, X, Y] = bounds(it); return { it, x, y, w: X - x, h: Y - y }; }).filter((b) => [b.x, b.y, b.w, b.h].every(Number.isFinite));
+  const round = ({ it, ...b }: (typeof all)[number], at: Box) => (it.t === "frame" || it.t === "shape" || it.t === "stroke") && b.x <= at.x && b.y <= at.y && b.x + b.w >= at.x + at.w && b.y + b.h >= at.y + at.h
+    && !(it.t === "stroke" && it.p.some((x, i) => i % 3 === 0 && x > at.x && x < at.x + at.w && it.p[i + 1]! > at.y && it.p[i + 1]! < at.y + at.h));
+  const far = (p: [number, number]) => Math.hypot(p[0] - c.x, p[1] - c.y), seen = new Set<string>(), next: [number, number][] = [[c.x, c.y]];
+  for (let n = 0; n < 500 && next.length; n++) {
+    const [p] = next.splice(next.reduce((best, q, i) => (far(q) < far(next[best]!) ? i : best), 0), 1), at = { ...c, x: p![0], y: p![1] }, b = all.find((t) => hits(at, t) && !round(t, at));
+    if (!b) return p!;
+    for (const q of [[b.x + b.w + RGAP, at.y], [b.x - RGAP - c.w, at.y], [at.x, b.y + b.h + RGAP], [at.x, b.y - RGAP - c.h]] as [number, number][]) if (!seen.has(`${q}`)) { seen.add(`${q}`); next.push(q); }
+  }
+  return [c.x, Math.max(...all.map((b) => b.y + b.h)) + RGAP];
 }
 
 // ── Step 7: widgets ──

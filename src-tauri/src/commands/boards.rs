@@ -503,11 +503,79 @@ pub(crate) fn keep_unknown(current: &str, items: String, knows: &Value) -> Strin
     joined.unwrap_or(items)
 }
 
+/// The kinds this app draws beside those (The Grid).
+const GRID_KINDS: &[&str] = &["chat", "goal", "widget", "window", "auto"];
+/// No board goes further than this from its middle, nor holds anything bigger (a guest's cursor has the same limit).
+const FAR: f64 = 1e7;
+
+/// What is clearly wrong with an item, in words: a kind there isn't (`knows`: the kinds a newer app says it knows), or a
+/// place, size or text the board could not draw it from. An id nothing has (a chat, a goal) is fine: it may not be here yet.
+fn broken(it: &Value, knows: &Value) -> Option<String> {
+    let Some(t) = it["t"].as_str() else { return Some("it has no `t`, the kind of item it is".into()) };
+    let (texts, nums): (&[&str], &[&str]) = match t {
+        "stroke" => (&["c"], &["w"]),
+        "shape" => (&["k", "c"], &["w", "x1", "y1", "x2", "y2"]),
+        "text" | "math" => (&["s", "c"], &["x", "y", "size"]),
+        "note" => (&["s", "bg"], &["x", "y", "w", "h"]),
+        "image" => (&["src"], &["x", "y", "w", "h"]),
+        "dim" => (&["c"], &["w", "x1", "y1", "x2", "y2", "off"]),
+        "ruler" => (&["c"], &["x1", "y1", "x2", "y2"]),
+        "angle" => (&["c"], &["w", "x", "y", "x1", "y1", "x2", "y2"]),
+        "symbol" => (&["kind", "c"], &["x", "y", "w", "h"]),
+        "graph" => (&["c"], &["x", "y", "w", "h"]),
+        "frame" => (&[], &["x", "y", "w", "h"]),
+        "chat" => (&["chat"], &["x", "y", "w", "h"]),
+        "goal" => (&["goal"], &["x", "y", "w", "h"]),
+        "auto" => (&["trigger"], &["x", "y", "w", "h"]),
+        "widget" => (&["kind"], &["x", "y", "w", "h"]),
+        "window" => (&["tab"], &["x", "y", "w", "h"]),
+        _ if knows.as_array().is_some_and(|k| k.iter().any(|k| k == t)) => return None,
+        _ => return Some(format!("there is no such kind of item; it is one of {}", [FIRST_KINDS, GRID_KINDS].concat().join(", "))),
+    };
+    let said = |k: &str| match &it[k] { Value::Null => "missing".to_string(), v => v.to_string().chars().take(40).collect() };
+    if let Some(k) = texts.iter().find(|k| !it[**k].is_string()) { return Some(format!("`{k}` must be text, and is {}", said(k))); }
+    for k in nums {
+        let Some(n) = it[*k].as_f64() else { return Some(format!("`{k}` must be a number, and is {}", said(k))) };
+        if n.abs() > FAR { return Some(format!("`{k}` is {}, and nothing on a board is past 10 million", said(k))); }
+        if n <= 0.0 && matches!(*k, "w" | "h") && (t == "frame" || GRID_KINDS.contains(&t)) { return Some(format!("`{k}` must be more than 0, and is {}", said(k))); }
+    }
+    if t == "stroke" && !it["p"].as_array().is_some_and(|p| p.len() >= 3 && p.iter().all(|n| n.as_f64().is_some_and(|n| n.abs() <= FAR))) { return Some("`p` must be numbers: [x, y, pressure, x, y, pressure, …]".into()); }
+    if t == "widget" && !WIDGETS.iter().any(|(k, _)| it["kind"] == *k) { return Some(format!("there is no {} widget; `kind` is one of {}", said("kind"), WIDGETS.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", "))); }
+    None
+}
+
+/// Refuses a write over the API whose new or changed items are `broken`, before anything is written. What the board (`id`)
+/// holds already is never looked at, however odd. An open board tab's own save (it says its `source`) is taken as it is: refused, all that
+/// was drawn since would be stuck behind one odd item moved, pasted or undone. Sync, packs, guests' saves and the app's own
+/// writers don't come this way.
+pub async fn check_sent(db: &SqlitePool, id: Option<&str>, body: &Value) -> AppResult<()> {
+    use std::hash::Hasher;
+    if body["source"].is_string() { return Ok(()); }
+    let list = |k: &str| body[k].as_array().cloned();
+    let sent: Vec<Value> = if let Some(l) = list("items") { l }
+        else if let Some(l) = list("itemsDelta") { l.into_iter().filter(|i| !i.is_array()).flat_map(|i| match &i { Value::String(s) => serde_json::from_str(&format!("[{s}]")).unwrap_or_default(), _ => vec![i] }).collect() }
+        else if let Some(l) = list("strokes") { l.into_iter().map(|mut s| { if let Some(o) = s.as_object_mut() { o.insert("t".into(), json!("stroke")); } s }).collect() }
+        else { return Ok(()) };
+    let had: Option<String> = match id { Some(id) => sqlx::query_scalar("SELECT items FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?, None => None };
+    let had: Vec<Value> = had.and_then(|h| serde_json::from_str(&h).ok()).unwrap_or_default();
+    let hash = |v: &Value| { let mut h = std::collections::hash_map::DefaultHasher::new(); item_hash(v, &mut h); h.finish() };
+    let mut by: std::collections::HashMap<u64, Vec<&Value>> = std::collections::HashMap::new();
+    for i in &had { by.entry(hash(i)).or_default().push(i); }
+    let held = |i: &Value| by.get(&hash(i)).is_some_and(|l| l.iter().any(|h| same_item(h, i)));
+    for (n, it) in sent.iter().enumerate() {
+        let Some(why) = broken(it, &body["knows"]) else { continue };
+        // A picture comes inline and is kept as a reference beside the board.
+        if held(it) || serde_json::from_str(&shelve_text(it.to_string()).0).is_ok_and(|i: Value| held(&i)) { continue; }
+        return Err(AppError::Invalid(format!("item #{n} ({}): {why}. Nothing was saved", it["t"].as_str().map_or("no kind", |t| t.get(..40).unwrap_or(t)))));
+    }
+    Ok(())
+}
+
 /// What a write means for the item list: `items` replaces it; an old client's
 /// `strokes` replaces only the stroke items and keeps the rest.
 fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
     if let Some(items) = body.get("items") {
-        return items_text_over(items, current.len()).map(Some);
+        return items_text_on(items, current).map(Some);
     }
     let Some(strokes) = body.get("strokes") else { return Ok(None) };
     let Some(strokes) = strokes.as_array() else {
@@ -521,7 +589,18 @@ fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
         }
         s
     }));
-    items_text_over(&Value::Array(all), current.len()).map(Some)
+    items_text_on(&Value::Array(all), current).map(Some)
+}
+
+/// `items` as the text of a board that holds `current`. One without a kind is refused, unless the board holds it already: a
+/// whole list says it again.
+fn items_text_on(items: &Value, current: &str) -> AppResult<String> {
+    let kindless: Vec<&Value> = items.as_array().into_iter().flatten().filter(|i| !i["t"].is_string()).collect();
+    if !kindless.is_empty() {
+        let had: Vec<Value> = serde_json::from_str(current).unwrap_or_default();
+        if kindless.iter().all(|i| had.iter().any(|h| same_item(h, i))) { return full(items.to_string(), current.len()); }
+    }
+    items_text_over(items, current.len())
 }
 
 fn one_of(body: &Value, key: &str, allowed: &[&str]) -> AppResult<Option<String>> {
@@ -1895,6 +1974,93 @@ mod tests {
         assert!(f("calendar", Value::Null).is_err());
         assert!(f("goal", Value::Null).is_err(), "a goal widget names its goal");
         assert_eq!(f("spend", Value::Null).unwrap(), json!({}));
+    }
+
+    /// `check_sent` then `update`, as `PATCH /api/boards/:id` does.
+    async fn patch(db: &SqlitePool, id: &str, body: Value) -> AppResult<Board> {
+        check_sent(db, Some(id), &body).await?;
+        update(db, id, &body).await
+    }
+    const ODD: &str = r##"[{"t":"note","x":"a","y":0,"w":9,"h":9,"s":"","bg":"#fff"},{"t":"widget","kind":"zz","x":0,"y":0,"w":380,"h":320},{"t":"hologram","beam":[1,2]},{"t":"chat","chat":"gone","x":0,"y":0,"w":440,"h":1e12},null,{"x":1}]"##;
+    async fn odd_board(db: &SqlitePool) -> (String, Vec<Value>) {
+        let id = create(db, &json!({ "title": "Odd" })).await.unwrap().id;
+        sqlx::query("UPDATE boards SET items = ? WHERE id = ?").bind(ODD).bind(&id).execute(db).await.unwrap();
+        (id, serde_json::from_str(ODD).unwrap())
+    }
+    async fn held_now(db: &SqlitePool, id: &str) -> Vec<Value> {
+        serde_json::from_str(&sqlx::query_scalar::<_, String>("SELECT items FROM boards WHERE id = ?").bind(id).fetch_one(db).await.unwrap()).unwrap()
+    }
+    fn line() -> Value { json!({ "t": "stroke", "c": "ink", "w": 2, "p": [0, 0, 0.5, 9.5, 9, 0.5] }) }
+
+    #[tokio::test]
+    async fn an_old_odd_item_on_the_board_never_stops_a_save() {
+        let db = pool().await;
+        let (id, odd) = odd_board(&db).await;
+        let with = |more: Value| { let mut l = odd.clone(); l.push(more); l };
+        patch(&db, &id, json!({ "items": with(line()) })).await.unwrap();
+        assert_eq!(held_now(&db, &id).await, with(line()), "a new line saved, nothing dropped or mended");
+        let rev = get(&db, &id).await.unwrap().updated_at;
+        patch(&db, &id, json!({ "itemsDelta": [[0, 7], line()], "baseRev": rev })).await.unwrap();
+        patch(&db, &id, json!({ "strokes": [{ "c": "ink", "w": 2, "p": [0, 0, 0.5, 9.5, 9, 0.5] }] })).await.unwrap();
+        // The same item, its fields in another order and its numbers spelled another way.
+        let turned: Value = serde_json::from_str(r##"{"h":1000000000000,"w":440.0,"y":0,"x":0.0,"chat":"gone","t":"chat"}"##).unwrap();
+        let mut l = held_now(&db, &id).await; l[3] = turned;
+        patch(&db, &id, json!({ "items": l })).await.unwrap();
+        assert_eq!(held_now(&db, &id).await.len(), 7);
+    }
+
+    #[tokio::test]
+    async fn an_odd_picture_is_the_same_item_inline_or_as_a_reference() {
+        let db = pool().await;
+        let src = format!("data:image/png;base64,{}", "A".repeat(BLOB_MIN * 2));
+        let id = create(&db, &json!({ "title": "P", "items": [{ "t": "image", "x": 0, "y": 0, "w": 5, "h": 1e9, "src": src }] })).await.unwrap().id;
+        assert!(held_now(&db, &id).await[0]["src"].as_str().unwrap().starts_with(REF));
+        let mut items = get(&db, &id).await.unwrap().items.unwrap();
+        items.as_array_mut().unwrap().push(line());
+        patch(&db, &id, json!({ "items": items })).await.unwrap();
+        assert_eq!(held_now(&db, &id).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_new_or_changed_item_that_makes_no_sense_is_refused_and_nothing_is_written() {
+        let db = pool().await;
+        let (id, odd) = odd_board(&db).await;
+        let widget = |k: &str, v: Value| { let mut i = json!({ "t": "widget", "kind": "chats", "x": 0, "y": 0, "w": 380, "h": 320 }); i[k] = v; i };
+        for (item, says) in [
+            (widget("x", json!("a")), "item #6 (widget): `x` must be a number, and is \"a\""), (widget("h", json!(1e12)), "`h` is 1000000000000.0"), (widget("w", json!(0)), "more than 0"), (widget("y", Value::Null), "`y` must be a number, and is missing"),
+            (widget("kind", json!("tides")), "there is no \"tides\" widget; `kind` is one of chats, needs"), (json!({ "t": "hologram", "x": 0 }), "(hologram): there is no such kind of item"), (json!({ "x": 1, "y": 2 }), "no `t`"),
+            (json!({ "t": "chat", "x": 0, "y": 0, "w": 440, "h": 320 }), "`chat` must be text"), (json!({ "t": "stroke", "c": "ink", "w": 2, "p": [0, "a", 1] }), "`p` must be numbers"), (json!({ "t": "note", "x": -1e300, "y": 0, "w": 9, "h": 9, "s": "", "bg": "#fff" }), "`x` is -1e+300"),
+        ] {
+            let mut l = odd.clone(); l.push(item.clone());
+            let e = patch(&db, &id, json!({ "items": l })).await.unwrap_err();
+            assert!(matches!(&e, AppError::Invalid(m) if m.contains(says)), "{e} should say {says}");
+            let rev = get(&db, &id).await.unwrap().updated_at;
+            assert!(patch(&db, &id, json!({ "itemsDelta": [[0, 6], item], "baseRev": rev })).await.is_err());
+            assert!(patch(&db, &id, json!({ "itemsDelta": [[0, 6], item.to_string()], "baseRev": rev })).await.is_err(), "nor written out as text");
+            assert!(check_sent(&db, None, &json!({ "title": "New", "items": [item] })).await.is_err(), "nor on a new board");
+        }
+        let mut l = odd.clone(); l[1]["x"] = json!(40); // changed, and still odd
+        assert!(patch(&db, &id, json!({ "items": l })).await.unwrap_err().to_string().contains("item #1 (widget)"));
+        assert_eq!(held_now(&db, &id).await, odd, "refused: the board is as it was");
+        l[1]["kind"] = json!("needs"); // mended by hand
+        patch(&db, &id, json!({ "items": l })).await.unwrap();
+        patch(&db, &id, json!({ "items": [] , "knows": ["chat", "widget", "hologram"] })).await.unwrap();
+        assert!(held_now(&db, &id).await.is_empty(), "an odd item can be taken off");
+    }
+
+    #[tokio::test]
+    async fn what_may_be_newer_deleted_or_not_here_yet_is_accepted() {
+        let db = pool().await;
+        let id = create(&db, &json!({ "title": "B" })).await.unwrap().id;
+        let b = |t: &str, k: &str| json!({ "t": t, k: "nobody-has-this", "x": -3.5, "y": 0, "w": 440, "h": 320 });
+        patch(&db, &id, json!({ "items": [b("chat", "chat"), b("goal", "goal"), b("auto", "trigger"), b("window", "tab"), { "t": "widget", "kind": "goal", "filter": { "goal": "gone" }, "x": 0, "y": 0, "w": 9, "h": 9 }] })).await.unwrap();
+        // A kind only a newer app draws: from one that names it, from an open board tab, and by the ways sync, packs, guests and the app itself write.
+        let new = json!([{ "t": "hologram", "beam": 1 }]);
+        patch(&db, &id, json!({ "items": new, "knows": ["hologram"] })).await.unwrap();
+        patch(&db, &id, json!({ "items": [{ "t": "widget", "kind": "tides", "x": 0, "y": 0, "w": 9, "h": 1e12 }], "source": "w1" })).await.unwrap();
+        update(&db, &id, &json!({ "items": new })).await.unwrap();
+        create(&db, &json!({ "title": "From a pack", "items": new })).await.unwrap();
+        check_sent(&db, Some(&id), &json!({ "title": "Only a name" })).await.unwrap();
     }
 
     #[test]
