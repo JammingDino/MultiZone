@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, oneshot, RwLock};
 
 mod hold;
 pub(crate) mod context;
+pub mod partial;
 pub mod resume;
 pub use context::*;
 
@@ -3624,13 +3625,26 @@ async fn run_participant_turn_inner(
         let sink_for_emit = sink.clone();
         let chat_id_for_emit = chat_id.to_string();
         let persp_for_emit = persp_zone_id.clone();
+        let said = partial::Said::default();
+        let _keeper = (!(unattended || agent_driven || sandbox.unattended) && consult_id.is_none()).then(|| {
+            let answer = partial::Answer {
+                message_id: assistant_msg_id.clone(),
+                chat_id: chat_id.to_string(),
+                turn_id: turn_id.to_string(),
+                zone_id: store_zone.map(str::to_string),
+                active_zone_id: persp.is_none().then(|| zone.id.clone()),
+            };
+            partial::keep(&ctx.db, answer, said.clone())
+        });
         let agg = consume_stream(response, cancel.clone(), parse_inline_think, reply_guard, move |ev| {
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
+                    said.lock().unwrap().0.push_str(&delta);
                     sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Token { delta });
                 }
                 StreamEvent::ThinkingToken { delta } => {
+                    said.lock().unwrap().1.push_str(&delta);
                     sink_for_emit.emit_for(
                         &chat_id_for_emit,
                         persp,
@@ -3957,6 +3971,8 @@ async fn run_participant_turn_inner(
                 Err(e) => tracing::warn!("checkpoint message link failed: {e}"),
             }
         }
+
+        partial::done(&ctx.db, &assistant_msg_id).await;
 
         if agg.cancelled {
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
