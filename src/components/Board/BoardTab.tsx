@@ -3437,6 +3437,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape" && ctx) { setCtx(null); return; }
     if (e.key === "Escape" && find) { setFind(null); return; }
     if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }
+    if (e.key === "Escape" && cards.current?.inKey && !layerOpen()) { e.preventDefault(); leaveCard(true); return; } // a click on the chat's body (not its composer) leaves the keys with the board while the card is still open: Esc leaves it
     if (e.key === "Escape") { // one step at a time, as the original: drop what is in progress and the selection; with nothing to drop, back to select
       const had = sel.current.length || anglePend.current || arcPend.current || polyPend.current;
       sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = polyPend.current = null; setSelN(0); setMeasured(null);
@@ -3558,6 +3559,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const addMode = !shown.addDocked ? "pop" : roomy ? "side" : "sheet", addOpen = !present && (addMode === "side" ? chrome && shown.add : addHere), addByHand = useRef(false);
   addOn.current = addOpen;
   const underSheet = addOpen && addMode === "sheet" ? ("hidden" as const) : undefined; // what the Add sheet covers is not tapped or tabbed to
+  useEffect(() => { cardsHost.current?.toggleAttribute("inert", !!underSheet); }, [underSheet]); // the cards under the sheet are out of the tab order while it is open
   const showAdd = (on: boolean) => {
     addByHand.current = on;
     if (addMode !== "side") setAddHere(on);
@@ -3630,7 +3632,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
-      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(30rem, calc(100% - ${under + 14}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
+      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(30rem, calc(100% - ${under + over * uiK + 8}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
   );
   /** Which ends of the scrolling tool strip have more past them. */
   const ends = (el: HTMLElement) => { el.toggleAttribute("data-l", el.scrollLeft > 1); el.toggleAttribute("data-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };

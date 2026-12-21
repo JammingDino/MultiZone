@@ -947,6 +947,11 @@ export class ChatCards {
     const endN = el("div", "mz-goal-endw", g.status === "done" ? "Done" : n ? `${inn} of ${n}` : "");
     Object.assign(endN.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z + Math.max(10, 30 * z)}px`, fontSize: `${Math.max(10, Math.min(15, 15 * z * 1.2)).toFixed(1)}px` });
     if (z * 30 >= 8) e.append(endN);
+    if (!n && f.w * z >= 120) { // no plan yet: say so, at a size that reads at any zoom (screen px, like the line's width)
+      const none = el("div", "mz-goal-none", "No steps planned yet");
+      Object.assign(none.style, { left: `${f.w * z * 0.62}px`, top: `${(s.trunkY - f.y) * z + 16}px` });
+      e.append(none);
+    }
   }
 
   // ── Automation frames (step 8) ──
