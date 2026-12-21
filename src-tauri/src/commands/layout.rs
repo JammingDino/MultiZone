@@ -203,12 +203,13 @@ fn overlay_problem(tab: &str) -> Option<String> {
 }
 
 /// Open, float or close one tab: `tab` (beside what is open), `beside` (a
-/// pane of its own), `window` (floating over everything) or `close`.
+/// pane of its own), `window` (floating over everything), `maximize` (open, its pane filling the
+/// window), `restore` (that pane back to its own size) or `close`.
 #[tauri::command]
 pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>, window: Option<String>) -> AppResult<()> {
     let show = show.unwrap_or_else(|| "tab".into());
-    if !matches!(show.as_str(), "tab" | "beside" | "window" | "close") {
-        return Err(AppError::Invalid(format!("show must be tab, beside, window or close, not {show}")));
+    if !matches!(show.as_str(), "tab" | "beside" | "window" | "close" | "maximize" | "restore") {
+        return Err(AppError::Invalid(format!("show must be tab, beside, window, maximize, restore or close, not {show}")));
     }
     if !is_tab_id(&tab) && !is_overlay(&tab) {
         return Err(AppError::Invalid(format!("`{tab}` is not a tab. {TABS}")));

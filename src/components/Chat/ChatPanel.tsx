@@ -17,7 +17,8 @@ import * as api from "@/lib/tauri";
 import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
-import { Tiles } from "./Tiles";
+import { Tiles, maximizeTab } from "./Tiles";
+import { afterPaint } from "@/lib/afterPaint";
 import { MobileTiles } from "./MobileTiles";
 import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { part } from "@/lib/part";
@@ -276,6 +277,7 @@ export function ChatPanel() {
         return s.openSettings();
       }
       const keep = s.tabLayout.focused;
+      if (show === "restore") return maximizeTab(tab, false);
       if (fromChatId && show === "beside" && !isShowing(s.tabLayout, chatTab(fromChatId))) return;
       const section = sectionOf(tab);
       // At phone width the panels are drawers: showing one of their tabs pulls the drawer out.
@@ -294,6 +296,7 @@ export function ChatPanel() {
           : navigate(l, tab, show === "beside" ? "right" : "tab");
         return fromChatId ? focusGroup(next, keep) : next;
       });
+      if (show === "maximize") afterPaint(() => maximizeTab(tab, true));
     }).then((u) => {
       if (cancelled) u();
       else unlistenShow = u;

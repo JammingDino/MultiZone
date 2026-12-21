@@ -18,6 +18,17 @@
  *      where layout has them (offsetLeft: the slide this sets is a transform, and may be mid-transition).
  *    - Escape while dragging a divider puts it back (a tab drag already had this).
  *    - A drop that opens a pane beside another says so ("Open beside"), as a drop into a tab bar says "Add as tab".
+ * 4. Maximize (22 Dec). Trellis moves a camera over all the panes: the text in every one was scaled, so it changed size on
+ *    the first frame, the neighbours swelled, and the last pixels took 0.7 s or more. Now the panes beside it stay where
+ *    they are and fade, and only the chosen one grows from its own place and goes back to it. Its contents are never
+ *    scaled and wrap once, at the width they will end up. A chat and the start page mark their column of text
+ *    (`data-mz-column`): its left edge glides from where it was to where it will be, and the height follows the pane, so
+ *    the composer stays at its foot. A file wraps once too, from its top left
+ *    corner (`mzOnce`). A board, the terminals and the browser keep their larger size until they are back (`mzHeld`), so
+ *    none is drawn small in a big pane or told a new size every frame. The other panels are light: laid out as they go.
+ *    `mzZoom.s` is how far it is, 0 to 1, on a spring solved for
+ *    the time passed (the same at 60 and 240 Hz), so a second press turns it round where it is.
+ *    A floating window can be maximized the same way (`mzFull`); Trellis only did it for docked panes.
  *
  * Each `from` must be in Trellis exactly once, or the build and scripts/trellis-patch.test.mjs fail: when Trellis moves,
  * read what changed there before updating these.
@@ -99,6 +110,181 @@ const EDITS: [from: string, to: string][] = [
     el.addEventListener("pointermove", move);\n    el.addEventListener("pointerup", up);\n`,
   ],
   [`    d.dropLabel = "";\n    const setSlotFrom`, `    d.dropLabel = next?.kind === "dock" ? "Open beside" : "";\n    const setSlotFrom`],
+  // 4. Maximize.
+  [
+    `var RectSpring = class {`,
+    `// A file's tab is its path.
+var mzHeld = /^(board:|@ws:(terminals|browser)$)/, mzOnce = /^(chat:|@home$|[^\\w@]|\\w:)/;
+// Critically damped, so it never overshoots, and exact for any time step.
+var MZ_PACE = 28;
+function mzSpring(value, velocity, target, dt) {
+  const off = value - target, c = velocity + MZ_PACE * off, e = Math.exp(-MZ_PACE * dt);
+  return [target + (off + c * dt) * e, (velocity - MZ_PACE * c * dt) * e];
+}
+var RectSpring = class {`,
+  ],
+  [`    const { stiffness, damping, maxStep, epsilon } = MOTION.spring;\n`, `    const { maxStep } = MOTION.spring, epsilon = 5e-4;\n`],
+  [
+    `      this.velocity[key] += ((this.target[key] - this.value[key]) * stiffness - this.velocity[key] * damping) * dt;
+      this.value[key] += this.velocity[key] * dt;\n`,
+    `      [this.value[key], this.velocity[key]] = mzSpring(this.value[key], this.velocity[key], this.target[key], dt);\n`,
+  ],
+  [
+    `    if (session && !entries.has(session.id)) session = null;\n    retarget();\n`,
+    `    if (session && !entries.has(session.id)) session = null;
+    const aim = host.camera.target;
+    retarget();
+    if (host.camera.target !== aim) host.mzStop();\n`,
+  ],
+  [
+    `    framed = id;
+    framedLeaves = id ? leafIds(entries.get(id).node) : [];
+    retarget();\n`,
+    `    const was = framedLeaves, from = rectOf(framed);
+    framed = id;
+    framedLeaves = id ? leafIds(entries.get(id).node) : [];
+    retarget();
+    if (changed) host.mzStart(from, rectOf(id), was, framedLeaves);\n`,
+  ],
+  // A new document that keeps the same pane maximized no longer zooms out and in again.
+  [
+    `    framed = null;
+    framedLeaves = [];
+    if (destination && on()) focus(destination);
+    else retarget();\n`,
+    `    focus(on() ? destination : null, !!destination);\n`,
+  ],
+  [
+    `  function targetRect(panelId) {\n`,
+    `  /** Where a pane is at one end of the zoom: 0 in its own place, 1 maximized. */
+  function mzEnd(panelId, end) {
+    const f = doc.floating.find((x) => x.panel.id === panelId);
+    if (f) return end ? mzWhole() : floatScreen(f.rect, f.layer);
+    const value = camera.value;
+    camera.value = end ? mzZoom.tight : mzZoom.wide;
+    const r = mzRect(panelId);
+    camera.value = value;
+    return r;
+  }
+  const mzWhole = () => inset({ x: pad(), y: pad(), w: viewport.w - pad() * 2, h: viewport.h - pad() * 2 }, pad());
+  const mzFading = () => mzZoom ? Math.max(0, 1 - mzZoom.s * 1.6) : mzFull ? 0 : 1;
+  /** One pane (or group) to or from the whole window. Anything else (one maximized pane to another) is still a move of the camera. */
+  function mzStart(from, to, was, now) {
+    const within = (a, b) => !b.length || a.every((id) => b.includes(id));
+    const into = now.length > 0 && within(now, was);
+    const ids = into ? now : was;
+    if (reduced() || !into && !(was.length && within(was, now)) || !ids.every((id) => lastRects.has(id))) return mzStop();
+    const cols = mzZoom?.cols, back = mzZoom && !mzZoom.float && ids.length === mzZoom.ids.size && ids.every((id) => mzZoom.ids.has(id));
+    mzZoom = { ids: new Set(ids), wide: into ? from : to, tight: into ? to : from, s: back ? mzZoom.s : into ? 0 : 1, v: back ? mzZoom.v : 0, to: into ? 1 : 0 };
+    camera.value = { ...mzZoom.wide };
+    camera.velocity = { x: 0, y: 0, w: 0, h: 0 };
+    mzColumns(back ? cols : null);
+  }
+  /** Where each moving pane's column of text is now; where it will be is read once it is laid out there. */
+  function mzColumns(kept) {
+    mzZoom.cols = kept ?? new Map();
+    if (kept) return;
+    for (const id of mzZoom.ids) {
+      const view = findPanel(id)?.selected, el = records.get(view)?.content.querySelector("[data-mz-column]");
+      if (el) mzZoom.cols.set(view, { el, at: mzZoom.to ? [mzLeft(view, el), null] : [null, mzLeft(view, el)] });
+    }
+  }
+  const mzLeft = (view, el) => el.getBoundingClientRect().left - records.get(view).content.getBoundingClientRect().left;
+  function mzStop() {
+    mzZoom = null;
+  }
+  /** A floating window to the whole window, or (null) the one that is, back. */
+  function mzMaximize(next) {
+    const id = next ?? mzFull;
+    if (!id) return false;
+    if (mzZoom && !mzZoom.float) camera.finish();
+    const back = mzZoom?.float === id ? mzZoom : null;
+    mzZoom = reduced() ? null : { float: id, ids: new Set([id]), s: back ? back.s : next ? 0 : 1, v: back ? back.v : 0, to: next ? 1 : 0 };
+    if (mzZoom) mzColumns(back?.cols);
+    mzFull = next;
+    mzMark();
+    schedule();
+    return true;
+  }
+  function mzMark() {
+    for (const [id, dom] of panelDoms) setAttr(dom.el, "data-framed", (mzFull ?? nav.framed) === id ? "" : null);
+    events.emit("navigate", mzFull ?? nav.framed);
+    invalidate();
+  }
+  function targetRect(panelId) {
+    if (!mzZoom?.ids.has(panelId) || lifted()?.id === panelId) return mzRect(panelId);
+    const a = mzEnd(panelId, 0), b = mzEnd(panelId, 1);
+    return a && b && lerpRect(a, b, mzZoom.s);
+  }
+  function mzRect(panelId) {\n`,
+  ],
+  [`    if (float2) return floatScreen(float2.rect, float2.layer);\n`, `    if (float2) return mzFull === panelId ? mzWhole() : floatScreen(float2.rect, float2.layer);\n`],
+  [`  let zooming = false;\n`, `  let zooming = false;\n  let mzZoom = null, mzFull = null;\n`],
+  [
+    `    if (camera.moving && !gesture) {\n`,
+    `    if (mzZoom) {
+      const z = mzZoom;
+      [z.s, z.v] = mzSpring(z.s, z.v, z.to, Math.min(dt, MOTION.spring.maxStep));
+      if (!reduced() && Math.abs(z.s - z.to) + Math.abs(z.v) / MZ_PACE > 5e-4) moving2 = true;
+      else {
+        mzZoom = null;
+        if (!z.float) camera.finish();
+      }
+    } else if (camera.moving && !gesture) {\n`,
+  ],
+  [`  const moving = () => camera.moving ||`, `  const moving = () => !!mzZoom || camera.moving ||`],
+  // Whole pixels while maximizing: the panes that stay put are not laid out again for a fraction of one.
+  [`    const round = !moving();\n`, `    if (mzFull && !doc.floating.some((f) => f.panel.id === mzFull)) mzFull = mzZoom = null;\n    const round = !moving() || !!mzZoom;\n`],
+  [`    if (lifted()) zOf.set(lifted().id, 3100);\n`, `    if (mzZoom && !mzZoom.float) for (const id of mzZoom.ids) zOf.set(id, 20);\n    setStyle(backdrop, "opacity", mzFull || mzZoom?.float ? String(mzFading()) : "");\n    if (lifted()) zOf.set(lifted().id, 3100);\n`],
+  [
+    `      const onscreen = inView(r) && r.w > 2 && r.h > 2;\n`,
+    `      const beside = mzZoom ? !mzZoom.ids.has(panelId) && (mzZoom.float || zOf.get(panelId) < 1e3) : mzFull && mzFull !== panelId;
+      if (beside) opacity *= mzFading();
+      const onscreen = inView(r) && r.w > 2 && r.h > 2 && !(beside && !mzZoom);\n`,
+  ],
+  [`onscreen && !frameOnly ? "" : "none"`, `onscreen && !frameOnly && mzFull !== panelId ? "" : "none"`],
+  [`    if (flying || zooming) return "keep";\n`, `    if (flying || zooming) return "keep";
+    if (mzZoom) {
+      const view = findPanel(panelId)?.selected, hold = mzHeld.test(view);
+      const end = mzZoom.ids.has(panelId) && (hold || mzOnce.test(view)) && mzEnd(panelId, hold ? 1 : mzZoom.to);
+      return end ? { ...end, y: end.y + bar, h: Math.max(0, end.h - bar), mz: true } : "live";
+    }\n`],
+  [
+    `      transform = \`scale(\${Math.max(body.w / width, body.h / height)})\`;\n`,
+    `      column = settleAt?.mz && mzZoom.cols.get(controller.id);
+      if (column) height = Math.round(body.h);
+      transform = settleAt?.mz ? "" : \`scale(\${Math.max(body.w / width, body.h / height)})\`;\n`,
+  ],
+  [`    let width, height, transform;\n`, `    let width, height, transform, column;\n`],
+  [
+    `    setStyle(content, "transform", transform);\n`,
+    `    if (column) {
+      const { at, el } = column;
+      at[mzZoom.to] ??= mzLeft(controller.id, el);
+      transform = \`translate(\${Math.round(at[0] + (at[1] - at[0]) * mzZoom.s - at[mzZoom.to])}px, 0px)\`;
+    }
+    setStyle(content, "transform", transform);\n`,
+  ],
+  [`    const show = !tween.active && !dragActive() && !gesture;\n`, `    const show = !tween.active && !dragActive() && !gesture && !mzZoom && !mzFull;\n`],
+  // A maximized window is not dragged, as anywhere else; its tabs are still picked.
+  [`      if (!panel) return;\n      if (tab) dragger.begin(`, `      if (!panel || mzFull === d.id) return;\n      if (tab) dragger.begin(`],
+  [`    raiseIfFloating(viewId);\n    const panel = panelOfView(doc, viewId);\n`, `    raiseIfFloating(viewId);\n    const panel = panelOfView(doc, viewId);\n    if (mzFull && panel && panel.id !== mzFull) mzMaximize(null);\n`],
+  [`    if (navigationMode() && region !== "floating")\n`, `    if (navigationMode())\n`],
+  [`      if (float2.layer !== "stage") return false;\n`, `      if (float2.layer !== "stage") return mzMaximize(mzFull === panelId ? null : panelId);\n`],
+  [`  const framed = () => nav?.framed ?? null;\n`, `  const framed = () => mzFull ?? nav?.framed ?? null;\n`],
+  // Ctrl+Enter with the focus on a tab (just clicked) maximizes too; Trellis took it for a plain Enter, which did nothing.
+  [`  function tabKeydown(e, panelId) {\n`, `  function tabKeydown(e, panelId) {\n    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) return;\n`],
+  [`      framed: nav.framed,\n`, `      framed: mzFull ?? nav.framed,\n`],
+  [
+    `      for (const [id, dom] of panelDoms) setAttr(dom.el, "data-framed", nav.framed === id ? "" : null);
+      events.emit("navigate", nav.framed);
+      invalidate();\n`,
+    `      mzMark();\n`,
+  ],
+  [`    fromScreen,\n    toScreen,\n    panelScreen: (world) => inset(toScreen(world), pad()),\n    setGesture`, `    fromScreen,\n    toScreen,\n    mzStart,\n    mzStop,\n    panelScreen: (world) => inset(toScreen(world), pad()),\n    setGesture`],
+  [`        return target ? nav.toggle(resolvePanel(target)?.id ?? target) : false;\n`, `        return target ? toggleFrame(resolvePanel(target)?.id ?? target) : false;\n`],
+  [`      overview: () => nav.overview(),\n`, `      overview: () => mzFull ? mzMaximize(null) : nav.overview(),\n`],
+  [`      get framed() {\n        return nav.framed;\n`, `      get framed() {\n        return mzFull ?? nav.framed;\n`],
 ];
 
 export function patchTrellis(code: string): string {
