@@ -81,6 +81,7 @@
 .fe .mz-gc-line { font-size: 12px; }
 .fe-what { flex: 1; min-height: 0; overflow: hidden; }
 .fe-what p { margin: 0; font-size: 12.5px; line-height: 1.4; color: color-mix(in srgb, var(--gc-text) 82%, transparent); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.fe-tile:has(.fe-acts) .fe-what p { -webkit-line-clamp: 1; }
 .fe-what p.fe-hint { color: var(--color-text-muted); margin-top: 3px; }
 .fe-pill { display: inline; padding: 0 5px; margin: 0 1px; border-radius: 5px; font-size: 12px; font-weight: 550; line-height: 1.5; background: color-mix(in srgb, var(--color-accent) 17%, transparent); color: color-mix(in srgb, var(--color-accent-ink) 45%, var(--color-text)); white-space: nowrap; box-decoration-break: clone; }
 .fe-badges { display: flex; align-items: center; gap: 9px; min-height: 18px; overflow: hidden; font-size: 12px; color: var(--color-text-muted); flex-shrink: 0; white-space: nowrap; }
