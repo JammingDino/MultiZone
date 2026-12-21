@@ -169,8 +169,24 @@ fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> 
     }
 }
 
+/// The error a turn ended on when it was not an outage (a bad request, a refused call): the card's Retry runs it again.
+fn failed_error(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> Option<String> {
+    let (k, detail) = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str()))?;
+    // An answer was saved: nothing is left to run again.
+    if k != "turn_error" || matches!(last, Some(("assistant", false))) {
+        return None;
+    }
+    let d: serde_json::Value = detail.as_deref().and_then(|d| serde_json::from_str(d).ok())?;
+    Some(d.get("error").and_then(|e| e.as_str()).unwrap_or_default().to_string())
+}
+
 /// The chat's latest primary turn, if the app did not finish it.
 pub async fn interrupted_turn(db: &SqlitePool, chat_id: &str) -> Option<Interrupted> {
+    turn_to_resume(db, chat_id, false).await
+}
+
+/// [`interrupted_turn`], or with `retry` also a turn that failed outright (reason `failed`): only the failed-answer card's Retry asks for that, never the launch list or the chat's resume card.
+pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Option<Interrupted> {
     let (turn_id, at): (String, i64) = sqlx::query_as(
         "SELECT turn_id, created_at FROM session_events
          WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
@@ -198,7 +214,11 @@ pub async fn interrupted_turn(db: &SqlitePool, chat_id: &str) -> Option<Interrup
     let last = last.as_ref().map(|(role, calls)| {
         (role.as_str(), calls.as_deref().is_some_and(|c| c.trim() != "[]" && !c.trim().is_empty()))
     });
-    let (reason, error) = classify(&events, last)?;
+    let (reason, error) = match classify(&events, last) {
+        Some(c) => c,
+        None if retry => ("failed", Some(failed_error(&events, last)?)),
+        None => return None,
+    };
     let chat_title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1")
         .bind(chat_id)
         .fetch_optional(db)
@@ -308,6 +328,7 @@ fn resume_note(i: &Interrupted) -> String {
     let why = match (i.reason, &i.error) {
         ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
         ("outage", None) => "the provider could not be reached".to_string(),
+        ("failed", e) => format!("the last attempt failed ({})", crate::llm::repair::clip(first_line(e.as_deref().unwrap_or("no reason given")), 200)),
         _ => "MultiZone closed while it was running".to_string(),
     };
     format!(
@@ -342,7 +363,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
         if streams.contains_key(chat_id) {
             return Err(AppError::Invalid("This chat is already running.".into()));
         }
-        let Some(i) = interrupted_turn(&ctx.db, chat_id).await else {
+        let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
             return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
         };
         streams.insert(chat_id.to_string(), cancel.clone());
@@ -442,6 +463,17 @@ mod tests {
         let key = r#"{"error":"401 Unauthorized","transient":false}"#;
         let e = ev(&[("turn_start", None), ("turn_error", Some(key))]);
         assert_eq!(classify(&e, Some(("user", false))), None);
+    }
+
+    #[test]
+    fn a_failed_turn_can_be_retried_but_is_not_an_interruption() {
+        let key = r#"{"error":"400 bad request","transient":false}"#;
+        let e = ev(&[("turn_start", None), ("turn_error", Some(key))]);
+        assert_eq!(classify(&e, Some(("user", false))), None);
+        assert_eq!(failed_error(&e, Some(("user", false))).as_deref(), Some("400 bad request"));
+        assert_eq!(failed_error(&e, Some(("assistant", false))), None);
+        let done = ev(&[("turn_start", None), ("turn_end", None)]);
+        assert_eq!(failed_error(&done, Some(("user", false))), None);
     }
 
     #[test]

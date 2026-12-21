@@ -1662,7 +1662,7 @@ async fn resume(
     let ctx = st.engine();
     // Refused before the stream opens, so a caller hears why rather than
     // reading an empty event stream.
-    if crate::commands::messages::resume::interrupted_turn(&st.db, &chat_id).await.is_none() {
+    if crate::commands::messages::resume::turn_to_resume(&st.db, &chat_id, true).await.is_none() {
         return Err(ApiError(AppError::Invalid("Nothing to resume: this chat's last run finished.".into())));
     }
 
