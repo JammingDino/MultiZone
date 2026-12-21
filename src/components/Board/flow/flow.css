@@ -151,7 +151,8 @@
 .fe-node:not([data-open]) .fe-card > :not(.fe-run), .fe-port span { zoom: var(--big); }
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) :is(.fe-what, .fe-badges, .fe-err, .fe-acts, .mz-gc-line) { display: none; }
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-card { padding: 6px 9px !important; }
-.fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .fe-card { padding-right: 38px !important; }
+.fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .fe-card { padding-right: 44px !important; }
+.fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .mz-gc-chip { display: none; } /* the way it went is lit */
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-head { flex: 1; min-width: 0; height: auto; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; align-items: center; gap: 5px; }
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12.5px; line-height: 1.2; }
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-tile .mz-gc-chip-w, .fe-layer[data-lv="0"] .fe-plus, .fe-node[data-lv="0"]:not([data-open]) :is(.mz-gc-chip, .fe-ico, .fe-port span) { display: none; }
@@ -319,7 +320,7 @@
 /* A. Chat: a step has the chat card's frame and header strip */
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile { background: var(--color-bg); }
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile > .fe-head { margin: -9px -11px 3px; padding: 0 9px 0 11px; min-height: 33px; border-radius: 11px 11px 0 0; background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
-html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-node[data-kind="split"]:not([data-open]) .fe-tile > .fe-head { margin-right: -46px; }
+html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-node[data-kind="split"][data-lv="2"]:not([data-open]) .fe-tile > .fe-head { margin-right: -46px; }
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile:is([data-tone="done"], [data-tone="idle"], [data-tone="finished"]) { border-color: var(--color-border); }
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile:is([data-tone="done"], [data-tone="idle"]) > .fe-head { background: var(--color-panel); border-color: var(--color-border); }
 /* B. Glance: no outline, the step's name first, a thick line */
