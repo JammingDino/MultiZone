@@ -61,6 +61,7 @@ import { ChatStarter } from "./ChatStarter";
 import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handover";
 import { handoverParts } from "@/components/Chat/Handover";
 import { setBoardBack } from "@/lib/boardBack";
+import { syncEmptyFills } from "./emptyFills";
 import { PlaceBar, GoalSheet, NeedsSheet } from "./PhoneSheets";
 import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
@@ -200,6 +201,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
+  const emptyHost = useRef<HTMLDivElement>(null);
   const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
   const [cardRows, setCardRows] = useState<CardRow[]>([]);
   const goalRows = useRef<GoalSummary[]>([]); // for "Put a goal here…"
@@ -620,6 +622,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (cursors.current.size) paintCursors(ctx, dpr, v, cursors.current.values(), shown, cur.current ? pagesRef.current[cur.current]?.id ?? null : null, where);
     syncMath(ink, shown, v, carry);
+    if (emptyHost.current) syncEmptyFills(emptyHost.current, shown, v);
     if (cards.current) { // a card in the hand follows it now; the rest are laid out once the view is still
       const held = carry ? new Set<BoardItem>([...carry.ids].map((i) => shown[i]!).filter((it) => it?.t === "chat" || it?.t === "goal")) : null;
       const to = held?.size ? toOf(carry!) : null, follow = (it: BoardItem): BoardItem => { // a goal frame's cards go with it
@@ -3678,6 +3681,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
       <div ref={cardsHost} className="mz-gc-host" />
+      <div ref={emptyHost} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
       {liveCards.map((l) => createPortal( // the real chat in each card that has one ready; Esc gives the keys back (and glides back)
         <div className="mz-gc-live-in" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !layerOpen()) { e.preventDefault(); e.stopPropagation(); leaveCard(true); } }}>

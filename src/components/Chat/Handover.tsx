@@ -48,7 +48,7 @@ export function HandoverRow({ h, onTakeOff }: { h: Handover | null; onTakeOff: (
             <Icon size={11} className="shrink-0" />
             <span className="max-w-[16rem] truncate">{g.label}</span>
             <button type="button" aria-label={`Take off ${g.label}`} title="Don't send this one (it comes back if it changes)" onClick={() => onTakeOff(g.key)}
-              className="grid size-6 shrink-0 place-items-center rounded-full opacity-70 hover:bg-[var(--color-accent)]/15 hover:opacity-100 [@media(pointer:fine)]:size-5">
+              className="grid size-11 shrink-0 place-items-center rounded-full opacity-70 hover:bg-[var(--color-accent)]/15 hover:opacity-100 [@media(pointer:fine)]:size-5">
               <X size={11} />
             </button>
           </span>

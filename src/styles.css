@@ -2657,3 +2657,11 @@ html.light [data-board-tab] {
 .mz-sheet-empty { padding: 12px; color: var(--color-text-muted); }
 .mz-sheet-open { margin-top: 8px; border-radius: 12px; border: 1px solid var(--color-border); font-weight: 600; }
 .mz-sheet-body .mz-gc-row[data-state="done"] .mz-gc-dot { background: var(--color-text-muted); opacity: 0.5; }
+.mz-empty-fill { position: absolute; left: 0; top: 0; text-align: center; font-size: 14px; line-height: 28px; color: var(--color-text-muted); }
+/* A finger: every button on a card, widget or automation frame is at least 44 px (the board's units are screen pixels at 100%). */
+@media (pointer: coarse) {
+  .mz-gc-btn, .mz-goal-open { min-height: 44px; }
+  .mz-wg-row, .mz-wg[data-kind="needs"] .mz-wg-row { height: 44px; }
+  .mz-wg-chip, .mz-wg-q, .mz-wg-pick { height: 44px; }
+  .mz-wg-chip { padding: 0 14px; }
+}

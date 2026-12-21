@@ -22,6 +22,7 @@ export function placesOf(items: BoardItem[]): Place[] {
 
 /** The view that shows place `p` as large as the free part of a w × h screen allows (never past 120%): `top` and `bottom` are the bars over it. */
 export function placeView(p: Place, w: number, h: number, top = 0, bottom = 0): View {
+  if (p.kind === "auto") return { x: 12 - p.box.x, y: top + 12 - p.box.y, z: 1 }; // nodes and their buttons are only finger-sized at 100%: its start, and the rest is a pan away
   const v = fitView([p.item], w, Math.max(120, h - top - bottom), 12, 1.2);
   return { ...v, y: v.y + top };
 }

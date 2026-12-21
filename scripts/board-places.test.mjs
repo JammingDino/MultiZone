@@ -14,3 +14,8 @@ test("a place is fitted to the free part of the screen, at most 120%", () => {
   assert.ok(v.z <= 1.2 && v.z > 0.7);
   assert.ok(v.y >= 100 && v.y + 320 * v.z <= 700 - 200 + 1);
 });
+
+test("an automation is shown at 100% from its start", () => {
+  const v = placeView(placesOf([{ t: "auto", trigger: "t", x: 100, y: 50, w: 780, h: 440 }])[0], 390, 700, 100, 200);
+  assert.deepEqual(v, { x: -88, y: 62, z: 1 });
+});
