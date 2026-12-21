@@ -3556,6 +3556,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   // The Add panel: docked, it stands beside the board (or, with no room there, along its bottom) and stays; else it is a pop-up over the toolbar.
   const addMode = !shown.addDocked ? "pop" : roomy ? "side" : "sheet", addOpen = !present && (addMode === "side" ? chrome && shown.add : addHere), addByHand = useRef(false);
   addOn.current = addOpen;
+  const underSheet = addOpen && addMode === "sheet" ? ("hidden" as const) : undefined; // what the Add sheet covers is not tapped or tabbed to
   const showAdd = (on: boolean) => {
     addByHand.current = on;
     if (addMode !== "side") setAddHere(on);
@@ -3775,12 +3776,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </button>
       )}
       {narrow && cardRows.length > 0 && !present && ( // a phone: a corner of its own opens the list of the board's chats
-        <button type="button" onClick={() => setChatList((o) => !o)} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" title="The chats on this board" aria-live="polite">
+        <button type="button" onClick={() => setChatList((o) => !o)} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" style={{ visibility: underSheet }} title="The chats on this board" aria-live="polite">
           {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? (needs.length === 1 ? "1 needs you" : `${needs.length} need you`) : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
         </button>
       )}
-      {places.length > 0 && !present && <PlaceBar i={Math.min(hop, places.length - 1)} n={places.length} name={placeName(places[Math.min(hop, places.length - 1)]!)} onHop={(d) => hopTo((hop + d + places.length) % places.length)}
-        onAll={() => { const cv = canvasRef.current; if (cv) go(fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 2)); }} />}
+      {places.length > 0 && !present && <div className="contents" style={{ visibility: underSheet }}><PlaceBar i={Math.min(hop, places.length - 1)} n={places.length} name={placeName(places[Math.min(hop, places.length - 1)]!)} onHop={(d) => hopTo((hop + d + places.length) % places.length)}
+        onAll={() => { const cv = canvasRef.current; if (cv) go(fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 2)); }} /></div>}
       {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
       {autoSheet && <AutoSheet id={autoSheet} onClose={() => setAutoSheet(null)} onOpen={(c) => { setAutoSheet(null); openChat(c); }} />}
       {needSheet && <NeedsSheet chat={needSheet.chat} title={needSheet.title} onClose={() => setNeedSheet(null)} onOpen={() => { const c = needSheet.chat; setNeedSheet(null); openChat(c); }} />}
@@ -4226,7 +4227,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {padOn && layerRef.current && createPortal(
         <div role="slider" aria-label="Zoom pad" aria-orientation="vertical" aria-valuemin={5} aria-valuemax={2400} aria-valuenow={Math.round(view.current.z * 100)} aria-valuetext={`${Math.round(view.current.z * 100)}%`} title="Zoom pad: drag up to zoom in, down to zoom out; double-tap to fit" tabIndex={0}
-          style={{ touchAction: "none", bottom: under + 6 }}
+          style={{ touchAction: "none", bottom: under + 6, visibility: underSheet }}
           onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); padLast.current = e.clientY; }}
           onPointerMove={(e) => {
             if (padLast.current === null) return;
