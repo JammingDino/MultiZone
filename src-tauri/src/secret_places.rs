@@ -64,7 +64,7 @@ fn public(place: &Path) -> Option<&'static str> {
     }
 }
 
-fn is_public(place: &Path, name: &str) -> bool {
+pub(crate) fn is_public(place: &Path, name: &str) -> bool {
     public(place).is_some_and(|re| regex::Regex::new(&format!("^({re})$")).is_ok_and(|re| re.is_match(name)))
 }
 
@@ -116,11 +116,11 @@ impl Names {
 }
 
 /// The links straight inside a place, with where each leads (a dotfiles folder). Not in `Library`: apps' own folders, big and never kept that way.
-fn links(place: &Path, home: &Path) -> Vec<(PathBuf, PathBuf)> {
+pub(crate) fn links(place: &Path, home: &Path) -> Vec<(PathBuf, PathBuf)> {
     entries(place, home).into_iter().filter(|e| e.is_symlink()).filter_map(|e| { let to = e.canonicalize().ok()?; Some((e, to)) }).filter(|(_, to)| !too_wide(to, home)).collect()
 }
 
-fn entries(place: &Path, home: &Path) -> Vec<PathBuf> {
+pub(crate) fn entries(place: &Path, home: &Path) -> Vec<PathBuf> {
     if place.starts_with(home.join("Library")) {
         return vec![];
     }

@@ -51,20 +51,20 @@ pub fn init(app: &tauri::AppHandle) {
 
 /// What a path is, whatever it is spelled as: a link, a `..`, another letter case or `/.vol/…` end at the same inode.
 #[cfg(unix)]
-fn id(p: &Path) -> Option<(u64, u64)> {
+pub(crate) fn id(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }
 // shortcut: a hard link made beforehand is missed here; compare file indexes if std gains them.
 #[cfg(not(unix))]
-fn id(p: &Path) -> Option<PathBuf> {
+pub(crate) fn id(p: &Path) -> Option<PathBuf> {
     p.canonicalize().ok()
 }
 
 #[cfg(unix)]
-type Id = (u64, u64);
+pub(crate) type Id = (u64, u64);
 #[cfg(not(unix))]
-type Id = PathBuf;
+pub(crate) type Id = PathBuf;
 
 /// The files as they are on disk now. Take one for a whole walk.
 #[derive(Default)]
