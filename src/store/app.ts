@@ -108,6 +108,8 @@ const autoTitledChats = new Set<string>();
 const seededRunaway = new Set<string>();
 /** Interrupted turns the user dismissed in this window. */
 const dismissedInterrupted = new Set<string>();
+/** Failed turns this window has already put on screen (or had dismissed), so a dismissed card is not brought back by the next refresh. */
+const seededFailed = new Set<string>();
 
 // Sidebar open/closed persists across sessions under the same `ui.sidebarOpen`
 // localStorage key the sidebar used before this moved into the store, so an
@@ -459,6 +461,8 @@ export interface ChatError {
   at: number;
   /** Set when the failure was a perspective zone's rather than the primary's. */
   zoneId?: string;
+  /** Put back from the stored failure after a reload (not a live error): it goes when the backend no longer has it. */
+  fromLog?: boolean;
   /**
    * `"runaway"` for a run loop detection stopped (0.14.1). Not a provider
    * failure: the turn is still alive and about to answer, and none of the
@@ -1635,6 +1639,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async editMessage(chatId, messageId, text) {
     await api.updateMessage(chatId, messageId, text);
+    // A failed answer's card was for the old words.
+    set((s) => (s.errorsByChat[chatId]?.some((e) => e.fromLog) ? { errorsByChat: { ...s.errorsByChat, [chatId]: s.errorsByChat[chatId].filter((e) => !e.fromLog) } } : {}));
     await get().loadMessages(chatId);
     get().refreshChats().catch(console.error);
   },
@@ -2532,10 +2538,21 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // window from the log, unless this window already shows it live.
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
       fresh.forEach((r) => seededRunaway.add(r.id));
+      // A failed answer outlives a reload and a restart: the stored error comes back as the red card with its Retry.
+      const failed = st.failed && !st.running && !seededFailed.has(st.failed.turnId) ? st.failed : null;
+      if (failed) seededFailed.add(failed.turnId);
+      const hasFailureCard = (s.errorsByChat[chatId] ?? []).some((e) => e.zoneId === undefined && !e.kind);
+      const failedErrors = failed && !hasFailureCard ? [{ message: failed.error ?? "", at: failed.at, fromLog: true }] : [];
+      // The stored failure is gone (the message was edited or removed, here or in another window): so is its card.
+      const goneFailure = !st.failed && !st.running && (s.errorsByChat[chatId] ?? []).some((e) => e.fromLog);
+      const errorsBase = goneFailure ? (s.errorsByChat[chatId] ?? []).filter((e) => !e.fromLog) : s.errorsByChat[chatId] ?? [];
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
       // Opened mid-wait for a provider slot: the `queued` event already went by.
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
-      if (st.running || shown || fresh.length === 0) return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined });
+      if (st.running || shown || fresh.length === 0) {
+        const errors = failedErrors.length || goneFailure ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
+        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined, ...errors });
+      }
       return {
         ...joined,
         interruptedByChat,
@@ -2543,7 +2560,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         errorsByChat: {
           ...s.errorsByChat,
           [chatId]: [
-            ...(s.errorsByChat[chatId] ?? []),
+            ...errorsBase,
+            ...failedErrors,
             ...fresh.map((r) => ({ message: r.label, at: r.at, zoneId: r.zoneId ?? undefined, kind: "runaway" as const })),
           ],
         },
@@ -2563,8 +2581,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       await api.resumeRun(chatId);
     } catch (e) {
-      // Refused before it started (already running, nothing left to resume):
-      // said where the card was, as a failed turn would be.
+      // Nothing left to resume (the message was deleted, or another window ran it): the card just goes, and the state is read again.
+      if (String(e).includes("Nothing to resume")) { void get().refreshTurnState(chatId); return; }
+      // Refused before it started (already running): said where the card was, as a failed turn would be.
       set((s) => ({
         errorsByChat: { ...s.errorsByChat, [chatId]: [...(s.errorsByChat[chatId] ?? []), { message: String(e), at: Date.now() }] },
       }));

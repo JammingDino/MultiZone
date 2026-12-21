@@ -6,6 +6,8 @@ import { batchUpdates } from "@/lib/batchStore";
 import { usePoll } from "@/lib/usePoll";
 import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
+import { APPROVAL_ATTR } from "@/lib/approvalHere";
+import { useDeadline, waitText } from "@/lib/approvalClock";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
@@ -752,7 +754,7 @@ function ChatPane({ chatId }: { chatId: string }) {
         <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 narrow:px-2 narrow:py-2">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             {subchatNotice}
-            <ChatApprovals chatId={chatId} />
+            <ChatApprovals chatId={chatId} inChat />
           </div>
         </div>
       ) : liveQuestion ? (
@@ -866,7 +868,7 @@ function SubchatBanner({ zone }: { zone: Zone | null }) {
 }
 
 /** A chat's tool approvals, each with the chat's own buttons: in the chat, and on its review card on a board (The Grid, step 5). */
-export function ChatApprovals({ chatId }: { chatId: string }) {
+export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inChat?: boolean }) {
   const zones = useApp((s) => s.zones), respondApproval = useApp((s) => s.respondApproval);
   const pendingApprovals = useApp((s) => s.pendingApprovalByChat[chatId]) ?? NO_APPROVALS;
   return (
@@ -874,6 +876,9 @@ export function ChatApprovals({ chatId }: { chatId: string }) {
       {pendingApprovals.map((pa) => (
         <ToolApprovalBanner
           key={pa.zoneId ?? "__primary__"}
+          // In the chat's own pane the top bar can tell this card is on the page and leave the question to it.
+          approvalKey={inChat ? (pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId) : undefined}
+          clockKey={pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId}
           toolName={pa.name}
           toolArguments={pa.arguments}
           diff={pa.diff}
@@ -886,6 +891,21 @@ export function ChatApprovals({ chatId }: { chatId: string }) {
   );
 }
 
+/** The card's subtitle: how long is left (it denies itself at zero), or that it waits for you. Ticks on its own, so the pane does not redraw. */
+function ApprovalWait({ clockKey, zoneName }: { clockKey: string; zoneName: string | null }) {
+  const deadline = useDeadline(clockKey);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (typeof deadline !== "number") return;
+    setNow(Date.now());
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [deadline]);
+  const wait = waitText(deadline, now);
+  if (zoneName) return <>{wait && typeof deadline === "number" ? `${zoneName} is waiting for your answer · ${wait}` : `${zoneName} is waiting for your answer.`}</>;
+  return <>{wait}</>;
+}
+
 /**
  * The approval prompt. For a file write it leads with the diff (0.10.2): the
  * question "may I write this" is unanswerable when what you are shown is a wall
@@ -894,6 +914,8 @@ export function ChatApprovals({ chatId }: { chatId: string }) {
  * runs, against exactly the content that was agreed to.
  */
 function ToolApprovalBanner({
+  approvalKey,
+  clockKey,
   toolName,
   toolArguments,
   diff,
@@ -901,6 +923,8 @@ function ToolApprovalBanner({
   onApprove,
   onDeny,
 }: {
+  approvalKey?: string;
+  clockKey: string;
   toolName: string;
   toolArguments: string;
   diff: FileDiff | null;
@@ -987,13 +1011,13 @@ function ToolApprovalBanner({
   return (
     // On a phone (a landscape one is ~390px tall) the card is compact, so the
     // conversation it asks about stays in view above it.
-    <div className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
+    <div {...(approvalKey ? { [APPROVAL_ATTR]: approvalKey } : {})} className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
           <div className="mb-3 flex items-center gap-3 narrow:mb-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
             <div className="min-w-0 flex-1 leading-snug">
               <div className="truncate text-[15px] font-semibold">Allow {shownTool.label}?</div>
               <div className="text-[13px] text-[var(--color-text-muted)]">
-                {zoneName ? `${zoneName} is waiting for your answer.` : "It waits until you answer."}
+                <ApprovalWait clockKey={clockKey} zoneName={zoneName} />
               </div>
             </div>
           </div>
