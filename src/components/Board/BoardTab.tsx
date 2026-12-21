@@ -3762,7 +3762,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         });
       }}
       style={{ "--cell": `${cell}px`, "--ink-now": colour === "ink" ? "var(--color-text)" : colour, "--on-ink": colour === "ink" ? "var(--color-bg)" : inkOn(colour), ...(meta.paperColor ? { background: meta.paperColor, "--ink-paper": meta.paperColor } : {}) } as React.CSSProperties}
-      className={`overflow-clip bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 min-w-0 flex-1"}`}>
+      // Its outline and ring are written out: Tailwind's own set variables of theirs, and with one of those on it Chromium styles every card again (35 ms with 30) each time the keys come or go.
+      className={`overflow-clip bg-[var(--color-bg)] [outline:none] focus-visible:[box-shadow:inset_0_0_0_1px_var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 min-w-0 flex-1"}`}>
       <canvas
         ref={canvasRef}
         aria-label="Drawing board"
