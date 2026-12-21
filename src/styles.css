@@ -1809,6 +1809,9 @@ html.glass .mz-splash-tile {
 }
 .mz-goal-chip:is([data-s="paused"], [data-s="capped"]) { color: var(--goal-amber); background: color-mix(in srgb, var(--goal-amber) 15%, transparent); }
 .mz-goal-chip:is([data-s="done"], [data-s="cancelled"]) { color: color-mix(in srgb, var(--goal-ink) 70%, transparent); background: color-mix(in srgb, var(--goal-ink) 9%, transparent); }
+.mz-goal-head[data-lv] .mz-goal-look { display: block; pointer-events: auto; font-size: max(11px, .7em); color: var(--goal-amber); background: color-mix(in srgb, var(--goal-amber) 15%, transparent); } /* at any zoom; by touch a tap on the frame opens its list */
+@media (pointer: coarse) { .mz-goal-head[data-lv] .mz-goal-look { pointer-events: none; font-size: max(12px, .7em); } }
+.mz-goal-look:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 .mz-goal-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .74em; color: color-mix(in srgb, var(--goal-ink) 62%, transparent); font-variant-numeric: tabular-nums; }
 .mz-goal-open {
   pointer-events: auto; margin-left: auto; flex-shrink: 0; font-size: .7em; font-weight: 550; padding: .5em 1em; border-radius: 99px;
@@ -1895,12 +1898,6 @@ html.glass .mz-splash-tile {
 .mz-rc-word { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--gc-word); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-rc-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 10px 12px; }
 .mz-rc-in > * { margin: 0; }
-.mz-rc[data-lv="0"] { cursor: zoom-in; background: var(--gc-fill); }
-.mz-rc[data-lv="0"] .mz-rc-body { display: none; }
-.mz-rc[data-lv="0"] .mz-rc-head { flex: 1; border-bottom: 0; flex-wrap: wrap; align-content: center; padding: 2px 8px; }
-.mz-rc[data-lv="0"] :is(.mz-gc-open, .mz-gc-dot) { display: none; }
-.mz-rc[data-lv="0"] .mz-gc-title { font-size: 12px; line-height: 1.25; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.mz-rc[data-lv="0"] .mz-rc-word { flex: 1 0 100%; font-size: 11px; }
 @media (pointer: coarse) { .mz-rc-head { min-height: 44px; } }
 /* The Chat tool's box: a zone and a message where you tapped. */
 .mz-gc-start {

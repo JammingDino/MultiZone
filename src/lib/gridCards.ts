@@ -13,6 +13,19 @@ export const CARD_RADIUS = 12;
 export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (screenW < 120 ? 0 : screenW < 280 || screenH < 150 ? 1 : 2);
 /** However far out, a card that needs you stays this tall on screen, and this wide. */
 export const NEEDS_MIN: [number, number] = [96, 40];
+/** How big on screen, at zoom `z`, waiting card `it` is drawn: that much at least, but only as far as halfway to the other waiting
+ * ones (`others`), so none lies on another's words. The same for both of a pair, whichever is asked for. */
+export function waitingSize(it: Box, others: Box[], z: number): [number, number] {
+  const big = (b: Box) => [Math.max(b.w * z, NEEDS_MIN[0]), Math.max(b.h * z, NEEDS_MIN[1])] as const, [bw, bh] = big(it);
+  let w = bw, h = bh;
+  for (const o of others) {
+    const [ow, oh] = big(o), dx = Math.abs(it.x + it.w / 2 - o.x - o.w / 2) * z, dy = Math.abs(it.y + it.h / 2 - o.y - o.h / 2) * z;
+    if (dx >= (bw + ow) / 2 || dy >= (bh + oh) / 2) continue;
+    const gx = dx - ((it.w + o.w) * z) / 2, gy = dy - ((it.h + o.h) * z) / 2; // the room between the two as they are
+    if (gx >= gy) w = Math.min(w, it.w * z + Math.max(0, gx - 2)); else h = Math.min(h, it.h * z + Math.max(0, gy - 2));
+  }
+  return [w, h];
+}
 
 /** The state behind a card's word, for a card given only its word (an export that includes the chats). */
 export function stateOfWord(word: string): CardState {
@@ -325,8 +338,16 @@ export function goalSize(n: number): [number, number] {
 export type ReviewKind = "approval" | "question" | "changes" | "goal";
 /** A review card's size on the board (board units): room for a short diff, the question's options, a goal card's rating. */
 export const REVIEW_SIZE: Record<ReviewKind, [number, number]> = { approval: [440, 340], question: [400, 300], changes: [460, 360], goal: [400, 320] };
-/** On screen at least this big, a review card holds the chat's own buttons; smaller, its name and what it waits for. */
+/** On screen at least this big, a review card is drawn, with the chat's own buttons; smaller, the chat's card (or the goal's band) says it waits. */
 export const REVIEW_READ: [number, number] = [280, 180];
+export const reviewReads = (r: Box, z: number) => r.w * z >= REVIEW_READ[0] && r.h * z >= REVIEW_READ[1];
+/** What "N need you" brings into view on a board `W` by `H`: card `c` with its review cards, or only the first of those where both
+ * would not leave it big enough to answer on. */
+export function askReach(c: Box, revs: Box[], W: number, H: number, pad = 48): Box {
+  const all = [c, ...revs], x = Math.min(...all.map((b) => b.x)), y = Math.min(...all.map((b) => b.y)), w = Math.max(...all.map((b) => b.x + b.w)) - x, h = Math.max(...all.map((b) => b.y + b.h)) - y;
+  const z = Math.min((W - 2 * pad) / w, (H - 2 * pad) / h);
+  return !revs.length || revs.every((r) => reviewReads(r, z)) ? { x, y, w, h } : revs[0]!;
+}
 const RGAP = 24;
 /** The word a review card says what it waits for with (colour is never the only sign). */
 export function reviewWord(kind: ReviewKind, n = 1): string {

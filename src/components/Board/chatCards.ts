@@ -12,6 +12,8 @@
 // board through a portal) in a layer of its own over the still cards. The last `gridLiveWindows` (4) you used stay ready;
 // only the one you are in takes the pointer, the wheel and the keys. While the view moves a real chat slides and scales as a
 // picture (one transform); it is laid out for its new size once the view is still.
+// Step 5, review cards: what waits for your yes, beside its chat or goal, drawn once it is big enough to answer on. Further out
+// the chat's own card says "Needs you" (a goal's band, how many are ready), so each waiting chat is one thing on the board.
 // Step 7, windows: any tab of the app ({t: "window", tab, chat?}) as a card. Far out it is a picture of itself: a still copy of
 // what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
@@ -21,7 +23,7 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
-import { AUTO_HEAD, ChatReads, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
+import { AUTO_HEAD, ChatReads, askReach, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { paletteOf, wearTheme } from "@/lib/gridTheme";
 import { reuseRows } from "@/lib/byId";
 import { textOf } from "@/lib/grouping";
@@ -73,9 +75,9 @@ type Box = { x: number; y: number; w: number; h: number };
  * shows (null: the latest), `edit` the node being changed on it. */
 interface AutoEl { key: string; it: BoardAuto; z: number; el: HTMLDivElement; L: Layer | null; drawn: string; run: string | null; edit: string | null }
 /** A review card (step 5): what waits for your yes, beside the chat card or goal frame it belongs to (`of`), at `x, y, w, h`
- * on the board. Nothing of it is stored; it goes when it is answered. Its body holds the chat's own buttons (put in by the
- * board through a portal) once it is big enough on screen to read; smaller, its name and what it waits for. */
-interface Rev extends Box { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1 }
+ * on the board. Nothing of it is stored; it goes when it is answered. Drawn (`on`) only near the view and big enough on screen
+ * to read; its body then holds the chat's own buttons (put in by the board through a portal). */
+interface Rev extends Box { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; on: boolean }
 /** A review card big enough to answer on: the board puts the chat's own approval, question, review queue or goal card into `body`. */
 export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; body: HTMLDivElement }
 /** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`. */
@@ -356,7 +358,7 @@ export class ChatCards {
     redraw?: () => void;
     /** The review cards big enough to answer on: the board renders the chat's own buttons into each body. */
     reviews?: (cards: ReviewCard[]) => void;
-    /** A review card too small to read was pressed: bring box `b` (board units) up to reading size. */
+    /** A goal's "ready for your look" was pressed: bring box `b` (board units, its review card) up to reading size. */
     look?: (b: Box) => void;
     /** A widget's filter was changed on it: the board saves `filter` into item `it`. */
     widget?: (it: BoardWidget, filter: WidgetFilter) => void;
@@ -478,17 +480,19 @@ export class ChatCards {
   /** The card of chat item `it`, for "N need you" to bring into view and hand the keyboard to: its review card's first button. */
   focus(key: string) {
     const c = this.cards.get(key), r = c && [...this.revs.values()].find((x) => x.chat === c.it.chat);
-    (r?.body.querySelector("button") ?? r?.el.querySelector("button") ?? c?.el.querySelector("button"))?.focus({ preventScroll: true });
+    ((r?.on ? r.body.querySelector("button") ?? r.el.querySelector("button") : null) ?? c?.el.querySelector("button"))?.focus({ preventScroll: true });
   }
-  /** Each review card's box as a board item (a frame's shape): what "fit everything" takes in too. */
-  reviewItems(): BoardItem[] { return [...this.revs.values()].map((r) => ({ t: "frame", x: r.x, y: r.y, w: r.w, h: r.h })); }
-  /** Card `key` with its review cards beside it (board units): what "N need you" brings into view. */
+  /** Each review card's box as a board item (a frame's shape), those drawn at zoom `z`: what "fit everything" takes in too. */
+  reviewItems(z = Infinity): BoardItem[] { return [...this.revs.values()].filter((r) => reviewReads(r, z)).map((r) => ({ t: "frame", x: r.x, y: r.y, w: r.w, h: r.h })); }
+  /** Card `key` with its review cards beside it (board units), or the first of those: what "N need you" brings into view. */
   reach(key: string): Box | null {
     const c = this.cards.get(key);
-    if (!c) return null;
-    let [x0, y0, x1, y1] = [c.it.x, c.it.y, c.it.x + c.it.w, c.it.y + c.it.h];
-    for (const r of this.revs.values()) if (r.chat === c.it.chat) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); }
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    return c ? askReach(c.it, [...this.revs.values()].filter((r) => r.chat === c.it.chat), this.W, this.H) : null;
+  }
+  /** The waiting card drawn at screen point (x, y), where it is bigger than its place on the board. */
+  waitingAt(x: number, y: number): BoardChat | undefined {
+    const V = this.V;
+    return V ? [...this.cards.values()].find((c) => c.state === "needs" && c.S && c.lv !== -1 && Math.abs(V.x + (c.it.x + c.it.w / 2) * V.z - x) * 2 < (c.sw * V.z) / c.S.z && Math.abs(V.y + (c.it.y + c.it.h / 2) * V.z - y) * 2 < (c.sh * V.z) / c.S.z)?.it : undefined;
   }
 
   private setItems(items: BoardItem[]) {
@@ -565,6 +569,7 @@ export class ChatCards {
     if (this.live.length) this.liveMoved = true;
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
     if (fresh.length) this.askedBefore(fresh);
+    if (moved || this.cards.size !== this.listN) this.spread();
     this.listN = -1; // moved, added or taken off: the list is made again
     this.changed();
     this.kick();
@@ -633,7 +638,7 @@ export class ChatCards {
    * scales as a picture until the view gets there. What is laid out already stays the picture it was. */
   ahead(to: View) {
     if (this.asleep || !this.L || same(this.V, to)) return;
-    this.aim = { ...to };
+    this.aim = { ...to }; this.moved = performance.now(); // on its way from now, though the view moves with the next frame
     const mid = (c: Card) => Math.hypot(to.x + (c.it.x + c.it.w / 2) * to.z - this.W / 2, to.y + (c.it.y + c.it.h / 2) * to.z - this.H / 2);
     this.todo = [...this.cards.values()].filter((c) => c.lv === -1 && inSight(c.it, to, this.W, this.H)).sort((a, b) => mid(a) - mid(b));
     if (this.todo.length) this.place(this.todo.shift()!); // the one it goes to: it may be in sight in the very next frame
@@ -662,7 +667,7 @@ export class ChatCards {
     if (!b.near) { s.display = "none"; t.lv = -1; return; }
     let { sx, sy, sw, sh } = b;
     if (t.state === "needs" && (sw < NEEDS_MIN[0] || sh < NEEDS_MIN[1])) { // however far out, one that needs you stays big enough to see and press
-      const w = Math.max(sw, NEEDS_MIN[0]), h = Math.max(sh, NEEDS_MIN[1]);
+      const [w, h] = waitingSize(c.it, this.needsList().filter((o) => o.key !== c.key), b.S.z);
       sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
     }
     s.display = "";
@@ -679,6 +684,9 @@ export class ChatCards {
     this.probe.changed = true; this.probe.layouts++;
   }
 
+  /** The waiting cards far out again: which others wait, or where they are, says how much room each has. */
+  private spread() { for (const c of this.cards.values()) if (c.state === "needs" && c.S && c.lv !== -1 && (c.it.w * c.S.z < NEEDS_MIN[0] || c.it.h * c.S.z < NEEDS_MIN[1])) this.place(c); }
+
   private tone(c: Card) { c.el.dataset.state = c.el.dataset.tone = c.state; }
 
   /** The store moved on: each card whose chat changed is drawn again, within its rate. */
@@ -688,6 +696,7 @@ export class ChatCards {
     if (!this.cards.size) { this.syncReviews(); return; }
     const s = useApp.getState(), unlocked = useChatLocks.getState().unlocked, byId = new Map(s.chats.map((c) => [c.id, c]));
     const needing: Needing[] = [];
+    let waits = false; // which ones wait has changed
     let listed = this.cards.size === this.listN; // the list of cards and their states ("N need you", the phone's list) as last sent
     for (const c of this.cards.values()) {
       const chat = c.it.chat, row = chat ? byId.get(chat) : undefined, st = chat ? s.streamingByChat[chat] ?? null : null;
@@ -703,12 +712,13 @@ export class ChatCards {
       if (row && (sn[chat] === undefined || (this.entered?.chat === chat && sn[chat]! < row.updatedAt))) { sn[chat] = row.updatedAt; saveSeen(); } // the chat you are in is seen as it goes
       const said = stateOf(chat, { exists: !!row || !s.chats.length, locked: !!row && isLockedNow(s.chats, chat, unlocked), streaming: st, approvals: yesOf(chat), questions: s.questionsByChat[chat]?.length ?? 0, unseen: fresh.has(chat) || (!!row && row.updatedAt > (sn[chat] ?? row.updatedAt)) });
       const { state } = c.it.sub?.status ? subState(c.it.sub.status, said) : said;
-      if (state !== c.state) { c.state = state; this.tone(c); c.want = true; if (c.L) this.place(c); listed = false; }
+      if (state !== c.state) { waits ||= state === "needs" || c.state === "needs"; c.state = state; this.tone(c); c.want = true; if (c.L) this.place(c); listed = false; }
       if ((row?.title ?? "") !== c.named) { c.named = row?.title ?? ""; listed = false; }
       if (state === "needs") needing.push({ key: c.key, chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h });
       const sig = this.sigOf(c, row, st);
       if (sig !== c.drawn) { c.want = true; this.dirty.add(c); }
     }
+    if (waits) this.spread();
     if (!listed) { // made only when a state, a name or the cards changed, not for every new word written
       this.listN = this.cards.size;
       const rows: CardRow[] = [...this.cards.values()].map((c) => ({ key: c.key, chat: c.it.chat, x: c.it.x, y: c.it.y, w: c.it.w, h: c.it.h, state: c.state, title: !c.it.chat ? "Private chat" : c.it.sub?.title || c.named || (c.state === "gone" ? (this.away ? "A chat" : "Deleted chat") : "Untitled chat"),
@@ -733,7 +743,7 @@ export class ChatCards {
   /** What waits for your yes now, as review cards beside what it belongs to. Cheap when nothing of it changed. */
   private syncReviews() {
     const s = useApp.getState(), byId = new Map(s.chats.map((c) => [c.id, c])), mine = new Set<string>();
-    const wants: Omit<Rev, "el" | "title" | "word" | "body" | "L" | "lv" | keyof Box>[] = [];
+    const wants: Omit<Rev, "el" | "title" | "word" | "body" | "L" | "on" | keyof Box>[] = [];
     const titles = new Map<string, string>();
     for (const c of this.cards.values()) {
       const chat = c.it.chat;
@@ -784,41 +794,33 @@ export class ChatCards {
     e.dataset.kind = kind; e.dataset.tone = "needs";
     e.style.display = "none"; // until it is placed near the view
     e.setAttribute("role", "region");
-    const r: Rev = { key, kind, chat, goal, card: null, of: null as unknown as BoardItem & Box, n: 0, x: 0, y: 0, w: 0, h: 0, el: e, title, word, body, L: null, lv: -1 };
-    // Too small to read: a press brings it up to reading size (only a press: a pen stroke passing over it does nothing).
-    e.addEventListener("click", (ev) => { if (r.lv === 0) { ev.stopPropagation(); this.opts.look?.(r); } });
+    const r: Rev = { key, kind, chat, goal, card: null, of: null as unknown as BoardItem & Box, n: 0, x: 0, y: 0, w: 0, h: 0, el: e, title, word, body, L: null, on: false };
     // The wheel scrolls what it is over if that can scroll that way, else moves the board; with Ctrl it zooms the board.
     e.addEventListener("wheel", (ev) => { if (ev.ctrlKey || ev.metaKey || !scrolls(ev.target, e, ev.deltaY)) { ev.preventDefault(); this.opts.wheel?.(ev); } }, { passive: false });
     for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) e.addEventListener(t, this.twoFingers, { passive: false });
     return r;
   }
 
-  /** Each review card over the board in the current layer: its box on screen, and whether it is big enough to answer on. */
+  /** Each review card over the board in the current layer: its box on screen, if it is near and big enough to answer on. */
   private placeReviews(where?: (it: BoardItem) => BoardItem) {
     const L = this.L;
     if (!L) return;
     let flip = false;
     for (const r of this.revs.values()) {
       if (r.L !== L) { L.el.append(r.el); r.L = L; }
-      const o = (where ? where(r.of) : r.of) as Box, st = r.el.style, b = this.spot(r.el, { x: r.x + o.x - r.of.x, y: r.y + o.y - r.of.y, w: r.w, h: r.h }, r.lv === -1), { near, S } = b;
-      let { sx, sy, sw, sh } = b;
-      if (!near) { if (r.lv !== -1) { st.display = "none"; r.lv = -1; delete r.el.dataset.lv; flip = true; } continue; }
-      const lv = sw >= REVIEW_READ[0] && sh >= REVIEW_READ[1] ? 1 : 0;
-      if (lv === 0 && (sw < NEEDS_MIN[0] || sh < NEEDS_MIN[1])) { // however far out, it stays big enough to see and press
-        const w = Math.max(sw, NEEDS_MIN[0]), h = Math.max(sh, NEEDS_MIN[1]);
-        sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
-      }
-      st.display = "";
+      const o = (where ? where(r.of) : r.of) as Box, st = r.el.style, b = this.spot(r.el, { x: r.x + o.x - r.of.x, y: r.y + o.y - r.of.y, w: r.w, h: r.h }, !r.on), { sx, sy, sw, sh, S } = b;
+      const on = b.near && reviewReads(r, S.z);
+      if (on !== r.on) { r.on = on; st.display = on ? "" : "none"; flip = true; }
+      if (!on) continue;
       st.transform = b.at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4, CARD_RADIUS).toFixed(1)}px`;
-      if (lv !== r.lv) { r.lv = lv; r.el.dataset.lv = String(lv); flip = true; }
       this.probe.changed = true;
     }
     if (flip) this.emitReviews();
   }
 
-  private emitReviews() { this.opts.reviews?.([...this.revs.values()].filter((r) => r.lv === 1).map((r) => ({ key: r.key, kind: r.kind, chat: r.chat, goal: r.goal, card: r.card, body: r.body }))); }
+  private emitReviews() { this.opts.reviews?.([...this.revs.values()].filter((r) => r.on).map((r) => ({ key: r.key, kind: r.kind, chat: r.chat, goal: r.goal, card: r.card, body: r.body }))); }
 
   /** What a card's words would be drawn from now; the same as last time draws nothing. */
   private sigOf(c: Card, row: Chat | undefined, st: StreamingState | null): string {
@@ -964,6 +966,13 @@ export class ChatCards {
     const open = el("button", "mz-goal-open", "Open goal"); open.type = "button";
     open.addEventListener("click", (ev) => { ev.stopPropagation(); openGoals(f.goal); });
     head.append(chip, meta, open);
+    const ready = g.cards.filter(cardOpen).length;
+    if (ready) { // at any size: its review cards are drawn only once there is room to read them
+      const look = el("button", "mz-goal-chip mz-goal-look", head.dataset.lv === "2" ? `${ready} ready for your look` : `${ready} ready`); look.type = "button";
+      look.title = `${ready} ready for your look`;
+      look.addEventListener("click", (ev) => { ev.stopPropagation(); const r = [...this.revs.values()].find((x) => x.goal === f.goal); if (r) this.opts.look?.(r); });
+      title.after(look);
+    }
 
     // The goal's line, its branches and the end, in board units over the frame (lines stay as thin on screen at any zoom).
     const s = goalLayout(f, g), L = goalLines(s), NS = "http://www.w3.org/2000/svg";

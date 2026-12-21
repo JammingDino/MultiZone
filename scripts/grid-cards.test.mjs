@@ -3,7 +3,7 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inSight, through, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { askReach, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -204,4 +204,21 @@ test("laid out for where the view will be, a card is where the board draws its b
   const layer = { x: 40, y: 90, z: 0.3 }, end = { x: -500, y: 400, z: 0.83 }, onWay = { x: -200, y: 260, z: 0.5 };
   const [a, b] = put(through(layer, onWay), put(through(end, layer), at(end, card))), [x, y] = at(onWay, card);
   assert.ok(Math.abs(a - x) < 1e-9 && Math.abs(b - y) < 1e-9);
+});
+
+test("far out waiting cards grow only as far as halfway to each other, so none covers another's words", () => {
+  const at = (x, y) => ({ x, y, w: 440, h: 320 }), row = [at(0, 0), at(480, 0), at(960, 0), at(960, 360), at(3000, 2000)];
+  for (const z of [0.03, 0.06, 0.12, 0.18, 0.25]) {
+    const drawn = row.map((c) => { const [w, h] = waitingSize(c, row.filter((o) => o !== c), z); return { x: (c.x + 220) * z - w / 2, y: (c.y + 160) * z - h / 2, w, h }; });
+    drawn.forEach((a, i) => { drawn.forEach((b, k) => { if (k > i) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${i} and ${k} at ${z}`); }); assert.ok(a.w >= 440 * z && a.h >= 320 * z, "never smaller than its place"); });
+  }
+  assert.deepEqual(waitingSize(row[4], row.slice(0, 4), 0.06), [96, 40], "one with room is as big as it was");
+});
+
+test("\"N need you\" shows the card with its review card, or the review card alone where both would be too small to answer on", () => {
+  const c = { x: 0, y: 0, w: 440, h: 320 }, r = { x: 464, y: 0, w: 440, h: 340 };
+  assert.deepEqual(askReach(c, [r], 1000, 900), { x: 0, y: 0, w: 904, h: 340 });
+  assert.equal(askReach(c, [r], 500, 900), r, "a narrow pane: the buttons first");
+  assert.ok(reviewReads(r, (500 - 96) / r.w));
+  assert.deepEqual(askReach(c, [], 390, 700), c);
 });

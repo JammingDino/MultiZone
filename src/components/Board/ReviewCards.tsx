@@ -26,7 +26,7 @@ export function ReviewBody({ kind, chat, card, settled }: { kind: ReviewKind; ch
 
 function Question({ chat }: { chat: string }) {
   const q = useApp((s) => s.questionsByChat[chat]?.[0]);
-  return q ? <AskUserCard key={q.id} chatId={q.chatId} questionId={q.id} questions={q.questions} /> : null;
+  return q ? <AskUserCard key={q.id} chatId={q.chatId} questionId={q.id} questions={q.questions} quiet /> : null;
 }
 
 /** The review queue emptied: every change was applied or thrown away. */
