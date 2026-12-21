@@ -29,7 +29,7 @@ function useInView(on: boolean) {
         const { boundingClientRect: b, intersectionRect: v } = all.at(-1)!, room = Math.max(0, b.width - 340);
         const l = v.width ? Math.min(room, v.left - b.left) : 0, r = v.width ? Math.min(room - l, b.right - v.right) : 0;
         e.style.paddingLeft = l > 2 ? `${l + 10}px` : ""; e.style.paddingRight = r > 2 ? `${r + 10}px` : "";
-      }, 90);
+      }, 250);
     }, { threshold: Array.from({ length: 101 }, (_, i) => i / 100) });
     io.observe(e); return () => { io.disconnect(); clearTimeout(t); };
   }, [on]);
