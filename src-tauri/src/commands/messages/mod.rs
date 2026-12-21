@@ -60,26 +60,25 @@ async fn project_instructions_enabled(db: &SqlitePool) -> bool {
         .unwrap_or(true)
 }
 
-/// A whole number from `app_settings`, if set.
-async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+/// A field of `app_settings` as stored; null when unset.
+async fn app_settings_value(db: &SqlitePool, key: &str) -> Value {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
         .fetch_optional(db)
         .await
         .ok()
         .flatten()
         .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_u64()
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v.get(key).cloned()).unwrap_or(Value::Null)
+}
+
+/// A whole number from `app_settings`, if set.
+async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+    app_settings_value(db, key).await.as_u64()
 }
 
 /// A string from `app_settings`, if set.
 pub(crate) async fn app_settings_str(db: &SqlitePool, key: &str) -> Option<String> {
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_str().map(String::from)
+    app_settings_value(db, key).await.as_str().map(String::from)
 }
 
 /// A boolean from `app_settings`, `default` when unset — the agent loop's
@@ -960,6 +959,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // instead — the same call attachments make, and for the same reason:
     // extracting a PDF's own text beats OCR'ing a picture of the page.
     let vision_capable = model_vision_capable(db, model).await;
+    let read_allow = app_settings_value(db, crate::secret_places::SETTING).await;
     let bash_cap = app_settings_u64(db, "bashMaxTimeoutSecs").await;
     let line_numbers = crate::tools::filesystem::line_numbers_on(&zone_config.to_string(), app_flag(db, "readLineNumbers", true).await);
     let Some(obj) = zone_config.as_object_mut() else { return };
@@ -968,6 +968,8 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
         .as_object_mut().map(|fs| fs.insert("line_numbers".to_string(), Value::Bool(line_numbers)));
     obj.insert("vision_capable".to_string(), Value::Bool(vision_capable));
     obj.insert(crate::sandbox::ACTIVE_KEY.to_string(), Value::Bool(on));
+    // Always written, so a zone's own config can't bring one.
+    obj.insert(crate::secret_places::ALLOW_KEY.to_string(), read_allow);
     // The longest `timeout` a bash call may ask for (0.23.3).
     if let Some(secs) = bash_cap {
         obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));

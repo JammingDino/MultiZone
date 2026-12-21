@@ -90,11 +90,17 @@ export function TerminalVisual({
         )}
         {typeof result.sandbox_blocked === "string" && (
           <div className="mt-1 font-sans text-sky-400" data-testid="sandbox-blocked">
-            Blocked by the sandbox
-            {typeof result.sandbox_blocked_path === "string" ? `: could not write to ${result.sandbox_blocked_path}` : ""}.
-            {typeof result.sandbox_allow_folder === "string"
-              ? ` To allow it, allow ${result.sandbox_allow_folder} for this zone (POST /api/zones/:id/sandbox-allow), add it to this chat, or turn the sandbox off for this zone.`
-              : " To allow it, add the folder to this chat or turn the sandbox off for this zone."}
+            {typeof result.sandbox_allow_place === "string" ? (
+              `${typeof result.sandbox_blocked_path === "string" ? `Blocked by the sandbox: could not read ${result.sandbox_blocked_path}` : "This may be the sandbox"}. Commands can't read places with saved keys. To allow this one, add ${result.sandbox_allow_place} in Settings, Runs, Shell sandbox.`
+            ) : (
+              <>
+                Blocked by the sandbox
+                {typeof result.sandbox_blocked_path === "string" ? `: could not write to ${result.sandbox_blocked_path}` : ""}.
+                {typeof result.sandbox_allow_folder === "string"
+                  ? ` To allow it, allow ${result.sandbox_allow_folder} for this zone (POST /api/zones/:id/sandbox-allow), add it to this chat, or turn the sandbox off for this zone.`
+                  : " To allow it, add the folder to this chat or turn the sandbox off for this zone."}
+              </>
+            )}
           </div>
         )}
       </div>

@@ -1642,6 +1642,13 @@ export interface AppSettings {
    */
   shellSandbox: "unattended" | "always" | "off";
   /**
+   * Places with saved keys and passwords a sandboxed command may read all the
+   * same (`~/.aws`, `~/.ssh/id_ed25519`). The rest of the built-in list
+   * (secret_places.rs) stays shut. An agent can't add to it, and it is never
+   * exported or imported.
+   */
+  sandboxReadAllow: string[];
+  /**
    * Your own Google OAuth client (docs/GOOGLE.md): the JSON file Google's
    * console downloads for a "Desktop app" client, or just its client ID.
    * Empty until set; Gmail and Calendar stay off without it.
@@ -2313,6 +2320,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   readLineNumbers: true,
   toolsOnDemand: true,
   shellSandbox: "unattended",
+  sandboxReadAllow: [],
   googleOAuthClient: "",
   googleDrafts: false,
   browserPath: "",

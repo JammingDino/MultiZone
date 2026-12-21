@@ -1569,22 +1569,8 @@ fn closed_page(url: &str) -> Option<String> {
 
 /// Why a resolved path must never be uploaded (credentials, keys, the app's own data), if it must not.
 fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'static str> {
-    let home = home.and_then(|h| h.canonicalize().ok());
-    if let Some(h) = &home {
-        for d in [".ssh", ".aws", ".gnupg", ".config/gcloud", ".config/gh", ".kube", ".docker/config.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
-                  ".cargo/credentials", ".cargo/credentials.toml", "Library/Keychains", "Library/Cookies", "Library/Safari",
-                  "Library/Application Support/Google/Chrome", "Library/Application Support/Chromium", "Library/Application Support/BraveSoftware",
-                  "Library/Application Support/Microsoft Edge", "Library/Application Support/Arc", "Library/Application Support/Firefox",
-                  ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".mozilla"] {
-            let d = h.join(d);
-            // A dotfile manager links the folder, or each file in it, to somewhere else: `real` is that place.
-            if real.starts_with(&d)
-                || d.canonicalize().is_ok_and(|c| real.starts_with(c))
-                || !d.starts_with(h.join("Library")) && std::fs::read_dir(&d).into_iter().flatten().flatten().any(|e| e.path().canonicalize().is_ok_and(|c| real.starts_with(c)))
-            {
-                return Some("a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)");
-            }
-        }
+    if home.is_some_and(|h| crate::secret_places::holding(real, h).is_some()) {
+        return Some("a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)");
     }
     if data.and_then(|d| d.canonicalize().ok()).is_some_and(|d| real.starts_with(d)) || crate::own_data::held().has(real) {
         return Some("inside MultiZone's own data folder");

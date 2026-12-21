@@ -124,6 +124,7 @@ mod updater_token;
 #[cfg(desktop)]
 mod screen_lock;
 mod sandbox;
+mod secret_places;
 mod browser;
 #[cfg(desktop)]
 mod perf;

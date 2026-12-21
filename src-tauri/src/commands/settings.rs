@@ -351,6 +351,10 @@ async fn merge_row(
             )))
         }
     };
+    if let Some(new) = patch.get(crate::secret_places::SETTING).filter(|_| key == "app_settings") {
+        crate::secret_places::check_new(new, merged.get(crate::secret_places::SETTING), &crate::secret_places::home())
+            .map_err(|e| crate::error::AppError::Invalid(format!("nothing was saved: {e}")))?;
+    }
     for (k, v) in patch {
         merged.insert(k, v);
     }

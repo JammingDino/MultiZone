@@ -1,3 +1,4 @@
+import { SandboxPlaces } from "../SandboxPlaces";
 import { useEffect, useState } from "react";
 import { browserProfiles, browserWipeProfile, type KeptBrowserProfile } from "@/lib/tauri";
 import { HelpLink } from "@/components/common/HelpModal";
@@ -463,11 +464,11 @@ export function AgentsTab() {
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
         </div>
       </section>
-      <section data-search="write folders|network|read files">
+      <section data-search="write folders|network|read files|ssh|aws|keys|passwords|credentials|keychain">
         <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           {IS_MAC
-            ? "Commands write only in the project, added folders, temp and tool caches. They can still read files and use the network."
+            ? "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords."
             : "Not on this OS yet: commands run with your normal rights."}
         </p>
         <OptionCards
@@ -479,6 +480,7 @@ export function AgentsTab() {
             ["off", "Off", "Commands run with your normal rights."],
           ]}
         />
+        <SandboxPlaces />
       </section>
       <section data-search="searxng|json|search engines">
         <h3 className="mb-1 text-sm font-medium">Web search</h3>

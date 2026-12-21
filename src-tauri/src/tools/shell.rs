@@ -595,6 +595,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// The three tools that run commands, against a made-up home (T157): a saved key is refused with a message that says
+    /// what to allow, an allowed one is read, and the rest of the home folder still is.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_sandboxed_command_cannot_read_saved_keys_until_the_user_allows_the_place() {
+        let home = crate::secret_places::test_home();
+        let proj = home.join("code/app");
+        let dir = proj.to_str().unwrap();
+        for (allow, place) in [(json!([]), "~/.aws"), (json!(["~/.aws"]), ""), (json!(["~/.netrc"]), "~/.aws")] {
+            let cfg = json!({ crate::sandbox::ACTIVE_KEY: true, crate::secret_places::ALLOW_KEY: allow });
+            let key = home.join(".aws/credentials");
+            let cat = format!("cat '{}'", key.display());
+            let bash = run(&json!({ "command": cat }), &cfg, Some(dir), None).await.unwrap();
+            let code = crate::tools::code_exec::run(&json!({ "language": "python", "code": format!("print(open({:?}).read())", key.to_str().unwrap()) }), &cfg, Some(dir)).await.unwrap();
+            let term = crate::tools::terminal::start_for_test(&cat, &cfg, dir).await;
+            for (tool, out) in [("bash", bash), ("execute_code", code), ("terminal_start", term)] {
+                let v: Value = serde_json::from_str(&out).unwrap();
+                assert_eq!(v["sandbox"], "on", "{tool}: {out}");
+                assert_eq!(out.contains("sk-made-up"), place.is_empty(), "{tool} with {allow}: {out}");
+                if place.is_empty() {
+                    assert!(v.get("sandbox_blocked").is_none(), "{tool}: {out}");
+                } else {
+                    let why = v["sandbox_blocked"].as_str().unwrap_or_else(|| panic!("{tool}: {out}"));
+                    assert!(why.contains("Settings, Runs, Shell sandbox") && why.contains("sandboxReadAllow") && why.contains("can't do this yourself"), "{why}");
+                    assert_eq!((v["sandbox_allow_place"].as_str(), v["sandbox_blocked_path"].as_str()), (Some(place), key.to_str()), "{tool}");
+                }
+            }
+        }
+        let cfg = json!({ crate::sandbox::ACTIVE_KEY: true });
+        let ok = run(&json!({ "command": format!("cat '{0}/.gitconfig' '{0}/.ssh/config' '{0}/code/app/.env'", home.display()) }), &cfg, Some(dir), None).await.unwrap();
+        assert!(ok.contains("finefinefine"), "{ok}");
+    }
+
     /// Off: no sandbox and no note.
     #[cfg(unix)]
     #[tokio::test]

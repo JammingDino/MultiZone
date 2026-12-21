@@ -244,11 +244,31 @@ pub fn seatbelt() -> String {
     PLACES.get().map(seatbelt_for).unwrap_or_default()
 }
 
+/// Text as it stands inside a Seatbelt regular expression.
+pub(crate) fn escape(s: &str) -> String {
+    s.chars().flat_map(|c| (!c.is_alphanumeric() && !"/ -_".contains(c)).then_some('\\').into_iter().chain([c])).collect()
+}
+
+/// Seatbelt rules that keep the folders above (and at) these paths in place: moving one would take what is in it out from
+/// under a rule that goes by name, and `clonefile` copies a whole folder without asking about the files in it.
+pub(crate) fn pin<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
+    let mut out = String::from("(deny file-write-unlink file-clone\n");
+    let mut seen = HashSet::new();
+    for p in paths {
+        for a in p.ancestors().filter(|a| a.parent().is_some()) {
+            if seen.insert(a) {
+                out.push_str(&format!("  (literal {})\n", crate::sandbox::quote(&a.to_string_lossy())));
+            }
+        }
+    }
+    out.push_str(")\n");
+    out
+}
+
 fn seatbelt_for(p: &Places) -> String {
     // Seatbelt sees real paths, in the letter case they have on disk.
-    let esc = |s: &str| s.chars().flat_map(|c| (!c.is_alphanumeric() && !"/ -_".contains(c)).then_some('\\').into_iter().chain([c])).collect::<String>();
-    let re = |d: &Path| esc(&real(d).to_string_lossy());
-    let names = NAMES.map(esc).join("|");
+    let re = |d: &Path| escape(&real(d).to_string_lossy());
+    let names = NAMES.map(escape).join("|");
     let (base, backup) = (re(&p.base), re(&p.backup_dir));
     let mut rules = vec![
         format!("^{base}/(profiles/[^/]+/)?({names})"),
@@ -262,17 +282,9 @@ fn seatbelt_for(p: &Places) -> String {
         out.push_str(&format!("  (regex #\"{r}\")\n"));
     }
     out.push_str(")\n");
-    // Moving a folder above them would take them out from under those names.
-    out.push_str(&format!("(deny file-write-unlink\n  (regex #\"^{base}/profiles(/[^/]+)?$\")\n"));
-    let mut seen = HashSet::new();
-    for d in [&p.base, &p.backup_dir].map(|d| real(d)) {
-        for a in d.ancestors().filter(|a| a.parent().is_some()) {
-            if seen.insert(a.to_path_buf()) {
-                out.push_str(&format!("  (literal {})\n", crate::sandbox::quote(&a.to_string_lossy())));
-            }
-        }
-    }
-    out.push_str(")\n");
+    out.push_str(&format!("(deny file-write-unlink file-clone (regex #\"^{base}/profiles(/[^/]+)?$\"))\n"));
+    let above: Vec<PathBuf> = [&p.base, &p.backup_dir].into_iter().chain(&p.whole).chain(&p.files).map(|d| real(d)).collect();
+    out.push_str(&pin(above.iter().map(PathBuf::as_path)));
     out
 }
 
@@ -379,9 +391,10 @@ mod tests {
         let d = test_folder();
         let out = tempfile::tempdir().unwrap();
         // Everything round it writable, as if the user had allowed the folder above.
-        let profile = crate::sandbox::profile(&[d.parent().unwrap().to_path_buf(), out.path().canonicalize().unwrap()]);
+        let profile = crate::sandbox::profile(&[d.parent().unwrap().to_path_buf(), out.path().canonicalize().unwrap()], &Default::default());
         let sh = |script: &str| {
-            let o = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", script]).current_dir(&d).env("OUT", out.path()).output().unwrap();
+            let o = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", script]).current_dir(&d).env("OUT", out.path())
+                .env("CLONE", "import ctypes,sys,os; sys.exit(ctypes.CDLL(None).clonefile(os.path.realpath(sys.argv[1]).encode(),sys.argv[2].encode(),0) != 0)").output().unwrap();
             (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
         };
         let (ok, text) = sh("cat plans/p.md && echo x > plans/new.md && ls -l multizone.db");
@@ -395,6 +408,9 @@ mod tests {
             "ln -s \"$PWD/multizone.db\" \"$OUT/c\"; cat \"$OUT/c\"", "mv multizone.db \"$OUT/d\" && cat \"$OUT/d\"", "echo x >> multizone.db", "rm multizone.db",
             "cd .. && mv com.multizone.desktop moved && cat moved/multizone.db", "cd .. && mv MultiZone m2 && cat m2/settings-backup.json", "mv profiles p2 && cat p2/w1/multizone.db",
             "mv profiles/w1 w1 && cat w1/multizone.db", "cat /.vol/$(stat -f %d/%i multizone.db)", "cat \"/System/Volumes/Data$PWD/multizone.db\"", "cat browser-profiles/*/Cookies", "mv browser-profiles bp && cat bp/*/Cookies",
+            // One call that copies a whole folder never asks about the files in it (T157).
+            "python3 -c \"$CLONE\" \"$PWD\" \"$OUT/e\" && cat \"$OUT/e/multizone.db\"", "python3 -c \"$CLONE\" \"$PWD/profiles/w1\" \"$OUT/f\" && cat \"$OUT/f/multizone.db\"",
+            "python3 -c \"$CLONE\" \"$PWD/..\" \"$OUT/g\" && cat \"$OUT/g/WebKit/localstorage.sqlite3\"",
         ] {
             let (ok, text) = sh(s);
             assert!(!ok && !text.contains("sk-own-data"), "{s}: {text}");

@@ -1,8 +1,9 @@
 //! The shell sandbox (computer use, phase 1; docs/SANDBOX.md).
 //!
 //! On macOS an agent's `bash` and `execute_code` commands run under
-//! `sandbox-exec` with a Seatbelt profile: they read anything and use the
-//! network, but write only inside the project, the chat's granted folders, the
+//! `sandbox-exec` with a Seatbelt profile: they use the network and read anything
+//! but MultiZone's own key files and the places other programs keep theirs
+//! (`secret_places`), and write only inside the project, the chat's granted folders, the
 //! temp folder and the tool caches a build needs. Children inherit it, so a
 //! build's compiler stays inside too. Other systems have no sandbox yet: the
 //! command runs as before and its result says so, never that it was fenced.
@@ -12,6 +13,7 @@
 //! `unattended` (the default: on for scheduled runs, compete and their
 //! sub-agents, off in ordinary chats), `always` or `off`.
 
+use crate::secret_places;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -148,20 +150,23 @@ pub(crate) fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Allow everything but writing outside `roots`, and reading MultiZone's own files with keys in them.
-pub fn profile(roots: &[PathBuf]) -> String {
+/// Allow everything but writing outside `roots`, and reading the shut places and MultiZone's own files with keys in them.
+pub fn profile(roots: &[PathBuf], shut: &secret_places::Shut) -> String {
     let mut p = String::from("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n");
     for r in roots {
         p.push_str(&format!("  (subpath {})\n", quote(&r.to_string_lossy())));
     }
     p.push_str(")\n");
+    p.push_str(&shut.seatbelt(roots));
     p.push_str(&crate::own_data::seatbelt());
     p
 }
 
 /// The profile for a command run from `project` in a turn with this config. Err is the refusal to answer instead (nothing ran).
 pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String, String> {
-    if let Some(why) = crate::own_data::refuse_sandbox() {
+    let own = secret_places::home();
+    let shut = secret_places::shut(&own, &secret_places::allowed(zone_config, &own));
+    if let Some(why) = crate::own_data::refuse_sandbox().or_else(|| shut.refuse(&own)) {
         return Err(json!({ "error": why, "error_kind": "denied" }).to_string());
     }
     let granted: Vec<String> = zone_config
@@ -172,7 +177,7 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String,
     let allowed = allowed_folders(zone_config);
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"));
     let granted: Vec<String> = granted.into_iter().chain(allowed).collect();
-    Ok(profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir())))
+    Ok(profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()), &shut))
 }
 
 /// The zone's allowed folders, minus any that fail [`check_folder`] (one saved
@@ -274,24 +279,52 @@ pub fn folder_to_allow(path: &str, home: &Path) -> Option<String> {
 /// (bound back at the same path) and the interop socket is hidden, then back to
 /// the user with no new privileges. `inner` is what runs after, e.g. `["bash"]`.
 /// Not run anywhere but a Windows machine with WSL2 (see docs/SANDBOX.md).
-pub fn wsl_args(project: Option<&str>, uid: u32, gid: u32, inner: &[&str]) -> Vec<String> {
-    const SCRIPT: &str = r#"set -e
-U=$1; G=$2; P=$3; shift 3
+///
+/// Places with saved keys in the Linux home (`secret_places`) are covered too: a
+/// file by an unreadable one, a folder by a read-only one holding only what is
+/// no secret or was allowed.
+pub fn wsl_args(project: Option<&str>, uid: u32, gid: u32, (shut, allow): &(String, String), inner: &[&str]) -> Vec<String> {
+    let mut a: Vec<String> = ["-u", "root", "-e", "unshare", "--mount", "--propagation", "private", "--", "bash", "-c", WSL_SCRIPT, "mz"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    a.extend([uid.to_string(), gid.to_string(), project.and_then(wsl_path).unwrap_or_default(), shut.clone(), allow.clone()]);
+    a.extend(inner.iter().map(|s| s.to_string()));
+    a
+}
+
+const WSL_SCRIPT: &str = r#"set -e
+U=$1; G=$2; P=$3; S=$4; A=$5; shift 5
+H=$(getent passwd "$U" | cut -d: -f6)
+E=/run/mz-shut
+mkdir -p "$E"; mount -t tmpfs -o size=8m,mode=755 tmpfs "$E"
+: > "$E/file"; chmod 000 "$E/file"
+hide() { case "$1" in /dev/*) ;; *) if [ -f "$1" ]; then mount --bind "$E/file" "$1"; fi ;; esac; }
+open() { while IFS= read -r a; do if [ -n "$a" ] && [ "$1" = "$a" ]; then return 0; fi; done <<< "$A"; return 1; }
+n=0
+while IFS= read -r p; do
+  q=$(readlink -f "$H/$p") || continue
+  case "$H/" in "$q"/*) continue ;; esac
+  if [ ! -d "$q" ]; then hide "$q"; continue; fi
+  n=$((n+1)); d="$E/$n"; mkdir "$d"
+  while IFS= read -r f; do
+    b=${f##*/}; keep=
+    case "$p/$b" in
+      .ssh/config|.ssh/config.d|.ssh/conf.d|.ssh/known_hosts*|.ssh/allowed_signers|.ssh/authorized_keys|.ssh/*.pub) keep=1 ;;
+      .gnupg/*.conf|.gnupg/pubring.kbx|.gnupg/pubring.gpg|.gnupg/trustdb.gpg|.gnupg/public-keys.d) keep=1 ;;
+    esac
+    if open "$p/$b"; then keep=1; fi
+    if [ -n "$keep" ]; then cp -rpL "$f" "$d/$b"; elif [ -L "$f" ]; then hide "$(readlink -f "$f")"; fi
+  done < <(find "$q" -mindepth 1 -maxdepth 1)
+  chown "$U:$G" "$d"; chmod 700 "$d"
+  mount --bind "$d" "$q"; mount -o remount,bind,ro "$q"
+done <<< "$S"
 if [ -n "$P" ]; then mkdir -p /run/mz-proj; mount --bind "$P" /run/mz-proj; fi
 for d in /mnt/?; do [ -d "$d" ] && mount -t tmpfs -o size=1m tmpfs "$d"; done
 [ -d /run/WSL ] && mount -t tmpfs -o size=1m tmpfs /run/WSL
 if [ -n "$P" ]; then mkdir -p "$P"; mount --bind /run/mz-proj "$P"; fi
 for d in /mnt/?; do [ -d "$d" ] && mount -o remount,ro "$d"; done
-H=$(getent passwd "$U" | cut -d: -f6)
 exec setpriv --reuid="$U" --regid="$G" --init-groups --no-new-privs env HOME="$H" "$@""#;
-    let mut a: Vec<String> = ["-u", "root", "-e", "unshare", "--mount", "--propagation", "private", "--", "bash", "-c", SCRIPT, "mz"]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    a.extend([uid.to_string(), gid.to_string(), project.and_then(wsl_path).unwrap_or_default()]);
-    a.extend(inner.iter().map(|s| s.to_string()));
-    a
-}
 
 /// `C:\Users\me\app` as WSL sees it: `/mnt/c/Users/me/app`. None for anything else.
 pub fn wsl_path(win: &str) -> Option<String> {
@@ -316,6 +349,15 @@ pub fn wrap(prog: &str, args: &[String], profile: &str) -> (String, Vec<String>)
     ("/usr/bin/sandbox-exec".to_string(), a)
 }
 
+/// What to do about a place a sandboxed command may not read.
+pub(crate) fn read_blocked(what: &str, allow: &str) -> String {
+    format!(
+        "{what} Do not try to get round it. If the work needs it, ask the user to allow that one place: Settings, Runs, Shell sandbox, \"Places with keys that \
+         commands may read\", add {allow} (or PATCH /api/settings/app_settings with {{\"sandboxReadAllow\": [\"{allow}\"]}} next to what is already in the list; you \
+         can't do this yourself). It counts from their next message, and for terminals opened after it."
+    )
+}
+
 /// Tell the model, and the tool card, how the command ran.
 pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
     if !wanted {
@@ -324,19 +366,31 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
     if !AVAILABLE {
         v["sandbox"] = json!("unavailable");
         v["sandbox_note"] = json!(
-            "The shell sandbox is not available on this OS yet: this command ran with the user's normal rights, unsandboxed."
+            "The shell sandbox is not available on this OS yet: this command ran with the user's normal rights, unsandboxed: it could write anywhere and read any file the user can, saved keys and passwords included."
         );
         return;
     }
     v["sandbox"] = json!("on");
     v["sandbox_tools"] = json!(wrapped_tools());
     // Whatever the exit code: a script's last line can succeed after a refused write.
-    let refused = ["stderr", "stdout", "output"]
-        .iter()
-        .filter_map(|k| v.get(*k).and_then(Value::as_str))
-        .any(|t| t.to_lowercase().contains("operation not permitted"));
+    let text = ["stderr", "stdout", "output"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
+    let own = secret_places::home();
+    let (reads, rest): (Vec<_>, Vec<_>) = text.lines().map(|l| (l, secret_places::refused_read(l, &own))).partition(|(_, r)| r.is_some());
+    if let Some(r) = reads.into_iter().find_map(|(_, r)| r) {
+        v["sandbox_blocked"] = json!(read_blocked(&format!("Blocked by the shell sandbox: {} was not read, because sandboxed commands are kept out of places with saved keys and passwords.", r.path), &r.allow));
+        v["sandbox_blocked_path"] = json!(r.path);
+        v["sandbox_allow_place"] = json!(r.allow);
+        return;
+    }
+    let text = rest.into_iter().map(|(l, _)| l).collect::<Vec<_>>().join("\n");
+    let refused = text.to_lowercase().contains("operation not permitted");
+    if !refused {
+        if let Some((place, why)) = secret_places::sign_in_hint(&text) {
+            v["sandbox_blocked"] = json!(read_blocked(&format!("This may be the shell sandbox: sandboxed commands can't read {place}, unless the user has allowed it, and {why}."), place));
+            v["sandbox_allow_place"] = json!(place);
+        }
+    }
     if refused {
-        let text = ["stderr", "stdout", "output"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let path = blocked_path(&text);
         let folder = path.as_deref().and_then(|p| folder_to_allow(p, &home));
@@ -351,7 +405,7 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
         v["sandbox_blocked"] = json!(format!(
             "Blocked by the shell sandbox: a write{what} was refused (\"Operation not permitted\"). A sandboxed command may write only \
              inside the project folder{place}, folders added to this chat or allowed for this zone, the temp folder and tool caches \
-             (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and similar); it can read anywhere and use the network. Do not try to get \
+             (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and similar); it can use the network and read anything but places with saved keys and passwords (~/.ssh, ~/.aws, keychains, browser profiles). Do not try to get \
              round it. {how} Or the user can turn the shell sandbox off for this zone (Zones, Behaviour) or in Settings, Runs."
         ));
         if let Some(p) = path {
@@ -401,7 +455,7 @@ mod tests {
     fn the_profile_allows_the_project_and_caches_but_not_home() {
         let home = Path::new("/Users/someone");
         let roots = writable_roots(Some(Path::new("/Users/someone/code/app")), &[], home, Path::new("/var/folders/ab/xyz/T"));
-        let p = profile(&roots);
+        let p = profile(&roots, &Default::default());
         assert!(p.contains("(deny file-write*)"), "{p}");
         assert!(p.contains("(subpath \"/Users/someone/code/app\")"), "{p}");
         assert!(p.contains("(subpath \"/Users/someone/.cargo\")"), "{p}");
@@ -413,7 +467,7 @@ mod tests {
     #[test]
     fn paths_are_escaped() {
         let roots = vec![PathBuf::from("/tmp/a \"b\" \\c")];
-        let p = profile(&roots);
+        let p = profile(&roots, &Default::default());
         assert!(p.contains(r#"(subpath "/tmp/a \"b\" \\c")"#), "{p}");
     }
 
@@ -503,14 +557,56 @@ mod tests {
         assert_eq!(wsl_path(r"C:\Users\me\app").as_deref(), Some("/mnt/c/Users/me/app"));
         assert_eq!(wsl_path(r"D:\").as_deref(), Some("/mnt/d"));
         assert_eq!(wsl_path("/home/me"), None);
-        let a = wsl_args(Some(r"C:\Users\me\app"), 1000, 1001, &["bash", "-c", "ls"]);
+        let shut = (".ssh\n.aws".to_string(), String::new());
+        let a = wsl_args(Some(r"C:\Users\me\app"), 1000, 1001, &shut, &["bash", "-c", "ls"]);
         assert_eq!(&a[..4], ["-u", "root", "-e", "unshare"]);
         let n = a.len();
-        assert_eq!(&a[n - 6..], ["1000", "1001", "/mnt/c/Users/me/app", "bash", "-c", "ls"]);
+        assert_eq!(&a[n - 8..], ["1000", "1001", "/mnt/c/Users/me/app", ".ssh\n.aws", "", "bash", "-c", "ls"]);
         let script = &a[10];
         assert!(script.contains("mount -t tmpfs") && script.contains("remount,ro") && script.contains("--no-new-privs"), "{script}");
         assert!(script.contains("/run/WSL"), "interop hidden: {script}");
-        let none = wsl_args(None, 1, 2, &["bash"]);
-        assert_eq!(none[none.len() - 2], "", "no project: no drive is mounted back");
+        let none = wsl_args(None, 1, 2, &shut, &["bash"]);
+        assert_eq!(none[none.len() - 4], "", "no project: no drive is mounted back");
+    }
+
+    /// The part of the WSL script that covers the places, run with `mount` and friends replaced by ones that act on a made-up home.
+    /// It shows what is covered and what is kept, not that Linux does as it is told: that needs a Windows machine.
+    #[cfg(unix)]
+    #[test]
+    fn the_wsl_fence_covers_the_places_and_keeps_what_is_no_secret() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap();
+        let home = root.join("me");
+        for f in [".ssh/id_a", ".ssh/id_b", ".ssh/config", ".ssh/id_a.pub", ".ssh/known_hosts", ".aws/credentials", ".npmrc", ".zshrc", "dots/token", "dots/kube/config"] {
+            let p = home.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        std::os::unix::fs::symlink(home.join("dots/token"), home.join(".aws/linked")).unwrap();
+        std::os::unix::fs::symlink(home.join("dots/kube"), home.join(".kube")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", home.join(".netrc")).unwrap();
+        let bin = root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let tool = |n: &str, body: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(bin.join(n), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(bin.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        tool("mount", &format!("echo \"$@\" >> '{}'", root.join("mounts").display()));
+        tool("getent", &format!("echo 'me:x:1:1::{}:/bin/sh'", home.display()));
+        tool("chown", "");
+        tool("setpriv", "echo ran");
+        let (shut, allow) = secret_places::for_wsl(&[home.join(".ssh/id_b"), home.join(".npmrc")], &home);
+        let script = WSL_SCRIPT.replace("/run/", &format!("{}/", root.display()));
+        let o = std::process::Command::new("bash").args(["-c", &script, "mz", "1", "1", "", &shut, &allow, "bash"])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())).output().unwrap();
+        assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).contains("ran"), "{}", String::from_utf8_lossy(&o.stderr));
+        let mounts = std::fs::read_to_string(root.join("mounts")).unwrap();
+        let over = |f: &str| mounts.lines().find(|l| l.starts_with("--bind") && l.ends_with(&format!(" {}", home.join(f).display()))).map(|l| PathBuf::from(l.split(' ').nth(1).unwrap()));
+        let kept = |f: &str| { let mut n: Vec<_> = std::fs::read_dir(over(f).unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); n.sort(); n };
+        assert_eq!(kept(".ssh"), ["config", "id_a.pub", "id_b", "known_hosts"], "the allowed key and no other");
+        assert!(kept(".aws").is_empty() && kept("dots/kube").is_empty());
+        assert!(over("dots/token").is_some_and(|p| p.ends_with("mz-shut/file")), "where a link in a place leads: {mounts}");
+        assert!(over(".npmrc").is_none() && over(".zshrc").is_none() && !mounts.contains("/dev/null"), "{mounts}");
     }
 }
