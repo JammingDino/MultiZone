@@ -346,6 +346,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const railRef = useRef<HTMLDivElement>(null);
   const flyHold = useRef(0); // a held rail button opens its flyout (420 ms, as the original)
   const flyHeld = useRef(false);
+  /** A chat let go over the board from the sidebar (`mz-chat-drop`). */
+  const dropRef = useRef<(e: Event) => void>(() => {});
   /** A pen or finger held still where it landed: the menu's ring fills, then the menu opens under the press (`slide`). */
   const holdMenu = useRef<{ x: number; y: number; t0: number; delay: number; id: number; slop: number; timer: number } | null>(null);
   /** Where a mouse or pen hovers with the eraser out, for its ring. */
@@ -1492,7 +1494,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     cards.current = c;
     redraw();
     // A chat dragged in from the sidebar lands as a card where it is let go.
-    const el = wrapRef.current, drop = (e: Event) => { const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail; const [x, y] = board(at({ clientX: d.x, clientY: d.y })); putChat(d.chat, x - 220, y - 30); };
+    const el = wrapRef.current, drop = (e: Event) => dropRef.current(e);
     el?.addEventListener("mz-chat-drop", drop);
     return () => { el?.removeEventListener("mz-chat-drop", drop); c.destroy(); cards.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
@@ -1654,6 +1656,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     commit([...strokes.current, card]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     setNote(`Put "${useApp.getState().chats.find((c) => c.id === chat)?.title || "the chat"}" on the board`);
+  };
+  dropRef.current = (e) => {
+    const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail, [x, y] = board(at({ clientX: d.x, clientY: d.y }));
+    putChat(d.chat, x - 220, y - 30);
+    seeNew({ x: x - 220, y: y - 30, w: 440, h: 320 }, true);
   };
   /** Puts goal `goal` on the board in detail with its top-left at (x, y): a frame of its lead and sub-agents. */
   const putGoal = (g: GoalSummary, x: number, y: number) => {
