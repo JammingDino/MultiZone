@@ -60,6 +60,10 @@ import { BoardInfo } from "./BoardInfo";
 import { ChatStarter } from "./ChatStarter";
 import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handover";
 import { handoverParts } from "@/components/Chat/Handover";
+import { setBoardBack } from "@/lib/boardBack";
+import { syncEmptyFills } from "./emptyFills";
+import { PlaceBar, GoalSheet, NeedsSheet } from "./PhoneSheets";
+import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
 import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
@@ -119,6 +123,7 @@ const COLOURS_DARK = PEN_COLOURS_DARK;
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
 const SAVE_MS = 40; // a change is saved this soon, however fast the next follows; a board slow to save waits 20 times as long as its saves take
 const SAVE_MAX = 500; // and never longer, nor put off longer while the pen is down: what a kill of the app can take is this and the save under way
+const HOP_TOP = 120, HOP_BOTTOM = 200; // a phone: what the bars cover at the top and bottom of the board, so a place fits in between
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
@@ -196,6 +201,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
+  const emptyHost = useRef<HTMLDivElement>(null);
   const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
   const [cardRows, setCardRows] = useState<CardRow[]>([]);
   const goalRows = useRef<GoalSummary[]>([]); // for "Put a goal here…"
@@ -215,6 +221,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
   const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
+  const [hop, setHop] = useState(0), [goalSheet, setGoalSheet] = useState<string | null>(null), [needSheet, setNeedSheet] = useState<{ chat: string; title: string } | null>(null); // a phone: where the hop bar is, the goal list, the approval screen
   const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
   const [reviewCards, setReviewCards] = useState<ReviewCard[]>([]); // review cards big enough to answer on (portals below)
   const [chatList, setChatList] = useState(false); // the phone's list of the board's chats
@@ -280,6 +287,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [narrow, setNarrow] = useState(false), [tight, setTight] = useState(false), [compact, setCompact] = useState(false), [inRow, setInRow] = useState(true); // phone width; the zoom bar and the page strip share a line only cut short; each has a line of its own
   /** No mouse or trackpad: a tablet, a phone, or a laptop with its keyboard folded away, which changes while a board is open. */
   const [coarse, setCoarse] = useState(false);
+  const places = narrow && window.matchMedia("(max-width: 640px)").matches ? placesOf(strokes.current) : []; // a phone, not a narrow pane on a computer
   const [moreOpen, setMoreOpen] = useState(false);
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
@@ -614,6 +622,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (cursors.current.size) paintCursors(ctx, dpr, v, cursors.current.values(), shown, cur.current ? pagesRef.current[cur.current]?.id ?? null : null, where);
     syncMath(ink, shown, v, carry);
+    if (emptyHost.current) syncEmptyFills(emptyHost.current, shown, v);
     if (cards.current) { // a card in the hand follows it now; the rest are laid out once the view is still
       const held = carry ? new Set<BoardItem>([...carry.ids].map((i) => shown[i]!).filter((it) => it?.t === "chat" || it?.t === "goal")) : null;
       const to = held?.size ? toOf(carry!) : null, follow = (it: BoardItem): BoardItem => { // a goal frame's cards go with it
@@ -1001,6 +1010,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => {
     let alive = true;
     closed.current = false;
+    let hadView: boolean | null = null; // whether this device kept a view of the board: a phone's first look starts at the first thing on it
     const load = () =>
       api.getBoard(boardId).then((b) => {
         if (!alive) return;
@@ -1015,10 +1025,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
         brought.current.clear();
         if (!viewRestored.current) { // the first load: each page's view as it was left last time
           viewRestored.current = true;
+          hadView = false;
           try {
             const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
             pagesRef.current.forEach((pg, i) => { if (ok(kept[pg.id])) views.current[i] = kept[pg.id]; });
-            if (views.current[cur.current]) view.current = views.current[cur.current];
+            if (views.current[cur.current]) { view.current = views.current[cur.current]; hadView = true; }
           } catch { /* nothing kept, or private window */ }
         }
         noteMeta(b);
@@ -1036,6 +1047,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
           live.current!.save();
         }
         setState("ready");
+        if (hadView === false && window.matchMedia("(max-width: 640px)").matches) { // a phone opening a board it has not seen: at the first thing, at reading size, not the whole board at a few percent
+          const ps = placesOf(strokes.current), first = ps.find((p) => p.kind !== "goal") ?? ps[0], cv = canvasRef.current;
+          if (first && cv) { view.current = first.kind === "goal" ? fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 1) : placeView(first, cv.clientWidth, cv.clientHeight, HOP_TOP, HOP_BOTTOM); setHop(ps.indexOf(first)); }
+        }
+        hadView = true;
         redraw();
         if (!b.joined?.ended) void bringBack(true);
       }).catch((e) => alive && setState(plainError(e)));
@@ -1476,11 +1492,25 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     return out;
   };
+  const hopTo = (i: number) => {
+    const p = places[i], cv = canvasRef.current;
+    if (!p || !cv) return;
+    setHop(i);
+    if (p.kind === "goal" && p.item.t === "goal") setGoalSheet(p.item.goal);
+    else go(placeView(p, cv.clientWidth, cv.clientHeight, HOP_TOP, HOP_BOTTOM), 110);
+  };
+  const placeName = (p: (typeof places)[number]) => {
+    const it = p.item;
+    if (it.t === "chat") return cardRows.find((r) => r.key === cards.current?.keyOf(it))?.title || "Chat";
+    if (it.t === "widget") return ({ chats: "Chat list", needs: "Needs you", spend: "Today's spend", goal: "Goal progress" } as Record<string, string>)[it.kind] ?? "Widget";
+    return it.t === "window" ? windowOf(it.tab)?.name ?? "Window" : it.t === "auto" ? "Automation" : "Goal";
+  };
   /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
-  const openChat = (chat: string) => { markSeen(chat); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
+  const openChat = (chat: string) => { markSeen(chat); if (window.matchMedia("(max-width: 640px)").matches) setBoardBack(boardId); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
   /** Opens a window's tab: beside the board, or full screen on a phone. A workspace section opens about its chat. */
   const openWindowTab = (tab: string, chat: string) => {
     const s = useApp.getState(), sec = sectionOf(tab), phone = window.matchMedia("(max-width: 640px)").matches;
+    if (phone) setBoardBack(boardId);
     if (sec) { if (chat) void s.setActiveChat(chat, phone ? "tab" : "right").then(() => window.setTimeout(() => useApp.getState().focusWorkspace(sec as Section), 250)); return; } // once the chat is in front (a phone's drawer opens over it)
     if (tab === "@settings:automations") { useApp.setState({ settingsTab: "automations" }); s.openSettings(); return; }
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
@@ -1530,6 +1560,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
     const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0)) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it
     const key = card && cards.current?.keyOf(card);
+    if (!key && phone && hit?.t === "goal") { setGoalSheet(hit.goal); return; } // a goal frame is too small to read: its list
     if (!key) return;
     if (phone && (tool === "pen" || tool === "highlighter")) dropDots(strokes.current.indexOf(card.t === "chat" ? card.sub?.of ?? card : card), 1);
     enterKey(key);
@@ -3650,6 +3681,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
       <div ref={cardsHost} className="mz-gc-host" />
+      <div ref={emptyHost} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
       {liveCards.map((l) => createPortal( // the real chat in each card that has one ready; Esc gives the keys back (and glides back)
         <div className="mz-gc-live-in" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !layerOpen()) { e.preventDefault(); e.stopPropagation(); leaveCard(true); } }}>
@@ -3671,9 +3703,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
           {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? (needs.length === 1 ? "1 needs you" : `${needs.length} need you`) : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
         </button>
       )}
+      {places.length > 0 && !present && <PlaceBar i={Math.min(hop, places.length - 1)} n={places.length} name={placeName(places[Math.min(hop, places.length - 1)]!)} onHop={(d) => hopTo((hop + d + places.length) % places.length)}
+        onAll={() => { const cv = canvasRef.current; if (cv) go(fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 2)); }} />}
+      {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
+      {needSheet && <NeedsSheet chat={needSheet.chat} title={needSheet.title} onClose={() => setNeedSheet(null)} onOpen={() => { const c = needSheet.chat; setNeedSheet(null); openChat(c); }} />}
       {chatList && narrow && (() => { // needs you, working, the rest; a tap opens the chat full screen, Back comes back here
         const g = chatsByState(cardRows), row = (r: CardRow) => (
-          <button key={r.key} type="button" data-state={r.state} className="mz-gc-row" onClick={() => { setChatList(false); if (r.chat && r.state !== "gone") openChat(r.chat); else setNote(r.state === "gone" ? (phoneStandalone() ? "This chat is on your computer" : "This chat was deleted") : "A private chat: only its owner can open it"); }}>
+          <button key={r.key} type="button" data-state={r.state} className="mz-gc-row" onClick={() => { setChatList(false); if (r.chat && r.state === "needs" && (useApp.getState().pendingApprovalByChat[r.chat]?.length || useApp.getState().questionsByChat[r.chat]?.length)) setNeedSheet({ chat: r.chat, title: r.title }); else if (r.chat && r.state !== "gone") openChat(r.chat); else setNote(r.state === "gone" ? (phoneStandalone() ? "This chat is on your computer" : "This chat was deleted") : "A private chat: only its owner can open it"); }}>
             <span aria-hidden className="mz-gc-dot" /><span className="mz-gc-row-title">{r.title}</span><span className="mz-gc-row-word">{r.word}</span>
           </button>
         );

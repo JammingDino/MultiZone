@@ -1,6 +1,6 @@
 import { phoneStandalone } from "@/lib/remote/phone";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
+import { ChevronLeft, ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useIsNarrow } from "@/lib/useIsNarrow";
@@ -14,7 +14,8 @@ import { TaskPanel } from "@/components/Chat/TaskPanel";
 import { PlanReview } from "@/components/Chat/PlanReview";
 import { approveAndRun, keepPlanning } from "@/components/Chat/PlanStrip";
 import { CodeSpans } from "@/components/common/CodeSpans";
-import { openBeside, planTab } from "@/lib/tabLayout";
+import { activate, boardTab, groupOf, openBeside, planTab } from "@/lib/tabLayout";
+import { setBoardBack, useBoardBack } from "@/lib/boardBack";
 import type { Plan, PlanEntry } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
 import { ReviewQueue, useReviewSection } from "@/components/Chat/ReviewQueue";
@@ -82,7 +83,7 @@ export function WorkspacePanel() {
           onClick={() => setOpen(false)}
         />
         <aside
-          className={`absolute inset-y-0 right-0 z-40 flex w-[min(92vw,380px)] flex-col border-l border-[var(--color-border)] bg-[var(--color-panel)] shadow-xl transition-transform duration-200 ease-in-out ${
+          className={`absolute inset-y-0 right-0 z-40 flex w-full flex-col border-l border-[var(--color-border)] bg-[var(--color-panel)] shadow-xl transition-transform duration-200 ease-in-out ${
             shown ? "translate-x-0" : "translate-x-full"
           }`}
           // Solid over the chat, as the sidebar's drawer (App.tsx).
@@ -144,6 +145,7 @@ function useStudyProject(chatId: string) {
 }
 
 function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void }) {
+  const back = useBoardBack();
   const pendingPlan = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
 
@@ -177,6 +179,12 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-border)] px-3">
+        {back && ( // a window opened from a board: the way back is the first thing in the header
+          <button type="button" aria-label="Back to the board" className="-ml-1 flex h-11 items-center gap-0.5 rounded-md pr-2 text-sm font-semibold text-[var(--color-accent)]"
+            onClick={() => { const t = boardTab(back); setBoardBack(null); onClose(); useApp.getState().updateTabLayout((l) => { const g = groupOf(l, t); return g ? activate(l, g.id, t) : l; }); }}>
+            <ChevronLeft size={18} />Board
+          </button>
+        )}
         <span className="text-xs font-medium text-[var(--color-text)]">Workspace</span>
         <button
           onClick={onClose}

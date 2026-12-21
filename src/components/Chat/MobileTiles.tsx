@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
-import { Flag, GraduationCap, Library, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
+import { ChevronLeft, Flag, GraduationCap, Library, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
 import { useApp } from "@/store/app";
-import { EVERYTHING_TAB, HOME_TAB, activate, boardOf, goalOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
+import { useBoardBack, setBoardBack } from "@/lib/boardBack";
+import { EVERYTHING_TAB, HOME_TAB, activate, boardOf, boardTab, goalOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
 import { phonePane } from "@/lib/mobileLayout";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
@@ -29,6 +30,9 @@ export function MobileTiles({ renderTab, renderBar }: {
   // forward on a wide window.
   const { tabs, active } = phonePane(layout);
   const bar = renderBar(active);
+
+  const back = useBoardBack(), backTab = back ? boardTab(back) : null; // opened from a board: its way back
+  useEffect(() => { if (backTab && (active === backTab || !groupOf(layout, backTab))) setBoardBack(null); }, [active, backTab, layout]);
 
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -61,6 +65,11 @@ export function MobileTiles({ renderTab, renderBar }: {
           >
             <Menu size={18} />
           </button>
+          {backTab && active !== backTab && (
+            <button onClick={() => { setBoardBack(null); select(backTab); }} aria-label="Back to the board" className="mz-tap flex shrink-0 items-center gap-0.5 rounded-md pl-1 pr-2.5 text-sm font-semibold text-[var(--color-accent)]">
+              <ChevronLeft size={18} />Board
+            </button>
+          )}
           <div ref={strip} role="group" aria-label="Open tabs" className="mz-phone-tabs flex min-w-0 flex-1 overflow-x-auto">
             {(tabs.length ? tabs : [HOME_TAB]).map((tab) => (
               <PhoneTab
