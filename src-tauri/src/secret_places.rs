@@ -3,7 +3,7 @@
 //!
 //! One list, used by the macOS shell sandbox ([`Shut::seatbelt`]), the WSL fence (`sandbox::wsl_args`) and the agent
 //! browser's uploads and `file:` pages. The user allows one place with the app setting `sandboxReadAllow`; an agent
-//! can't (`api::routes::agent_settings_check`).
+//! can't (`api::routes::agent_settings_check`). Agents' own tools ask, or are refused, by the same list (`key_guard`).
 
 use crate::own_data::real;
 use crate::sandbox::quote;
@@ -357,7 +357,7 @@ pub fn test_home() -> PathBuf {
 }
 
 #[cfg(test)]
-fn fill(home: &Path) {
+pub(crate) fn fill(home: &Path) {
     for (f, text) in SECRET.iter().map(|f| (*f, "sk-made-up")).chain(OPEN.iter().map(|f| (*f, "fine"))) {
         let p = home.join(f);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

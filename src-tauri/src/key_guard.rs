@@ -13,6 +13,8 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// The paths the user said yes to for this one call. In the call's own copy of the zone config; the turn's never has one.
 pub const APPROVED_KEY: &str = "saved_keys_approved";
@@ -49,6 +51,8 @@ pub struct Guard {
     home: PathBuf,
     places: Vec<Place>,
     allow: Vec<PathBuf>,
+    /// Every file straight in a place, by what it is on disk, with its place. Looked up for the first file with a second name.
+    files: OnceLock<Vec<(Id, PathBuf, usize)>>,
 }
 
 fn listed(v: Option<&Value>) -> Vec<PathBuf> {
@@ -57,13 +61,16 @@ fn listed(v: Option<&Value>) -> Vec<PathBuf> {
 
 impl Guard {
     pub fn new(zone_config: &Value) -> Self {
-        let home = secret_places::home();
+        Self::at(secret_places::home(), zone_config)
+    }
+
+    fn at(home: PathBuf, zone_config: &Value) -> Self {
         // A file the user handed the chat is their yes to that file; a folder is not one to every key in it.
         let handed = listed(zone_config.pointer("/file_system/granted_roots")).into_iter().filter(|p| p.is_file());
         let allowed = secret_places::resolved(&secret_places::allowed(zone_config, &home), &home).into_iter().map(|(_, to)| to);
         let allow = allowed.chain(listed(zone_config.get(APPROVED_KEY)).into_iter().chain(handed).map(|p| real(&p))).collect();
         let places = secret_places::places(&home).into_iter().map(|p| Place { real: real(&p), id: id(&p), links: links(&p, &home), name: p }).collect();
-        Self { home, places, allow }
+        Self { home, places, allow, files: OnceLock::new() }
     }
 
     fn open(&self, at: &Path) -> bool {
@@ -94,9 +101,12 @@ impl Guard {
         if !secret_places::second_name(to, &self.home) {
             return None;
         }
-        let i = id(to);
-        let is = |p: &Place, e: &PathBuf| id(e) == i && !self.open(&real(e)) && !e.file_name().is_some_and(|n| is_public(&p.name, &n.to_string_lossy()));
-        self.places.iter().find(|p| entries(&p.name, &self.home).iter().chain([&p.name]).any(|e| is(p, e))).map(|p| p.name.as_path())
+        let all = || self.places.iter().enumerate().flat_map(|(n, p)| {
+            let secret = |e: &PathBuf| !e.strip_prefix(&p.name).is_ok_and(|n| is_public(&p.name, &n.to_string_lossy()));
+            entries(&p.name, &self.home).into_iter().chain([p.name.clone()]).filter(secret).filter_map(move |e| Some((id(&e)?, e, n)))
+        }).collect();
+        let i = id(to)?;
+        self.files.get_or_init(all).iter().find(|(is, e, _)| *is == i && !self.open(&real(e))).map(|(_, _, n)| self.places[*n].name.as_path())
     }
 
     /// Is there a shut place somewhere below this folder?
@@ -109,6 +119,12 @@ impl Guard {
     /// Would an agent given this folder reach the shut places: is it the home folder, above that, or above one of them?
     fn too_wide(&self, dir: &Path) -> bool {
         real(&self.home).starts_with(real(dir)) || self.above_one(dir)
+    }
+
+    /// Which files under `root` a search of it passes over. Below no place, only a link or a second name can lead into one.
+    pub fn passes_over<'a>(&'a self, root: &Path) -> impl Fn(&Path) -> bool + 'a {
+        let near = self.above_one(root) || self.holding(root, false).is_some();
+        move |f| (near || f.is_symlink() || secret_places::second_name(f, &self.home)) && self.holding(f, false).is_some()
     }
 
     fn key(&self, path: &Path, place: &Path) -> Need {
@@ -125,7 +141,16 @@ impl Guard {
 
 /// Files an agent can't open by any tool that has no user to ask: what is read on its behalf without its asking.
 pub fn shut(path: &Path) -> bool {
-    Guard::new(&Value::Null).holding(path, false).is_some()
+    // An index or a skill list asks about thousands of files in a row: the places are looked up once a second, the path each time.
+    static LAST: Mutex<Option<(Instant, Arc<Guard>)>> = Mutex::new(None);
+    let guard = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        match &*last {
+            Some((at, g)) if at.elapsed() < Duration::from_secs(1) => g.clone(),
+            _ => last.insert((Instant::now(), Arc::new(Guard::new(&Value::Null)))).1.clone(),
+        }
+    };
+    guard.holding(path, false).is_some()
 }
 
 /// Why a whole folder may not be copied for agents to work in.
@@ -354,13 +379,15 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_key_is_known_by_any_other_name() {
-        let home = test_home();
+        // Its own home: a hard link to a key turns the sandbox off for every other test on the shared one.
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap().join("me");
+        crate::secret_places::fill(&home);
         let dir = home.join("names");
         std::fs::create_dir_all(&dir).unwrap();
-        let link = |to: &str, at: &str| { let _ = std::fs::remove_file(dir.join(at)); std::os::unix::fs::symlink(home.join(to), dir.join(at)).unwrap(); };
+        let link = |to: &str, at: &str| { std::os::unix::fs::symlink(home.join(to), dir.join(at)).unwrap(); };
         link(".aws/credentials", "notes.txt");
         link(".ssh", "docs");
-        let _ = std::fs::remove_file(dir.join("hard.txt"));
         std::fs::hard_link(home.join(".pypirc"), dir.join("hard.txt")).unwrap();
         let mut other = vec!["names/notes.txt".to_string(), "names/docs/id_ed25519".into(), "names/hard.txt".into(), "names/../.aws/credentials".into()];
         #[cfg(target_os = "macos")]
@@ -369,12 +396,12 @@ mod tests {
             let m = std::fs::metadata(home.join(".netrc")).unwrap();
             other.extend([".AWS/Credentials".into(), format!("/System/Volumes/Data{}", home.join(".aws/credentials").display()), format!("/.vol/{}/{}", m.dev(), m.ino())]);
         }
-        let g = Guard::new(&Value::Null);
+        let g = Guard::at(home.clone(), &Value::Null);
         for p in &other {
             assert!(g.holding(&home.join(p), false).is_some(), "{p}");
         }
-        assert!(g.holding(&dir.join("docs/config"), false).is_none() && !shut(&home.join(".zshrc")) && shut(&dir.join("notes.txt")));
-        std::fs::remove_file(dir.join("hard.txt")).unwrap();
+        assert!(g.holding(&dir.join("docs/config"), false).is_none() && g.holding(&home.join(".zshrc"), false).is_none());
+        assert!(shut(&test_home().join(".aws/credentials")) && !shut(&test_home().join(".zshrc")));
     }
 
     #[tokio::test]
@@ -418,8 +445,7 @@ mod tests {
         assert!(app("/api/fs/list?path=~/.ssh".into()).await.is_empty() && app("/api/fs/file?path=~/.zshrc".into()).await.is_empty() && app("/api/routes".into()).await.is_empty());
 
         // An ordinary folder: a project as before, a chat's or a sandbox's folder on a card, and nothing new with nobody there.
-        let other = home.join("code/other").to_string_lossy().to_string();
-        std::fs::create_dir_all(&other).unwrap();
+        let other = concat!(env!("CARGO_MANIFEST_DIR"), "/target").to_string();
         let project = post("/api/projects", json!({ "name": "p", "directory": other }));
         let nobody = || json!({ NOBODY_KEY: true });
         assert!(run(project.clone(), json!({})).await.is_empty() && !run(project, nobody()).await.is_empty());

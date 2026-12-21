@@ -1950,8 +1950,11 @@ pub async fn search_file_text(
 
     let root_for_walk = root.clone();
     let root_for_scan = root.clone();
+    let guard = crate::key_guard::Guard::new(zone_config);
     let scan = tokio::task::spawn_blocking(move || {
         let files = walk_files(&root_for_walk);
+        let shut = guard.passes_over(&root_for_walk);
+        let mut passed_over = 0usize;
         let mut hits: Vec<Value> = Vec::new();
         let mut truncated = false;
         let mut files_searched = 0usize;
@@ -1975,6 +1978,10 @@ pub async fn search_file_text(
                 .map(|m| m.len() > MAX_SEARCHABLE_BYTES)
                 .unwrap_or(true);
             if too_big || held.has_file(&f) {
+                continue;
+            }
+            if shut(&f) {
+                passed_over += 1;
                 continue;
             }
             let bytes = match std::fs::read(&f) {
@@ -2007,24 +2014,27 @@ pub async fn search_file_text(
                 }
             }
         }
-        (hits, truncated, files_searched)
+        (hits, truncated, files_searched, passed_over)
     })
     .await;
 
-    let (hits, truncated, files_searched) = match scan {
+    let (hits, truncated, files_searched, passed_over) = match scan {
         Ok(v) => v,
         Err(e) => return Ok(json!({ "error": format!("search task failed: {e}") }).to_string()),
     };
 
-    Ok(json!({
+    let mut out = json!({
         "root": root.to_string_lossy(),
         "query": query,
         "files_searched": files_searched,
         "count": hits.len(),
         "truncated": truncated,
         "matches": hits,
-    })
-    .to_string())
+    });
+    if passed_over > 0 {
+        out["not_searched"] = json!(format!("{passed_over} files in places where keys or passwords are saved were passed over. To search one, give its path as `path`: the user is asked first"));
+    }
+    Ok(out.to_string())
 }
 
 // ─── Editing (0.14.0) ────────────────────────────────────────────────────────
@@ -3898,6 +3908,27 @@ mod tests {
             assert!(create_file(&json!({ "path": f, "content": "x" }), &zc, p, CHAT).await.unwrap().contains("\"ok\":true"), "{f}");
             assert!(delete_file(&json!({ "path": f }), &zc, p).await.unwrap().contains("\"ok\":true"), "{f}");
         }
+    }
+
+    /// A search of the whole home folder passes over the places with saved keys and says so; one that was allowed is searched.
+    #[tokio::test]
+    async fn a_search_from_above_passes_over_places_with_saved_keys() {
+        let home = crate::secret_places::test_home();
+        let dir = home.to_string_lossy().into_owned();
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::fs::symlink(home.join(".aws/credentials"), home.join("code/notes-link.txt"));
+        }
+        let look = |zc: Value, path: &'static str| { let dir = dir.clone(); async move { search_file_text(&json!({ "query": "sk-made-up|^fine", "path": path, "max_results": 500 }), &zc, Some(&dir)).await.unwrap() } };
+        for path in [".", "code"] {
+            let out = look(json!({}), path).await;
+            assert!(!out.contains("sk-made-up\"") && out.contains("app/.env") && out.contains("passed over"), "{path}: {out}");
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert!(v["matches"].as_array().unwrap().iter().all(|m| !m["text"].as_str().unwrap().contains("sk-made-up")), "{path}: {out}");
+        }
+        let out = look(json!({ crate::secret_places::ALLOW_KEY: ["~/.aws"] }), ".").await;
+        assert!(out.contains(".aws/credentials") && !out.contains("\".netrc\""), "{out}");
+        let _ = std::fs::remove_file(home.join("code/notes-link.txt"));
     }
 
     /// `new/../../x`: the folder `new` is made before the write, and then the `..`s would have led out.
