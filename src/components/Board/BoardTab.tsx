@@ -43,7 +43,7 @@ import { useBoardSound } from "./useBoardSound";
 import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, isStale, merge3, mergeKnown, mergePages, mergePlain, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, isStale, merge3, mergeKnown, mergePages, mergePlain, named, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -192,7 +192,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const undo = useRef<{ b: BoardItem[]; a: BoardItem[]; /** adding this page */ page?: string }[]>([]);
   const redo = useRef<{ b: BoardItem[]; a: BoardItem[]; page?: string }[]>([]);
   /** Shared live (docs/LIVE_SHARING.md, phase 2): saves merge with the guests' (`LiveSync`), and their cursors show. */
-  const live = useRef<LiveSync | null>(null);
+  const live = useRef<LiveSync | null>(null), soon = useRef<LiveSync | null>(null); // `soon`: shared, and live once the board is read with the ids sharing gave its items
   const cursors = useRef(new Map<string, SeenCursor>());
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<"crop" | "draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
@@ -481,7 +481,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (editing.current) setEditMoved(view.current.x * 1e3 + view.current.y + view.current.z * 1e6);
     window.clearTimeout(viewSaved.current);
     viewSaved.current = window.setTimeout(() => { // keep each page's view for the next visit
-      if (presenting.current || replay.current !== null) return;
+      if (presenting.current || replay.current !== null || !viewRestored.current) return; // not before the kept ones are read
       views.current[cur.current] = view.current;
       try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, views.current[i]]] : []))))); } catch { /* private window */ }
     }, 600);
@@ -807,7 +807,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const closed = useRef(false), deleted = useRef(false);
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
-  const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: [], rev: 0 });
+  const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: normPages(), rev: 0 });
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef<number[]>([]), wanted = useRef(0);
   const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
@@ -818,7 +818,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Keep what is not saved yet (or forget it, when that is nothing). False: this device has no room for it. */
   const keepHere = () => {
     const l = live.current;
-    if (deleted.current || (l && !l.rev)) return true; // gone, or shared and not read yet: there is nothing to tell mine by
+    if (deleted.current) return true;
     const was = l ? { items: l.base, pages: l.basePages } : agreed.current;
     if (!keepUnsaved(keepKey, packUnsaved(was.items, was.pages, allItems(), pagesRef.current))) return false;
     brought.current.delete(keepKey);
@@ -835,10 +835,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
       keepUnsaved(keepKey, null);
     };
   };
-  /** Put back what tabs that are gone could not save, on to the board as it is now; `own`: and this tab's, when the board was just read afresh. */
-  const bringBack = async (own = false) => {
+  /** Put back what tabs that are gone could not save, on to the board as it is now. */
+  const bringBack = async () => {
     let any = false;
-    for (const k of [...(own ? [keepKey] : []), ...(await leftUnsaved(boardId)).filter((x) => x !== keepKey)]) {
+    for (const k of (await leftUnsaved(boardId)).filter((x) => x !== keepKey)) {
       await handsOff();
       const raw = readUnsaved(k);
       if (closed.current || readOnly.current) return;
@@ -871,8 +871,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const save = useCallback((): Promise<void> => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
-    if (live.current) { live.current.save(); return Promise.resolve(); }
+    if (!live.current && !agreed.current.rev) keepHere(); // the board is not read yet, which can take a while: until then this device has it
     const push = async () => { // one at a time, each from the revision the last one left
+      if (live.current) { live.current.save(); return; }
       const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending();
       try {
         const b = await put(wire, pages);
@@ -926,24 +927,29 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const withOdd = (items: BoardItem[]) => (odd.current.length ? [...items, ...odd.current] : items);
   /** The same items and pages with the view, the page in front and the selection kept. */
   const show = (items: BoardItem[], pages: BoardPage[]) => {
-    const had = sel.current.map((i) => strokes.current[i]).filter(Boolean);
+    const had = sel.current.map((i) => strokes.current[i]).filter(Boolean), front = pagesRef.current[cur.current]?.id;
     const ps = normPages(pages);
     if (JSON.stringify(ps) !== JSON.stringify(pagesRef.current)) { pagesRef.current = ps; setPages(ps); }
     lists.current = splitPages(items, ps);
-    cur.current = Math.min(cur.current, ps.length - 1);
+    const at = ps.findIndex((p) => p.id === front);
+    cur.current = at < 0 ? Math.min(cur.current, ps.length - 1) : at;
     setCurN(cur.current);
     strokes.current = lists.current[cur.current];
     sel.current = had.map((h) => strokes.current.findIndex((it) => it === h || (!!h.u && it.u === h.u))).filter((i) => i >= 0);
     setSelN(sel.current.length);
     redraw();
   };
-  /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save. */
-  const take = (b: Board) => {
+  /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save (or since the tab opened). `l`: live from here on. */
+  const take = (b: Board, l = live.current) => {
     if (b.size) setRoom(b.size);
-    const theirs = readItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
+    noteMeta(b);
+    const first = !(live.current ?? agreed.current).rev, was = live.current ? { items: live.current.base, pages: live.current.basePages } : agreed.current;
+    const theirs = readItems(b.items), pages = normPages(b.pages), [base, mine] = named(was.items, allItems(), theirs);
+    live.current = l;
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
-    if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
-    show(l ? merge3(was.items, withIds(mine), theirs) : mergeKnown(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
+    if (sameList(mine, base) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
+    // Done before the board was read: on top of it, where it was seen to go.
+    show(first ? mergeKnown([], theirs, l ? withIds(mine) : mine) : l ? merge3(base, withIds(mine), theirs) : mergeKnown(base, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
     saveSoon();
   };
   /** Read the board again and take it in, once the hand is off it: only what changed since the list this tab has, when the app still knows. */
@@ -955,7 +961,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (b.itemsSince) { const items = wire && applySteps(wire, b.itemsSince); b = items ? { ...b, items } : await api.getBoard(boardId); }
       if (!idle()) continue; // picked up the pen meanwhile: read again when it lifts
       take(b);
-      noteMeta(b);
       redraw();
       return;
     }
@@ -1019,41 +1024,42 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => { if (tool !== "measure") setMeasured((m) => { if (m) shapeDraft.current = null; return null; }); }, [tool]);
   useEffect(() => { if (!POLY_TOOLS.includes(tool) && polyPend.current) { if (polyKind.current === "polyline") finishPoly(); else polyPend.current = shapeDraft.current = null; } }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps -- a polyline left half drawn is kept as it stands
 
-  // Load, and reload when another window or the API changes it (unless a save of ours is pending).
+  // Load, and reload when another window or the API changes it. The board can be worked on before the first read is in: that is merged on to what comes.
   useEffect(() => {
-    let alive = true;
+    let alive = true, again = 0;
     closed.current = false;
     let hadView: boolean | null = null; // whether this device kept a view of the board: a phone's first look starts at the first thing on it
-    const load = () =>
-      api.getBoard(boardId).then((b) => {
+    const load = (): Promise<void> =>
+      api.getBoard(boardId).then(async (b) => {
         if (!alive) return;
         if ((b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640) && !window.confirm(`This board is ${mb(b.size!.bytes)} MB; open it anyway? It may be slow on this device.`)) {
           setState("Not opened: it is a big board for this device. Open the tab again to try.");
           return;
         }
+        do { await handsOff(); await saving.current; } while (!idle()); // a line or words under way end first, and a save on its way lands
+        if (!alive) return;
+        const go = soon.current, old = b.updatedAt < (live.current?.rev || agreed.current.rev); // a save (or another read) went past this one
+        if (go && old) return load();
+        const used = undo.current.length > 0; // something was done here already: the view stays with it
         titleRef.current = b.title;
         projRef.current = b.projectId ?? null;
         noteJoined(b.joined);
-        setBoardAs(b);
-        brought.current.clear();
+        if (!old) take(b, live.current ?? go);
+        if (go) { soon.current = null; undo.current = []; redo.current = []; setHist({ u: 0, r: 0 }); } // steps from before the items had their ids
         if (!viewRestored.current) { // the first load: each page's view as it was left last time
           viewRestored.current = true;
           hadView = false;
           try {
             const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
             pagesRef.current.forEach((pg, i) => { if (ok(kept[pg.id])) views.current[i] = kept[pg.id]; });
-            if (views.current[cur.current]) { view.current = views.current[cur.current]; hadView = true; }
+            if (used) hadView = true;
+            else if (views.current[cur.current]) { view.current = views.current[cur.current]; hadView = true; }
           } catch { /* nothing kept, or private window */ }
         }
-        noteMeta(b);
-        undo.current = [];
-        redo.current = [];
-        setHist({ u: 0, r: 0 });
-        live.current?.reset(allItems(), pagesRef.current, b.updatedAt);
         const kept = live.current && !b.joined?.ended ? readKept() : null;
         if (kept) { // a restart (or a reload) with edits still waiting for the host: they are the board again, from the revision they were made at
           keptRef.current = kept;
-          setAll(cleanItems(kept.items), kept.pages);
+          show(merge3(live.current!.base, withIds(allItems()), cleanItems(kept.items)), mergePages(live.current!.basePages, pagesRef.current, kept.pages));
           live.current!.reset(kept.base, kept.basePages, kept.rev);
           setOffline(true);
           live.current!.offline = true; // so the first answer from the host clears the note and the kept copy
@@ -1066,8 +1072,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
         }
         hadView = true;
         redraw();
-        if (!b.joined?.ended) void bringBack(true);
-      }).catch((e) => alive && setState(plainError(e)));
+        if (!b.joined?.ended) void bringBack();
+      }).catch((e) => {
+        if (!alive) return;
+        setState(`The board can't be read: ${plainError(e)} It tries again every few seconds.`);
+        again = window.setTimeout(load, 5000);
+      });
     void load();
     loadRef.current = load;
     const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
@@ -1078,6 +1088,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     });
     return () => {
       alive = false;
+      window.clearTimeout(again);
       closed.current = true;
       void un.then((f) => f());
       wrapUpRef.current(); // the tab closed with the pen still down, or words half typed: those too
@@ -1111,9 +1122,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const on = !!sh?.active;
     const here = new Set((sh?.people ?? []).map((p) => p.id));
     for (const id of cursors.current.keys()) if (!on || !here.has(id)) cursors.current.delete(id);
-    if (on === !!live.current) { redraw(); return; }
-    if (!on) { const l = live.current!; agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = null; redraw(); return; }
-    live.current = new LiveSync({
+    const l = live.current;
+    if (on === !!(l ?? soon.current)) { redraw(); return; }
+    if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; redraw(); return; }
+    soon.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
       put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
       local: () => ({ items: allItems(), pages: pagesRef.current }),
@@ -1126,7 +1138,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         try { if (on && kept) localStorage.setItem(offKey, JSON.stringify(kept)); else localStorage.removeItem(offKey); } catch { /* too big (pictures) or private window: kept until the app closes */ }
       },
     });
-    void loadRef.current(); // a fresh read: sharing gave every item its u
+    void loadRef.current(); // a fresh read: sharing gave every item its u, and live starts from there
   }, [boardId, redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters
   // A joined board is live while its share is (its saves merge with the host's), plain once it has ended.
   const isJoined = !!joined, joinEnded = !!joined?.ended;
@@ -3408,7 +3420,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     theme.current = null;
     setMeta(metaRef.current);
     redraw();
-    api.updateBoard(boardId, patch, SOURCE).catch((e) => setState(plainError(e)));
+    const unread = !agreed.current.rev; // the read on its way has the setting as it was
+    api.updateBoard(boardId, patch, SOURCE).then(() => { if (unread) return takeRef.current(); }).catch((e) => setState(plainError(e)));
   };
 
   const onKey = (e: React.KeyboardEvent) => {

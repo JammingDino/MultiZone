@@ -76,6 +76,20 @@ export function merge3(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]
   return same(common(mine), common(base)) ? out : reorder(out, (i) => i.u, common(mine));
 }
 
+/**
+ * A board just shared: the app gave each of its items a `u`. `base` and `mine` with those names for the items that had
+ * none, so the three can be merged: an item is the one that is the same but for the name. One no longer there is in neither.
+ */
+export function named(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]): [BoardItem[], BoardItem[]] {
+  const here = new Set(theirs), bare = base.filter((it) => !it.u && !here.has(it));
+  if (!bare.length || !theirs.some((it) => it.u)) return [base, mine];
+  const by = new Map<string, BoardItem[]>();
+  for (const it of theirs) if (it.u) { const k = keyOf({ ...it, u: undefined }), l = by.get(k); if (l) l.push(it); else by.set(k, [it]); }
+  const now = new Map(bare.map((it) => [it, by.get(keyOf(it))?.shift()]));
+  const name = (l: BoardItem[]) => l.flatMap((it) => (now.has(it) ? now.get(it) ?? [] : [it]));
+  return [name(base), name(mine)];
+}
+
 /** An item as text, whatever order its fields are kept in (the app's database keeps its own), and to a millionth: the app reads a number of many digits back with its last one changed now and then. */
 export function keyOf(v: unknown): string {
   if (!v || typeof v !== "object") return JSON.stringify(tidy(v));
