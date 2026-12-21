@@ -1693,15 +1693,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
-    const page = pagesRef.current[cur.current]?.id, had = new Set(strokes.current.map((it) => JSON.stringify(it)));
+    const page = pagesRef.current[cur.current]?.id;
     void api.fillBoardFrame(boardId, rule, id, { x: Math.round(x), y: Math.round(y), page: cur.current + 1 })
       .then(async (r) => {
-        if (!r.made) return r;
+        if (!r.made || r.item.t !== "frame") return r;
         await takeRef.current(); // it came from the server, so its undo step is made here: the page without the frame and the cards it brought
         if (pagesRef.current[cur.current]?.id !== page) return r;
-        const now = strokes.current, was = now.filter((it) => had.has(JSON.stringify(it)));
+        const made = r.item.id, now = strokes.current; // told by the frame's id, never by what else is there: something drawn meanwhile is not part of the step
+        const was = now.filter((it) => !(it.t === "frame" && it.id === made) && !(it.t === "chat" && it.rf === made));
         if (was.length < now.length) { undo.current = [...undo.current, { b: was, a: now }]; redo.current = []; setHist({ u: undo.current.length, r: 0 }); }
-        if (r.item.t === "frame") seeNew(r.item, chosen);
+        seeNew(r.item, chosen);
         return r;
       })
       .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
