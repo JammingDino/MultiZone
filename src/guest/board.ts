@@ -15,7 +15,7 @@ import { keepWho, remember, who } from "./who";
 
 const KEY = "mz-guest-board";
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
-const API = new URLSearchParams(location.search).get("api") ?? "";
+const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("api")) || "";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 type Tool = "pen" | "select" | "note" | "text" | "eraser" | "pan" | "rect" | "ellipse" | "arrow";

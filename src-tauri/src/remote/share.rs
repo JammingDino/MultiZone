@@ -1253,6 +1253,10 @@ pub async fn board_image(State(st): State<ApiState>, Extension(ctx): Extension<G
 const GUEST_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; \
                          base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/// The board page's: the same, but its styles are written in the page itself, and a picture being added is a blob.
+const GUEST_BOARD_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; \
+                               connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 const NOT_OPEN: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not shared</title>
 <style>:root{color-scheme:light dark}body{max-width:24rem;margin:18vh auto 0;padding:0 1.25rem;font:1rem/1.55 system-ui,sans-serif}h1{font-size:1.3rem;margin:0 0 .4rem}p{margin:0;opacity:.75}</style>
 <h1>Nothing is shared here now</h1><p>The host has stopped sharing. Ask them for a new link.</p></html>"#;
@@ -1261,7 +1265,7 @@ type Public = Option<Extension<crate::remote::funnel::PublicListener>>;
 
 /// A guest page of the app's own build, served whatever `apiServeUi` says. Its scripts come from `/assets/`, which is
 /// open only while something is shared (`network_asset`, `public_asset`), so without a share it is a plain page that says so.
-async fn guest_page(st: ApiState, public: bool, file: &'static str) -> Response {
+async fn guest_page(st: ApiState, public: bool, file: &'static str, csp: &'static str) -> Response {
     let open = if public { crate::remote::funnel::any_public() } else { any_active(&st.db).await };
     if !open {
         let head = [(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'"), (header::CACHE_CONTROL, "no-store")];
@@ -1269,6 +1273,9 @@ async fn guest_page(st: ApiState, public: bool, file: &'static str) -> Response 
     }
     let mut res = crate::remote::local::asset(State(st), axum::http::Uri::from_static(file)).await;
     res.headers_mut().insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
+    if res.status().is_success() {
+        res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(csp));
+    }
     res
 }
 
@@ -1279,16 +1286,12 @@ pub async fn any_active(db: &SqlitePool) -> bool {
 
 /// `GET /guest`: a shared chat's page (src/guest/chat.tsx).
 pub async fn page(State(st): State<ApiState>, public: Public) -> Response {
-    let mut res = guest_page(st, public.is_some(), "/guest-chat.html").await;
-    if res.status().is_success() {
-        res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(GUEST_CSP));
-    }
-    res
+    guest_page(st, public.is_some(), "/guest-chat.html", GUEST_CSP).await
 }
 
 /// `GET /guest/board`: the shared board's page (it draws with the board's painter).
 pub async fn board_page(State(st): State<ApiState>, public: Public) -> Response {
-    guest_page(st, public.is_some(), "/guest-board.html").await
+    guest_page(st, public.is_some(), "/guest-board.html", GUEST_BOARD_CSP).await
 }
 
 #[derive(Deserialize)]
@@ -1999,6 +2002,11 @@ mod tests {
         for part in ["default-src 'none'", "script-src 'self';", "style-src 'self';", "img-src 'self' data:;", "connect-src 'self';", "frame-ancestors 'none'"] {
             assert!(GUEST_CSP.contains(part), "{part}");
         }
+        // The board page too: only its own inline styles are let through, never a script or another server.
+        for part in ["default-src 'none'", "script-src 'self';", "connect-src 'self';", "frame-ancestors 'none'"] {
+            assert!(GUEST_BOARD_CSP.contains(part), "{part}");
+        }
+        assert!(!GUEST_BOARD_CSP.contains("http"));
         assert!(!GUEST_CSP.contains("unsafe") && !GUEST_CSP.contains("http") && !NOT_OPEN.contains("<script"));
     }
 
