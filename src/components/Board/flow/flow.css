@@ -81,7 +81,7 @@
 .fe-what { flex: 1; min-height: 0; overflow: hidden; }
 .fe-what p { margin: 0; font-size: 12.5px; line-height: 1.4; color: color-mix(in srgb, var(--gc-text) 82%, transparent); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .fe-what p.fe-hint { color: var(--color-text-muted); margin-top: 3px; }
-.fe-pill { display: inline; padding: 0 5px; margin: 0 1px; border-radius: 5px; font-size: 12px; font-weight: 550; line-height: 1.5; background: color-mix(in srgb, var(--color-accent) 17%, transparent); color: var(--color-accent-ink); white-space: nowrap; box-decoration-break: clone; }
+.fe-pill { display: inline; padding: 0 5px; margin: 0 1px; border-radius: 5px; font-size: 12px; font-weight: 550; line-height: 1.5; background: color-mix(in srgb, var(--color-accent) 17%, transparent); color: color-mix(in srgb, var(--color-accent-ink) 45%, var(--color-text)); white-space: nowrap; box-decoration-break: clone; }
 .fe-badges { display: flex; align-items: center; gap: 9px; min-height: 18px; overflow: hidden; font-size: 12px; color: var(--color-text-muted); flex-shrink: 0; white-space: nowrap; }
 .fe-zone, .fe-badge { display: inline-flex; align-items: center; gap: 4px; }
 .fe-zone i { width: 7px; height: 7px; border-radius: 9px; }
@@ -358,6 +358,7 @@ html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .f
 [data-cards="colour"] .fe-tile[data-tone="needs"] .mz-gc-chip { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
 [data-cards="colour"] .fe-l { stroke: color-mix(in srgb, var(--color-accent) 45%, var(--color-bg)); stroke-width: 3px; }
 [data-cards="colour"] .fe-lines g[data-k="done"] .fe-l { stroke: var(--color-accent); stroke-width: 3px; }
+[data-cards="colour"] .fe { --color-text-muted: color-mix(in srgb, var(--color-text) 80%, var(--color-panel)); } /* quiet words on coloured paper */
 [data-cards="colour"] .fe-bar { background: color-mix(in srgb, var(--color-accent) 20%, var(--color-panel)); border-color: transparent; }
 /* The Steps view's rows, the same four ways */
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-row-card { background: var(--color-bg); }

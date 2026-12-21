@@ -17,9 +17,29 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60_000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 const TONE: Partial<Record<TriggerRun["status"], string>> = { failed: "failed", stopped: "failed", waiting: "needs", running: "working" };
 
+/** A bar wider than the window keeps its two ends in the part you see, so Run once is never out of reach. Off a pan (no layout is
+ * read while the board moves), and never into less than 340 px. */
+function useInView(on: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const e = ref.current; if (!on || !e) return;
+    let t = 0;
+    const io = new IntersectionObserver((all) => {
+      clearTimeout(t); t = window.setTimeout(() => {
+        const { boundingClientRect: b, intersectionRect: v } = all.at(-1)!, room = Math.max(0, b.width - 340);
+        const l = v.width ? Math.min(room, v.left - b.left) : 0, r = v.width ? Math.min(room - l, b.right - v.right) : 0;
+        e.style.paddingLeft = l > 2 ? `${l + 10}px` : ""; e.style.paddingRight = r > 2 ? `${r + 10}px` : "";
+      }, 90);
+    }, { threshold: Array.from({ length: 101 }, (_, i) => i / 100) });
+    io.observe(e); return () => { io.disconnect(); clearTimeout(t); };
+  }, [on]);
+  return ref;
+}
+
 /** `rows`: how much of it there is room for. 2: all of it, 1: what is used most. */
 export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; tidy?: () => void }) {
   const F = useF(), s = useFlow((x) => x), { t, flow: f, runs } = s, run = useRun(), wrong = useMemo(F.wrong, [f, t, F])[0];
+  const bar = useInView(!phone && !!t);
   if (!t) return null;
   const cap = t.dailyCapUsd, on = t.enabled;
   const tools = <>
@@ -29,7 +49,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
     <button type="button" className="fe-tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!s.fwd.length} onClick={F.redo}><Redo2 size={16} /></button>
   </>;
   return (
-    <div role="group" aria-label="The whole automation" className="fe-bar">
+    <div ref={bar} role="group" aria-label="The whole automation" className="fe-bar">
       <div className="fe-bar-row">
         <Zap size={16} className="fe-zap" aria-hidden />
         <input className="fe-flowname" type="text" aria-label="Name of the automation" value={f.name} style={{ width: `${Math.max(8, f.name.length + 2)}ch` }} onChange={(e) => F.change((x) => ({ ...x, name: e.target.value }), "flow-name")} />
