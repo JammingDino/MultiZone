@@ -20,7 +20,7 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
-import { AUTO_HEAD, ChatReads, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
+import { AUTO_HEAD, ChatReads, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { paletteOf, wearTheme } from "@/lib/gridTheme";
 import { reuseRows } from "@/lib/byId";
 import { textOf } from "@/lib/grouping";
@@ -600,8 +600,8 @@ export class ChatCards {
 
   /** The layer slides and scales as a picture of the view it was laid out for. */
   private slide() {
-    const V = this.V!, l = this.L!, k = V.z / l.S.z;
-    l.el.style.transform = same(l.S, V) ? "" : `translate(${V.x - l.S.x * k}px,${V.y - l.S.y * k}px) scale(${k})`;
+    const V = this.V!, l = this.L!, { x, y, k } = through(l.S, V);
+    l.el.style.transform = same(l.S, V) ? "" : `translate(${x}px,${y}px) scale(${k})`;
   }
 
   /**
@@ -614,17 +614,21 @@ export class ChatCards {
     l.S = { ...V };
     this.slide();
     for (const c of this.cards.values()) if (c.S && c.lv !== -1) {
-      const k = V.z / c.S.z;
-      c.el.style.transform = `translate(${V.x + (c.px - c.S.x) * k}px,${V.y + (c.py - c.S.y) * k}px) scale(${k})`;
+      const { x, y, k } = through(c.S, V);
+      c.el.style.transform = `translate(${x + c.px * k}px,${y + c.py * k}px) scale(${k})`;
     }
   }
 
   /** Where item `it` is on screen in view S, and whether it is in sight or near it (half a screen round), ready for a pan. */
-  private box(it: BoardChat, S: View) {
-    const sx = S.x + it.x * S.z, sy = S.y + it.y * S.z, sw = it.w * S.z, sh = it.h * S.z, W = this.W, H = this.H, m = 0.5;
-    const V = this.V ?? S, vx = V.x + it.x * V.z, vy = V.y + it.y * V.z, vw = it.w * V.z, vh = it.h * V.z; // where it is on screen now (the layer may be slid)
-    return { sx, sy, sw, sh, seen: vx < W && vy < H && vx + vw > 0 && vy + vh > 0, near: vx < W * (1 + m) && vy < H * (1 + m) && vx + vw > -W * m && vy + vh > -H * m };
+  private box(it: Box, S: View) {
+    const V = this.V ?? S; // where it is on screen now (the layer may be slid)
+    return { sx: S.x + it.x * S.z, sy: S.y + it.y * S.z, sw: it.w * S.z, sh: it.h * S.z, seen: inSight(it, V, this.W, this.H), near: inSight(it, V, this.W, this.H, 0.5) };
   }
+
+  /** Where item `it` goes in the layer, and what puts it at (x, y) there. */
+  private spot(it: Box) { const S = this.L!.S; return { ...this.box(it, S), S, at: (x: number, y: number) => `translate(${Math.round(x)}px,${Math.round(y)}px)` }; }
+  /** Everything but the chat cards, in the current layer: frames, review cards, widgets and windows. */
+  private placeFrames() { this.placeGoals(); this.placeAutos(); this.placeReviews(); this.placeWidgets(); this.placeWins(); }
 
   /** Lays card `c` out in the current layer (as `into` when it is a moved copy, in the hand). */
   private place(c: Card, into: Card = c) {
@@ -632,7 +636,7 @@ export class ChatCards {
     if (!L) return;
     const t = into;
     if (t.L !== L) { L.el.append(t.el); t.L = L; }
-    const b = this.box(c.it, L.S), s = t.el.style;
+    const b = this.spot(c.it), s = t.el.style;
     t.near = b.near;
     if (!b.near) { s.display = "none"; t.lv = -1; return; }
     let { sx, sy, sw, sh } = b;
@@ -641,10 +645,10 @@ export class ChatCards {
       sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
     }
     s.display = "";
-    t.S = L.S; t.px = Math.round(sx); t.py = Math.round(sy);
-    s.transform = `translate(${t.px}px,${t.py}px)`;
+    t.S = b.S; t.px = Math.round(sx); t.py = Math.round(sy);
+    s.transform = b.at(t.px, t.py);
     s.width = `${Math.round(sw)}px`; s.height = `${Math.round(sh)}px`;
-    s.borderRadius = `${Math.min(CARD_RADIUS * L.S.z, sw / 4, sh / 4).toFixed(1)}px`; // the box drawn under it has the same corners at every zoom
+    s.borderRadius = `${Math.min(CARD_RADIUS * b.S.z, sw / 4, sh / 4).toFixed(1)}px`; // the box drawn under it has the same corners at every zoom
     const lv = levelOf(sw, sh), bigger = Math.abs(sw - t.sw) > 8 || Math.abs(sh - t.sh) > 8;
     t.sw = sw; t.sh = sh;
     t.el.dataset.room = sw < 56 || sh < 34 ? "0" : sh < 62 ? "1" : "2"; // far out: only its state's mark; its name in a line; in two
@@ -775,9 +779,8 @@ export class ChatCards {
     let flip = false;
     for (const r of this.revs.values()) {
       if (r.L !== L) { L.el.append(r.el); r.L = L; }
-      const o = (where ? where(r.of) : r.of) as Box, S = L.S, st = r.el.style;
-      let sx = S.x + (r.x + o.x - r.of.x) * S.z, sy = S.y + (r.y + o.y - r.of.y) * S.z, sw = r.w * S.z, sh = r.h * S.z;
-      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      const o = (where ? where(r.of) : r.of) as Box, st = r.el.style, b = this.spot({ x: r.x + o.x - r.of.x, y: r.y + o.y - r.of.y, w: r.w, h: r.h }), { near, S } = b;
+      let { sx, sy, sw, sh } = b;
       if (!near) { if (r.lv !== -1) { st.display = "none"; r.lv = -1; delete r.el.dataset.lv; flip = true; } continue; }
       const lv = sw >= REVIEW_READ[0] && sh >= REVIEW_READ[1] ? 1 : 0;
       if (lv === 0 && (sw < NEEDS_MIN[0] || sh < NEEDS_MIN[1])) { // however far out, it stays big enough to see and press
@@ -785,7 +788,7 @@ export class ChatCards {
         sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
       }
       st.display = "";
-      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.transform = b.at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4, CARD_RADIUS).toFixed(1)}px`;
       if (lv !== r.lv) { r.lv = lv; r.el.dataset.lv = String(lv); flip = true; }
@@ -905,11 +908,10 @@ export class ChatCards {
     if (!L) return;
     for (const ge of this.goalEls.values()) {
       if (ge.L !== L) { L.el.append(ge.el); ge.L = L; }
-      const S = L.S, f = (where ? where(ge.it) : ge.it) as BoardGoal, sx = S.x + f.x * S.z, sy = S.y + f.y * S.z, sw = f.w * S.z, sh = f.h * S.z, st = ge.el.style;
-      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      const st = ge.el.style, { sx, sy, sw, sh, near, S, at } = this.spot((where ? where(ge.it) : ge.it) as BoardGoal);
       st.display = near ? "" : "none";
       if (!near) continue;
-      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       const sig = `${goalVer}|${Math.round(sw)}|${Math.round(sh)}`;
       if (sig !== ge.drawn) { ge.drawn = sig; this.drawGoal(ge, S.z); }
@@ -987,11 +989,10 @@ export class ChatCards {
     if (!L) return;
     for (const ae of this.autoEls.values()) {
       if (ae.L !== L) { L.el.append(ae.el); ae.L = L; }
-      const S = L.S, f = (where ? where(ae.it) : ae.it) as BoardAuto, sx = S.x + f.x * S.z, sy = S.y + f.y * S.z, sw = f.w * S.z, sh = f.h * S.z, st = ae.el.style;
-      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh, near, S, at } = this.spot(f);
       st.display = near ? "" : "none";
       if (!near) continue;
-      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       const sig = `${autoVer}|${Math.round(sw)}|${Math.round(sh)}|${ae.run}|${ae.edit}`;
       if (sig !== ae.drawn && !(ae.edit && ae.el.contains(document.activeElement))) { ae.drawn = sig; this.drawAuto(ae, f, S.z); } // never under the typing
@@ -1201,12 +1202,10 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.widgets.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const S = L.S, f = (where ? where(w.it) : w.it) as BoardWidget, st = w.el.style;
-      const sx = S.x + f.x * S.z, sy = S.y + f.y * S.z, sw = f.w * S.z, sh = f.h * S.z;
-      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot((where ? where(w.it) : w.it) as BoardWidget);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
-      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4).toFixed(1)}px`;
       const lv = sw < 120 || sh < 60 ? 0 : sw >= 260 && sh >= 200 ? 2 : 1;
@@ -1369,12 +1368,10 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.wins.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const S = L.S, f = (where ? where(w.it) : w.it) as BoardWindow, st = w.el.style;
-      const sx = S.x + f.x * S.z, sy = S.y + f.y * S.z, sw = f.w * S.z, sh = f.h * S.z;
-      const near = sx < this.W * 1.5 && sy < this.H * 1.5 && sx + sw > -this.W * 0.5 && sy + sh > -this.H * 0.5;
+      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot((where ? where(w.it) : w.it) as BoardWindow);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
-      st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+      st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4).toFixed(1)}px`;
       const lv = sw < 90 || sh < 70 ? 0 : 1; // far out a picture; only a speck is just its name
@@ -1560,7 +1557,7 @@ export class ChatCards {
   private frame = (t: number) => {
     this.raf = 0;
     if (this.asleep || !this.V || appActivity().hidden) return; // nobody sees it: picked up when the window shows again
-    const still = t - this.moved > SETTLE_MS;
+    const still = t - this.moved > SETTLE_MS, every = 1000 / Math.max(1, Math.min(60, useApp.getState().appSettings.gridCardUpdatesPerSecond ?? 4));
     this.beats ||= window.setInterval(this.beat, BEAT_MS);
     if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
     if (still && this.liveMoved) this.placeLive(true);
@@ -1576,10 +1573,7 @@ export class ChatCards {
       // After a pan, a card already in this layer keeps its place; one not yet in it (new) goes in.
       this.todo = [...this.cards.values()].filter((c) => zoomed || c.L !== this.L || this.box(c.it, this.L!.S).near !== c.near).sort((a, b) => mid(a) - mid(b));
       this.frameBadges(this.needsList());
-      this.placeGoals();
-      this.placeReviews();
-      this.placeWidgets();
-      this.placeWins();
+      this.placeFrames();
       this.wantRipe = true;
     }
     if (still && this.wantRipe) { this.wantRipe = false; this.ripenWins(); }
@@ -1589,7 +1583,6 @@ export class ChatCards {
       if (!this.todo.length) this.frameBadges(this.needsList());
     } else if (still) {
       // New words: one card a frame, each at most `gridCardUpdatesPerSecond` times a second.
-      const every = 1000 / Math.max(1, Math.min(60, useApp.getState().appSettings.gridCardUpdatesPerSecond ?? 4));
       let next = Infinity, writing = 0;
       for (const c of this.cards.values()) if (c.thread && c.wasWorking && c.lv === 2) writing++;
       const everyThread = Math.max(every, (1000 * writing) / THREAD_DRAWS);

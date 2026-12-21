@@ -1,5 +1,5 @@
 import type { BoardChat, BoardItem, BoardWidget, Message, Trigger, TriggerRun, TriggerStep, UsageDay, WidgetFilter } from "./types";
-import { bounds } from "./board.ts";
+import { bounds, type View } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
@@ -215,6 +215,12 @@ export function overCards(items: BoardItem[]): { items: number[]; cards: number[
   return { items: out, cards: out.length ? cards : [] };
 }
 
+type Box = { x: number; y: number; w: number; h: number };
+/** Whether box `it` is in sight in view `v` of a board `W` by `H`, or within `m` screens of it. */
+export const inSight = (it: Box, v: View, W: number, H: number, m = 0) => { const x = v.x + it.x * v.z, y = v.y + it.y * v.z; return x < W * (1 + m) && y < H * (1 + m) && x + it.w * v.z > -W * m && y + it.h * v.z > -H * m; };
+/** What was laid out for view `from`, as a picture in view `to`: moved by x, y and scaled by k. */
+export const through = (from: View, to: View) => { const k = to.z / from.z; return { x: to.x - from.x * k, y: to.y - from.y * k, k }; };
+
 /** What a chat card takes along when it is moved: what lies on it (after it, its middle inside), as a frame does. */
 export function onCards(items: BoardItem[], sel: number[]): number[] {
   const cs = sel.filter((i) => items[i]?.t === "chat");
@@ -245,7 +251,6 @@ export interface GoalFacts {
   leadChatId: string | null;
   items: { id: string; title: string; status: ItemStatus; chatId: string | null; attempts: number; spentUsd?: number; note?: string | null }[];
 }
-type Box = { x: number; y: number; w: number; h: number };
 export interface GoalSlot extends Box { id: string; i: number; chat: string; title: string; status: ItemStatus; above: boolean; attempts: number; spent: number; note: string; jx: number }
 export interface GoalShape { head: Box; lead: Box | null; trunkY: number; x0: number; end: [number, number]; slots: GoalSlot[] }
 

@@ -3,7 +3,7 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { inSight, through, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -189,4 +189,19 @@ test("review cards stand in a column beside what they belong to, clear of other 
   assert.deepEqual(REVIEW_SIZE.approval, [440, 340]);
   assert.equal(reviewWord("changes", 2), "2 changes to look over");
   assert.equal(reviewWord("approval"), "A tool waits for your yes");
+});
+
+test("what is in sight goes by where the view is now, whichever view the cards were laid out for", () => {
+  const w = { x: 1100, y: 900, w: 380, h: 210 }, laid = { x: 12, y: 200, z: 0.96 }, now = { x: -1044, y: -664, z: 0.96 }; // a hop at the same zoom: the layer only slid
+  assert.equal(inSight(w, laid, 390, 700, 0.5), false);
+  assert.equal(inSight(w, now, 390, 700), true);
+  assert.equal(inSight({ ...w, x: 1100 + 430 }, now, 390, 700), false);
+  assert.equal(inSight({ ...w, x: 1100 + 430 }, now, 390, 700, 0.5), true, "near it: ready for a pan");
+});
+
+test("laid out for where the view will be, a card is where the board draws its box all the way there", () => {
+  const card = [700, -300], at = (v, [x, y]) => [v.x + x * v.z, v.y + y * v.z], put = (p, [x, y]) => [p.x + x * p.k, p.y + y * p.k];
+  const layer = { x: 40, y: 90, z: 0.3 }, end = { x: -500, y: 400, z: 0.83 }, onWay = { x: -200, y: 260, z: 0.5 };
+  const [a, b] = put(through(layer, onWay), put(through(end, layer), at(end, card))), [x, y] = at(onWay, card);
+  assert.ok(Math.abs(a - x) < 1e-9 && Math.abs(b - y) < 1e-9);
 });
