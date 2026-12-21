@@ -792,7 +792,7 @@ export class ChatCards {
     const deep = words && c.lv === 2 && this.drawThread(c, row, st);
     if (!words) this.dropThread(c); // locked, deleted, finished: nothing of it stays on the page
     const lv = c.lv === 2 && words && !deep ? 1 : c.lv;
-    c.el.dataset.lv = String(lv);
+    c.el.dataset.lv = String(lv); c.el.dataset.deep = deep ? "1" : "";
     const what = c.state === "needs" ? this.asks(chat) : "";
     // A goal's card: whose it is, its tries and what it has cost.
     const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
@@ -835,6 +835,7 @@ export class ChatCards {
     const rows = rowsFor(row.id, row.updatedAt);
     // Nothing read yet: its room stays empty for a moment rather than showing words that then change.
     if (rows) c.thread.draw({ chatId: row.id, rows, streaming: st ?? undefined, lanes: useApp.getState().perspectiveStreamsByChat[row.id], w: c.sw, h: c.sh, at: Date.now() });
+    this.drew = true;
     return true;
   }
   private dropThread(c: Card) {
@@ -1478,6 +1479,7 @@ export class ChatCards {
     if (this.asleep || !this.V) return;
     const still = t - this.moved > SETTLE_MS;
     this.beats ||= window.setInterval(this.beat, BEAT_MS);
+    if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
     if (still && this.liveMoved) this.placeLive(true);
     if (still && this.L && !same(this.laid, this.V)) {
       // Laid out again for this view: at a new zoom in a new layer (the old ones stay pictures until emptied); after a pan
@@ -1531,6 +1533,7 @@ export class ChatCards {
     else if (this.wins.size && !this.camera) this.shootNext(); // the board is still: a window with no picture yet gets one
   };
   private wantRipe = false;
+  private drew = false;
   private lastW = 0; private lastH = 0;
   private laid: View | null = null;
 

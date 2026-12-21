@@ -57,7 +57,7 @@ function Card({ i, lv }: { i: number; lv: 0 | 1 | 2 }) {
     f.el.style.cssText = `width:${w}px;height:${h}px;border-radius:12px`;
     drawFace(f, lv, c); at.current!.replaceChildren(f.el);
     if (lv < 2) return;
-    const body = document.createElement("div"); body.className = "mz-gc-thread"; f.head.after(body);
+    f.el.dataset.deep = "1"; const body = document.createElement("div"); body.className = "mz-gc-thread"; f.head.after(body);
     const t = threadIn(body); t.draw({ chatId: `c${i}`, rows: THREADS[i]!, w, h: h - 34, at: now });
     return t.drop;
   }, [i, lv, w, h]);
