@@ -21,6 +21,7 @@
 import { useApp, type StreamingState } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
+import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
 import { AUTO_HEAD, ChatReads, askReach, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
@@ -194,7 +195,7 @@ export function restage(chat: string) {
 }
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
-const goals = new Map<string, { g: GoalDetail | null; gone: boolean; asked: boolean }>();
+const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean }>();
 const goalWatch = new Set<() => void>();
 /** Goes up whenever a goal shown on a board changes: the frames' cards are laid out again. */
 let goalVer = 0;
@@ -205,11 +206,15 @@ function readGoal(id: string) {
   goals.set(id, e);
   if (e.asked) return;
   e.asked = true;
-  api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, () => { goals.set(id, { g: e.g, gone: !e.g, asked: false }); })
+  api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, (x) => {
+    const gone = isNotFound(x);
+    goals.set(id, { g: gone ? null : e.g, gone, failed: !gone && !e.g, asked: false });
+    if (!gone) window.setTimeout(() => readGoal(id), 4000); // couldn't read it: try again by itself
+  })
     .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
 }
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
-function goalFor(id: string): { g: GoalDetail | null; gone: boolean } {
+function goalFor(id: string): { g: GoalDetail | null; gone: boolean; failed?: boolean } {
   goalOff ??= api.onGoalsChanged((e) => {
     if (!goals.has(e.id) || goalSoon.has(e.id)) return;
     goalSoon.set(e.id, window.setTimeout(() => { goalSoon.delete(e.id); readGoal(e.id); }, 150)); // a burst of changes reads it once
@@ -946,7 +951,7 @@ export class ChatCards {
   }
 
   private drawGoal(ge: GoalEl, z: number) {
-    const f = ge.it, { g, gone } = goalFor(f.goal), e = ge.el;
+    const f = ge.it, { g, gone, failed } = goalFor(f.goal), e = ge.el;
     e.replaceChildren();
     const hh = GOAL_HEAD * z, fs = Math.max(smallest(), Math.min(24, hh * 0.3));
     const head = el("div", "mz-goal-head");
@@ -958,7 +963,7 @@ export class ChatCards {
     head.append(flag, title);
     e.setAttribute("aria-label", `Goal: ${title.textContent}`);
     if (!g) {
-      head.append(el("span", "mz-goal-meta", gone ? (this.away ? "On your computer" : "This goal was deleted") : "Reading the goal…"));
+      head.append(el("span", "mz-goal-meta", gone ? (this.away ? "On your computer" : "This goal was deleted") : failed ? "Couldn't load this goal" : "Reading the goal…"));
       e.append(head);
       return;
     }
@@ -1288,9 +1293,9 @@ export class ChatCards {
         lines = weekLines(v);
       }
     } else if (kind === "goal") {
-      const { g, gone } = f.goal ? goalFor(f.goal) : { g: null, gone: true };
+      const { g, gone, failed } = f.goal ? goalFor(f.goal) : { g: null, gone: true, failed: false };
       names.goal = g?.title ?? (gone ? "A goal" : "");
-      if (!g) empty = gone ? (f.goal ? "This goal was deleted" : "No goal picked") : "Reading the goal…";
+      if (!g) empty = gone ? (f.goal ? "This goal was deleted" : "No goal picked") : failed ? "Couldn't load this goal" : "Reading the goal…";
       else {
         const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.items.filter((i) => i.status === "working").length;
         steps = { done: inn, working: g.status === "running" ? working : 0, of: n };
