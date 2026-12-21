@@ -376,6 +376,18 @@ mod tests {
         }
     }
 
+    /// Both askers need a running chat, so that they ask at all is read from the source (docs/SANDBOX.md has the live run).
+    #[test]
+    fn the_turn_and_the_dispatch_both_ask_before_a_tool_runs() {
+        let dispatch = include_str!("tools/mod.rs");
+        let at = dispatch.find("pub async fn dispatch(").unwrap();
+        let (asks, runs) = (dispatch[at..].find("crate::key_guard::needs(name, &args, zone_config, project_dir, db)").unwrap(), dispatch[at..].find("dispatch_inner(").unwrap());
+        assert!(asks < runs && dispatch[at + asks..at + asks + 300].contains("return Ok(crate::key_guard::refusal("));
+        let turn = include_str!("commands/messages/mod.rs");
+        let (asks, runs) = (turn.find("crate::key_guard::needs(&tc.function.name, ").unwrap(), turn.find("tools::dispatch(\n").unwrap());
+        assert!(asks < runs && turn[asks..runs].contains("crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(") && turn[asks..runs].contains("_ => crate::approvals::Decision::Ask,"));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_key_is_known_by_any_other_name() {
