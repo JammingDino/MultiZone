@@ -1012,7 +1012,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
-    if (ch.page) { unpage.current(ch.page); return; }
+    if (ch.page) { unpage.current(ch.page); setHist({ u: undo.current.length, r: redo.current.length }); return; }
     to.current.push(ch);
     // Shared: merge the step onto the board as it is now, so others' edits since stay.
     strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a);
@@ -1245,7 +1245,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   unpage.current = (id) => { // a page just added, undone: back to the one before it
     const i = pagesRef.current.findIndex((p) => p.id === id);
-    if (i < 0 || pagesRef.current.length < 2 || strokes.current.length) return;
+    if (i < 0 || pagesRef.current.length < 2) return;
+    if (strokes.current.length) { setNote("The new page stays: something else has been put on it since."); return; }
     setPageList(pagesRef.current.filter((_, k) => k !== i), idx().filter((k) => k !== i), Math.max(0, i - 1));
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
