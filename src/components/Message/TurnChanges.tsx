@@ -148,7 +148,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
           onClick={() => setOpen((v) => !v)}
           disabled={shown.length === 0}
           aria-expanded={open}
-          className="flex min-w-0 items-center gap-1.5 text-left text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-text-muted)]"
+          className="flex min-w-0 items-center gap-1.5 text-left coarse:min-h-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-text-muted)]"
         >
           {shown.length > 0 && (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
           <span>
@@ -299,7 +299,7 @@ function FileRow({
         <button
           onClick={() => void toggleDiff()}
           disabled={!turnId}
-          className="truncate text-left font-mono hover:underline disabled:no-underline"
+          className="truncate text-left font-mono coarse:min-h-11 hover:underline disabled:no-underline"
           title={turnId ? `${file.path} — show the diff` : file.path}
         >
           {file.displayPath || basename(file.path)}
@@ -341,7 +341,7 @@ function FileRow({
             ) : checkpoint.diverged && !forced ? (
               <button
                 onClick={onArm}
-                className="rounded border border-transparent px-1.5 py-0.5 text-amber-500 transition hover:border-amber-500"
+                className="rounded border border-transparent px-1.5 py-0.5 coarse:min-h-11 text-amber-500 transition hover:border-amber-500"
               >
                 Revert anyway…
               </button>
