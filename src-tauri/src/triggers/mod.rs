@@ -21,6 +21,8 @@ pub mod github;
 pub mod ics;
 pub mod imap;
 pub mod mail;
+#[cfg(test)]
+mod path_tests;
 pub mod restart;
 #[cfg(test)]
 pub mod fakes;
@@ -2004,7 +2006,7 @@ mod tests {
         assert_eq!(check_config("imap", &json!({ "host": "h", "username": "u" })).unwrap()["pollMinutes"], 5);
         assert!(check_config("teleport", &json!({})).is_err());
         assert!(check_steps(&[json!({ "type": "approval" }), json!({ "type": "run", "prompt": "p" })]).is_ok());
-        assert!(check_steps(&[json!({ "type": "run" })]).is_err());
+        assert!(check_steps(&[json!({ "type": "run" })]).is_ok() && flow::missing("p", &[json!({ "type": "run" })]).is_some());
     }
 
     #[tokio::test]

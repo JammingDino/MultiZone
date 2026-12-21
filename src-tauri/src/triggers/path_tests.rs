@@ -1,0 +1,198 @@
+//! A run on two paths, against a real database, without the zones: what starts, what waits, what a close leaves.
+use super::*;
+
+async fn db() -> SqlitePool {
+    std::env::set_var("MULTIZONE_SECRETS", "db");
+    let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    crate::db::MIGRATOR.run(&db).await.unwrap();
+    db
+}
+/// 1 → 2 (asks) and 3 (asks) at once → 4 when both are over.
+async fn two_paths(db: &SqlitePool, carry_on: bool) -> Trigger {
+    let ask = |after: Value| json!({ "type": "run", "prompt": "p", "ask": "Send it?", "after": after });
+    let steps = vec![ask(json!([{ "step": 1 }])), ask(json!([{ "step": 1 }])), json!({ "type": "run", "name": "Both", "prompt": "{{previous}}", "after": [{ "step": 2 }, { "step": 3 }] })];
+    upsert(db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), carry_on: Some(carry_on), steps: Some(steps), ..Default::default() }).await.unwrap()
+}
+async fn fire_at(db: &SqlitePool, t: &str, source: &str) -> String {
+    let row = get_row(db, t).await.unwrap().unwrap();
+    let id = crate::commands::new_id();
+    sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, flow) VALUES (?1, ?2, 1, ?3, '{}', 'running', ?4)").bind(&id).bind(t).bind(source).bind(row.flow()).execute(db).await.unwrap();
+    id
+}
+async fn set(db: &SqlitePool, run: &str, at: usize, status: &str, out: &str) {
+    let mut e = run_row(db, run).await.unwrap().log()[at].clone();
+    e["status"] = json!(status);
+    e["output"] = json!(out);
+    put_entry(db, run, at, &e).await.unwrap();
+}
+async fn stands(db: &SqlitePool, run: &str) -> (String, Vec<String>) {
+    let r = run_row(db, run).await.unwrap();
+    (r.status.clone(), r.log().iter().map(|e| e["status"].as_str().unwrap_or("").to_string()).collect())
+}
+fn words(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[tokio::test]
+async fn an_automation_from_before_paths_runs_as_it_did() {
+    std::env::set_var("MULTIZONE_SECRETS", "db");
+    let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    let m = &crate::db::MIGRATOR;
+    let before = sqlx::migrate::Migrator { migrations: m.migrations.iter().filter(|x| x.version < 430).cloned().collect::<Vec<_>>().into(), ..sqlx::migrate::Migrator::DEFAULT };
+    before.run(&db).await.unwrap();
+    let steps = json!([{ "type": "approval", "message": "Carry on?" }, { "type": "run", "prompt": "Then {{steps.1}}", "if": { "type": "contains", "text": "x", "step": 1 } }]);
+    sqlx::query("INSERT INTO triggers (id, name, kind, prompt, config, steps, enabled, created_at, updated_at) VALUES ('t', 'Old', 'webhook', 'p', '{}', ?1, 1, 1, 1)").bind(steps.to_string()).execute(&db).await.unwrap();
+    // One waiting on its approval, one that failed, from the old app.
+    let log = json!([{ "type": "run", "status": "done", "output": "x" }, { "type": "approval", "status": "waiting", "message": "Carry on?" }]);
+    sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, output, steps_log) VALUES ('w', 't', 1, 's', '{}', 'waiting', 1, 'x', ?1)").bind(log.to_string()).execute(&db).await.unwrap();
+    let log = json!([{ "type": "run", "status": "done", "output": "x" }, { "type": "approval", "status": "approved" }, { "type": "run", "status": "failed", "error": "no" }]);
+    sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, output, error, steps_log) VALUES ('f', 't', 1, 's', '{}', 'failed', 2, 'x', 'no', ?1)").bind(log.to_string()).execute(&db).await.unwrap();
+    m.run(&db).await.unwrap();
+    m.run(&db).await.unwrap();
+
+    let t = get(&db, "t").await.unwrap().unwrap();
+    assert!(t.enabled && t.missing.is_none() && t.run_name.is_none());
+    assert_eq!(json!(t.steps), steps, "saved as it was, nothing added");
+    // The waiting one goes on when it is answered, to the step after it.
+    let (_, at, status) = take_answer(&db, "w", true, None, false, None).await.unwrap();
+    assert_eq!((at, status), (1, "approved"));
+    assert_eq!(claim(&db, "w", false).await.unwrap().1, [2]);
+    assert_eq!(stands(&db, "w").await, ("running".into(), words(&["done", "approved", "running"])));
+    // Retry starts the failed step again, and only that.
+    begin_again(&db, "f").await.unwrap();
+    assert_eq!(claim(&db, "f", false).await.unwrap().1, [2]);
+    // A new run of it goes one by one, and saving it again as the old list sends it changes nothing.
+    let run = fire_at(&db, "t", "s").await;
+    assert_eq!(claim(&db, &run, false).await.unwrap().1, [0]);
+    assert!(claim(&db, &run, false).await.unwrap().1.is_empty(), "nothing starts twice");
+    set(&db, &run, 0, "done", "x").await;
+    assert_eq!(claim(&db, &run, false).await.unwrap().1, [1]);
+}
+
+#[tokio::test]
+async fn two_paths_go_at_once_ask_at_once_and_meet() {
+    let db = db().await;
+    let t = two_paths(&db, false).await;
+    assert_eq!(t.steps.iter().map(|s| s["id"].as_str()).collect::<Vec<_>>(), [None; 3], "no ids until one has one");
+    let run = fire_at(&db, &t.id, "s").await;
+    assert_eq!(claim(&db, &run, false).await.unwrap().1, [0]);
+    set(&db, &run, 0, "done", "a").await;
+    let (a, b) = tokio::join!(claim(&db, &run, false), claim(&db, &run, false));
+    let mut both = [a.unwrap().1, b.unwrap().1].concat();
+    both.sort();
+    assert_eq!(both, [1, 2], "each path starts once, whoever comes first");
+    set(&db, &run, 1, "waiting", "").await;
+    set(&db, &run, 2, "waiting", "").await;
+    claim(&db, &run, false).await.unwrap();
+    assert_eq!(stands(&db, &run).await.0, "waiting");
+    // Two questions at once: an answer says which.
+    assert!(take_answer(&db, &run, true, None, false, None).await.unwrap_err().to_string().contains("which one"));
+    assert_eq!(take_answer(&db, &run, true, None, false, Some(3)).await.unwrap().2, "running");
+    assert_eq!(stands(&db, &run).await, ("waiting".into(), words(&["done", "waiting", "running"])));
+    assert!(take_answer(&db, &run, true, None, false, Some(3)).await.is_err(), "answered once");
+    // Turned down: that path ends, the other finishes, what follows both doesn't run.
+    assert_eq!(take_answer(&db, &run, false, None, false, None).await.unwrap().2, "rejected");
+    assert!(claim(&db, &run, false).await.unwrap().1.is_empty());
+    assert_eq!(stands(&db, &run).await.0, "running");
+    set(&db, &run, 2, "done", "c").await;
+    assert!(claim(&db, &run, false).await.unwrap().1.is_empty());
+    assert_eq!(stands(&db, &run).await, ("rejected".into(), words(&["done", "rejected", "done"])));
+
+    // Both done: the step after them starts once, with both answers.
+    let run = fire_at(&db, &t.id, "s").await;
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 0, "done", "a").await;
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 1, "done", "b").await;
+    assert!(claim(&db, &run, false).await.unwrap().1.is_empty(), "it waits for the other");
+    set(&db, &run, 2, "done", "c").await;
+    assert_eq!(claim(&db, &run, false).await.unwrap().1, [3]);
+    let r = run_row(&db, &run).await.unwrap();
+    let steps = get_row(&db, &t.id).await.unwrap().unwrap().steps();
+    assert_eq!(flow::previous(&steps, &r.log(), &json!({}), 4), "b\n\nc");
+}
+
+#[tokio::test]
+async fn a_failed_path_is_retried_alone_and_the_cap_holds_both() {
+    let db = db().await;
+    let t = two_paths(&db, false).await;
+    let run = fire_at(&db, &t.id, "s").await;
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 0, "done", "a").await;
+    // The cap was reached with step 1: neither path starts.
+    assert!(claim(&db, &run, true).await.unwrap().1.is_empty());
+    let r = run_row(&db, &run).await.unwrap();
+    assert_eq!((r.status.as_str(), r.error.as_deref()), ("failed", Some(AT_CAP)));
+    begin_again(&db, &run).await.unwrap();
+    assert_eq!(claim(&db, &run, false).await.unwrap().1, [1, 2]);
+    let mut said = run_row(&db, &run).await.unwrap().log()[1].clone();
+    for (k, v) in [("status", json!("failed")), ("message", json!("Send it?")), ("answeredAt", json!(5))] {
+        said[k] = v;
+    }
+    put_entry(&db, &run, 1, &said).await.unwrap();
+    set(&db, &run, 2, "done", "c").await;
+    claim(&db, &run, false).await.unwrap();
+    assert_eq!(stands(&db, &run).await, ("failed".into(), words(&["done", "failed", "done"])));
+    begin_again(&db, &run).await.unwrap();
+    assert!(begin_again(&db, &run).await.is_err(), "once");
+    assert_eq!(claim(&db, &run, false).await.unwrap().1, [1], "only the path that failed");
+    assert_eq!(run_row(&db, &run).await.unwrap().log()[1]["answeredAt"], 5, "you said yes to it: it isn't asked again");
+}
+
+#[tokio::test]
+async fn closing_mid_run_ends_what_worked_and_leaves_the_question() {
+    let db = db().await;
+    let t = two_paths(&db, false).await;
+    let run = fire_at(&db, &t.id, "s").await;
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 0, "done", "a").await;
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 1, "waiting", "").await;
+    claim(&db, &run, false).await.unwrap();
+    let cut = cut_off(&db, i64::MAX).await.unwrap();
+    assert_eq!(cut.len(), 1, "it asks on one path and worked on the other");
+    close_cut_off(&db, &cut[0]).await.unwrap();
+    assert_eq!(stands(&db, &run).await, ("waiting".into(), words(&["done", "waiting", "failed"])));
+    assert!(cut_off(&db, i64::MAX).await.unwrap().is_empty());
+    // Answered later, it finishes that path and says the other failed.
+    take_answer(&db, &run, true, None, false, None).await.unwrap();
+    set(&db, &run, 1, "done", "b").await;
+    claim(&db, &run, false).await.unwrap();
+    assert_eq!(stands(&db, &run).await.0, "failed");
+    // With "carry on" both open steps go on.
+    let t = two_paths(&db, true).await;
+    let run = fire_at(&db, &t.id, "s").await;
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 0, "done", "a").await;
+    claim(&db, &run, false).await.unwrap();
+    let p = restart::pick_up(&db, &run_row(&db, &run).await.unwrap()).await.unwrap();
+    assert_eq!((p.on, p.asks), (vec![1, 2], false));
+}
+
+#[tokio::test]
+async fn an_unfinished_automation_is_kept_switched_off_and_never_runs() {
+    let db = db().await;
+    let steps = vec![json!({ "type": "split", "id": "k1" }), json!({ "type": "run", "prompt": "p", "after": [] })];
+    let mk = |unfinished| TriggerInput { kind: "webhook".into(), prompt: "p".into(), steps: Some(steps.clone()), enabled: Some(true), unfinished, ..Default::default() };
+    assert!(upsert(&db, mk(false)).await.is_err());
+    let t = upsert(&db, mk(true)).await.unwrap();
+    assert!(!t.enabled && t.missing.is_some());
+    assert_eq!(t.steps[1]["id"], "s3");
+    assert!(set_enabled(&db, &t.id, true).await.unwrap_err().to_string().contains("Not yet"));
+}
+
+#[tokio::test]
+async fn only_a_run_once_asks_before_what_has_an_effect() {
+    let db = db().await;
+    let t = two_paths(&db, false).await;
+    for (chat, parent) in [("once", None), ("hand", None), ("helper", Some("once"))] {
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(chat).bind(parent).execute(&db).await.unwrap();
+    }
+    for (chat, source) in [("once", ONCE), ("hand", BY_HAND)] {
+        let run = fire_at(&db, &t.id, source).await;
+        claim(&db, &run, false).await.unwrap();
+        put_entry(&db, &run, 0, &json!({ "type": "run", "status": "running", "chatId": chat })).await.unwrap();
+    }
+    assert!(restart::asks_first(&db, "once").await && restart::asks_first(&db, "helper").await);
+    assert!(!restart::asks_first(&db, "hand").await && !restart::asks_first(&db, "other").await);
+}
