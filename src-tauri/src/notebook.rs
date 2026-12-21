@@ -772,6 +772,8 @@ async fn keep_audio(app: &AppHandle, id: &str, samples: &[f32]) -> AppResult<Not
     std::fs::write(&path, crate::commands::voice::encode_wav(samples)?)?;
     let ms = (samples.len() * 1000 / RATE) as i64;
     sqlx::query("UPDATE notebooks SET has_audio = 1, audio_ms = ?1, segments = '[]', summary = NULL, updated_at = ?2 WHERE id = ?3").bind(ms).bind(now_ts()).bind(id).execute(&st.db).await?;
+    // New audio is a new transcript: what was said in the old one (and any mark on it) goes with it.
+    edit_entries(&st.db, id, |es| { forget_said(es); Ok(()) }).await?;
     start_processing(app, id, false).await
 }
 
@@ -889,13 +891,21 @@ fn board_picture(src: &str) -> String {
 fn drawn_by(item: &Value, id: &str) -> bool {
     item["nb"] == id && item["id"].as_str().is_none_or(|x| x.starts_with(&format!("{id}-")))
 }
+/// New audio: every reading said aloud in the old one goes, kept marks too (their ids belong to the old lines).
+pub fn forget_said(es: &mut Vec<Entry>) { es.retain(|e| !e.id.starts_with("say-")); }
+
 /// A new transcript replaces the readings said aloud, except those the user deleted (kept as state `gone`, so
 /// they stay deleted) or edited (note no longer "said aloud"): those stay, and no unedited twin is added.
 pub fn merge_said(es: &mut Vec<Entry>, said: Vec<Entry>) {
     es.retain(|e| !e.id.starts_with("say-") || e.state == "gone" || e.note.as_deref() != Some("said aloud"));
     let kept: Vec<Entry> = es.iter().filter(|e| e.id.starts_with("say-")).cloned().collect();
-    // shortcut: a deleted one is matched by its words within 2 s when the segments shift; an edited one by id only.
-    es.extend(said.into_iter().filter(|n| !kept.iter().any(|k| k.id == n.id || (k.state == "gone" && k.text == n.text && (k.ms.unwrap_or(0) - n.ms.unwrap_or(0)).abs() <= 2000))));
+    // A deleted one is matched by its words within 2 s (the segments may shift); an edited one by id.
+    // Other words on a deleted one's line are a different reading: they get an id of their own.
+    for mut n in said {
+        if kept.iter().any(|k| if k.state == "gone" { k.text == n.text && (k.ms.unwrap_or(0) - n.ms.unwrap_or(0)).abs() <= 2000 } else { k.id == n.id }) { continue; }
+        while es.iter().any(|k| k.id == n.id) { n.id.push('+'); }
+        es.push(n);
+    }
 }
 
 static EDITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1431,7 +1441,7 @@ pub async fn add_notebook_entry(app: AppHandle, notebook_id: String, text: Optio
     add_entry(&app, &notebook_id, &obj(&[("text", json!(text)), ("photo", json!(photo)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("takenAt", json!(taken_at)), ("read", json!(read))])).await
 }
 
-/// shortcut: from the window a null `value` or `ms` reads as not given (the panel never clears them); the HTTP route takes null.
+/// From the window a null `value` or `ms` reads as not given; `clearMs: true` takes the moment out. The HTTP route takes null.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn update_notebook_entry(app: AppHandle, notebook_id: String, entry_id: String, text: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, clear_ms: Option<bool>, confirm: Option<bool>, read: Option<bool>) -> AppResult<Notebook> {
@@ -1685,6 +1695,31 @@ mod tests {
         merge_said(&mut es, spoken_entries(&shifted, 3));
         assert!(!es.iter().any(|e| e.id == "say-5000-1"), "no twin of the deleted reading");
         assert_eq!(es.iter().filter(|e| e.state == "ok" && e.reading() == "Voltage 14.3 V").count(), 0);
+    }
+
+    #[test]
+    fn other_words_on_a_deleted_readings_line_are_a_new_reading() {
+        let line = |t: &str| [Seg { start: 4000, end: 6000, speaker: 0, text: t.into(), label: None }];
+        let mut es = spoken_entries(&line("pH 72"), 1);
+        es[0].state = "gone".into();
+        merge_said(&mut es, spoken_entries(&line("pH 7.2"), 2));
+        let seen: Vec<_> = es.iter().filter(|e| e.state == "ok").map(|e| (e.id.as_str(), e.text.as_str())).collect();
+        assert_eq!(seen, [("say-4000-0+", "pH 7.2")]);
+        merge_said(&mut es, spoken_entries(&line("pH 7.2"), 3)); // and it stays one, under the same id
+        assert_eq!(es.iter().filter(|e| e.state == "ok").map(|e| e.id.as_str()).collect::<Vec<_>>(), ["say-4000-0+"]);
+        assert_eq!(es.len(), 2);
+    }
+
+    #[test]
+    fn new_audio_drops_every_reading_said_in_the_old_one() {
+        let segs = [Seg { start: 0, end: 2000, speaker: 0, text: "pH 7.2 and 14.3 volts".into(), label: None }];
+        let mut es = vec![entry("p", 1, None, "pH 7")];
+        es.extend(spoken_entries(&segs, 1));
+        es[1].state = "gone".into(); es[2].note = None; // one deleted, one edited
+        forget_said(&mut es);
+        assert_eq!(es.len(), 1);
+        merge_said(&mut es, spoken_entries(&segs, 2));
+        assert_eq!(es.iter().filter(|e| e.state == "ok" && e.id.starts_with("say-")).count(), 2, "the new recording's readings appear");
     }
 
     #[test]
