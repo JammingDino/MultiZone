@@ -21,7 +21,7 @@
 import { useApp, type StreamingState } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
-import type { View } from "@/lib/board";
+import { bounds, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
 import { AUTO_HEAD, ChatReads, askReach, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { paletteOf, wearTheme } from "@/lib/gridTheme";
@@ -570,6 +570,7 @@ export class ChatCards {
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
     if (fresh.length) this.askedBefore(fresh);
     if (moved || this.cards.size !== this.listN) this.spread();
+    this.revSig = ""; // whatever moved may lie where a review card was
     this.listN = -1; // moved, added or taken off: the list is made again
     this.changed();
     this.kick();
@@ -765,8 +766,7 @@ export class ChatCards {
     const sig = wants.map((w) => `${w.key}/${w.n}/${w.of.x},${w.of.y},${w.of.w},${w.of.h}/${nameOf(w)}/${w.card ? `${w.card.rating}${w.card.ticked}${w.card.comment}` : ""}`).join("|");
     if (sig === this.revSig) return;
     this.revSig = sig;
-    const blocks = (this.items ?? []).filter((it): it is BoardItem & Box => it.t === "chat" || it.t === "goal");
-    const boxes = reviewPlaces(wants, blocks), keep = new Set<string>();
+    const boxes = reviewPlaces(wants, wants.length ? (this.items ?? []).map((it) => { const [x, y, x1, y1] = bounds(it); return { x, y, w: x1 - x, h: y1 - y }; }) : []), keep = new Set<string>();
     wants.forEach((w, i) => {
       keep.add(w.key);
       const r = this.revs.get(w.key) ?? this.makeRev(w.key, w.kind, w.chat, w.goal);

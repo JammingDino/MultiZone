@@ -184,6 +184,11 @@ test("review cards stand in a column beside what they belong to, clear of other 
   const c = { x: -500, y: 0, w: 440, h: 320 };
   const [u] = reviewPlaces([{ kind: "changes", of: a }], [a, b, c]);
   assert.deepEqual([u.x, u.y], [0, 344], "both sides taken: under it");
+  // Nothing on the board is ever under one, whatever it is; what the chat itself lies in doesn't count.
+  const round = [a, { x: 460, y: 0, w: 60, h: 900 }, { x: -200, y: 100, w: 100, h: 20 }, { x: 0, y: 340, w: 440, h: 100 }, { x: 0, y: -900, w: 200, h: 880 }], frame = { x: -50, y: -50, w: 3000, h: 2000 };
+  const [p, p2] = reviewPlaces([{ kind: "approval", of: a }, { kind: "question", of: a }], [frame, ...round]);
+  for (const q of [p, p2]) assert.ok(!round.some((k) => q.x < k.x + k.w && q.x + q.w > k.x && q.y < k.y + k.h && q.y + q.h > k.y));
+  assert.deepEqual([p.x, p.y], [544, 0], "past the nearest thing in the way, not at the far end of the board");
   const two = reviewPlaces([{ kind: "goal", of: a }, { kind: "goal", of: { ...a } }], []);
   assert.notEqual(two[0].x, two[1].x, "two groups never stand on each other");
   assert.deepEqual(REVIEW_SIZE.approval, [440, 340]);

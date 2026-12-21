@@ -361,8 +361,9 @@ export function reviewWord(kind: ReviewKind, n = 1): string {
 
 /**
  * Where review cards go: each group (the same `of`, in order) a column beside what it belongs to, on its right, else its
- * left, else under it, wherever it covers no other card or frame (`blocks`) nor another group's column; on the right when
- * every side is taken. Answers a box for each, in the order given.
+ * left, under it or over it, never on anything else on the board (`blocks`: every item's box; what `of` itself lies in, a
+ * frame or ink round it, doesn't count) nor on another group's column. Where a side is taken it goes on past what is there,
+ * and the side that keeps it nearest wins. Answers a box for each, in the order given.
  */
 export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box[]): Box[] {
   const out: Box[] = new Array(wants.length), cols: Box[] = [];
@@ -371,8 +372,15 @@ export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box
   wants.forEach((w, i) => { const g = groups.get(w.of); if (g) g.push(i); else groups.set(w.of, [i]); });
   for (const [of, idx] of groups) {
     const W = Math.max(...idx.map((i) => REVIEW_SIZE[wants[i]!.kind][0])), H = idx.reduce((s, i) => s + REVIEW_SIZE[wants[i]!.kind][1], 0) + RGAP * (idx.length - 1);
-    const sides: Box[] = [{ x: of.x + of.w + RGAP, y: of.y, w: W, h: H }, { x: of.x - RGAP - W, y: of.y, w: W, h: H }, { x: of.x, y: of.y + of.h + RGAP, w: W, h: H }];
-    const col = sides.find((c) => !blocks.some((b) => b !== of && hits(c, b)) && !cols.some((b) => hits(c, b))) ?? sides[0]!;
+    const taken = [...blocks.filter((b) => !(b.x <= of.x && b.y <= of.y && b.x + b.w >= of.x + of.w && b.y + b.h >= of.y + of.h)), ...cols];
+    const sides = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).map(([dx, dy]) => {
+      const c = { x: dx > 0 ? of.x + of.w + RGAP : dx < 0 ? of.x - RGAP - W : of.x, y: dy > 0 ? of.y + of.h + RGAP : dy < 0 ? of.y - RGAP - H : of.y, w: W, h: H }, x0 = c.x, y0 = c.y;
+      for (let b; (b = taken.find((t) => hits(c, t))); ) { // each step goes past one of them, so it ends
+        if (dx) c.x = dx > 0 ? b.x + b.w + RGAP : b.x - RGAP - W; else c.y = dy > 0 ? b.y + b.h + RGAP : b.y - RGAP - H;
+      }
+      return { c, far: Math.abs(c.x - x0) + Math.abs(c.y - y0) };
+    });
+    const col = sides.reduce((a, b) => (b.far < a.far ? b : a)).c;
     cols.push(col);
     let y = col.y;
     for (const i of idx) { const [w, h] = REVIEW_SIZE[wants[i]!.kind]; out[i] = { x: col.x, y, w, h }; y += h + RGAP; }
