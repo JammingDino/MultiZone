@@ -143,6 +143,7 @@ const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
 const TWO_STEP: string[] = [...POLY_TOOLS, "angle", "arc", "measure", "node"];
 /** How far down `box` an element starts, in the box's own px. */
 /** A straight line or arrow (not a connector's elbow or a polyline): selected, it shows its two ends and no box, as the original's. */
+const inField = (e: React.SyntheticEvent) => !!(e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
 const bareLine = (it: BoardItem | undefined) => it?.t === "shape" && (it.k === "line" || it.k === "arrow") && !it.r && !it.pts;
 /** Tools whose points land on the ends, corners, middles and edges of what is near (Settings: Snap to points), as the original's shape, dimension and measure tools. */
 const SNAP_TOOLS: string[] = ["dim", "ruler", "angle", "measure", "mpath", "marea", "line", "arrow", "polyline", "force", "node", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "arc", "symbol", "wire"];
@@ -2008,12 +2009,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onPaste = (e: React.ClipboardEvent) => {
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; // into the chat in a card, or the Chat tool's box
     const words = e.clipboardData.getData("text/plain");
-    if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
+    if (isFlowchart(words) && !edit && !inField(e)) { e.preventDefault(); void addFlowchart(words); return; }
     const spot = pasteSpot.current ?? undefined;
     pasteSpot.current = null;
     const f = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"))?.getAsFile();
     if (f) { e.preventDefault(); pasteImage(f, spot); return; }
-    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return; // a field in a panel: the words are its own
+    if (inField(e)) return; // a field in a panel: the words are its own
     if (words ? pasteWords(words, spot) : pasteClip(spot)) e.preventDefault();
   };
   const pasteImage = (f: Blob, where?: [number, number]) => {
@@ -3433,6 +3434,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .mz-rc")) return; // the chat in a card (or a review card) has the keys until Esc
+    if (e.key !== "Escape" && inField(e)) return; // typed in a panel's field: its own, whatever is held with it
     if (presenting.current) {
       const k = e.key;
       if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) presentStep(1);
