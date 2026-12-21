@@ -1133,6 +1133,7 @@ mod tests {
             apply_push(&c, pushed.clone(), "phone1", Some(since), 0).await.unwrap();
             apply_push(&c, pushed, "phone1", Some(since), 0).await.unwrap(); // a push sent twice makes one copy
             assert_eq!(ids(&c, "SELECT items FROM boards").await, vec!["[\"computer\"]", "[\"phone\"]"]);
+            st.local_seq = head(&p).await.unwrap(); // what a sync that pushed would have noted
             run(&p, &c, &mut st).await;
             assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"computer\"]", "[\"phone\"]"], "and the phone gets both");
         }
