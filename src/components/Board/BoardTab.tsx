@@ -183,8 +183,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const theme = useRef<Theme | null>(null); // read again when the theme or the paper changes
   const zoomText = useRef<HTMLButtonElement>(null); // the zoom's reading, written as it changes without rendering the board's controls
   /** Each change as the page was before (`b`) and after (`a`) it: on a shared board undo merges, so it takes back only your own edit. */
-  const undo = useRef<{ b: BoardItem[]; a: BoardItem[] }[]>([]);
-  const redo = useRef<{ b: BoardItem[]; a: BoardItem[] }[]>([]);
+  const undo = useRef<{ b: BoardItem[]; a: BoardItem[]; /** adding this page */ page?: string }[]>([]);
+  const redo = useRef<{ b: BoardItem[]; a: BoardItem[]; page?: string }[]>([]);
   /** Shared live (docs/LIVE_SHARING.md, phase 2): saves merge with the guests' (`LiveSync`), and their cursors show. */
   const live = useRef<LiveSync | null>(null);
   const cursors = useRef(new Map<string, SeenCursor>());
@@ -202,18 +202,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
   const [cardRows, setCardRows] = useState<CardRow[]>([]);
   const goalRows = useRef<GoalSummary[]>([]); // for "Add here…" and the Add panel
-  const autoRows = useRef<Trigger[]>([]); 
-  const [, setAddRows] = useState(0); // counts their loads, so a panel that is open shows them
+  const autoRows = useRef<Trigger[]>([]);
+  const [, setAddRows] = useState(0), addOn = useRef(false); // counts their loads while the panel is out, so it shows them
   useEffect(() => {
     let t = 0;
-    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; if (addOn.current) setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
     load();
     const off = api.onTriggersChanged(load);
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
   useEffect(() => {
     let t = 0;
-    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listGoals().then((g) => { goalRows.current = g; setAddRows((n) => n + 1); }, () => {}), goalRows.current.length ? 2000 : 0); };
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listGoals().then((g) => { goalRows.current = g; if (addOn.current) setAddRows((n) => n + 1); }, () => {}), goalRows.current.length ? 2000 : 0); };
     load();
     const off = api.onGoalsChanged(load);
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
@@ -982,12 +982,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   /** From `was` to `to`; when another window or an agent has changed the board since, only what that step changed. */
   const mergeStep = (was: BoardItem[], to: BoardItem[]) => (strokes.current === was ? to : mergePlain(was, to, strokes.current));
+  const unpage = useRef<(id: string) => void>(() => {});
   const step = useCallback((back: boolean) => {
     if (replay.current !== null) return; // what it would change is not in view
     if (gesture.current && gesture.current !== "pinch" && gesture.current !== "pan") return; // a line or a drag under way ends first
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
+    if (ch.page) { unpage.current(ch.page); return; }
     to.current.push(ch);
     // Shared: merge the step onto the board as it is now, so others' edits since stay.
     strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a);
@@ -1199,8 +1201,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (most > 0 && pagesRef.current.length >= most) { setNote(`This board has ${most} pages, its limit. Raise it in Settings → Boards.`); return; }
     const order = [...idx()], ps = [...pagesRef.current], at = cur.current + 1;
     order.splice(at, 0, -1);
-    ps.splice(at, 0, { id: newPageId(), name: "" });
+    const id = newPageId();
+    ps.splice(at, 0, { id, name: "" });
     setPageList(ps, order, at);
+    undo.current = [{ b: [], a: [], page: id }]; setHist({ u: 1, r: 0 });
+  };
+  unpage.current = (id) => { // a page just added, undone: back to the one before it
+    const i = pagesRef.current.findIndex((p) => p.id === id);
+    if (i < 0 || pagesRef.current.length < 2 || strokes.current.length) return;
+    setPageList(pagesRef.current.filter((_, k) => k !== i), idx().filter((k) => k !== i), Math.max(0, i - 1));
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
   /** Page `from` moved to place `to`; the page in front stays in front, wherever it lands. */
@@ -3509,6 +3518,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const railGap = <span aria-hidden className="mx-1 h-6 w-px shrink-0 bg-[var(--color-border)]" />;
   // The Add panel: docked, it stands beside the board (or, with no room there, along its bottom) and stays; else it is a pop-up over the toolbar.
   const addMode = !shown.addDocked ? "pop" : roomy ? "side" : "sheet", addOpen = !present && (addMode === "side" ? chrome && shown.add : addHere), addByHand = useRef(false);
+  addOn.current = addOpen;
   const showAdd = (on: boolean) => {
     addByHand.current = on;
     if (addMode !== "side") setAddHere(on);
