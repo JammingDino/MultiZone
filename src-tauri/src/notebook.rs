@@ -302,6 +302,9 @@ pub struct Entry {
     pub state: String,
     #[serde(default)]
     pub note: Option<String>,
+    /// A reading said aloud that the user then changed: the words first heard, which the next transcript says again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 impl Entry {
@@ -380,7 +383,7 @@ pub fn spoken_readings(text: &str) -> Vec<(String, f64, String)> {
 /// The readings said in the transcript, each at the moment of its line (ids `say-…`, so a new transcript replaces them).
 pub fn spoken_entries(segs: &[Seg], now: i64) -> Vec<Entry> {
     segs.iter().flat_map(|s| spoken_readings(&s.text).into_iter().enumerate().map(move |(i, (label, v, unit))| {
-        let mut e = Entry { id: format!("say-{}-{i}", s.start), at: now, ms: Some(s.start), photo: false, label, value: Some(v), unit, text: String::new(), state: "ok".into(), note: Some("said aloud".into()) };
+        let mut e = Entry { id: format!("say-{}-{i}", s.start), at: now, ms: Some(s.start), photo: false, label, value: Some(v), unit, text: String::new(), state: "ok".into(), note: Some("said aloud".into()), said: None };
         e.text = e.reading();
         e
     })).collect()
@@ -898,11 +901,25 @@ pub fn forget_said(es: &mut Vec<Entry>) { es.retain(|e| !e.id.starts_with("say-"
 /// they stay deleted) or edited (note no longer "said aloud"): those stay, and no unedited twin is added.
 pub fn merge_said(es: &mut Vec<Entry>, said: Vec<Entry>) {
     es.retain(|e| !e.id.starts_with("say-") || e.state == "gone" || e.note.as_deref() != Some("said aloud"));
-    let kept: Vec<Entry> = es.iter().filter(|e| e.id.starts_with("say-")).cloned().collect();
-    // A deleted one is matched by its words within 2 s (the segments may shift); an edited one by id.
+    let mut kept: Vec<Entry> = es.iter().filter(|e| e.id.starts_with("say-")).cloned().collect();
+    let heard = |k: &Entry| k.said.clone().unwrap_or_else(|| k.text.clone());
+    // `say-{ms}-{i}` holds when it was said, wherever the user has moved it since.
+    let at = |k: &Entry| k.id.split(['-', '+']).nth(1).and_then(|t| t.parse::<i64>().ok()).or(k.ms).unwrap_or(0);
+    // First by the words heard, within 2 s (the segments may shift); each kept one answers for one reading only.
+    let mut rest = vec![];
+    for n in said {
+        match kept.iter().position(|k| heard(k) == n.text && (at(k) - n.ms.unwrap_or(0)).abs() <= 2000) {
+            Some(i) => { kept.remove(i); }
+            None => rest.push(n),
+        }
+    }
+    // Then an edited one heard differently this time: same id (so the same moment) and the same kind of reading.
     // Other words on a deleted one's line are a different reading: they get an id of their own.
-    for mut n in said {
-        if kept.iter().any(|k| if k.state == "gone" { k.text == n.text && (k.ms.unwrap_or(0) - n.ms.unwrap_or(0)).abs() <= 2000 } else { k.id == n.id }) { continue; }
+    for mut n in rest {
+        if let Some(i) = kept.iter().position(|k| k.state != "gone" && k.id.trim_end_matches('+') == n.id && heard(k).starts_with(&n.label)) {
+            kept.remove(i);
+            continue;
+        }
         while es.iter().any(|k| k.id == n.id) { n.id.push('+'); }
         es.push(n);
     }
@@ -945,7 +962,7 @@ pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
     }
     let now = now_ts();
     let taken = v["takenAt"].as_i64().filter(|t| *t > 0 && *t <= now);
-    let mut e = Entry { id: new_id(), at: taken.unwrap_or(now), ms: stamp(now, nb.rec_started_at, nb.status == "recording", v["ms"].as_i64().or_else(|| taken.and_then(|t| moment_taken(t, nb.rec_started_at, (nb.status != "recording").then_some(nb.audio_ms).filter(|a| *a > 0))))), photo: photo.is_some(), label: String::new(), value: None, unit: String::new(), text: text.clone(), state: "ok".into(), note: None };
+    let mut e = Entry { id: new_id(), at: taken.unwrap_or(now), ms: stamp(now, nb.rec_started_at, nb.status == "recording", v["ms"].as_i64().or_else(|| taken.and_then(|t| moment_taken(t, nb.rec_started_at, (nb.status != "recording").then_some(nb.audio_ms).filter(|a| *a > 0))))), photo: photo.is_some(), label: String::new(), value: None, unit: String::new(), text: text.clone(), state: "ok".into(), note: None, said: None };
     if !text.is_empty() {
         match parse_reading(&text) {
             Some((l, n, u)) => { e.label = l; e.value = Some(n); e.unit = u; }
@@ -979,6 +996,33 @@ fn moment_patch(v: &Value) -> Option<Option<i64>> {
     v.get("ms").map(|m| m.as_i64().map(|m| m.max(0)))
 }
 
+/// What [`update_entry`] does to the entry.
+fn apply_edit(e: &mut Entry, v: &Value) -> AppResult<()> {
+    if v["read"].as_bool() == Some(true) {
+        if !e.photo { return Err(AppError::Invalid("only a photo can be read".into())); }
+        e.state = "reading".into();
+        e.note = None;
+        return Ok(());
+    }
+    if e.id.starts_with("say-") && e.said.is_none() { e.said = Some(e.text.clone()); }
+    if let Some(t) = v["text"].as_str() {
+        let (l, n, u) = parse_reading(t).ok_or_else(|| AppError::Invalid(format!("no number in \"{}\": write a reading like \"pH 7.2\" or \"14.3 V\"", t.trim())))?;
+        (e.text, e.label, e.value, e.unit) = (t.trim().chars().take(200).collect(), l, Some(n), u);
+    }
+    set_fields(e, v);
+    // `ms: null` over HTTP, or `clearMs: true` from the window (a command can't tell null from absent), takes it out of the recording.
+    let moved = moment_patch(v);
+    if let Some(ms) = moved { e.ms = ms; }
+    if moved.is_some() && e.note.as_deref() == Some("said aloud") { e.note = Some("said aloud, moved".into()); } // moved by hand: a new transcript keeps it
+    let edited = ["text", "label", "value", "unit"].iter().any(|k| v.get(*k).is_some());
+    if edited || v["confirm"].as_bool() == Some(true) {
+        if e.value.is_none() && !e.photo { return Err(AppError::Invalid("a reading needs a number".into())); }
+        e.state = "ok".into();
+        e.note = None;
+    }
+    Ok(())
+}
+
 /// `{text?, label?, value?, unit?, ms?, confirm?, read?}`. Any edit (or `confirm: true`) takes a number read
 /// off the photo into the readings; `read: true` reads the photo again; `ms` (or null) moves it in the recording.
 pub async fn update_entry(app: &AppHandle, id: &str, eid: &str, v: &Value) -> AppResult<Notebook> {
@@ -986,28 +1030,7 @@ pub async fn update_entry(app: &AppHandle, id: &str, eid: &str, v: &Value) -> Ap
     let read = v["read"].as_bool() == Some(true);
     edit_entries(db, id, |es| {
         let e = es.iter_mut().find(|e| e.id == eid && e.state != "gone").ok_or_else(|| AppError::NotFound(format!("entry {eid} in notebook {id}")))?;
-        if read {
-            if !e.photo { return Err(AppError::Invalid("only a photo can be read".into())); }
-            e.state = "reading".into();
-            e.note = None;
-            return Ok(());
-        }
-        if let Some(t) = v["text"].as_str() {
-            let (l, n, u) = parse_reading(t).ok_or_else(|| AppError::Invalid(format!("no number in \"{}\": write a reading like \"pH 7.2\" or \"14.3 V\"", t.trim())))?;
-            (e.text, e.label, e.value, e.unit) = (t.trim().chars().take(200).collect(), l, Some(n), u);
-        }
-        set_fields(e, v);
-        // `ms: null` over HTTP, or `clearMs: true` from the window (a command can't tell null from absent), takes it out of the recording.
-        let moved = moment_patch(v);
-        if let Some(ms) = moved { e.ms = ms; }
-        if moved.is_some() && e.note.as_deref() == Some("said aloud") { e.note = Some("said aloud, moved".into()); } // moved by hand: a new transcript keeps it
-        let edited = ["text", "label", "value", "unit"].iter().any(|k| v.get(*k).is_some());
-        if edited || v["confirm"].as_bool() == Some(true) {
-            if e.value.is_none() && !e.photo { return Err(AppError::Invalid("a reading needs a number".into())); }
-            e.state = "ok".into();
-            e.note = None;
-        }
-        Ok(())
+        apply_edit(e, v)
     }).await?;
     if read { start_reading(app, id, eid); }
     changed(app, id).await
@@ -1067,7 +1090,7 @@ fn start_reading(app: &AppHandle, id: &str, eid: &str) {
                     e.text = e.reading();
                     let (at, ms) = (e.at, e.ms);
                     // The rest of the numbers on the display: one entry each, at the photo's moment, to check.
-                    let more: Vec<Entry> = all.map(|(label, n, unit)| { let mut x = Entry { id: new_id(), at, ms, photo: false, label, value: Some(n), unit, text: String::new(), state: "check".into(), note: Some("read off the same photo".into()) }; x.text = x.reading(); x }).collect();
+                    let more: Vec<Entry> = all.map(|(label, n, unit)| { let mut x = Entry { id: new_id(), at, ms, photo: false, label, value: Some(n), unit, text: String::new(), state: "check".into(), note: Some("read off the same photo".into()), said: None }; x.text = x.reading(); x }).collect();
                     let pos = es.iter().position(|x| x.id == eid).unwrap() + 1;
                     es.splice(pos..pos, more);
                 }
@@ -1632,7 +1655,7 @@ mod tests {
 
     fn entry(id: &str, at: i64, ms: Option<i64>, text: &str) -> Entry {
         let (label, value, unit) = parse_reading(text).map_or((String::new(), None, String::new()), |(l, v, u)| (l, Some(v), u));
-        Entry { id: id.into(), at, ms, photo: text.is_empty(), label, value, unit, text: text.into(), state: "ok".into(), note: None }
+        Entry { id: id.into(), at, ms, photo: text.is_empty(), label, value, unit, text: text.into(), state: "ok".into(), note: None, said: None }
     }
 
     #[test]
@@ -1695,6 +1718,41 @@ mod tests {
         merge_said(&mut es, spoken_entries(&shifted, 3));
         assert!(!es.iter().any(|e| e.id == "say-5000-1"), "no twin of the deleted reading");
         assert_eq!(es.iter().filter(|e| e.state == "ok" && e.reading() == "Voltage 14.3 V").count(), 0);
+    }
+
+    #[test]
+    fn a_corrected_reading_does_not_come_back_beside_its_correction() {
+        let segs = [Seg { start: 4000, end: 6000, speaker: 0, text: "pH 7.2 and 14.3 volts".into(), label: None }];
+        let ok = |es: &[Entry]| es.iter().filter(|e| e.state == "ok").map(Entry::reading).collect::<Vec<_>>();
+        let mut es = spoken_entries(&segs, 1);
+        apply_edit(&mut es[0], &json!({ "text": "pH 7.4" })).unwrap(); // corrected by typing
+        apply_edit(&mut es[1], &json!({ "value": 14.8, "ms": 60000 })).unwrap(); // corrected and moved
+        let fixed = ok(&es);
+        // the next transcript times the line a little differently
+        let shifted = [Seg { start: 4800, ..segs[0].clone() }];
+        merge_said(&mut es, spoken_entries(&shifted, 2));
+        assert_eq!(ok(&es), fixed);
+        merge_said(&mut es, spoken_entries(&segs, 3));
+        assert_eq!(ok(&es), fixed);
+        // and deleting a corrected one keeps the words first heard away too
+        es[0].state = "gone".into();
+        merge_said(&mut es, spoken_entries(&shifted, 4));
+        assert_eq!(ok(&es), fixed[1..]);
+    }
+
+    #[test]
+    fn a_corrected_reading_hides_no_other_reading() {
+        let line = |start, t: &str| Seg { start, end: start + 2000, speaker: 0, text: t.into(), label: None };
+        let mut es = spoken_entries(&[line(4000, "pH 7.2")], 1);
+        apply_edit(&mut es[0], &json!({ "value": 7.4 })).unwrap();
+        // the pH is missed and the volts take its place (and its id)
+        merge_said(&mut es, spoken_entries(&[line(4000, "14.3 volts")], 2));
+        assert_eq!(es.iter().map(Entry::reading).collect::<Vec<_>>(), ["pH 7.4", "Voltage 14.3 V"]);
+        // said twice close together: one correction answers for one of them
+        let mut es = spoken_entries(&[line(4000, "pH 7.2")], 1);
+        apply_edit(&mut es[0], &json!({ "value": 7.4 })).unwrap();
+        merge_said(&mut es, spoken_entries(&[line(4000, "pH 7.2"), line(5500, "pH 7.2")], 2));
+        assert_eq!(es.len(), 2);
     }
 
     #[test]
