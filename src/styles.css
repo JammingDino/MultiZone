@@ -1604,6 +1604,7 @@ html.glass .mz-splash-tile {
   position: relative; display: block; flex: 1; min-height: 0; overflow: clip; color: var(--color-text);
   font: 12px/1.3 var(--font-family, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); /* the page's own, not the card's */
 }
+.mz-gc-thread > .mz-gc-body { height: 100%; margin: 0; padding: 6px 12px 10px; font-size: 12px; } /* its last words, until the chat is drawn */
 .mz-gc[data-deep="1"] > .mz-gc-thread::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 22px; background: linear-gradient(var(--color-bg), transparent); }
 .mz-card-thread { display: flex; flex-direction: column-reverse; height: 100%; }
 /* Nothing to hover or scroll in a still card: the same look with fewer pieces for the browser to put together each frame. */
@@ -1656,11 +1657,10 @@ html.glass .mz-splash-tile {
 .mz-gc-chat[data-lv="1"] .mz-gc-head { align-items: flex-start; }
 /* Wide but low (a finished sub-agent's card further out): its name and state in one line, not cut in two. */
 .mz-gc-chat[data-lv="1"]:not([data-room="2"]) { flex-direction: row; align-items: center; gap: 6px; padding: 0 8px; }
-.mz-gc-chat[data-lv="1"]:not([data-room="2"]) > :not(.mz-gc-head, .mz-gc-say, .mz-gc-run) { display: none; }
 .mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-head { flex: 1; min-width: 0; align-items: center; }
 .mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-title { display: block; white-space: nowrap; }
 .mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-say { margin: 0; }
-.mz-gc-chat[data-lv="1"]:not([data-room="2"]) :is(.mz-gc-dot, .mz-gc-when, .mz-gc-open) { display: none; }
+.mz-gc-chat[data-lv="1"]:not([data-room="2"]) :is(.mz-gc-dot, .mz-gc-when, .mz-gc-open, .mz-gc-line, .mz-gc-meta, .mz-gc-body, .mz-gc-ask) { display: none; }
 .mz-gc-chat[data-lv="1"] .mz-gc-dot { margin-top: 5px; }
 .mz-gc-chat[data-lv="0"][data-room="0"] { padding: 0; align-items: center; }
 .mz-gc-chat[data-lv="0"][data-room="0"] :is(.mz-gc-head, .mz-gc-chip-w) { display: none; }

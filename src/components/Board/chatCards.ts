@@ -885,6 +885,7 @@ export class ChatCards {
       }
       const e = el("div", "mz-gc-thread");
       e.inert = true; // to look at: the card is clicked into to use it
+      if (c.body.firstChild) e.append(c.body.cloneNode(true)); // the words it had stay until the chat is drawn (React then clears them)
       c.ask.before(e);
       c.thread = { ...threadIn(e), el: e };
     }
