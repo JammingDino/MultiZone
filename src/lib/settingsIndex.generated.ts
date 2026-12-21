@@ -492,6 +492,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Zoom and pages",
       "Notebook",
       "For boards with a recording.",
+      "Add panel at the side",
+      "Everything you can put on a board, beside it to drag from. Off, the Add button opens it over the tools.",
       "Notebook on the right",
       "Notebook on the left",
       "Control size: automatic",

@@ -549,7 +549,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       // nested in another control (5 Dec, axe nested-interactive).
       data-row-box=""
       title={chat.initiatedByZoneId ? `Sub-agent${subchatZone ? ` · ${subchatZone}` : ""}` : undefined}
-      // A finger: up and down scrolls the list, sideways picks the chat up (followDrag in Tiles.tsx).
+      // A finger: up and down scrolls the list, sideways picks the chat up (lib/followDrag.ts).
       className={`${SIDEBAR_ROW} select-none touch-pan-y narrow:touch-auto ${
         active
           ? "bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[var(--color-text)]"

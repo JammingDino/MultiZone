@@ -29,6 +29,8 @@
   "always",
   "off"
  ],
+ "boardAddDocked": "boolean",
+ "boardAddShown": "boolean",
  "boardBottomShown": "boolean",
  "boardClear": "boolean",
  "boardColour": "string",

@@ -1,5 +1,5 @@
 // The board's empty-space right-click menu, today and three slimmer ways, in BoardMenu's own model.
-// The chosen way is ported into buildMenu in BoardTab.tsx; the Add groups below become the real Add panel's list.
+// The chosen way is in the app: buildMenu in BoardTab.tsx, and the Add list in components/Board/addMenu.ts.
 import type { LucideIcon } from "lucide-react";
 import {
   Activity, AppWindow, Bell, Bookmark, BookmarkPlus, BoxSelect, Calculator, CircleDollarSign, ClipboardPaste, Crosshair, Eraser, Expand,
@@ -7,58 +7,23 @@ import {
   MessageSquarePlus, Mic, MousePointer2, Package, Pen, Pencil, Presentation, Redo2, Ruler, Search, StickyNote, TerminalSquare, Type, Undo2, Zap,
 } from "lucide-react";
 import type { MenuItem, MenuModel, MenuSection } from "../../components/Board/BoardMenu";
+import { addGroups, addSections } from "../../components/Board/addMenu";
 
 export type Variant = "today" | "all";
 export interface Acts { place: (kind: string, title: string, Icon: LucideIcon) => void; note: (text: string) => void; openAdd: () => void }
 
-/** One thing the Add list can put on the board; `pick` asks which one first (which chat, which goal…). */
-export interface AddCard { key: string; label: string; Icon: LucideIcon; blurb: string; pick?: { title: string; rows: { label: string; hint?: string }[] } }
-export interface AddGroup { title: string; cards: AddCard[] }
-
-// Sample names: the prototype has no data of its own.
+// Sample names: the prototype has no data of its own. The list itself is the app's (components/Board/addMenu.ts).
 const CHATS = ["Sync conflict on the phone", "Release notes for 0.23.10", "Board export as PDF", "Tidy the settings page", "Voice notes trial"];
-const GOALS = [{ label: "Workings parity", hint: "7 of 12" }, { label: "Faster start-up", hint: "4 of 5" }, { label: "Phone polish", hint: "2 of 9" }];
-const AUTOS = [{ label: "Morning summary", hint: "On" }, { label: "Back up boards", hint: "On" }, { label: "Watch the release", hint: "Off" }];
-const PROJECTS = ["MultiZone", "House plans", "Electronics bench"];
-
-export const ADD_GROUPS: AddGroup[] = [
-  { title: "From the app", cards: [
-    { key: "new-chat", label: "New chat", Icon: MessageSquarePlus, blurb: "Ask here; the answer stays on the board" },
-    { key: "chat", label: "A chat", Icon: MessageSquare, blurb: "One you already have, live", pick: { title: "Which chat", rows: CHATS.map((label) => ({ label })) } },
-    { key: "goal", label: "A goal", Icon: Flag, blurb: "Its steps and progress", pick: { title: "Which goal", rows: GOALS } },
-    { key: "auto", label: "An automation", Icon: Zap, blurb: "Its runs; turn it on or off", pick: { title: "Which automation", rows: AUTOS } },
-    { key: "fill", label: "A filling frame", Icon: LayoutGrid, blurb: "Fills itself with a project's chats", pick: { title: "Fill it with", rows: [{ label: "What's running now" }, ...PROJECTS.map((label) => ({ label }))] } },
-    { key: "window", label: "A window", Icon: AppWindow, blurb: "Terminal, browser, files or any tab", pick: { title: "Which window", rows: [{ label: "Terminal" }, { label: "Browser" }, { label: "Files" }, { label: "Goals" }, { label: "Automations" }] } },
-  ] },
-  { title: "Widgets", cards: [
-    { key: "w-chats", label: "Chats list", Icon: List, blurb: "Filter it on the widget" },
-    { key: "w-needs", label: "Needs you", Icon: Bell, blurb: "What is waiting on you" },
-    { key: "w-spend", label: "Today's spend", Icon: CircleDollarSign, blurb: "Cost so far today" },
-    { key: "w-week", label: "Goals this week", Icon: Flag, blurb: "Finished, spend, estimate score" },
-  ] },
-  { title: "Maths and paper", cards: [
-    { key: "calc", label: "Calc block", Icon: Calculator, blurb: "Lines that work themselves out" },
-    { key: "graph", label: "Graph", Icon: Activity, blurb: "Plot functions" },
-    { key: "page", label: "Page", Icon: FileText, blurb: "A new page of paper" },
-    { key: "frame", label: "Frame", Icon: Frame, blurb: "A box to group and present" },
-  ] },
-];
+export const ADD_GROUPS = addGroups({
+  chats: CHATS.map((title, i) => ({ id: `c${i}`, title, updatedAt: -i })),
+  goals: [["Workings parity", 7, 12], ["Faster start-up", 4, 5], ["Phone polish", 2, 9]].map(([title, itemsMerged, itemsTotal], i) => ({ id: `g${i}`, title: String(title), itemsMerged: Number(itemsMerged), itemsTotal: Number(itemsTotal) })),
+  autos: [["Morning summary", true], ["Back up boards", true], ["Watch the release", false]].map(([name, enabled], i) => ({ id: `a${i}`, name: String(name), enabled: !!enabled })),
+  projects: ["MultiZone", "House plans", "Electronics bench"].map((name, i) => ({ id: `p${i}`, name, updatedAt: -i })),
+  tabs: [], front: { title: CHATS[0]! },
+});
+const cardOf = (k: string) => ADD_GROUPS.flatMap((g) => g.cards).find((c) => c.key === k)!;
 
 const A = (label: string, Icon: LucideIcon, run: () => void, o: Partial<MenuItem> = {}): MenuItem => ({ label, Icon, run, ...o });
-
-/** The Add groups as menu sections, each card that asks first as its own sub-menu. */
-function addSections(acts: Acts): { main: MenuSection[]; subs: Record<string, MenuSection[]> } {
-  const subs: Record<string, MenuSection[]> = {}, main: MenuSection[] = [];
-  for (const g of ADD_GROUPS) {
-    main.push({ k: "title", text: g.title });
-    main.push({ k: "rows", items: g.cards.map((c) => {
-      if (!c.pick) return A(c.label, c.Icon, () => acts.place(c.key, c.label, c.Icon), { hint: c.blurb });
-      subs[c.key] = [{ k: "title", text: c.pick.title }, { k: "rows", items: c.pick.rows.map((r) => A(r.label, c.Icon, () => acts.place(c.key, r.label, c.Icon), { hint: r.hint })) }];
-      return { label: `${c.label}…`, Icon: c.Icon, sub: c.key };
-    }) });
-  }
-  return { main, subs };
-}
 
 export function menuFor(v: Variant, acts: Acts): MenuModel {
   const n = (t: string) => () => acts.note(t);
@@ -77,7 +42,7 @@ export function menuFor(v: Variant, acts: Acts): MenuModel {
     A("Record a meeting (notebook)", Mic, n("Notebook")), A("Share as a pack…", Package, n("Share")), A("Chisel nib", Pencil, n("Chisel nib")),
   ];
   const measureRows = [A("Calculator", Calculator, n("Calculator"), { hint: "Ctrl+Shift+K" }), A("Measure from here", Ruler, n("Measure")), A("Set drawing scale…", Ruler, n("Scale"))];
-  const add = addSections(acts);
+  const add = addSections(ADD_GROUPS, (key, row) => { const c = cardOf(key); acts.place(key, c.pick?.rows.find((r) => r.id === row)?.label ?? c.label, c.Icon); });
 
   if (v === "today") {
     // Today's list, in today's order (BoardTab.tsx buildMenu): every Grid item is its own row.

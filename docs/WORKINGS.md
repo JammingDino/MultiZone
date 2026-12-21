@@ -304,8 +304,16 @@ rebuilt every move (the items change), so those still cost a full paint on a boa
 pointer: on an item or a selection, Copy / Cut / Duplicate / Delete, Colour, Paper (notes), Size (thin, medium, thick, - and +),
 Smaller / Bigger, Flip, To front / To back, Group, Lock, Edit the text, Align and space, Frame the selection, Paper size (a
 frame), Link to a board, Copy style / Paste style, Copy as a picture, Paste here, Send to chat, Undo / Redo; on a locked item,
-Unlock; on bare paper, Paste here, Select all, Fit, Frame here, the tools, Pen setups, Chisel nib, Search, Unlock all, Present.
-On touch a held finger (500 ms) opens a short one under the hand (tools, colours, sizes, pen setups, "More…"): slide to a choice and let go (`boardHoldMenu`, on; a held pen too, and the right button after 260 ms). Erase, pan, select and nothing stay as choices.
+Unlock; on bare paper, Paste here, Select all, Fit, Frame here, the tools, "Add here…", Frames on this page, "Measure…" (calculator,
+measure, drawing scale), "Board…" (search, export, PDF, present, clear the panels, history, info, notebook, share as a pack, chisel
+nib), Unlock all, Pen setups.
+On touch a held finger (500 ms) opens a short one under the hand (tools, Paste here, Add here, colours, sizes, "More…"): slide to a choice and let go (`boardHoldMenu`, on; a held pen too, and the right button after 260 ms). Erase, pan, select and nothing stay as choices.
+
+**Adding things** (21 Dec). One list (`components/Board/addMenu.ts`: chats, goals, automations, filling frames, windows, widgets, notes,
+maths, pages, frames) in three places: "Add here…" in the right-click menu (it lands where you clicked); the toolbar's Add button
+(cards with a search; it lands in the middle of the view); and the same panel kept open beside the board, or along the bottom where
+there is no room beside it (a phone), to drag from by mouse, pen or finger. `boardAddDocked` (off) keeps it open at the side,
+`boardAddShown` brings it out or puts it away; both over the settings API, which also opens and closes the pop-up on the board in front.
 
 **Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
 `boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure` (on or off), `boardPressureAmount` (0-0.95, 0.6), `boardOpacity` and `boardHighlighterOpacity` (0.1-1; what a board's pens start with), `boardNotebookShown` (on or off) and `boardNotebookSide` (left or right), `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
