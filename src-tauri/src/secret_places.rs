@@ -210,7 +210,7 @@ pub fn shut(home: &Path, allow: &[PathBuf]) -> Shut {
         }
         let entries: Vec<PathBuf> = entries(&p, home).into_iter().filter(|e| !open(e) && !e.file_name().is_some_and(|n| is_public(&p, &n.to_string_lossy()))).collect();
         for f in entries.iter().chain([&p]) {
-            if s.linked.is_none() && second_name(f) {
+            if s.linked.is_none() && second_name(f, home) {
                 s.linked = Some(f.clone());
             }
         }
@@ -221,13 +221,15 @@ pub fn shut(home: &Path, allow: &[PathBuf]) -> Shut {
     s
 }
 
+/// Does this file have a second name on disk? Only the user's own files count: a package store (Nix) links its files by the
+/// hundred, and no command of the user's can hard-link a key that isn't theirs.
 #[cfg(unix)]
-fn second_name(p: &Path) -> bool {
+pub(crate) fn second_name(p: &Path, home: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.nlink() > 1)
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.nlink() > 1 && std::fs::metadata(home).is_ok_and(|h| h.uid() == m.uid()))
 }
 #[cfg(not(unix))]
-fn second_name(_: &Path) -> bool {
+pub(crate) fn second_name(_: &Path, _: &Path) -> bool {
     false
 }
 
@@ -422,6 +424,15 @@ mod tests {
             assert!(why.contains("second name") && why.contains(&format!("~/{f}")), "{why}");
             assert!(shut(&home, &[home.join(f)]).refuse(&home).is_none(), "allowed, it needs no keeping");
             std::fs::remove_file(other).unwrap();
+        }
+        // Nor does one that isn't the user's: a package store's files are linked by the hundred (here, /usr/bin's).
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let many = std::fs::read_dir("/usr/bin").unwrap().flatten().map(|e| e.path()).find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.nlink() > 1)).unwrap();
+            std::fs::remove_file(home.join(".netrc")).unwrap();
+            std::os::unix::fs::symlink(many, home.join(".netrc")).unwrap();
+            assert!(shut(&home, &[]).refuse(&home).is_none());
         }
         // One that is no secret may have as many as it likes.
         std::fs::hard_link(home.join(".ssh/known_hosts"), t.path().join("kh")).unwrap();
