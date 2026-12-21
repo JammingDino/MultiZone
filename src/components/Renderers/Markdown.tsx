@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactElement } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactElement } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -11,7 +11,7 @@ import type { Citation } from "@/lib/citations";
 import { citationPlugin } from "@/lib/remarkCitations";
 import { ownMacros, rehypeKatexLenient } from "@/lib/markdownMath";
 import { normalizeMath } from "@/lib/normalizeMath";
-import { splitMarkdownBlocks } from "@/lib/markdownBlocks";
+import { plainWords, splitMarkdownBlocks } from "@/lib/markdownBlocks";
 import { textOf } from "@/lib/grouping";
 import type { Message } from "@/lib/types";
 import { openPath, revealPath } from "@/lib/tauri";
@@ -111,12 +111,13 @@ let parsedChars = 0;
 const PARSED_MAX = 1_500_000;
 whenAway(() => { parsed.clear(); parsedChars = 0; }); // tens of MB of elements, worth one parse on the way back
 
-function parseOnce(text: string, plainTables: boolean): ReactElement {
+function parseOnce(text: string, plainTables: boolean, passing = false): ReactElement {
   const key = (plainTables ? "p" : "m") + text;
   let el = parsed.get(key);
   if (el) parsed.delete(key); // put back below, as the latest used
   else {
     el = parse(text, REMARK_PLUGINS, [rehypeKatexLenient], plainTables);
+    if (passing) return el;
     parsedChars += key.length;
   }
   parsed.set(key, el);
@@ -154,6 +155,20 @@ const parse = (text: string, remarkPlugins: unknown[], rehypePlugins: unknown[],
     components: plainTables ? MD_COMPONENTS_PLAIN_TABLES : MD_COMPONENTS,
   });
 
+/**
+ * A paragraph of plain words still being written: what the parser would make of it, without parsing it, and the new words
+ * added to the text that is there. Given the whole text again the browser would shape and break every line of it anew.
+ */
+function Words({ text }: { text: string }) {
+  const p = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const was = p.current!.firstChild as Text | null;
+    if (was && text.startsWith(was.data)) was.appendData(text.slice(was.data.length));
+    else p.current!.textContent = text;
+  }, [text]);
+  return <p ref={p} />;
+}
+
 /** A streaming group's reveal animation — see lib/streamReveal.ts. */
 export type Reveal = { unit: RevealUnit; animation: string; ms: number };
 
@@ -165,6 +180,7 @@ export function Markdown({
   fontSize,
   plainTables = false,
   reveal,
+  passing = false,
 }: {
   source: string;
   citations?: Citation[];
@@ -182,6 +198,8 @@ export function Markdown({
   plainTables?: boolean;
   /** Animate text as it appears: set only while this group is still streaming. */
   reveal?: Reveal;
+  /** Still being written: the next words make another text of it, so this one is not worth keeping parsed. */
+  passing?: boolean;
 }) {
   // Normalize \[…\] / \(…\) and inline $$…$$ into the delimiter forms remark-math
   // renders correctly, so display equations become centered blocks instead of
@@ -190,14 +208,14 @@ export function Markdown({
   const unit = reveal?.unit;
   const body = useMemo(() => {
     const text = normalizeMath(ownMacros(source));
-    if (!unit && !citations?.length) return parseOnce(text, plainTables);
+    if (!unit && !citations?.length) return passing && plainWords(text) ? <Words text={text} /> : parseOnce(text, plainTables, passing);
     return parse(
       text,
       citations?.length ? [...REMARK_PLUGINS, citationPlugin(citations)] : REMARK_PLUGINS,
       unit ? [rehypeKatexLenient, [rehypeReveal, { unit }]] : [rehypeKatexLenient],
       plainTables,
     );
-  }, [source, citations, unit, plainTables]);
+  }, [source, citations, unit, plainTables]); // not `passing`: the same text once it is done needs no other parse
 
   // File citation markers carry `data-reveal-path` (see remarkCitations). They
   // are rendered deep inside remark's output, so the click is delegated from

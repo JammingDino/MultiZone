@@ -25,14 +25,14 @@ export function drawChip(e: HTMLElement, state: CardState, word: string) {
 }
 
 /** A chat card's parts: its name, state and time, what it is doing, a goal's figures, the chat's end, and what it asks. */
-export interface Face { el: HTMLDivElement; head: HTMLDivElement; dot: HTMLSpanElement; title: HTMLSpanElement; chip: HTMLSpanElement; row: HTMLDivElement; when: HTMLSpanElement; line: HTMLDivElement; meta: HTMLDivElement; body: HTMLDivElement; ask: HTMLDivElement }
+export interface Face { el: HTMLDivElement; head: HTMLDivElement; dot: HTMLSpanElement; title: HTMLSpanElement; chip: HTMLSpanElement; row: HTMLDivElement; when: HTMLSpanElement; line: HTMLDivElement; meta: HTMLDivElement; body: HTMLDivElement; ask: HTMLDivElement; run: HTMLDivElement }
 export function makeFace(): Face {
   const e = el("div", "mz-gc mz-gc-chat"), head = el("div", "mz-gc-head"), dot = el("span", "mz-gc-dot"), title = el("span", "mz-gc-title"), chip = el("span", "mz-gc-chip"), row = el("div", "mz-gc-say"), when = el("span", "mz-gc-when");
   const line = el("div", "mz-gc-line"), meta = el("div", "mz-gc-meta"), body = el("div", "mz-gc-body"), ask = el("div", "mz-gc-ask"), run = el("div", "mz-gc-run");
   run.setAttribute("aria-hidden", "true"); dot.setAttribute("aria-hidden", "true");
   head.append(dot, title); row.append(chip, when);
   e.append(head, row, line, meta, body, ask, run);
-  return { el: e, head, dot, title, chip, row, when, line, meta, body, ask };
+  return { el: e, head, dot, title, chip, row, when, line, meta, body, ask, run };
 }
 export interface FaceWords { title: string; state: CardState; word: string; zone?: string | null; at?: number; line?: string; meta?: string }
 /** Puts a card's words in at level `lv` (gridCards.ts levelOf); its body and what it asks are the caller's. */

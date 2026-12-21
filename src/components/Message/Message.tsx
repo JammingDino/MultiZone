@@ -111,6 +111,7 @@ function TextBlockView({
       <StreamingMarkdown
         source={visible}
         citations={citations}
+        live={live}
         reveal={live && !card && animation !== "none" && ms > 0 ? { unit, animation, ms } : undefined}
       />
       {live && <span className="animate-pulse">▌</span>}

@@ -130,3 +130,42 @@ export function splitMarkdownBlocks(src: string): MarkdownSplit {
   if (blocks.length === 0) return { settled: [], tail: "" };
   return { settled: blocks.slice(0, -1), tail: blocks[blocks.length - 1] };
 }
+
+/** Any character or start of a line that could mean something in markdown, a link or a formula. */
+const MARKED_RE = /[*_`~$\\|<>&[\]\n\t@]|:\/\/|www\.|^\s*(?:#|[-+=]|\d{1,9}[.)](?:\s|$))|^ {4}/i;
+/** Whether a group is one paragraph of nothing but words: markdown would only wrap it in a paragraph. */
+export const plainWords = (group: string): boolean => group.trim() !== "" && !MARKED_RE.test(group);
+
+/** What one line can't tell: math, HTML, tables, quotes and headings mean something else with their start gone. */
+const WHOLE_RE = /\$\$|\\\[|\\begin\{|^\s*[|<>#]|\n\s{0,3}(?:`{3,}|~{3,})/;
+/** An item of a list at its left edge, not one under another item. */
+const ITEM_RE = /^(?:[-*+]\s|\d{1,9}[.)]\s)/;
+const TICKS_RE = /`/g, BOLD_RE = /\*\*/g, STARS_RE = /\*/g;
+
+/**
+ * The end of a long group, for a board's card, which shows only its last lines: between `chars` and one and a half times as many letters. A
+ * whole file written as one block of code was otherwise coloured and laid out again with every few words. It starts at a line
+ * of code or an item of a list, so what shows is the same; a group that can't be cut without changing it comes back whole.
+ * The start moves on only every half `chars` letters.
+ * shortcut: one paragraph over one and a half times `chars` long wraps its lines differently from the chat's tab; cut it by its laid-out lines if anyone meets one
+ */
+export function groupEnd(group: string, chars: number): string {
+  const step = Math.ceil(chars / 2), from = Math.floor((group.length - chars) / step) * step;
+  if (from <= 0) return group;
+  if (FENCE_RE.test(group)) { const at = group.indexOf("\n", from); return at < 0 ? group : group.slice(0, group.indexOf("\n") + 1) + group.slice(at + 1); }
+  if (WHOLE_RE.test(group) || /^\s/.test(group)) return group;
+  if (ITEM_RE.test(group)) {
+    const loose = group.includes("\n\n"); // blank lines between the items space all of them
+    for (let at = group.indexOf("\n", from); at >= 0; at = group.indexOf("\n", at + 1)) {
+      const end = group.slice(at + 1);
+      if (ITEM_RE.test(end)) return end.includes("\n\n") === loose ? end : group;
+    }
+    return group;
+  }
+  // A paragraph: at a word where nothing bold or `code` is open, or the rest would turn inside out.
+  for (let at = group.indexOf(" ", from), tries = 0; at >= 0 && tries < 60; at = group.indexOf(" ", at + 1), tries++) {
+    const gone = group.slice(0, at), bold = count(gone, BOLD_RE);
+    if (bold % 2 === 0 && (count(gone, STARS_RE) - 2 * bold) % 2 === 0 && count(gone, TICKS_RE) % 2 === 0) return group.slice(at + 1);
+  }
+  return group;
+}
