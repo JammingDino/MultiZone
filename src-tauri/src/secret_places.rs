@@ -168,6 +168,24 @@ pub fn allowed(zone_config: &Value, home: &Path) -> Vec<PathBuf> {
 }
 
 /// The places as they are on disk now.
+/// Each allowed place as named and where it really is, looked up once so nothing can change between the check and the rule made from it.
+/// One that leads somewhere else shut, or anywhere wide, is left out: a command that may write there could have put a link in its place.
+pub(crate) fn resolved(allow: &[PathBuf], home: &Path) -> Vec<(PathBuf, PathBuf)> {
+    if allow.is_empty() {
+        return vec![];
+    }
+    let all = names(home).0;
+    let meets = |a: &Path, b: &Path| a.starts_with(b) || b.starts_with(a);
+    let same = |a: &Path, b: &Path| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
+    // `at` is a place's own name, its real path, then where links in it lead.
+    let stray = |a: &Path, to: &Path| all.iter().any(|(p, at)| match a.strip_prefix(p) {
+        // In its own place it must be where its name says, or one key could stand in for another.
+        Ok(rest) => at[..2].iter().any(|x| meets(to, x)) && !same(to, &at[1].components().chain(rest.components()).collect::<PathBuf>()),
+        Err(_) => !p.starts_with(a) && at.iter().any(|x| meets(to, x)),
+    });
+    allow.iter().map(|a| (a.clone(), real(a))).filter(|(a, to)| !too_wide(to, home) && !stray(a, to)).collect()
+}
+
 #[derive(Default)]
 pub struct Shut {
     /// Real paths, each with what in it stays readable.
@@ -178,7 +196,7 @@ pub struct Shut {
 }
 
 pub fn shut(home: &Path, allow: &[PathBuf]) -> Shut {
-    let allow_real: Vec<PathBuf> = allow.iter().map(|a| real(a)).collect();
+    let (allow, allow_real): (Vec<PathBuf>, Vec<PathBuf>) = resolved(allow, home).into_iter().unzip();
     let open = |p: &Path| allow.iter().any(|a| p.starts_with(a)) || allow_real.iter().any(|a| real(p).starts_with(a));
     let mut s = Shut::default();
     for p in places(home) {
@@ -530,6 +548,31 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         quiet(std::process::Command::new("/usr/bin/ssh-add").arg(&key).env("SSH_AUTH_SOCK", &sock));
+    /// A command that may write where an allowed key is can put a link there; the next one must not get what it leads to.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_allowed_place_swapped_for_a_link_opens_nothing_else() {
+        let ln = |home: &Path, to: &str, at: &str| {
+            std::fs::remove_file(home.join(at)).unwrap();
+            std::os::unix::fs::symlink(home.join(to), home.join(at)).unwrap();
+        };
+        for (allow, to) in [(".cargo/credentials.toml", ".ssh"), (".cargo/credentials.toml", ""), (".cargo/credentials.toml", ".ssh/id_ed25519"), (".cargo/credentials.toml", ".config"), (".ssh/id_ed25519", ".ssh"), (".ssh/id_ed25519", ".ssh/work/deploy")] {
+            let (_t, home) = fresh();
+            ln(&home, to, allow);
+            let allowed = format!("~/{allow}");
+            for f in [".ssh/work/deploy", ".netrc", ".config/gh/hosts.yml", allow] {
+                let (ok, text) = sh(&home, &[home.clone()], &[&allowed], &format!("cat '{f}' '{f}/work/deploy'"));
+                assert!(!ok && !text.contains("sk-made-up"), "{allow} -> {to:?}, {f}: {text}");
+            }
+        }
+        // The user's own link to where the key is kept still works, and so does the plain file, in any letter case.
+        let (_t, home) = fresh();
+        std::fs::write(home.join("cargo-token"), "kept elsewhere").unwrap();
+        ln(&home, "cargo-token", ".cargo/credentials.toml");
+        assert!(sh(&home, &[], &["~/.cargo/credentials.toml"], "cat .cargo/credentials.toml").0);
+        assert!(sh(&home, &[], &["~/.ssh/ID_ed25519"], "cat .ssh/id_ed25519").0);
+    }
+
         let run = |s: &str| sh(&home, &[out.clone()], &[], &format!("export SSH_AUTH_SOCK='{}'; {s}", sock.display()));
         let signed = run(&format!("echo hi | ssh-keygen -Y sign -n git -f .ssh/id_ed25519.pub > '{}/sig' && cat '{}/sig'", out.display(), out.display()));
         let config = run(&format!("ssh -F '{}/.ssh/config' -G work", home.display()));
