@@ -37,9 +37,9 @@ function Sheet({ title, sub, onClose, children }: { title: string; sub?: string;
 
 /** A goal frame on a phone: the lead, a row per sub-agent with its state, and one row for what is ready for a look. */
 export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows: CardRow[]; onOpen: (chat: string) => void; onClose: () => void }) {
-  const [g, setG] = useState<GoalDetail | null>(null), [look, setLook] = useState(false);
+  const [g, setG] = useState<GoalDetail | null>(null), [look, setLook] = useState(false), [gone, setGone] = useState(false);
   useEffect(() => {
-    const read = () => void api.getGoal(goal).then(setG, () => {});
+    const read = () => void api.getGoal(goal).then((d) => { setG(d); setGone(false); }, () => setGone(true));
     read();
     const un = api.onGoalsChanged((e) => { if (e.id === goal) read(); });
     return () => void un.then((f) => f());
@@ -56,7 +56,7 @@ export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows:
     );
   };
   return (
-    <Sheet title={g?.title ?? "Goal"} sub={g ? STATUS_LABEL[g.status] : "Reading the goal"} onClose={onClose}>
+    <Sheet title={g?.title ?? "Goal"} sub={g ? STATUS_LABEL[g.status] : gone ? "Can't open this goal here" : "Reading the goal"} onClose={onClose}>
       {g && <>
         {ready.length > 0 && (
           <button type="button" className="mz-gc-row mz-sheet-ready" data-state="needs" aria-expanded={look} onClick={() => setLook((o) => !o)}>
