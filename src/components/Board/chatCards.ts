@@ -109,7 +109,7 @@ const WINDOW_ICON: Record<string, string> = {
 
 const SETTLE_MS = 100;
 /** How often what moves in the cards moves on (ChatCards.beat). */
-const BEAT_MS = 100;
+const BEAT_MS = 125;
 /** How many cards hold their chat's own messages at once. More than this in sight at reading size (a 4K screen of small cards):
  * the rest show their name, state and last words until there is room. */
 const MAX_THREADS = 40;
@@ -1459,16 +1459,18 @@ export class ChatCards {
 
   private beats = 0;
   /**
-   * What moves in the cards (dots, runs of light, spinners, the ring) is held still by the style sheet and moved on here, ten
+   * What moves in the cards (dots, runs of light, spinners, the ring) is held still by the style sheet and moved on here, eight
    * times a second, while the view is still: a CSS animation that runs costs every frame the screen draws, 240 a second on a
    * fast one. It stops when nothing on the board moves.
    */
   private beat = () => {
     if (document.hidden || performance.now() - this.moved <= SETTLE_MS) return;
-    const all = this.host.getAnimations({ subtree: true }).filter((a) => "animationName" in a && a.playState === "paused");
+    // Never asks an animation for its state or time: each such question lays the page out again.
+    const now = performance.now(), all = this.host.getAnimations({ subtree: true }).filter((a) => "animationName" in a && ((a.effect as KeyframeEffect).target)?.closest(".mz-gc"));
     if (!all.length) this.hush();
-    for (const a of all) a.currentTime = Number(a.currentTime ?? 0) + BEAT_MS;
+    for (const a of all) { let t = this.born.get(a); if (t === undefined) this.born.set(a, (t = now)); a.currentTime = now - t; }
   };
+  private born = new WeakMap<Animation, number>();
   private hush() { window.clearInterval(this.beats); this.beats = 0; }
 
   private kick() {
