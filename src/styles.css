@@ -1663,7 +1663,10 @@ html.glass .mz-splash-tile {
 .mz-gc-chat[data-lv="1"]:not([data-room="2"]) :is(.mz-gc-dot, .mz-gc-when, .mz-gc-open, .mz-gc-line, .mz-gc-meta, .mz-gc-body, .mz-gc-ask) { display: none; }
 .mz-gc-chat[data-lv="1"] .mz-gc-dot { margin-top: 5px; }
 .mz-gc-chat[data-lv="0"][data-room="0"] { padding: 0; align-items: center; }
-.mz-gc-chat[data-lv="0"][data-room="0"] :is(.mz-gc-head, .mz-gc-chip-w) { display: none; }
+.mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-head { display: none; }
+/* Too narrow for its word: the mark stands alone and the word stays for a screen reader, never half of it. */
+.mz-gc-chat:is([data-room="0"], [data-tight="1"]) .mz-gc-chip-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.mz-gc-chat[data-tight="1"] .mz-gc-chip { padding: 0 4px; }
 .mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-say { margin: 0; }
 .mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-chip { padding: 0 4px; }
 .mz-gc[data-lv="1"] .mz-gc-body { position: relative; gap: 2px; font-size: 12px; }

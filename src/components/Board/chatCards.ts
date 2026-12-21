@@ -687,6 +687,7 @@ export class ChatCards {
     t.sw = sw; t.sh = sh;
     t.el.dataset.room = sw < (COARSE.matches ? 64 : 56) || sh < (COARSE.matches ? 38 : 34) ? "0" : sh < 62 ? "1" : "2"; // far out: only its state's mark; its name in a line; in two
     t.el.dataset.slim = sw < 165 ? "1" : "";
+    t.el.dataset.tight = sw < (COARSE.matches ? 112 : 96) ? "1" : ""; // its chip's word ("Needs you") would be cut: the mark alone, the word kept for a screen reader
     if (lv !== t.lv) { t.lv = lv; t.el.dataset.lv = String(lv); t.want = true; }
     if (t.want || bigger) this.draw(t);
     this.probe.changed = true; this.probe.layouts++;
