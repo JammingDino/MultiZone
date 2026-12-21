@@ -108,6 +108,8 @@ const autoTitledChats = new Set<string>();
 const seededRunaway = new Set<string>();
 /** Interrupted turns the user dismissed in this window. */
 const dismissedInterrupted = new Set<string>();
+/** Failed turns this window has already put on screen (or had dismissed), so a dismissed card is not brought back by the next refresh. */
+const seededFailed = new Set<string>();
 
 // Sidebar open/closed persists across sessions under the same `ui.sidebarOpen`
 // localStorage key the sidebar used before this moved into the store, so an
@@ -2532,10 +2534,18 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // window from the log, unless this window already shows it live.
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
       fresh.forEach((r) => seededRunaway.add(r.id));
+      // A failed answer outlives a reload and a restart: the stored error comes back as the red card with its Retry.
+      const failed = st.failed && !st.running && !seededFailed.has(st.failed.turnId) ? st.failed : null;
+      if (failed) seededFailed.add(failed.turnId);
+      const hasFailureCard = (s.errorsByChat[chatId] ?? []).some((e) => e.zoneId === undefined && !e.kind);
+      const failedErrors = failed && !hasFailureCard ? [{ message: failed.error ?? "", at: failed.at }] : [];
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
       // Opened mid-wait for a provider slot: the `queued` event already went by.
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
-      if (st.running || shown || fresh.length === 0) return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined });
+      if (st.running || shown || fresh.length === 0) {
+        const errors = failedErrors.length ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...(s.errorsByChat[chatId] ?? []), ...failedErrors] } } : {};
+        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined, ...errors });
+      }
       return {
         ...joined,
         interruptedByChat,
@@ -2544,6 +2554,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           ...s.errorsByChat,
           [chatId]: [
             ...(s.errorsByChat[chatId] ?? []),
+            ...failedErrors,
             ...fresh.map((r) => ({ message: r.label, at: r.at, zoneId: r.zoneId ?? undefined, kind: "runaway" as const })),
           ],
         },

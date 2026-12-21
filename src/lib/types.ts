@@ -3363,7 +3363,7 @@ export interface InterruptedRun {
   chatTitle: string;
   turnId: string;
   /** "stopped": the user pressed Stop; offered as Continue in its own chat only (0.23.3). */
-  reason: "crash" | "outage" | "stopped";
+  reason: "crash" | "outage" | "stopped" | "failed";
   error: string | null;
   at: number;
 }
@@ -3372,6 +3372,8 @@ export interface InterruptedRun {
 export interface TurnState {
   running: boolean;
   interrupted: InterruptedRun | null;
+  /** The last turn failed outright and nothing has happened since: the red card and its Retry, kept across a reload (reason "failed"). */
+  failed: InterruptedRun | null;
   runaway: { id: string; label: string; zoneId: string | null; at: number }[];
   /** Waiting for the plan's usage limit to reset (0.23.0). */
   limitResume: LimitResume | null;

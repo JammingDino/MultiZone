@@ -48,7 +48,7 @@ pub struct Interrupted {
     pub chat_id: String,
     pub chat_title: String,
     pub turn_id: String,
-    /// `"crash"`, `"outage"` or `"stopped"`.
+    /// `"crash"`, `"outage"`, `"stopped"` or (only in `TurnState::failed`) `"failed"`.
     pub reason: &'static str,
     /// The provider's error, for an outage.
     pub error: Option<String>,
@@ -71,6 +71,8 @@ pub struct RunawayNotice {
 pub struct TurnState {
     pub running: bool,
     pub interrupted: Option<Interrupted>,
+    /// The latest turn failed outright (a refused request, a bad key) and nothing has run or been said since: the red card and its Retry, kept across a reload and a restart. Reason `"failed"`.
+    pub failed: Option<Interrupted>,
     pub runaway: Vec<RunawayNotice>,
     /// Waiting for the plan's usage limit to reset (0.23.0).
     pub limit_resume: Option<crate::limit_resume::LimitResume>,
@@ -172,8 +174,8 @@ fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> 
 /// The error a turn ended on when it was not an outage (a bad request, a refused call): the card's Retry runs it again.
 fn failed_error(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> Option<String> {
     let (k, detail) = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str()))?;
-    // An answer was saved: nothing is left to run again.
-    if k != "turn_error" || matches!(last, Some(("assistant", false))) {
+    // An answer was saved, or the message it answered is gone: nothing is left to run again.
+    if k != "turn_error" || matches!(last, None | Some(("assistant", false))) {
         return None;
     }
     let d: serde_json::Value = detail.as_deref().and_then(|d| serde_json::from_str(d).ok())?;
@@ -183,6 +185,19 @@ fn failed_error(events: &[(String, Option<String>)], last: Option<(&str, bool)>)
 /// The chat's latest primary turn, if the app did not finish it.
 pub async fn interrupted_turn(db: &SqlitePool, chat_id: &str) -> Option<Interrupted> {
     turn_to_resume(db, chat_id, false).await
+}
+
+/// Did something since the turn began take its failure off the table: messages removed, a user message edited, or a usage-limit wait that carries on by itself?
+async fn failure_cleared(db: &SqlitePool, chat_id: &str, since: i64) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM session_events WHERE chat_id = ?1 AND created_at >= ?2 AND kind IN ('messages_removed', 'message_edited', 'limit_wait')",
+    )
+    .bind(chat_id)
+    .bind(since)
+    .fetch_one(db)
+    .await
+    .map(|n| n > 0)
+    .unwrap_or(true)
 }
 
 /// [`interrupted_turn`], or with `retry` also a turn that failed outright (reason `failed`): only the failed-answer card's Retry asks for that, never the launch list or the chat's resume card.
@@ -216,7 +231,8 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
     });
     let (reason, error) = match classify(&events, last) {
         Some(c) => c,
-        None if retry => ("failed", Some(failed_error(&events, last)?)),
+        None if retry && !failure_cleared(db, chat_id, at).await => ("failed", Some(failed_error(&events, last)?)),
+        None if retry => return None,
         None => return None,
     };
     let chat_title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1")
@@ -274,7 +290,12 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     .map(|(id, label, zone_id, at)| RunawayNotice { id, label, zone_id, at })
     .collect();
     let queued_for = if running { queued_provider(&ctx.db, chat_id).await } else { None };
-    TurnState { running, interrupted, runaway, limit_resume, queued_for }
+    let failed = if running || limit_resume.is_some() || interrupted.is_some() {
+        None
+    } else {
+        turn_to_resume(&ctx.db, chat_id, true).await.filter(|i| i.reason == "failed")
+    };
+    TurnState { running, interrupted, failed, runaway, limit_resume, queued_for }
 }
 
 /// The provider named by the chat's latest queue event, when it is still waiting (`queued` with no `queue_done` after it).
@@ -472,8 +493,36 @@ mod tests {
         assert_eq!(classify(&e, Some(("user", false))), None);
         assert_eq!(failed_error(&e, Some(("user", false))).as_deref(), Some("400 bad request"));
         assert_eq!(failed_error(&e, Some(("assistant", false))), None);
+        assert_eq!(failed_error(&e, None), None, "the message it answered is gone");
         let done = ev(&[("turn_start", None), ("turn_end", None)]);
         assert_eq!(failed_error(&done, Some(("user", false))), None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_turn_stays_until_something_takes_it_away() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'user', '[]', 1)").execute(&db).await.unwrap();
+        let key = serde_json::json!({ "error": "400 bad request", "transient": false });
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_error", "x", Some(key)).await;
+        let failed = turn_to_resume(&db, "c", true).await.expect("the failure is stored");
+        assert_eq!((failed.reason, failed.error.as_deref()), ("failed", Some("400 bad request")));
+        assert!(interrupted_turn(&db, "c").await.is_none(), "not an interruption");
+        // Each of these ends it for good.
+        for kind in ["messages_removed", "message_edited", "limit_wait"] {
+            crate::events::record(&db, "c", None, None, kind, "x", None).await;
+            assert!(turn_to_resume(&db, "c", true).await.is_none(), "{kind}");
+            sqlx::query("DELETE FROM session_events WHERE kind = ?1").bind(kind).execute(&db).await.unwrap();
+        }
+        // Retried (`resumed`), or stopped by the user: no card.
+        crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
+        assert!(turn_to_resume(&db, "c", true).await.is_none());
+        sqlx::query("DELETE FROM session_events WHERE kind = 'resumed'").execute(&db).await.unwrap();
+        // The message it answered is gone.
+        sqlx::query("DELETE FROM messages").execute(&db).await.unwrap();
+        assert!(turn_to_resume(&db, "c", true).await.is_none());
     }
 
     #[test]

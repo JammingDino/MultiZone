@@ -887,12 +887,16 @@ pub async fn update_message(
     text: String,
 ) -> AppResult<Message> {
     // Confirm the message belongs to this chat before mutating it.
-    sqlx::query_scalar::<_, String>("SELECT id FROM messages WHERE id = ?1 AND chat_id = ?2")
+    let role: String = sqlx::query_scalar("SELECT role FROM messages WHERE id = ?1 AND chat_id = ?2")
         .bind(&message_id)
         .bind(&chat_id)
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("message {message_id}")))?;
+    // A failed answer's card was for the old words: it goes (resume.rs `failure_cleared`).
+    if role == "user" {
+        crate::events::record(&state.db, &chat_id, None, None, "message_edited", "A message was edited", None).await;
+    }
 
     let content_json = serde_json::to_string(&vec![ContentPart::Text { text }])?;
     let now = now_ts();
