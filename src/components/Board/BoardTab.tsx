@@ -68,7 +68,7 @@ import { PlaceBar, GoalSheet, NeedsSheet, AutoSheet } from "./PhoneSheets";
 import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, freeSpot, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { worn } from "@/lib/gridTheme";
@@ -1588,6 +1588,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (phone && (tool === "pen" || tool === "highlighter")) dropDots(strokes.current.indexOf(card.t === "chat" ? card.sub?.of ?? card : card), 1);
     enterKey(key);
   };
+  /** Brings something just added into sight, big enough to read (gridCards.ts landingView); `chosen`: where it is was picked by hand. */
+  const seeNew = (b: { x: number; y: number; w: number; h: number }, chosen = false) => {
+    const cv = canvasRef.current, to = cv && landingView(b, cv.clientWidth, cv.clientHeight, view.end, over * uiK, addOpen && addMode === "sheet" ? cv.clientHeight * SHEET : under * uiK, chosen);
+    if (!to) return;
+    if (strokes.current.length <= 1) view.current = to; // alone on the board: nothing to keep your bearings by
+    go(to, 110);
+  };
   /** The Chat tool's box was sent: a new chat in that zone, its card where you tapped, its first message on its way. With
    * `at.ask` (Ask), what was selected is tied to the card by connected arrows and goes with that first message. */
   const startChat = async (text: string, zoneId: string | null, more: boolean, at: { bx: number; by: number; ask?: BoardItem[] }) => {
@@ -1602,7 +1609,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setTool(more ? "chat" : "select");
       if (more) { // the next one beside it
         const [bx, by] = freeSpot({ x: at.bx + 480, y: at.by, w: 440, h: 320 }, strokes.current);
-        setStarter({ bx, by });
+        setStarter({ bx, by }); seeNew({ x: bx, y: by, w: 440, h: 320 });
       }
       const given = asked.length ? await handoverParts(chat.id) : { parts: [], sent: [] };
       if (given.sent.length) void api.markChatHandoverSent(chat.id, given.sent).catch(console.error);
@@ -1661,7 +1668,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setNote(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
-  const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number) => {
+  const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
     const page = pagesRef.current[cur.current]?.id, had = new Set(strokes.current.map((it) => JSON.stringify(it)));
     void api.fillBoardFrame(boardId, rule, id, { x: Math.round(x), y: Math.round(y), page: cur.current + 1 })
       .then(async (r) => {
@@ -1670,6 +1677,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (pagesRef.current[cur.current]?.id !== page) return r;
         const now = strokes.current, was = now.filter((it) => had.has(JSON.stringify(it)));
         if (was.length < now.length) { undo.current = [...undo.current, { b: was, a: now }]; redo.current = []; setHist({ u: undo.current.length, r: 0 }); }
+        if (r.item.t === "frame") seeNew(r.item, chosen);
         return r;
       })
       .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
@@ -2404,15 +2412,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
       : key === "window" && !row?.startsWith("chat:") ? WINDOW_SIZE : key === "goal" ? goalSize(goalRows.current.find((g) => g.id === row)?.itemsTotal ?? 0)
       : key === "auto" && auto ? autoSize(2 + auto.steps.length + auto.steps.filter((st) => st.if).length) : key === "fill" ? [952, 24 + 344 * Math.max(1, Math.ceil(fills / 2))] : key.startsWith("w-") ? WIDGET_SIZE[key.slice(2)] ?? [380, 320] : [440, 320];
   };
-  /** Puts one on the board at a board point (`how`: see landing). */
+  /** Puts one on the board at a board point (`how`: see landing), and brings the view to it if it can't be read from here. */
   const addThing = (key: string, row: string | undefined, p: readonly [number, number], how: "corner" | "grip" | "middle") => {
-    const [x, y] = landing(p, addSize(key, row), how, strokes.current);
+    const [w, h] = addSize(key, row), [x, y] = landing(p, [w, h], how, strokes.current);
     const put = (it: BoardItem) => { commit(it.t === "frame" ? [it, ...strokes.current] : [...strokes.current, it]); sel.current = [it.t === "frame" ? 0 : strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); };
     if (key === "new-chat") { setStarter({ bx: x, by: y }); setTool("chat"); }
     else if (key === "chat") putChat(row!, x, y);
     else if (key === "goal") { const g = goalRows.current.find((q) => q.id === row); if (g) putGoal(g, x, y); }
     else if (key === "auto") { const t = autoRows.current.find((q) => q.id === row); if (t) putAuto(t, x, y); }
-    else if (key === "fill") fillHere(row ? "project" : "running", row || null, x, y);
+    else if (key === "fill") fillHere(row ? "project" : "running", row || null, x, y, how !== "middle");
     else if (key === "window") putWindow(row!, sectionOf(row!) ? useApp.getState().activeChatId : null, x, y);
     else if (key === "w-goal") putWidget("goal", { goal: row! }, x, y);
     else if (key.startsWith("w-")) putWidget(key.slice(2) as WidgetKind, undefined, x, y);
@@ -2421,6 +2429,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     else if (key === "graph") put({ t: "graph", c: colour, x, y, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 });
     else if (key === "page") addPage();
     else if (key === "frame") put({ t: "frame", x, y, w: 400, h: 280 });
+    if (key !== "page" && key !== "fill") seeNew({ x, y, w, h }, how !== "middle"); // a filling frame, once the app has placed it
   };
   /** What the menu offers for what is chosen (or, on bare paper, for the board). */
   const buildMenu = (c: { bx: number; by: number; locked: number; held?: boolean }): MenuModel => {
@@ -3808,7 +3817,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         );
       })()}
       {starter && (() => { // the Chat tool: a zone, a message, Enter
-        const v = view.current, cv = canvasRef.current, W = (cv?.clientWidth ?? 800) / uiK, H = (cv?.clientHeight ?? 600) / uiK;
+        const v = view.end, cv = canvasRef.current, W = (cv?.clientWidth ?? 800) / uiK, H = (cv?.clientHeight ?? 600) / uiK;
         const px = (starter.bx * v.z + v.x) / uiK, py = (starter.by * v.z + v.y) / uiK, x = Math.max(8, Math.min(px, W - 352));
         const y = py + 230 > H - 110 ? Math.max(8, py - 230) : py; // below the tap, or above it near the tools at the bottom
         return <ChatStarter key={`${starter.bx},${starter.by}`} x={x} y={y} narrow={narrow} with={starter.ask && askedWords(starter.ask)} onClose={() => { setStarter(null); wrapRef.current?.focus({ preventScroll: true }); }}

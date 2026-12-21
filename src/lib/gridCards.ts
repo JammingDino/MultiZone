@@ -211,6 +211,25 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
   return { x: W / 2 - (c.x + c.w / 2) * z, y: H / 2 - (c.y + c.h / 2) * z, z };
 }
 
+/** Under this zoom a card's words are too small to read (an ordinary card, 440 wide, then shows only its name: levelOf). */
+export const READ_ZOOM = 0.65;
+/**
+ * Where the view goes when `b` was just added, on a board W by H whose bars cover `top` and `bottom` of it. `null`: it stays.
+ * Things land at their own size on the board, as a card's words are laid out for it, and it is the view that comes to them:
+ * too far out to read, or too close to see all of it, to 100% or what fits; what can't be read whole, from its start.
+ * Just out of sight, it slides over at the same zoom, unless the place was chosen (`chosen`).
+ */
+export function landingView(b: Box, W: number, H: number, v: View, top: number, bottom: number, chosen: boolean): View | null {
+  const M = 12, room = H - top - bottom, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
+  const sx = v.x + b.x * v.z, sy = v.y + b.y * v.z, sw = b.w * v.z, sh = b.h * v.z;
+  if (v.z >= READ_ZOOM && sw <= W && sh <= room) {
+    const x = slide(sx, sw, 0, W), y = slide(sy, sh, top, H - bottom);
+    return chosen || (x === sx && y === sy) ? null : { x: v.x + x - sx, y: v.y + y - sy, z: v.z };
+  }
+  const wide = (W - 2 * M) / b.w, tall = (room - 2 * M) / b.h, fits = Math.min(wide, tall), z = Math.min(1, fits >= READ_ZOOM ? fits : Math.max(READ_ZOOM, wide));
+  const at = (size: number, lo: number, span: number) => lo + Math.max(M, (span - size) / 2);
+  return { x: at(b.w * z, 0, W) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
+}
 
 /**
  * What lies on top of a chat card (after it in the list, and over it): the board draws these again above the cards, so ink
