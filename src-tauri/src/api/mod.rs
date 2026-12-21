@@ -64,6 +64,16 @@ pub(crate) struct ApiState {
     pub(crate) local_port: Option<u16>,
 }
 
+pub(crate) type ActiveStreams = Arc<RwLock<HashMap<String, Arc<AtomicBool>>>>;
+
+// A guest's read routes take only what they read, so tests can run the routes themselves.
+impl axum::extract::FromRef<ApiState> for SqlitePool {
+    fn from_ref(st: &ApiState) -> Self { st.db.clone() }
+}
+impl axum::extract::FromRef<ApiState> for ActiveStreams {
+    fn from_ref(st: &ApiState) -> Self { st.active_streams.clone() }
+}
+
 impl ApiState {
     pub(crate) fn engine(&self) -> EngineCtx {
         EngineCtx {
@@ -285,7 +295,7 @@ fn guest_routes(state: &ApiState) -> Router<ApiState> {
         .route("/api/guest/board", get(crate::remote::share::board).put(crate::remote::share::board_save).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/guest/board/cursor", post(crate::remote::share::board_cursor))
         .route("/api/guest/board/image", post(crate::remote::share::board_image).layer(axum::extract::DefaultBodyLimit::max(crate::remote::share::MAX_GUEST_IMAGE + 1024)))
-        .route_layer(middleware::from_fn_with_state(state.clone(), crate::remote::share::guest_mw))
+        .route_layer(middleware::from_fn_with_state(state.db.clone(), crate::remote::share::guest_mw))
 }
 
 /// The public listener's router (live sharing phase 3, `remote::funnel`): the

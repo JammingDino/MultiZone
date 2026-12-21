@@ -995,6 +995,7 @@ pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String,
 /// chats calls this for each one (a project deleted with its chats too).
 pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     let id = id.to_string();
+    crate::remote::share::chat_deleted(); // a guest reading it is out now
     // Remove the chat's mirrored markdown file too (0.7.2).
     crate::commands::mirror::unmirror_chat_best_effort(db, &id).await;
     // The event log (0.12.2) has no foreign key onto chats — it is deliberately
