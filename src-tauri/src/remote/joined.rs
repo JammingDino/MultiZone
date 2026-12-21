@@ -218,10 +218,10 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
 
 /// A joined board's items without this app's own cards (a chat card, a goal, a widget, a window): the host keeps none of
 /// them from a guest (share.rs keep_hidden), and their chat, goal, filter or tab would have gone to it on the way. The
-/// host's own cards are here as empty private boxes, which stay.
+/// host's own cards are here as empty private boxes, which stay. The rest goes as it would to anyone (share.rs for_others).
 pub fn without_own_cards(items: Value) -> Value {
     match items {
-        Value::Array(a) => Value::Array(a.into_iter().filter(|i| !crate::remote::share::is_card(i) || (i["t"] == "chat" && i["chat"] == "")).collect()),
+        Value::Array(a) => Value::Array(a.iter().filter(|i| !crate::remote::share::is_card(i) || (i["t"] == "chat" && i["chat"] == "")).filter_map(crate::remote::share::for_others).collect()),
         v => v,
     }
 }
