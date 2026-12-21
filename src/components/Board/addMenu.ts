@@ -51,11 +51,11 @@ export function addGroups(d: AddData): AddGroup[] {
       ] } },
     ] },
     { title: "Widgets", cards: [
-      { key: "w-chats", label: "Chats list", Icon: List, blurb: "Filter it on the widget" },
+      { key: "w-chats", label: "Chat list", Icon: List, blurb: "Filter it on the widget" },
       { key: "w-needs", label: "Needs you", Icon: Bell, blurb: "What is waiting on you" },
       { key: "w-spend", label: "Today's spend", Icon: CircleDollarSign, blurb: "Cost so far today" },
       { key: "w-goals-week", label: "Goals this week", Icon: Flag, blurb: "Finished, spend, estimate score" },
-      { key: "w-goal", label: "A goal's progress", Icon: Target, blurb: "One goal, small", pick: { title: "Progress of which goal", none: "No goals yet", rows: goals } },
+      { key: "w-goal", label: "Goal progress", Icon: Target, blurb: "One goal, small", pick: { title: "Progress of which goal", none: "No goals yet", rows: goals } },
     ] },
     paper,
   ];
