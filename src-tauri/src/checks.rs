@@ -87,21 +87,23 @@ async fn commands(db: &SqlitePool, chat_id: &str) -> Vec<(&'static str, String)>
 /// nobody wrote down is not a check we invent, and guessing `npm test` in a
 /// repository that has never been installed produces a failure about the
 /// wrong thing.
-pub async fn run(db: &SqlitePool, chat_id: &str, project_dir: Option<&str>) -> Vec<Outcome> {
+pub async fn run(db: &SqlitePool, chat_id: &str, project_dir: Option<&str>, zone_config: &Value) -> Vec<Outcome> {
     let mut out = Vec::new();
     for (label, command) in commands(db, chat_id).await {
-        out.push(run_one(label, &command, project_dir).await);
+        out.push(run_one(label, &command, project_dir, zone_config).await);
     }
     out
 }
 
-async fn run_one(label: &'static str, command: &str, project_dir: Option<&str>) -> Outcome {
+async fn run_one(label: &'static str, command: &str, project_dir: Option<&str>, zone_config: &Value) -> Outcome {
     // Through the shell tool's own runner rather than a second process launcher:
     // shell selection, the Windows console-window suppression and the timeout
     // are all decisions this app has already made once, and two implementations
     // of "run a command here" is how they drift.
     let args = json!({ "command": command });
-    let zone_config = json!({ "shell_exec": { "timeout_secs": CHECK_TIMEOUT_SECS } });
+    // Sandboxed as this turn's own commands are: the checks run what the agent wrote.
+    let mut zone_config = zone_config.clone();
+    zone_config["shell_exec"] = json!({ "timeout_secs": CHECK_TIMEOUT_SECS });
     let raw: AppResult<String> = crate::tools::shell::run(&args, &zone_config, project_dir, None).await;
     let v: Value = raw
         .ok()
@@ -110,7 +112,7 @@ async fn run_one(label: &'static str, command: &str, project_dir: Option<&str>) 
 
     let exit_code = v.get("exit_code").and_then(Value::as_i64);
     let mut text = String::new();
-    for key in ["stdout", "stderr", "error"] {
+    for key in ["stdout", "stderr", "error", "sandbox_blocked"] {
         if let Some(s) = v.get(key).and_then(Value::as_str) {
             let s = s.trim();
             if !s.is_empty() {
@@ -253,6 +255,19 @@ mod tests {
     fn the_model_is_told_it_may_disown_an_unrelated_failure() {
         let note = note(&[outcome("tests", Some(1), "boom")]).unwrap();
         assert!(note.contains("unrelated to your change"), "{note}");
+    }
+
+    /// The checks run what the agent wrote, so a sandboxed turn's are sandboxed, and the note says what was kept from them.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_sandboxed_turns_checks_are_sandboxed_too() {
+        let home = crate::secret_places::test_home();
+        let look = format!("cat '{}'", home.join(".aws/credentials").display());
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let on = run_one("tests", &look, Some(&dir), &json!({ crate::sandbox::ACTIVE_KEY: true })).await;
+        assert!(!on.passed && !on.output.contains("sk-made-up") && on.output.contains("agents may open"), "{}", on.output);
+        let off = run_one("tests", &look, Some(&dir), &json!({})).await;
+        assert!(off.passed && off.output == "sk-made-up", "{}", off.output);
     }
 
     #[test]

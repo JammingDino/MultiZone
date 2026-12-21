@@ -100,6 +100,19 @@ pub async fn inherited(db: &SqlitePool, chat_id: &str) -> Run {
     Run { unattended: from.unattended || work_dir.is_some(), ..from }
 }
 
+/// The config for a command the app runs itself on code agents wrote (a goal's or compete's tests): the fence, folders and allowed
+/// places a turn of this chat would have.
+pub async fn own_run(db: &SqlitePool, chat_id: &str, run: Run) -> Value {
+    let zone: Option<Option<String>> =
+        sqlx::query_scalar("SELECT z.tool_config FROM chats c JOIN zones z ON z.id = c.zone_id WHERE c.id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten();
+    let mut cfg = zone.flatten().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    crate::commands::messages::inject_grants(&mut cfg, db, chat_id).await;
+    let app_mode = crate::commands::messages::app_settings_str(db, "shellSandbox").await;
+    cfg[ACTIVE_KEY] = json!(decide(cfg["shell_sandbox"].as_str(), app_mode.as_deref(), run));
+    cfg[secret_places::ALLOW_KEY] = crate::commands::messages::app_settings_value(db, secret_places::SETTING).await;
+    cfg
+}
+
 /// The folders a sandboxed command may write in. Canonical, because Seatbelt
 /// matches real paths (`/tmp` is `/private/tmp`).
 pub fn writable_roots(project: Option<&Path>, granted: &[String], home: &Path, temp: &Path) -> Vec<PathBuf> {
@@ -557,6 +570,44 @@ mod tests {
     }
 
     #[test]
+    /// A sub-agent of a run sandboxed by its own switch is sandboxed with the zone and the app both set to off.
+    #[tokio::test]
+    async fn a_sub_agent_keeps_the_fence_of_the_run_that_started_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, up) in [("fence-lead", None), ("fence-sub", Some("fence-lead")), ("fence-sub2", Some("fence-sub"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(up).execute(&db).await.unwrap();
+        }
+        let off = |run: Run| decide(Some("off"), Some("off"), run);
+        assert!(!off(inherited(&db, "fence-sub").await), "before any run");
+        record("fence-lead", true, true);
+        let sub = inherited(&db, "fence-sub").await;
+        assert!(off(sub) && off(following("fence-lead")));
+        record("fence-sub", off(sub), sub.explicit == Some(true));
+        assert!(off(inherited(&db, "fence-sub2").await), "and its own");
+        // By the settings, not a switch: unattended, as before.
+        record("fence-lead", true, false);
+        let sub = inherited(&db, "fence-sub").await;
+        assert!(sub.unattended && sub.explicit.is_none());
+        record("fence-lead", false, true);
+        assert!(!off(inherited(&db, "fence-sub").await), "the last run counts");
+    }
+
+    /// A goal's or compete's tests are fenced as a turn of its chat would be.
+    #[tokio::test]
+    async fn the_apps_own_runs_take_the_chats_zone_and_the_users_list() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"shell_sandbox\":\"off\",\"shell_sandbox_allow\":[\"/Volumes/out\"],\"sandbox_read_allow\":[\"~/.ssh\"]}', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 't', 'z', 0, 0), ('plain', 't', NULL, 0, 0)").execute(&db).await.unwrap();
+        let nobody = Run { explicit: None, unattended: true };
+        let own = own_run(&db, "c", nobody).await;
+        assert!(!active(&own) && own[secret_places::ALLOW_KEY].is_null() && allowed_folders(&own) == ["/Volumes/out"], "the zone's own choice: {own}");
+        assert!(active(&own_run(&db, "c", Run { explicit: Some(true), ..nobody }).await));
+        assert!(active(&own_run(&db, "plain", nobody).await) && active(&own_run(&db, "gone", nobody).await));
+        assert!(!active(&own_run(&db, "plain", Run { explicit: Some(false), ..nobody }).await), "a goal with it turned off");
+    }
+
     fn wsl_sees_only_the_project_on_the_windows_drives() {
         assert_eq!(wsl_path(r"C:\Users\me\app").as_deref(), Some("/mnt/c/Users/me/app"));
         assert_eq!(wsl_path(r"D:\").as_deref(), Some("/mnt/d"));

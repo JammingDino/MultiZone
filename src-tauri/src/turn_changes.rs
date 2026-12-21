@@ -97,7 +97,7 @@ fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(dir)
-        .args(args)
+        .args(crate::compete::plain_git(args))
         // Never take index.lock: the user's own git must not trip on us.
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())

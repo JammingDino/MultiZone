@@ -61,7 +61,7 @@ async fn project_instructions_enabled(db: &SqlitePool) -> bool {
 }
 
 /// A field of `app_settings` as stored; null when unset.
-async fn app_settings_value(db: &SqlitePool, key: &str) -> Value {
+pub(crate) async fn app_settings_value(db: &SqlitePool, key: &str) -> Value {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
         .fetch_optional(db)
         .await
@@ -4067,7 +4067,7 @@ async fn run_participant_turn_inner(
             if stall == Stall::None && edits_landed && !checks_ran {
                 checks_ran = true;
                 let outcomes =
-                    crate::checks::run(&ctx.db, chat_id, project_dir.as_deref()).await;
+                    crate::checks::run(&ctx.db, chat_id, project_dir.as_deref(), &zone_config).await;
                 if let Some(note) = crate::checks::note(&outcomes) {
                     let passed = outcomes.iter().all(|o| o.passed);
                     crate::events::record(

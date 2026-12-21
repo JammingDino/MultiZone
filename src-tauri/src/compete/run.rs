@@ -378,14 +378,14 @@ async fn discard_copies(run: &Run) {
             for e in entries.flatten() {
                 if let Some(dir) = e.path().to_str() {
                     if let Some(p) = &run.project_dir {
-                        let _ = tokio::process::Command::new("git").args(["-C", p, "worktree", "remove", "--force", dir]).output().await;
+                        let _ = tokio::process::Command::new("git").args(super::plain_git(&["-C", p, "worktree", "remove", "--force", dir])).output().await;
                     }
                 }
             }
         }
         let _ = std::fs::remove_dir_all(root);
         if let Some(p) = &run.project_dir {
-            let _ = tokio::process::Command::new("git").args(["-C", p, "worktree", "prune"]).output().await;
+            let _ = tokio::process::Command::new("git").args(super::plain_git(&["-C", p, "worktree", "prune"])).output().await;
         }
     }
 }
@@ -868,6 +868,7 @@ async fn compete(
     limit: Duration,
 ) -> AppResult<String> {
     let db = &ctx.db;
+    let cfg = &fence(db, &run.chat_id).await;
     // One at a time: worktrees of one repository lock it while they're added.
     let base = super::isolate(project, &root.join("base")).await?;
     let mut copies = Vec::new();
@@ -943,7 +944,7 @@ async fn compete(
             })
             .await;
             let diff = super::diff(&copy).await.unwrap_or_default();
-            let tests = super::run_tests(&copy.dir, test_command, limit).await;
+            let tests = super::run_tests(&copy.dir, test_command, limit, cfg).await;
             let reply = crate::tools::subchat::last_response(db, &sub).await.unwrap_or_default();
             let (tokens, cost) = usage_of(db, &sub).await;
             set(sink.app(), db, &run.id, &state, k, |c| {
@@ -965,7 +966,7 @@ async fn compete(
             tests
         }
     });
-    let baseline = async { super::run_tests(&base.dir, test_command, limit).await };
+    let baseline = async { super::run_tests(&base.dir, test_command, limit, cfg).await };
     // Where each candidate still at work is, every few seconds, for the strip and the lead (BZ 6).
     let ticker = async {
         loop {
@@ -1008,7 +1009,7 @@ async fn compete(
         async move {
             let mut passed = Vec::new();
             for (j, patch, cmd) in repros {
-                if super::cross_check(c.copy.as_ref()?, patch, cmd, limit).await.unwrap_or(false) {
+                if super::cross_check(c.copy.as_ref()?, patch, cmd, limit, cfg).await.unwrap_or(false) {
                     passed.push(*j);
                 }
             }
@@ -1277,6 +1278,11 @@ pub async fn repick(db: &SqlitePool, id: &str, k: usize, reason: Option<&str>, t
     get(db, id).await
 }
 
+/// How the tests are sandboxed: as the candidates themselves are (a sub-agent in its own copy, `sandbox::inherited`).
+async fn fence(db: &SqlitePool, lead_chat: &str) -> Value {
+    crate::sandbox::own_run(db, lead_chat, crate::sandbox::Run { unattended: true, ..crate::sandbox::following(lead_chat) }).await
+}
+
 /// One more turn for candidate `k` in its copy, then its diff and tests read again.
 async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, text: &str, limit: Duration) -> AppResult<()> {
     let db = &ctx.db;
@@ -1285,7 +1291,8 @@ async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, t
     let Some(copy) = c.copy.clone() else { return Ok(()) };
     let turn = crate::tools::subchat::run_turn_boxed(ctx, sink, &c.subchat_id, vec![InputPart::Text { text: text.into() }]).await;
     let diff = super::diff(&copy).await.unwrap_or_default();
-    let tests = super::run_tests(&copy.dir, run.test_command.as_deref().unwrap_or("true"), limit).await;
+    let cfg = &fence(db, &run.chat_id).await;
+    let tests = super::run_tests(&copy.dir, run.test_command.as_deref().unwrap_or("true"), limit, cfg).await;
     let reply = crate::tools::subchat::last_response(db, &c.subchat_id).await.unwrap_or_default();
     c.diff_stat = super::diff_stat(&diff);
     c.repro_files = test_files(&c.diff_stat);
@@ -1297,7 +1304,7 @@ async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, t
         c.tests = Some(super::verdict(b, &tests));
     }
     c.own_repro = match &c.repro_command {
-        Some(cmd) => super::cross_check(&copy, &super::only_files(&c.diff, &c.repro_files), cmd, limit).await.unwrap_or(false),
+        Some(cmd) => super::cross_check(&copy, &super::only_files(&c.diff, &c.repro_files), cmd, limit, cfg).await.unwrap_or(false),
         None => false,
     };
     (c.tokens, c.cost_usd) = usage_of(db, &c.subchat_id).await;
@@ -1328,7 +1335,7 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
     let file = std::env::temp_dir().join(format!("multizone-compete-{}.patch", new_id()));
     std::fs::write(&file, patch)?;
     let mut cmd = tokio::process::Command::new("git");
-    cmd.args(["apply", "--binary", "--whitespace=nowarn"]);
+    cmd.args(super::plain_git(&["apply", "--binary", "--whitespace=nowarn"]));
     if reverse {
         cmd.arg("-R");
     }
