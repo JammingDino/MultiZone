@@ -26,6 +26,9 @@ pub fn after(steps: &[Value], n: usize) -> Vec<Link> {
 
 /// The lasting name of step `n`: arrows on a board, places and run history hold on to it while numbers move.
 pub fn id_of(steps: &[Value], n: usize) -> String {
+    if n == 1 && steps.iter().any(|s| s["id"] == "s1") {
+        return "s0".into(); // it has no run of its own: the step that was is one of the steps now, under its old id
+    }
     n.checked_sub(2).and_then(|i| steps.get(i)).and_then(|s| s["id"].as_str()).map_or_else(|| format!("s{n}"), String::from)
 }
 
@@ -212,15 +215,15 @@ pub fn with_ids(mut steps: Vec<Value>) -> Vec<Value> {
 
 /// How the steps are joined: only to earlier ones, a split's by its answer.
 pub fn check_links(steps: &[Value]) -> Result<(), String> {
-    let mut ids = vec!["s1".to_string()];
+    let mut ids = vec![];
     for (i, s) in steps.iter().enumerate() {
         let n = i + 2;
         if !s["name"].is_null() && !s["name"].as_str().is_some_and(|t| t.chars().count() <= 80) {
             return Err(format!("Step {n}'s name is text, at most 80 characters."));
         }
         if !s["id"].is_null() {
-            let id = s["id"].as_str().filter(|t| !t.is_empty() && t.len() <= 40 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).ok_or_else(|| format!("Step {n}'s id is letters, numbers, - and _, at most 40."))?;
-            if ids.iter().any(|x| x == id) {
+            let id = s["id"].as_str().filter(|t| !t.is_empty() && *t != "s0" && *t != "on" && t.len() <= 40 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).ok_or_else(|| format!("Step {n}'s id is letters, numbers, - and _, at most 40."))?;
+            if ids.iter().any(|x: &String| x == id) {
                 return Err(format!("Two steps are called \"{id}\"; each step's id is its own."));
             }
             ids.push(id.to_string());
@@ -255,6 +258,9 @@ pub fn check_links(steps: &[Value]) -> Result<(), String> {
 
 /// What is still missing before these steps can run, in plain words. None: they can.
 pub fn missing(prompt: &str, steps: &[Value]) -> Option<String> {
+    if !prompt.trim().is_empty() && steps.iter().any(|s| s["id"] == "s1") {
+        return Some("The id s1 is the automation's own run's, the one its prompt says; give that step another.".into());
+    }
     let empty = |v: &Value| v.as_str().map_or(true, |t| t.trim().is_empty());
     let named = |i: usize| steps[i]["name"].as_str().filter(|t| !t.trim().is_empty()).map_or_else(|| format!("Step {}", i + 2), |t| format!("\"{t}\""));
     for (i, s) in steps.iter().enumerate() {
@@ -373,7 +379,7 @@ mod tests {
         assert!(e(&[diamond()[0].clone(), json!({ "type": "run", "prompt": "p" })]).contains("which answer"));
         assert!(e(&[run(json!([{ "step": 1, "answer": "yes" }]))]).contains("isn't a split"));
         assert!(e(&[run(json!([{ "step": 1 }, { "step": 1 }]))]).contains("twice"));
-        assert!(e(&[json!({ "type": "approval", "id": "s1" })]).contains("its own"));
+        assert!(e(&[json!({ "type": "approval", "id": "on" })]).contains("its own"));
         assert_eq!(missing("p", &[run(json!([]))]).unwrap(), "Step 2 isn't connected to anything.");
         assert_eq!(missing("", &[json!({ "type": "approval" })]).unwrap(), "A trigger needs a prompt: what the zone should do when it fires.");
         assert!(missing("", &[run(json!([{ "step": 0 }]))]).is_none(), "its steps are what it does");

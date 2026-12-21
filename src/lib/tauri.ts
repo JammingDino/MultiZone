@@ -171,12 +171,14 @@ export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
 export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
 export const setTriggerEnabled = (id: string, enabled: boolean) =>
   invoke<import("./types").Trigger>("set_trigger_enabled", { id, enabled });
-export const fireTrigger = (id: string, event?: Record<string, unknown>) =>
-  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null });
+/** `ask`: Run once, which asks before anything that sends, writes or runs a command. */
+export const fireTrigger = (id: string, event?: Record<string, unknown>, ask = false) =>
+  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null, ask });
 export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
   invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
-export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean) =>
-  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false });
+/** `step`: which one this answers, by its number, when two paths wait at once. */
+export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean, step?: number) =>
+  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false, step: step ?? null });
 export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
 export const googleConnect = (services?: string[]) =>
   invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });

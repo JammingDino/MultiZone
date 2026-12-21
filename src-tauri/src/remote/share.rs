@@ -2344,8 +2344,8 @@ mod tests {
         let db = board_db().await;
         sqlx::query(r#"INSERT INTO triggers (id, name, kind, prompt, config, steps, created_at, updated_at) VALUES ('t-mail', 'Secret replies', 'imap', 'Answer the boss', '{}', '[{"type":"approval","if":{"type":"contains","text":"x"}}]', 1, 1)"#).execute(&db).await.unwrap();
         let out = crate::commands::boards::add_auto(&db, "b", "t-mail", &json!({ "x": 10, "y": 20 })).await.unwrap();
-        // Only which automation and where: what it does stays in the automation. Four nodes: on, the run, the "only if", the tick.
-        assert_eq!((out["item"]["trigger"].as_str(), out["item"]["w"].as_f64(), out["item"].get("prompt")), (Some("t-mail"), Some(crate::commands::boards::auto_size(4).0), None));
+        // Only which automation and where: what it does stays in the automation. Three steps in a row: on, the run, the tick.
+        assert_eq!((out["item"]["trigger"].as_str(), out["item"]["w"].as_f64(), out["item"].get("prompt")), (Some("t-mail"), Some(24.0 + 3.0 * 260.0 + 2.0 * 62.0 + 40.0), None));
         assert!(crate::commands::boards::add_auto(&db, "b", "nope", &json!({})).await.is_err(), "an automation that isn't there");
         start_board(&db, "b", None, None).await.unwrap();
         let b = crate::commands::boards::get(&db, "b").await.unwrap();

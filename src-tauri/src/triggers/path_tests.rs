@@ -179,6 +179,13 @@ async fn an_unfinished_automation_is_kept_switched_off_and_never_runs() {
     assert!(!t.enabled && t.missing.is_some());
     assert_eq!(t.steps[1]["id"], "s3");
     assert!(set_enabled(&db, &t.id, true).await.unwrap_err().to_string().contains("Not yet"));
+    // Its own run turned into one of the steps (it asks first now) keeps its id, and what it did in earlier runs.
+    let own = vec![json!({ "type": "run", "id": "s1", "ask": "Go?", "prompt": "p" }), json!({ "type": "run", "id": "s2", "prompt": "q" })];
+    let t = upsert(&db, TriggerInput { kind: "webhook".into(), steps: Some(own.clone()), ..Default::default() }).await.unwrap();
+    let run = fire_at(&db, &t.id, "s").await;
+    assert_eq!(claim(&db, &run, false).await.unwrap().1, [1]);
+    assert_eq!(flow::refit(&[], &own, false, &[json!({ "type": "run", "status": "done", "output": "a" })])[1]["output"], "a");
+    assert!(upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), steps: Some(own), ..Default::default() }).await.is_err(), "two of one id");
 }
 
 #[tokio::test]
@@ -195,4 +202,22 @@ async fn only_a_run_once_asks_before_what_has_an_effect() {
     }
     assert!(restart::asks_first(&db, "once").await && restart::asks_first(&db, "helper").await);
     assert!(!restart::asks_first(&db, "hand").await && !restart::asks_first(&db, "other").await);
+    let handing = restart::Handing::to("hand");
+    assert!(restart::asks_first(&db, "hand").await, "a chat it hands an answer to asks too");
+    drop(handing);
+    assert!(!restart::asks_first(&db, "hand").await);
+}
+
+#[tokio::test]
+async fn a_mail_automation_without_its_password_stays_off() {
+    std::env::set_var("MULTIZONE_SECRETS", "db");
+    let db = db().await;
+    let t = TriggerInput { kind: "imap".into(), prompt: "p".into(), config: Some(json!({ "host": "h", "username": "u" })), unfinished: true, enabled: Some(true), ..Default::default() };
+    let t = upsert(&db, t).await.unwrap();
+    assert!(!t.enabled && t.missing.is_none());
+    assert!(set_enabled(&db, &t.id, true).await.is_err());
+    // Two ways side by side make its frame on a board two steps tall.
+    let two = [json!({ "type": "run", "prompt": "a" }), json!({ "type": "run", "prompt": "b", "after": [{ "step": 1 }] })];
+    let (one, both) = (crate::commands::boards::auto_size(true, &two[..1]), crate::commands::boards::auto_size(true, &two));
+    assert_eq!((one.0, both.1 - one.1), (both.0, 142.0));
 }

@@ -274,17 +274,41 @@ pub async fn tell(app: &AppHandle, t: &Row, run_id: &str) {
     }
 }
 
+/// The chats a Run once is handing an answer to right now.
+static HANDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+
+/// Held while a Run once's answer is worked on in the chat it was handed to: that chat asks first too.
+pub struct Handing(String);
+impl Handing {
+    pub fn to(chat: &str) -> Self {
+        HANDED.lock().unwrap_or_else(|e| e.into_inner()).push(chat.to_string());
+        Handing(chat.to_string())
+    }
+}
+impl Drop for Handing {
+    fn drop(&mut self) {
+        let mut all = HANDED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = all.iter().position(|c| *c == self.0) {
+            all.remove(i);
+        }
+    }
+}
+
 /// Is this chat a step of a run you started once by hand (`super::ONCE`) that is still going, or a helper of one (which may
-/// outlast it)? Then whatever it would send, write or run asks first, whatever its zone lets it do.
+/// outlast it), or a chat such a run is handing an answer to? Then whatever it would send, write or run asks first,
+/// whatever its zone lets it do.
 pub async fn asks_first(db: &SqlitePool, chat_id: &str) -> bool {
+    let handed = Value::from(HANDED.lock().unwrap_or_else(|e| e.into_inner()).clone()).to_string();
     sqlx::query_scalar::<_, i64>(
         "WITH RECURSIVE up(id, parent) AS (
             SELECT id, parent_chat_id FROM chats WHERE id = ?1
             UNION SELECT c.id, c.parent_chat_id FROM chats c JOIN up ON c.id = up.parent
-         ) SELECT EXISTS(SELECT 1 FROM trigger_runs r, up WHERE r.source = ?2 AND (r.status IN ('running', 'waiting') OR up.id != ?1) AND instr(r.steps_log, up.id) > 0)",
+         ) SELECT EXISTS(SELECT 1 FROM trigger_runs r, up WHERE r.source = ?2 AND (r.status IN ('running', 'waiting') OR up.id != ?1) AND instr(r.steps_log, up.id) > 0)
+              OR EXISTS(SELECT 1 FROM json_each(?3) h JOIN up ON up.id = h.value)",
     )
     .bind(chat_id)
     .bind(super::ONCE)
+    .bind(handed)
     .fetch_one(db)
     .await
     .map_or(true, |n| n > 0) // not known: ask

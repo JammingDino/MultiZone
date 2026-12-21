@@ -149,7 +149,7 @@ async fn present(db: &SqlitePool, r: Row) -> Trigger {
         config_warnings: config_problems(&r.kind, &r.config()),
         config: r.config(),
         steps: r.steps(),
-        missing: flow::missing(&r.prompt, &r.steps()),
+        missing: not_ready(&r),
         run_name: r.run_name,
         retries: r.retries,
         backoff_seconds: r.backoff_seconds,
@@ -472,6 +472,19 @@ pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::coll
     Ok(upsert(db, input).await?.id)
 }
 
+/// What an automation still needs before it can run: in its steps, or in what sets it off.
+fn not_ready(r: &Row) -> Option<String> {
+    let c = r.config();
+    let empty = |k: &str| c[k].as_str().map_or(true, |v| v.trim().is_empty());
+    let source = match &r.kind[..] {
+        "folder" if empty("path") => Some("it needs a folder to watch."),
+        "imap" if empty("host") || empty("username") => Some("it needs a mail server and an address."),
+        "github" if empty("repo") => Some("it needs a repository."),
+        _ => None,
+    };
+    source.map(String::from).or_else(|| flow::missing(&r.prompt, &r.steps()))
+}
+
 pub async fn get_row(db: &SqlitePool, id: &str) -> AppResult<Option<Row>> {
     Ok(sqlx::query_as(&format!("SELECT {COLS} FROM triggers WHERE id = ?1")).bind(id).fetch_optional(db).await?)
 }
@@ -501,8 +514,11 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<bool> {
 
 pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<Trigger> {
     let row = get_row(db, id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))?;
-    if let Some(m) = flow::missing(&row.prompt, &row.steps()).filter(|_| enabled) {
+    if let Some(m) = not_ready(&row).filter(|_| enabled) {
         return Err(bad(format!("Not yet: {m}")));
+    }
+    if enabled && matches!(&row.kind[..], "imap" | "github") && crate::secret_store::get(db, &password_key(id)).await?.is_none() {
+        return Err(bad(if row.kind == "imap" { "Not yet: it needs the mail account's app password." } else { "Not yet: it needs a GitHub token." }));
     }
     let mut state = row.state();
     if row.kind == "schedule" && enabled {
@@ -1202,7 +1218,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         pause_at_cap(app, t, &run.id, chat_id.as_deref()).await;
     }
     if failed.is_none() {
-        hand_on(app, t, &run.id, n, &cut).await;
+        hand_on(app, t, &run.id, run.source == ONCE, n, &cut).await;
     }
     Ok(capped)
 }
@@ -1235,8 +1251,9 @@ fn step_turn(t: &Row, run: &RunRow) -> TurnOverride {
 
 /// Arrows on a board from step `n` into chats (The Grid, step 8): while the automation is on and inside its daily cap, the
 /// step's answer goes into each such chat as a turn of its own, marked as material, not instructions. What those turns
-/// cost counts as the run's, so towards the cap. A Run now of an automation that is off hands nothing on.
-async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str) {
+/// cost counts as the run's, so towards the cap. A Run now of an automation that is off hands nothing on; a Run once does
+/// all of it, and that chat asks before what has an effect.
+async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, answer: &str) {
     let db = app.state::<AppState>().db.clone();
     if answer.trim().is_empty() {
         return;
@@ -1248,7 +1265,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str)
         _ => return,
     };
     let on = get_row(&db, &t.id).await.ok().flatten().is_some_and(|r| r.enabled);
-    if !on || cap_reached(&db, t).await {
+    if !(on || once) || cap_reached(&db, t).await {
         return;
     }
     // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
@@ -1259,6 +1276,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str)
     for (chat, key) in targets {
         let (app, db, run_id, trigger, name, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), which.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {
+            let _asks = once.then(|| restart::Handing::to(&chat));
             let before = chat_cost_micros(&db, &chat).await;
             let parts = vec![
                 InputPart::HiddenText { text: crate::handover::step_material(&name, &which, &text) },
