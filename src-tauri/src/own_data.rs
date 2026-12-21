@@ -252,9 +252,29 @@ pub(crate) fn escape(s: &str) -> String {
 /// Seatbelt rules that keep the folders above (and at) these paths in place: moving one would take what is in it out from
 /// under a rule that goes by name, and `clonefile` copies a whole folder without asking about the files in it.
 pub(crate) fn pin<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
-    let mut out = String::from("(deny file-write-unlink file-clone\n");
+    let mut out = format!("(deny {}\n", stay_put());
     let mut seen = HashSet::new();
     for p in paths {
+/// Does this system's sandbox know the word? An unknown one makes it turn down the whole profile, and no command runs.
+#[cfg(target_os = "macos")]
+fn knows(word: &str) -> bool {
+    let rule = format!("(version 1)(allow default)(deny {word} (literal \"/nowhere\"))");
+    let quiet = std::process::Stdio::null;
+    std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &rule, "/usr/bin/true"]).stdout(quiet()).stderr(quiet()).status().map_or(true, |s| s.success())
+}
+
+/// What a folder kept in place may not have done to it. Older macOS may not know `file-clone`, so it is tried once per start and left out if refused.
+fn stay_put() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        static CLONE: OnceLock<bool> = OnceLock::new();
+        if !*CLONE.get_or_init(|| knows("file-clone")) {
+            return "file-write-unlink";
+        }
+    }
+    "file-write-unlink file-clone"
+}
+
         for a in p.ancestors().filter(|a| a.parent().is_some()) {
             if seen.insert(a) {
                 out.push_str(&format!("  (literal {})\n", crate::sandbox::quote(&a.to_string_lossy())));
@@ -282,7 +302,7 @@ fn seatbelt_for(p: &Places) -> String {
         out.push_str(&format!("  (regex #\"{r}\")\n"));
     }
     out.push_str(")\n");
-    out.push_str(&format!("(deny file-write-unlink file-clone (regex #\"^{base}/profiles(/[^/]+)?$\"))\n"));
+    out.push_str(&format!("(deny {} (regex #\"^{base}/profiles(/[^/]+)?$\"))\n", stay_put()));
     let above: Vec<PathBuf> = [&p.base, &p.backup_dir].into_iter().chain(&p.whole).chain(&p.files).map(|d| real(d)).collect();
     out.push_str(&pin(above.iter().map(PathBuf::as_path)));
     out
@@ -332,6 +352,13 @@ mod tests {
         for f in HELD {
             assert!(refuse(&d.join(f)).is_some_and(|w| w.contains("app_read")), "{f}");
             assert_eq!(read(&d.join(f)).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{f}");
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_word_this_macos_does_not_know_is_found_out_before_a_profile_uses_it() {
+        assert!(knows("file-write-unlink") && !knows("file-from-the-future"));
+        assert_eq!(stay_put().contains("file-clone"), knows("file-clone"));
+    }
+
         }
         for f in OPEN {
             assert!(refuse(&d.join(f)).is_none() && read(&d.join(f)).is_ok(), "{f}");
