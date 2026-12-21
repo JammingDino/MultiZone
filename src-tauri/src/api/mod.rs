@@ -1144,15 +1144,10 @@ async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
 async fn get_messages(
     State(st): State<ApiState>,
     Path(chat_id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Json<Vec<Message>>> {
-    let rows = sqlx::query_as::<_, Message>(&format!(
-        "SELECT {MSG_COLS} FROM messages WHERE chat_id = ?1 ORDER BY created_at ASC"
-    ))
-    .bind(&chat_id)
-    .fetch_all(&st.db)
-    .await
-    .map_err(AppError::from)?;
-    Ok(Json(rows))
+    let last = q.get("last").and_then(|v| v.parse().ok());
+    Ok(Json(crate::commands::chats::read_messages(&st.db, &chat_id, last).await.map_err(AppError::from)?))
 }
 
 async fn list_perspectives(

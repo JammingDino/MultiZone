@@ -735,7 +735,7 @@ function WatchWhileInFront({ chatId }: { chatId: string }) {
 }
 
 /** What one turn draws. Memoized: settled turns are the same objects from one token to the next (groupThread). */
-const Row = memo(function Row({ unit, isLatest }: { unit: RenderUnit; isLatest: boolean }) {
+export const Row = memo(function Row({ unit, isLatest }: { unit: RenderUnit; isLatest: boolean }) {
   const notice = unit.type === "user" ? noticeFor(unit.message) : null;
   return unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice text={notice} /> : <UserMessage message={unit.message} />;
 });

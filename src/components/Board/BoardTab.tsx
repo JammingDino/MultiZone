@@ -71,6 +71,7 @@ import { part } from "@/lib/part";
 import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, goalSize, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
+import { worn } from "@/lib/gridTheme";
 import { ChatInCard, WindowInCard } from "@/components/Chat/ChatPanel";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
@@ -512,7 +513,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.clearRect(0, 0, cv.width, cv.height);
     paintGrid(ctx, m.paper, v, dpr, cv.width, cv.height, ink);
     (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, carry, landed: strokes.landed, sel: g ? undefined : sel.current, drag: g === "move" || g === "resize" || g === "crop", paper: paperFill.c, smooth: oldInk.smooth,
-      key: `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${dpr}|${cur.current}` }, v, dpr, cv.width, cv.height, view.end);
+      key: `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${dpr}|${cur.current}|${worn ? worn.panel + worn.border : ""}` }, v, dpr, cv.width, cv.height, view.end);
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
     let live = snap.current ?? draft.current ?? shapeDraft.current, host: BoardItem | undefined;
@@ -636,7 +637,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         const f = to!(it.sub.of) as typeof it.sub.of;
         return { ...it, x: it.x + f.x - it.sub.of.x, y: it.y + f.y - it.sub.of.y };
       };
-      cards.current.sync(cards.current.expand(shown), v, cv.clientWidth, cv.clientHeight, isLight(ink) === false, to ? follow : undefined);
+      cards.current.sync(cards.current.expand(shown), v, cv.clientWidth, cv.clientHeight, to ? follow : undefined);
     }
     const w = window as unknown as { __boardDrawMs?: number[] };
     (w as { __boardView?: View }).__boardView = v; // read by the test scripts

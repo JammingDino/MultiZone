@@ -1015,15 +1015,24 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
 pub async fn get_messages(
     state: State<'_, AppState>,
     chat_id: String,
+    // Only the newest this many (a board's card shows the end of a chat); none: every message.
+    last: Option<i64>,
 ) -> AppResult<Vec<Message>> {
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
-    let rows = sqlx::query_as::<_, Message>(
+    Ok(read_messages(&state.db, &chat_id, last).await?)
+}
+
+/// A chat's messages, oldest first: all of them, or the newest `last`.
+pub async fn read_messages(db: &sqlx::SqlitePool, chat_id: &str, last: Option<i64>) -> Result<Vec<Message>, sqlx::Error> {
+    let mut rows = sqlx::query_as::<_, Message>(
         "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon
-         FROM messages WHERE chat_id = ?1 ORDER BY created_at ASC",
+         FROM messages WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
     )
-    .bind(&chat_id)
-    .fetch_all(&state.db)
+    .bind(chat_id)
+    .bind(last.map_or(-1, |n| n.max(1))) // -1: no limit
+    .fetch_all(db)
     .await?;
+    rows.reverse();
     Ok(rows)
 }
 
@@ -1862,6 +1871,21 @@ mod fork_tests {
         )
         .bind(id).bind(chat_id).bind(json!([{"type":"text","text":id}]).to_string()).bind(ts)
         .execute(pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_newest_messages_come_oldest_first() {
+        let db = pool().await;
+        chat(&db, "a", None, None).await;
+        chat(&db, "b", None, None).await;
+        for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 2), ("m4", 3)] { // two in the same moment keep their order
+            msg(&db, id, "a", ts).await;
+        }
+        msg(&db, "other", "b", 9).await;
+        for (last, want) in [(None, vec!["m1", "m2", "m3", "m4"]), (Some(2), vec!["m3", "m4"]), (Some(99), vec!["m1", "m2", "m3", "m4"]), (Some(-5), vec!["m4"])] {
+            let got: Vec<String> = read_messages(&db, "a", last).await.unwrap().into_iter().map(|m| m.id).collect();
+            assert_eq!(got, want, "last {last:?}");
+        }
     }
 
     async fn count(pool: &SqlitePool, chat_id: &str) -> i64 {

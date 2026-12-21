@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { KeptScope, useKept } from "@/lib/kept";
 import { BoardCard, BoardPreviewBody } from "@/components/Chat/BoardCard";
 import { createPortal } from "react-dom";
@@ -37,7 +37,7 @@ import { attachmentToParts, type PendingAttachment } from "@/lib/attachFiles";
 import { EditComposer } from "@/components/Chat/EditComposer";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
-import { usePaneChatId } from "@/lib/paneChat";
+import { CardView, usePaneChatId, useRows } from "@/lib/paneChat";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
@@ -105,12 +105,13 @@ function TextBlockView({
   const animation = useApp((s) => s.appSettings.streamAnimation ?? "none");
   const ms = useApp((s) => s.appSettings.streamAnimationMs ?? 250);
   const unit = useApp((s) => s.appSettings.streamUnit ?? "char");
+  const card = useContext(CardView); // on a board's card words come a few times a second: put in, not animated
   return (
     <div>
       <StreamingMarkdown
         source={visible}
         citations={citations}
-        reveal={live && animation !== "none" && ms > 0 ? { unit, animation, ms } : undefined}
+        reveal={live && !card && animation !== "none" && ms > 0 ? { unit, animation, ms } : undefined}
       />
       {live && <span className="animate-pulse">▌</span>}
     </div>
@@ -676,11 +677,11 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
 
   // Citation sources for the turn (web_search results + the round's file
   // attachments). Shared with every perspective card in this round.
-  const opener = useApp((s) => roundOpener(s.messagesByChat[chatId], turn.messageIds[0]));
+  const opener = useRows(chatId, (rows) => roundOpener(rows, turn.messageIds[0]));
   const fileSources = useMemo(() => deriveFileSources(opener), [opener]);
   // Sources retrieved in earlier turns stay citable for the rest of the chat —
   // a follow-up answer often leans on the search that ran two turns ago.
-  const carriedCitations = useApp((s) => collectCarriedCitations(s.messagesByChat[chatId] ?? NO_MESSAGES, turn.messageIds[0]));
+  const carriedCitations = useRows(chatId, (rows) => collectCarriedCitations(rows ?? NO_MESSAGES, turn.messageIds[0]));
   const turnCitations = useMemo(
     () => collectCitations(turn.blocks, fileSources),
     [turn.blocks, fileSources],
@@ -706,11 +707,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
   const [editing, setEditing] = useState(false);
   // The turn's final assistant message — the edit target / "edited" marker source.
   const lastMsgId = turn.messageIds[turn.messageIds.length - 1] ?? "";
-  const finalEdited = useApp((s) =>
-    lastMsgId
-      ? byId(s.messagesByChat[chatId], lastMsgId)?.edited ?? false
-      : false,
-  );
+  const finalEdited = useRows(chatId, (rows) => (lastMsgId ? byId(rows, lastMsgId)?.edited ?? false : false));
 
   if (!hasAnything) return null;
 
@@ -988,11 +985,7 @@ function ParticipantCard({
   const [collapsed, setCollapsed] = useKept(`collapsed:${cardId}`, false);
   const [editing, setEditing] = useState(false);
   const editMessage = useApp((s) => s.editMessage);
-  const edited = useApp((s) =>
-    actionMessageId
-      ? byId(s.messagesByChat[chatId], actionMessageId)?.edited ?? false
-      : false,
-  );
+  const edited = useRows(chatId, (rows) => (actionMessageId ? byId(rows, actionMessageId)?.edited ?? false : false));
   const zone = useApp((s) => s.zones.find((z) => z.id === zoneId));
   const asker = useApp((s) => (askedBy ? s.zones.find((z) => z.id === askedBy) : undefined));
   const ZoneIcon = getZoneIcon(zone?.icon);

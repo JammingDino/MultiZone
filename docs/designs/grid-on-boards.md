@@ -42,12 +42,12 @@ The lesson: in three days it went from a map you look at to a place you work in,
 
 | Width on screen | You see |
 |---|---|
-| Under 120 px | Its name and how it's doing |
-| 120 to 225 px | Name, what it is doing now, and the last words if there is room |
-| Over 225 px | The end of the conversation, properly laid out |
+| Under 120 px | Its name (on two lines) and its state in a word |
+| 120 to 279 px, or under 150 px tall | Name, state, time, what it is doing now, and the last words if there is room |
+| 280 px and over | The chat itself: the end of it, drawn by the chat's own message components |
 | Clicked into | The real chat: scroll, select, files, send. A small card first glides up to reading size; Esc glides back to where you were |
 
-Brightness says what is going on: idle cards sink into the board, finished ones are lighter until you use them, working ones are teal with moving words, and one that needs you is amber (three or more in one frame become a count on the frame). A word says it too, so colour is never the only sign. No glow, no blinking.
+Brightness says what is going on: idle cards sink into the board, finished ones are lighter until you use them, working ones wear the theme's accent with a run of light along the foot, and one that needs you is amber in every theme (three or more in one frame become a count on the frame). All of it comes from the app theme (`src/lib/gridTheme.ts`). A word says it too, so colour is never the only sign. What moves is stepped eight times a second, only while the view is still and something is writing.
 
 **Starting one.** The Chat tool (rail, right-click, key J): tap a spot, pick a zone, type, Enter. Ctrl+Enter sends it and opens a fresh card beside it. Select notes or a sketch and press **Ask** to start one that already has them. Drag any chat in from the sidebar, or use "Put on a board" in its menu.
 

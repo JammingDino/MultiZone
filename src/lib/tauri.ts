@@ -854,6 +854,8 @@ export const deleteMessagesFrom = (chatId: string, messageId: string) =>
   invoke<void>("delete_messages_from", { chatId, messageId });
 export const getMessages = (chatId: string) =>
   invoke<Message[]>("get_messages", { chatId });
+/** Only the newest `last` of them, oldest first. */
+export const newestMessages = (chatId: string, last: number) => invoke<Message[]>("get_messages", { chatId, last });
 
 // Chat locks (0.20). Hashing and checking happen in Rust; the window only ever
 // sends a password and hears yes or no.

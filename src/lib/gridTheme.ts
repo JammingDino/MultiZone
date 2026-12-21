@@ -1,8 +1,10 @@
 // The Grid's colours from the app theme: chat cards, widgets and windows on a board take the theme's surfaces and accent,
 // so Ember cards are warm, Lagoon ones teal, Paper ones ink on cream. Pure (hex in, hex out), so the canvas painter, the
-// DOM cards and the tests all use the same numbers. Replaces gridCards.ts's fixed cardTone palettes once adopted.
+// DOM cards and the tests all use the same numbers.
 import { accentInk, contrast, normalizeHex } from "./color.ts";
+import { BASE_PALETTE } from "./themes.ts";
 import type { CardState } from "./gridCards.ts";
+import type { ThemeColorKey } from "../store/app";
 
 export interface GridPalette { mode: "dark" | "light"; bg: string; panel: string; panelHover: string; border: string; text: string; textMuted: string; accent: string }
 /** One state's colours. `glow`: the soft ring a card that needs you, or is working, wears (none for the rest). */
@@ -50,11 +52,34 @@ export function gridTone(state: CardState, p: GridPalette): GridTone {
   }
 }
 
-/** The palette the page is wearing now, read off <html> (what paintTheme in themeDom.ts wrote). */
-export function livePalette(): GridPalette {
-  const css = getComputedStyle(document.documentElement), v = (n: string, d: string) => normalizeHex(css.getPropertyValue(n).trim()) ?? d;
-  const light = document.documentElement.classList.contains("light");
-  return { mode: light ? "light" : "dark", bg: v("--color-bg", light ? "#fafafa" : "#0b0d10"), panel: v("--color-panel", light ? "#ffffff" : "#14171c"),
-    panelHover: v("--color-panel-hover", light ? "#e9edf2" : "#242a33"), border: v("--color-border", light ? "#bcc3cd" : "#2d333d"),
-    text: v("--color-text", light ? "#1f2329" : "#e4e6eb"), textMuted: v("--color-text-muted", light ? "#5b6573" : "#8b929e"), accent: v("--color-accent", "#3b82f6") };
+/** The palette of the theme in force: the mode's own colours, with the theme's changes over them. */
+export function paletteOf(theme: { mode: "dark" | "light"; accent: string; colorsDark?: Partial<Record<ThemeColorKey, string>>; colorsLight?: Partial<Record<ThemeColorKey, string>> }): GridPalette {
+  const mine = (theme.mode === "light" ? theme.colorsLight : theme.colorsDark) ?? {};
+  const own = Object.fromEntries(Object.entries(mine).flatMap(([k, v]) => { const h = normalizeHex(v ?? ""); return h ? [[k, h]] : []; })); // one that is no plain colour keeps the mode's own
+  return { ...BASE_PALETTE[theme.mode], ...own, mode: theme.mode, accent: normalizeHex(theme.accent) ?? "#3b82f6" };
+}
+
+const STATES: CardState[] = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
+/**
+ * Every state's colours as CSS: an element says its state (`data-tone`) and wears `--gc-…`. One small style sheet for all
+ * boards, so a new theme colours every card at once and no card is drawn again for it.
+ */
+export function toneCss(p: GridPalette): string {
+  const work = gridTone("working", p), needs = gridTone("needs", p), light = p.mode === "light";
+  return STATES.map((s) => {
+    const t = gridTone(s, p);
+    return `[data-tone="${s}"]{--gc-fill:${t.fill};--gc-edge:${t.edge};--gc-edge-w:${t.edgeW}px;--gc-text:${t.text};--gc-word:${t.word};--gc-chip:${t.chip};--gc-ring:${t.glow ? `0 0 0 4px ${t.glow}73` : "0 0 #0000"}}`; // 73: 45%
+  }).join("\n") + `
+:root{--mz-needs:${needs.edge};--mz-needs-word:${needs.word};--gc-lift:${light ? "0 1px 2px #0000000f,0 6px 16px -6px #0000001f" : "0 8px 24px -12px #00000099"}}
+.mz-goal{--goal-lit:${work.edge};--goal-amber:${needs.edge}}`;
+}
+
+/** What the boards' cards wear now, for the canvas under them (`null`: no cards on this page, as on a guest's). */
+export let worn: GridPalette | null = null;
+/** Puts the theme's colours on every card on the page. */
+export function wearTheme(p: GridPalette): void {
+  worn = p;
+  let el = document.getElementById("mz-grid-tones");
+  if (!el) { el = document.createElement("style"); el.id = "mz-grid-tones"; document.head.append(el); }
+  el.textContent = toneCss(p);
 }

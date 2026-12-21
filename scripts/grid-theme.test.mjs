@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { contrast } from "../src/lib/color.ts";
-import { gridTone, hueOf, mix } from "../src/lib/gridTheme.ts";
+import { gridTone, hueOf, mix, paletteOf, toneCss } from "../src/lib/gridTheme.ts";
 import { THEME_PRESETS, presetPalette, presetPrefs } from "../src/lib/themes.ts";
 
 const STATES = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
@@ -38,3 +38,10 @@ test("in every theme a card that needs you never looks like a working one", () =
   }
 });
 const hueGap = (a, b) => (a < 0 || b < 0 ? 180 : Math.min(Math.abs(a - b), 360 - Math.abs(a - b)));
+
+test("the theme in force gives the palette, and every state its colours in the style sheet", () => {
+  for (const pr of THEME_PRESETS) assert.deepEqual(paletteOf(presetPrefs(pr)), palOf(pr), pr.name);
+  assert.equal(paletteOf({ mode: "dark", accent: "#123456", colorsDark: { panel: "not a colour" } }).panel, paletteOf({ mode: "dark", accent: "#123456" }).panel, "a value that is no colour never reaches the style sheet");
+  const p = palOf(THEME_PRESETS.find((x) => x.id === "lagoon")), css = toneCss(p);
+  for (const s of STATES) assert.ok(css.includes(`[data-tone="${s}"]{--gc-fill:${gridTone(s, p).fill};`), s);
+});

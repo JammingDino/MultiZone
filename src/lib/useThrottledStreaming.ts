@@ -1,7 +1,7 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useContext, useEffect, useReducer, useRef } from "react";
 import { setStreamTickBase, subscribeStreamTick } from "./streamTick";
 import { step } from "./streamReveal";
-import { useInFront } from "./paneChat";
+import { CardView, useInFront } from "./paneChat";
 import { useApp } from "@/store/app";
 
 /**
@@ -20,6 +20,8 @@ import { useApp } from "@/store/app";
  * previous chat's answer under the new chat's prompt. For the same reason a
  * `source` that does not continue what is on screen starts fully shown.
  *
+ * On a board's card it is all there is: the card decides when it is drawn.
+ *
  * Behind another tab of its pane it draws nothing, and shows all there is when that tab is picked.
  */
 export function useThrottledStreaming(source: string, streaming: boolean): string {
@@ -32,7 +34,8 @@ export function useThrottledStreaming(source: string, streaming: boolean): strin
   latest.current = source;
   if (!source.startsWith(r.current.shown)) r.current = { pos: source.length, shown: source, at: 0 };
 
-  const live = streaming || r.current.shown.length < source.length;
+  const card = !!useContext(CardView);
+  const live = !card && (streaming || r.current.shown.length < source.length);
   // Only a live text cares whether its tab is in front: a settled one is not drawn again as tabs come and go.
   const inFront = useInFront(live);
 

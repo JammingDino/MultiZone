@@ -1,86 +1,85 @@
-// Design page: the Grid's cards and widgets today (fixed colours) beside the theme-coloured redesign, in every built-in theme.
+// Design page: the Grid's cards and widgets in every built-in theme, with made-up chats. Everything drawn is the app's own
+// (components/Board/cardFace.ts and CardThread.tsx, lib/gridTheme.ts, styles.css), so it shows what a board shows.
 import "../../styles.css";
-import "./cards.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Bell, CircleDollarSign, Flag, List } from "lucide-react";
-import { cardTone } from "../../lib/gridCards";
-import type { ThemePrefs } from "../../store/app";
+import { drawFace, drawWidgetFace, makeFace, makeWidgetFace, type FaceWords, type WidgetWords } from "../../components/Board/cardFace";
+import { threadIn } from "../../components/Board/CardThread";
+import { paletteOf, wearTheme } from "../../lib/gridTheme";
 import { THEME_PRESETS, presetPalette, presetPrefs } from "../../lib/themes";
 import { paintTheme } from "../../lib/themeDom";
-import type { GridPalette } from "../../lib/gridTheme";
-import { ChatCard, Widgets, type SampleChat } from "./Cards";
-import { RealChatCard } from "./RealChat";
+import type { Message, Zone } from "../../lib/types";
+import { useApp, type ThemePrefs } from "../../store/app";
 
-const Z = { work: { name: "Work", colour: "#5b8def" }, home: { name: "Home", colour: "#3fb68b" }, study: { name: "Study", colour: "#c77dff" } };
-const CHATS: SampleChat[] = [
-  { title: "Tidy the notes folder", state: "needs", word: "Needs you: Write", doing: "Wants to write 14 files into notes/", zone: Z.home, ago: "now",
-    tail: [{ who: "You", text: "Sort these by topic and drop the duplicates." }, { who: "Claude", text: "I've grouped them into 6 topics. To move them I need to write to notes/, okay?" }] },
-  { title: "Timeline to March", state: "working", word: "Working", doing: "Reading the venue emails", zone: Z.work, ago: "2m",
-    tail: [{ who: "You", text: "Lay out every booking deadline before the trip." }, { who: "Claude", text: "Found 5 so far. Checking the venue emails for the deposit dates…" }] },
-  { title: "Literature review for the thesis", state: "done", word: "Done: new answer", doing: "Summarised 12 papers in a table", zone: Z.study, ago: "8m",
-    tail: [{ who: "Claude", text: "Here's the table of all 12, with the 3 that disagree marked." }] },
-  { title: "Trip budget", state: "idle", word: "Idle", doing: "Last: a spreadsheet of costs", zone: Z.home, ago: "1h" },
-  { title: "Stats for the method chapter", state: "failed", word: "Stopped: an error", doing: "The R script failed at line 40", zone: Z.study, ago: "20m" },
-  { title: "Pick a chart style", state: "finished", word: "Finished", doing: "Chose the slate theme", zone: Z.work, ago: "yesterday" },
+useApp.setState({ zones: [{ id: "z-work", name: "Work", accentColor: "#5b8def", model: "a cloud model" }, { id: "z-home", name: "Home", accentColor: "#3fb68b", model: "a local model" }] as unknown as Zone[] });
+const WORK = "#5b8def", HOME = "#3fb68b", STUDY = "#c77dff", now = Date.now(), min = 60_000;
+const CHATS: FaceWords[] = [
+  { title: "Tidy the notes folder", state: "needs", word: "Needs you: Write", line: "Wants to write 14 files into notes/", zone: HOME, at: now },
+  { title: "Timeline to March", state: "working", word: "Working", line: "Reading the venue emails", zone: WORK, at: now - 2 * min },
+  { title: "Literature review for the thesis", state: "done", word: "Done: new answer", line: "Summarised 12 papers in a table", zone: STUDY, at: now - 8 * min },
+  { title: "Trip budget", state: "idle", word: "Idle", line: "A spreadsheet of costs", zone: HOME, at: now - 60 * min },
+  { title: "Stats for the method chapter", state: "failed", word: "Stopped: an error", line: "The R script failed at line 40", zone: STUDY, at: now - 20 * min },
+  { title: "Pick a chart style", state: "finished", word: "Finished", line: "Chose the slate theme", zone: WORK, at: now - 26 * 60 * min },
+];
+const rows = CHATS.map((c) => ({ title: c.title, word: c.word, state: c.state }));
+const WIDGETS: WidgetWords[] = [
+  { kind: "chats", title: "Chats", count: "11", tone: "done", rows: rows.slice(0, 4), more: 7, lines: [], empty: "" },
+  { kind: "needs", title: "Needs you", count: "1", tone: "needs", rows: [{ ...rows[0]!, word: "Wants to write 14 files" }], more: 0, lines: [], empty: "" },
+  { kind: "spend", title: "Today's spend", count: "", tone: "done", rows: [], more: 0, lines: ["$2.18", "$0.41 more than yesterday"], days: [0.4, 0.9, 0.6, 1.4, 1.1, 1.77, 2.18], empty: "" },
+  { kind: "goal", title: "Trip plan for March", count: "3 of 7", tone: "working", rows: [], more: 0, lines: ["3 working"], steps: { done: 3, working: 3, of: 7 }, empty: "" },
 ];
 
-/** Today's card, as chatCards.ts draws it: cardTone's fixed colours, a one-line clipped name and a dot. */
-function TodayCard({ c, light, level }: { c: SampleChat; light: boolean; level: 0 | 1 | 2 }) {
-  const t = cardTone(c.word, light), w = [132, 220, 300][level];
-  return (
-    <div className="flex flex-col gap-1 rounded-[12px] p-3" style={{ width: w, background: t.fill, boxShadow: `inset 0 0 0 ${t.edgeW}px ${t.edge}`, color: t.text }}>
-      <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold"><span className="h-2 w-2 shrink-0 rounded-full" style={{ background: c.state === "idle" || c.state === "finished" ? "transparent" : t.word, boxShadow: `inset 0 0 0 1.5px ${t.word}` }} /><span className="truncate">{c.title}</span></div>
-      {level > 0 && <span className="truncate text-[12px]" style={{ color: t.word }}>{c.word}</span>}
-      {level === 2 && c.tail && <p className="line-clamp-3 text-[11.5px]" style={{ color: t.word }}>{c.tail[c.tail.length - 1]!.text}</p>}
-    </div>
-  );
+let n = 0;
+const msg = (chatId: string, role: Message["role"], text: string, extra: Partial<Message> = {}): Message => ({
+  id: `m${++n}`, chatId, role, content: JSON.stringify([{ type: "text", text }]), toolCalls: null, toolCallId: null, reasoning: null,
+  zoneId: null, activeZoneId: role === "assistant" ? "z-home" : null, edited: false, createdAt: 1_766_200_000_000 + n * 60_000, ...extra,
+} as Message);
+const call = (name: string, args: object) => ({ toolCalls: JSON.stringify([{ id: name, type: "function", function: { name, arguments: JSON.stringify(args) } }]) });
+const THREADS: Message[][] = [[
+  msg("c0", "user", "Sort the notes folder by topic and drop the duplicates."),
+  msg("c0", "assistant", "", call("list_dir", { path: "notes/" })),
+  msg("c0", "tool", "48 files", { toolCallId: "list_dir", activeZoneId: null }),
+  msg("c0", "assistant", "I've grouped the **48 notes** into 6 topics:\n\n- Trip planning (12)\n- Thesis (9)\n- House (8)\n- Recipes, Bench, Misc\n\n4 are duplicates. To move them I need to write to `notes/`. Shall I go ahead?"),
+], [
+  msg("c1", "user", "Lay out every booking deadline before the trip in March."),
+  msg("c1", "assistant", "", { activeZoneId: "z-work", ...call("web_search", { query: "Queenstown lodge deposit deadline" }) }),
+  msg("c1", "tool", "3 results", { toolCallId: "web_search", activeZoneId: null }),
+  msg("c1", "assistant", "Found 5 so far:\n\n| What | By |\n|---|---|\n| Flights | 12 Jan |\n| Lodge deposit | 20 Jan |\n| Car | 1 Feb |\n\nChecking the venue emails for the rest.", { activeZoneId: "z-work" }),
+]];
+
+const SIZE = [[104, 76], [230, 130], [380, 400]] as const;
+/** Chat card `i` as a board draws it at level `lv`. */
+function Card({ i, lv }: { i: number; lv: 0 | 1 | 2 }) {
+  const at = useRef<HTMLDivElement>(null), [w, h] = SIZE[lv];
+  useEffect(() => {
+    const f = makeFace(), c = CHATS[i]!;
+    Object.assign(f.el.dataset, { lv, room: "2", state: c.state, tone: c.state });
+    f.el.style.cssText = `width:${w}px;height:${h}px;border-radius:12px`;
+    drawFace(f, lv, c); at.current!.replaceChildren(f.el);
+    if (lv < 2) return;
+    f.el.dataset.deep = "1"; const body = document.createElement("div"); body.className = "mz-gc-thread"; f.head.after(body);
+    const t = threadIn(body); t.draw({ chatId: `c${i}`, rows: THREADS[i]!, w, h: h - 34, at: now });
+    return t.drop;
+  }, [i, lv, w, h]);
+  return <div ref={at} className="relative" style={{ width: w, height: h }} />;
 }
-function TodayWidgets({ light }: { light: boolean }) {
-  const plain = cardTone("idle", light), needs = cardTone("needs", light), work = cardTone("working", light);
-  const box = (t: typeof plain) => ({ background: t.fill, boxShadow: `inset 0 0 0 ${t.edgeW}px ${t.edge}`, color: t.text });
-  return (<>
-    <div className="flex w-[200px] flex-col gap-2 rounded-[12px] p-3 text-[12px]" style={box(cardTone("done", light))}><div className="flex items-center gap-1.5 font-semibold"><List size={14} />Chats<span className="ml-auto">11</span></div>{CHATS.slice(0, 3).map((c) => <span key={c.title} className="truncate">• {c.title}</span>)}<span>8 more</span></div>
-    <div className="flex w-[200px] flex-col gap-2 rounded-[12px] p-3 text-[12px]" style={box(needs)}><div className="flex items-center gap-1.5 font-semibold"><Bell size={14} />Needs you<span className="ml-auto" style={{ color: needs.word }}>1</span></div><span className="truncate">• Tidy the notes folder</span></div>
-    <div className="flex w-[180px] flex-col gap-1 rounded-[12px] p-3 text-[12px]" style={box(cardTone("done", light))}><div className="flex items-center gap-1.5 truncate font-semibold"><CircleDollarSign size={14} />Today's s…</div><span className="text-[22px] font-semibold">$0.00</span></div>
-    <div className="flex w-[200px] flex-col gap-2 rounded-[12px] p-3 text-[12px]" style={box(work)}><div className="flex items-center gap-1.5 font-semibold"><Flag size={14} /><span className="truncate">Trip pla…</span><span className="ml-auto" style={{ color: work.word }}>3 of 7</span></div><span className="h-1.5 rounded-full" style={{ background: `linear-gradient(90deg, ${work.edge} 43%, ${work.fill} 43%)` }} /><span style={{ color: work.word }}>3 working</span></div>
-  </>);
+function Widget({ i }: { i: number }) {
+  const at = useRef<HTMLDivElement>(null);
+  useEffect(() => { const f = makeWidgetFace(); f.el.dataset.lv = "2"; f.el.style.cssText = "width:250px;height:180px;border-radius:12px"; drawWidgetFace(f, 2, WIDGETS[i]!); at.current!.replaceChildren(f.el); }, [i]);
+  return <div ref={at} className="relative" style={{ width: 250, height: 180 }} />;
 }
 
 function Page() {
   const [id, setId] = useState(() => (matchMedia("(prefers-color-scheme: light)").matches ? "daylight" : "default"));
-  const [view, setView] = useState<"new" | "today" | "both">("both");
-  const preset = THEME_PRESETS.find((x) => x.id === id)!;
-  const prefs = presetPrefs(preset);
-  useEffect(() => { paintTheme(prefs as unknown as ThemePrefs); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const p: GridPalette = useMemo(() => ({ ...presetPalette(preset), mode: prefs.mode === "light" ? "light" : "dark", accent: prefs.accent }), [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const light = p.mode === "light";
-  const label = "px-1 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]";
-  const dots = { backgroundImage: "radial-gradient(color-mix(in srgb, var(--color-text) 14%, transparent) 1px, transparent 1px)", backgroundSize: "22px 22px" };
-
-  const side = (which: "today" | "new") => (
-    <section className="flex min-w-0 flex-1 flex-col gap-4 rounded-2xl p-4" style={dots}>
-      <h2 className="text-sm font-semibold">{which === "today" ? "Today" : "New: coloured by the theme"}</h2>
-      {([2, 1, 0] as const).map((lv) => (
-        <div key={lv} className="flex flex-col gap-2">
-          <span className={label}>{["Far out", "Middle", which === "new" ? "Close up: the real chat" : "Close up"][lv]}</span>
-          <div className="flex flex-wrap items-start gap-3">
-            {(lv === 2 ? CHATS.slice(0, which === "new" ? 2 : 3) : CHATS).map((c, i) => which === "today" ? <TodayCard key={c.title} c={c} light={light} level={lv} />
-              : lv === 2 ? <RealChatCard key={c.title} chatId={`c${i}`} title={c.title} state={c.state} word={c.word} zone={c.zone} p={p} /> : <ChatCard key={c.title} c={c} level={lv} p={p} />)}
-          </div>
-        </div>
-      ))}
-      <span className={label}>Widgets</span>
-      <div className="flex flex-wrap items-start gap-3">{which === "today" ? <TodayWidgets light={light} /> : <Widgets chats={CHATS} p={p} />}</div>
-    </section>
-  );
+  useEffect(() => { const t = presetPrefs(THEME_PRESETS.find((x) => x.id === id)!) as unknown as ThemePrefs; paintTheme(t); wearTheme(paletteOf(t)); }, [id]);
+  const label = "px-1 text-[11px] font-medium text-[var(--color-text-muted)]", line = "flex flex-wrap items-start gap-4";
 
   return (
     <div className="min-h-dvh bg-[var(--color-bg)] text-[var(--color-text)]">
       <header className="flex flex-col gap-2 border-b border-[var(--color-border)] px-4 py-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-base font-semibold">Grid cards and widgets</h1>
-          <span className="text-xs text-[var(--color-text-muted)]">Pick a theme: the new cards take its colours, today's stay the same.</span>
+          <span className="text-xs text-[var(--color-text-muted)]">Pick a theme: the cards take its colours.</span>
         </div>
         <div role="radiogroup" aria-label="Theme" className="flex gap-1 overflow-x-auto pb-1">
           {THEME_PRESETS.map((t) => { const pp = presetPalette(t); return (
@@ -89,13 +88,12 @@ function Page() {
               <span aria-hidden className="h-5 w-5 rounded-full" style={{ background: `linear-gradient(135deg, ${pp.panel} 50%, ${pp.accent} 50%)`, boxShadow: `inset 0 0 0 1px ${pp.border}` }} />{t.name}
             </button>); })}
         </div>
-        <div role="tablist" aria-label="Show" className="flex gap-1 text-xs narrow:flex">
-          {(["both", "new", "today"] as const).map((v) => <button key={v} role="tab" type="button" aria-selected={view === v} onClick={() => setView(v)} className={`rounded-full px-3 py-1 ${view === v ? "bg-[var(--color-panel-hover)] font-medium" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel)]"}`}>{{ both: "Side by side", new: "New only", today: "Today only" }[v]}</button>)}
-        </div>
       </header>
-      <main className="flex flex-wrap gap-4 p-4 narrow:flex-col">
-        {view !== "today" && side("new")}
-        {view !== "new" && side("today")}
+      <main className="flex flex-col gap-4 p-4" style={{ backgroundImage: "radial-gradient(color-mix(in srgb, var(--color-text) 14%, transparent) 1px, transparent 1px)", backgroundSize: "22px 22px" }}>
+        <span className={label}>Close up: the real chat</span><div className={line}><Card i={0} lv={2} /><Card i={1} lv={2} /></div>
+        <span className={label}>Middle</span><div className={line}>{CHATS.map((c, i) => <Card key={c.title} i={i} lv={1} />)}</div>
+        <span className={label}>Far out</span><div className={line}>{CHATS.map((c, i) => <Card key={c.title} i={i} lv={0} />)}</div>
+        <span className={label}>Widgets</span><div className={line}>{WIDGETS.map((w, i) => <Widget key={w.kind} i={i} />)}</div>
       </main>
     </div>
   );

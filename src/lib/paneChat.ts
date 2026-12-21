@@ -2,6 +2,7 @@ import { createContext, startTransition, useCallback, useRef, useContext, useEff
 import { useOptionalView } from "@danfessler/trellis-react";
 import { afterPaint } from "@/lib/afterPaint";
 import { useApp } from "@/store/app";
+import type { Message } from "@/lib/types";
 
 /**
  * The chat a component is drawn inside (0.18.3). With several chats open side
@@ -14,6 +15,22 @@ export function usePaneChatId(): string | null {
   const pane = useContext(PaneChat);
   // Inside a pane the active chat is not followed at all: every message of every open tab redrew on each switch.
   return useApp((s) => pane ?? s.activeChatId);
+}
+
+/**
+ * Set round a chat drawn on a board's card (components/Board/CardThread.tsx): the same messages, still. They take the chat's
+ * rows from here (the newest, read for the card), show about the last `chars` letters of each answer, and follow nothing
+ * between two draws of the card.
+ */
+export const CardView = createContext<{ chars: number; rows: Message[] } | null>(null);
+/** When the card was drawn, for what counts time in it; 0 in a chat, which keeps its own clock. */
+export const CardDrawn = createContext(0);
+
+/** Something read from a chat's messages: followed in a chat, read off the card's rows on a card. */
+export function useRows<T>(chatId: string, read: (rows: Message[] | undefined) => T): T {
+  const card = useContext(CardView);
+  const live = useApp((s) => (card ? null : read(s.messagesByChat[chatId])));
+  return card ? read(card.rows) : (live as T);
 }
 
 const still = () => () => {};
