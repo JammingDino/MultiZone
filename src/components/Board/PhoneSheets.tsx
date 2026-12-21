@@ -7,7 +7,9 @@ import { cardOpen, STATUS_LABEL, type GoalDetail } from "@/lib/goals";
 import { finishedStatus, subState, type ItemStatus } from "@/lib/gridCards";
 import { CardView } from "@/components/Goals/GoalTab";
 import { ReviewBody } from "./ReviewCards";
-import type { CardRow } from "./chatCards";
+import { autoFor, autoWatch, inputOf, readAutos, RUN_WORD, type CardRow } from "./chatCards";
+import { autoNodes, autoStates, money, withNodeText, type AutoNode } from "@/lib/gridCards";
+import { phoneStandalone } from "@/lib/remote/phone";
 
 /** Phone only: hop between the board's chats, goals and widgets one at a time, or back to all of it. Every button 44 px. */
 export function PlaceBar({ i, n, name, onHop, onAll }: { i: number; n: number; name: string; onHop: (d: number) => void; onAll: () => void }) {
@@ -81,6 +83,59 @@ export function NeedsSheet({ chat, title, onOpen, onClose }: { chat: string; tit
       {approvals > 0 && <ReviewBody kind="approval" chat={chat} card={null} settled={() => {}} />}
       {asks > 0 && <ReviewBody kind="question" chat={chat} card={null} settled={() => {}} />}
       <button type="button" className="mz-sheet-open" onClick={onOpen}>Open the chat</button>
+    </Sheet>
+  );
+}
+
+/** An automation frame on a phone: what sets it off, each step in order with its last run, and On/Off, Run now and Edit. The same actions as the frame, so the same safety: nothing here turns one on or runs it but your tap. */
+export function AutoSheet({ id, onOpen, onClose }: { id: string; onOpen: (chat: string) => void; onClose: () => void }) {
+  const [, tick] = useState(0), [edit, setEdit] = useState<string | null>(null), [draft, setDraft] = useState(""), [zone, setZone] = useState(""), [err, setErr] = useState(""), [busy, setBusy] = useState(false), [read, setRead] = useState(false);
+  const zones = useApp((s) => s.zones);
+  useEffect(() => {
+    const f = () => { setRead(true); tick((n) => n + 1); };
+    autoWatch.add(f); readAutos([id]);
+    return () => void autoWatch.delete(f);
+  }, [id]);
+  const { t, gone, runs } = phoneStandalone() ? { t: null, gone: true, runs: [] } : autoFor(id);
+  const run = runs[0] ?? null, nodes = t ? autoNodes(t) : [], states = t ? autoStates(nodes, run) : {};
+  const act = (go: () => Promise<unknown>) => { setBusy(true); setErr(""); go().catch((e) => setErr(String(e instanceof Error ? e.message : e))).finally(() => setBusy(false)); };
+  const save = (n: AutoNode) => act(async () => { await api.upsertTrigger({ ...inputOf(t!), ...withNodeText(t!, n, draft, zone) }); setEdit(null); readAutos([id]); });
+  const sub = t ? `${t.enabled ? "On" : "Off"} · ${money(t.spentTodayUsd)} today${t.dailyCapUsd != null ? ` of ${money(t.dailyCapUsd)}` : ""} · ${t.maxPerHour} runs an hour at most` : gone ? (phoneStandalone() ? "On your computer" : "This automation was deleted") : read ? "Can't open this automation here" : "Reading the automation";
+  return (
+    <Sheet title={t?.name || "Automation"} sub={sub} onClose={onClose}>
+      {t && <>
+        <div className="mz-sheet-actions">
+          <button type="button" aria-pressed={t.enabled} disabled={busy} onClick={() => act(() => api.setTriggerEnabled(t.id, !t.enabled).then(() => readAutos([id])))}>{t.enabled ? "On: pause it" : "Off: turn it on"}</button>
+          <button type="button" disabled={busy} onClick={() => act(() => api.fireTrigger(t.id).then(() => readAutos([id])))}>Run now</button>
+        </div>
+        {run && <p className="mz-sheet-empty">Last run: {RUN_WORD[run.status] ?? run.status}</p>}
+        {err && <p role="alert" className="mz-sheet-empty">{err}</p>}
+        {nodes.map((n) => {
+          const s = states[n.key]!, zn = n.zoneId ? zones.find((z) => z.id === n.zoneId)?.name ?? "A deleted zone" : "", editable = n.kind === "run" || n.kind === "ok";
+          return (
+            <div key={n.key} className="mz-sheet-card mz-sheet-step" data-state={s.state}>
+              <b>{n.title}{zn ? ` · ${zn}` : ""}</b>
+              {edit === n.key ? <>
+                {n.kind === "run" && <select aria-label="Zone" value={zone} onChange={(e) => setZone(e.target.value)}>{!zones.some((z) => z.id === zone) && <option value={zone}>{zone ? "A deleted zone" : "No zone chosen"}</option>}{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>}
+                <textarea aria-label={n.kind === "run" ? "Prompt" : "What it asks"} value={draft} onChange={(e) => setDraft(e.target.value)} rows={5} autoFocus />
+                <div className="mz-sheet-actions"><button type="button" disabled={busy} onClick={() => save(n)}>Save</button><button type="button" onClick={() => setEdit(null)}>Cancel</button></div>
+              </> : <>
+                {n.body && <p>{n.body}</p>}
+                {s.word && <i>{s.word}</i>}
+                <div className="mz-sheet-actions">
+                  {s.chat && <button type="button" onClick={() => onOpen(s.chat!)}>Open chat</button>}
+                  {editable && <button type="button" onClick={() => { setEdit(n.key); setDraft(n.body); setZone(n.zoneId ?? ""); }}>Edit</button>}
+                  {run && s.state === "failed" && run.status === "failed" && <button type="button" disabled={busy} onClick={() => act(() => api.retryTriggerRun(run.id).then(() => readAutos([id])))}>Retry</button>}
+                  {run && s.state === "waiting" && run.status === "waiting" && n.kind === "ok" && <>
+                    <button type="button" disabled={busy} onClick={() => act(() => api.answerTriggerApproval(run.id, true).then(() => readAutos([id])))}>Tick</button>
+                    <button type="button" disabled={busy} onClick={() => act(() => api.answerTriggerApproval(run.id, false).then(() => readAutos([id])))}>Turn down</button>
+                  </>}
+                </div>
+              </>}
+            </div>
+          );
+        })}
+      </>}
     </Sheet>
   );
 }

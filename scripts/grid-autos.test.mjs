@@ -55,3 +55,14 @@ test("an arrow that starts from a node follows it when the node is dragged", () 
   const out = followNode(items, "F", "s1", [0.5, 0.5]);
   assert.deepEqual(out.map((x) => x.af), [[0.5, 0.5], [0, 0], [0, 0], undefined], "only the arrows from that node of that frame");
 });
+
+import { withNodeText } from "../src/lib/gridCards.ts";
+test("editing a step on a phone changes only that step: step 1 is the prompt and zone, a tick its message, a run its prompt and zone", () => {
+  const n = autoNodes(t);
+  const first = withNodeText(t, n.find((x) => x.key === "s1"), "New", "z9");
+  assert.deepEqual([first.prompt, first.zoneId, first.steps], ["New", "z9", t.steps]);
+  const tick = withNodeText(t, n.find((x) => x.kind === "ok"), "Sure?", "");
+  assert.equal(tick.steps[0].message, "Sure?"); assert.equal(tick.prompt, t.prompt); assert.equal(tick.steps[1], t.steps[1]);
+  const last = withNodeText(t, n.find((x) => x.key === "s3"), "Post", "");
+  assert.deepEqual([last.steps[1].prompt, last.steps[1].zoneId, last.steps[1].if], ["Post", null, t.steps[1].if]);
+});

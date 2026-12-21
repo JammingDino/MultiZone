@@ -64,7 +64,7 @@ import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handove
 import { handoverParts } from "@/components/Chat/Handover";
 import { setBoardBack } from "@/lib/boardBack";
 import { syncEmptyFills } from "./emptyFills";
-import { PlaceBar, GoalSheet, NeedsSheet } from "./PhoneSheets";
+import { PlaceBar, GoalSheet, NeedsSheet, AutoSheet } from "./PhoneSheets";
 import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
@@ -225,7 +225,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
   const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
-  const [hop, setHop] = useState(0), [goalSheet, setGoalSheet] = useState<string | null>(null), [needSheet, setNeedSheet] = useState<{ chat: string; title: string } | null>(null); // a phone: where the hop bar is, the goal list, the approval screen
+  const [hop, setHop] = useState(0), [goalSheet, setGoalSheet] = useState<string | null>(null), [autoSheet, setAutoSheet] = useState<string | null>(null), [needSheet, setNeedSheet] = useState<{ chat: string; title: string } | null>(null); // a phone: where the hop bar is, the goal list, the approval screen
   const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
   const [reviewCards, setReviewCards] = useState<ReviewCard[]>([]); // review cards big enough to answer on (portals below)
   const [chatList, setChatList] = useState(false); // the phone's list of the board's chats
@@ -1512,6 +1512,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!p || !cv) return;
     setHop(i);
     if (p.kind === "goal" && p.item.t === "goal") setGoalSheet(p.item.goal);
+    else if (p.kind === "auto" && p.item.t === "auto") setAutoSheet(p.item.trigger);
     else go(placeView(p, cv.clientWidth, cv.clientHeight, HOP_TOP, HOP_BOTTOM), 110);
   };
   const placeName = (p: (typeof places)[number]) => {
@@ -1575,7 +1576,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
     const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0)) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it
     const key = card && cards.current?.keyOf(card);
-    if (!key && phone && hit?.t === "goal") { setGoalSheet(hit.goal); return; } // a goal frame is too small to read: its list
+    const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0)) : undefined) : undefined; // the pen's dot on it is not what was tapped; a note on it is
+    if (frame?.t === "goal" || frame?.t === "auto") { // a goal or automation frame is too small to read: its list
+      if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(frame), 1);
+      if (frame.t === "goal") setGoalSheet(frame.goal); else setAutoSheet(frame.trigger);
+      return;
+    }
     if (!key) return;
     if (phone && (tool === "pen" || tool === "highlighter")) dropDots(strokes.current.indexOf(card.t === "chat" ? card.sub?.of ?? card : card), 1);
     enterKey(key);
@@ -3776,6 +3782,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {places.length > 0 && !present && <PlaceBar i={Math.min(hop, places.length - 1)} n={places.length} name={placeName(places[Math.min(hop, places.length - 1)]!)} onHop={(d) => hopTo((hop + d + places.length) % places.length)}
         onAll={() => { const cv = canvasRef.current; if (cv) go(fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 2)); }} />}
       {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
+      {autoSheet && <AutoSheet id={autoSheet} onClose={() => setAutoSheet(null)} onOpen={(c) => { setAutoSheet(null); openChat(c); }} />}
       {needSheet && <NeedsSheet chat={needSheet.chat} title={needSheet.title} onClose={() => setNeedSheet(null)} onOpen={() => { const c = needSheet.chat; setNeedSheet(null); openChat(c); }} />}
       {chatList && narrow && (() => { // needs you, working, the rest; a tap opens the chat full screen, Back comes back here
         const g = chatsByState(cardRows), row = (r: CardRow) => (
