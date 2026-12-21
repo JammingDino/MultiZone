@@ -2811,8 +2811,11 @@ async fn run_participant_turn(
         }
         crate::compete::run::begin(&ctx.db, chat_id, &turn_id).await;
     }
-    let result =
-        run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
+    // A panic fails the turn like any error: past here it would leave the chat "running" for good, Stop included.
+    let turn = std::panic::AssertUnwindSafe(run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id));
+    let result = futures_util::FutureExt::catch_unwind(turn)
+        .await
+        .unwrap_or_else(|_| Err(AppError::Other("the answer stopped unexpectedly (a bug in MultiZone)".into())));
     // What a quit broke off has not ended: the next start finds it as a crash leaves it.
     crate::util::children::hold_if_quitting().await;
     // Every ending, a stop or an error included, gets its changed files (0.22.1).
