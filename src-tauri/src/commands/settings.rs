@@ -375,7 +375,7 @@ pub async fn get_db_stats(state: State<'_, AppState>) -> AppResult<DbStats> {
         .fetch_one(&state.db).await?;
     let (messages,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM messages")
         .fetch_one(&state.db).await?;
-    let (zones,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM zones")
+    let (zones,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM zones WHERE chat_id IS NULL")
         .fetch_one(&state.db).await?;
     let (projects,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM projects WHERE id != ?1 AND id != ?2")
         .bind(crate::knowledge::GLOBAL_KB_ID)

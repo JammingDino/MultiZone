@@ -1161,7 +1161,7 @@ pub(crate) async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, S
     }
     let zid = match crate::limit_resume::app_setting(db, "baseZoneId").await.as_str().filter(|z| !z.is_empty()) {
         Some(z) => z.to_string(),
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1").fetch_optional(db).await.ok()??,
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1").fetch_optional(db).await.ok()??,
     };
     let (zone, provider) = crate::commands::messages::load_zone_and_provider(db, &zid).await.ok()?;
     Some((provider.id.clone(), crate::llm::cli::side_model(&provider.base_url, &zone.model)))

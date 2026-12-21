@@ -1831,7 +1831,12 @@ fn simple_zone(provider: &Provider) -> AppResult<Zone> {
         .ok_or_else(|| {
             AppError::Invalid("the quick-chat provider has no default model set".into())
         })?;
-    Ok(Zone {
+    Ok(quick_zone(provider, model))
+}
+
+/// Quick chat's role on this model: no prompt, and the safe tools.
+pub(crate) fn quick_zone(provider: &Provider, model: String) -> Zone {
+    Zone {
         id: SIMPLE_ZONE_ID.to_string(),
         name: "Quick chat".to_string(),
         provider_id: Some(provider.id.clone()),
@@ -1857,9 +1862,10 @@ fn simple_zone(provider: &Provider) -> AppResult<Zone> {
         // No overrides: quick chat answers under the global approval policy.
         approvals: None,
         library_entry_id: None,
+        chat_id: None,
         created_at: 0,
         updated_at: 0,
-    })
+    }
 }
 
 /// Resolve a chat's effective zone + provider. When the chat has a zone bound,
@@ -2024,7 +2030,7 @@ async fn route_zone_id(
     http: &reqwest::Client,
     chat_id: &str,
 ) -> AppResult<Option<String>> {
-    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones ORDER BY name"))
+    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id IS NULL ORDER BY name"))
         .fetch_all(db)
         .await?;
     if zones.is_empty() {
@@ -6016,6 +6022,7 @@ mod tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
             created_at: 0,
             updated_at: 0,
         }

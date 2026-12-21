@@ -1029,7 +1029,7 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         .unwrap_or_else(|| clip(description.lines().next().unwrap_or("Goal"), 60));
     let lead_zone = match input.lead_zone_id.clone().filter(|z| !z.is_empty()) {
         Some(z) => z,
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1")
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1")
             .fetch_optional(db)
             .await?
             .ok_or_else(|| bad("there is no zone to lead the goal; make one first"))?,

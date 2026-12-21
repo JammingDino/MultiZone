@@ -922,6 +922,7 @@ fn zone_from_draft(d: crate::commands::zones::ZoneInput) -> Zone {
         fallback_zone_id: d.fallback_zone_id,
         approvals: d.approvals,
         library_entry_id: None,
+        chat_id: None,
         created_at: 0,
         updated_at: 0,
     }
@@ -2014,6 +2015,7 @@ mod section_tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -2335,6 +2337,7 @@ mod section_tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
         };
         let lean = first_request(&pool, None, None, Some(draft)).await.unwrap();
         assert_eq!(lean.off, vec!["memory".to_string(), "tool_descriptions".to_string()]);
@@ -2378,6 +2381,7 @@ mod section_tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
         };
         let lead = r#"["subchat","teamwork","plan","file_system","file_search","present_file","shell_exec","code_exec","smart_search","smart_fetch","memory","compact","context_usage","render_graph","ask_user","date_time","skills"]"#;
         let companion = r#"["file_system","file_search","file_manage","code_exec","shell_exec","smart_search","smart_fetch","plan","render_graph","memory","compact","context_usage","date_time","skills"]"#;
