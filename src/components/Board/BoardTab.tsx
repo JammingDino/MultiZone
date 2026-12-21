@@ -1561,7 +1561,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
     const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0)) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it
     const key = card && cards.current?.keyOf(card);
-    const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0))) : undefined; // the pen's dot on it is not what was tapped
+    const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0)) : undefined) : undefined; // the pen's dot on it is not what was tapped; a note on it is
     if (frame?.t === "goal" || frame?.t === "auto") { // a goal or automation frame is too small to read: its list
       if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(frame), 1);
       if (frame.t === "goal") setGoalSheet(frame.goal); else setAutoSheet(frame.trigger);

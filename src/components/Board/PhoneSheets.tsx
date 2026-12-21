@@ -116,7 +116,7 @@ export function AutoSheet({ id, onOpen, onClose }: { id: string; onOpen: (chat: 
             <div key={n.key} className="mz-sheet-card mz-sheet-step" data-state={s.state}>
               <b>{n.title}{zn ? ` · ${zn}` : ""}</b>
               {edit === n.key ? <>
-                {n.kind === "run" && <select aria-label="Zone" value={zone} onChange={(e) => setZone(e.target.value)}>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>}
+                {n.kind === "run" && <select aria-label="Zone" value={zone} onChange={(e) => setZone(e.target.value)}>{!zones.some((z) => z.id === zone) && <option value={zone}>{zone ? "A deleted zone" : "No zone chosen"}</option>}{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>}
                 <textarea aria-label={n.kind === "run" ? "Prompt" : "What it asks"} value={draft} onChange={(e) => setDraft(e.target.value)} rows={5} autoFocus />
                 <div className="mz-sheet-actions"><button type="button" disabled={busy} onClick={() => save(n)}>Save</button><button type="button" onClick={() => setEdit(null)}>Cancel</button></div>
               </> : <>
