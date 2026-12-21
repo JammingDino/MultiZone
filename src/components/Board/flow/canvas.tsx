@@ -87,7 +87,10 @@ function Canvas({ host }: { host: FlowHost }) {
   const reveal = useCallback((id: string) => { const b = boxRef.current[id]; if (b) F.board!.look({ x: it.current.x + b.x, y: it.current.y + b.y, w: b.w, h: b.h }, F.get().open === id); }, [F]);
   useEffect(() => { if (open && openH) reveal(open); }, [open, openH > 0]); // eslint-disable-line react-hooks/exhaustive-deps -- as it opens, not as it grows
   useOpenFocus(open);
-  useEffect(() => { host.body.parentElement!.toggleAttribute("data-over", !!open); }, [open, host.body]); // over whatever lies beside the frame
+  useEffect(() => { // over whatever lies beside the frame, and nothing of the board is styled meanwhile
+    if (!open) return;
+    const over = [host.body.parentElement!, host.body.closest("[data-board-tab]")!]; over.forEach((e) => e.setAttribute("data-over", "")); return () => over.forEach((e) => e.removeAttribute("data-over"));
+  }, [open, host.body]);
 
   // After a zoom the steps are laid out for the new size two a frame, as the Grid's cards are.
   useLayoutEffect(() => {

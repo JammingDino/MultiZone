@@ -1776,7 +1776,7 @@ pub async fn add_goal(db: &SqlitePool, id: &str, goal: &str, at: &Value) -> AppR
 pub fn auto_size(own_run: bool, steps: &[Value]) -> (f64, f64) {
     let mut depth = vec![0, usize::from(own_run)]; // what sets it off, step 1, …
     for i in 0..steps.len() {
-        depth.push(1 + crate::triggers::flow::after(steps, i + 2).iter().filter_map(|l| depth.get(l.step)).max().unwrap_or(0));
+        depth.push(1 + crate::triggers::flow::after(steps, i + 2).iter().filter_map(|l| depth.get(l.step)).max().copied().unwrap_or(0));
     }
     let deepest = *depth.iter().max().unwrap_or(&0);
     let across = (deepest + 1) as f64;

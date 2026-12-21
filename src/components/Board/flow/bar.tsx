@@ -29,7 +29,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
     <button type="button" className="fe-tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!s.fwd.length} onClick={F.redo}><Redo2 size={16} /></button>
   </>;
   return (
-    <header className="fe-bar">
+    <div role="group" aria-label="The whole automation" className="fe-bar">
       <div className="fe-bar-row">
         <Zap size={16} className="fe-zap" aria-hidden />
         <input className="fe-flowname" type="text" aria-label="Name of the automation" value={f.name} style={{ width: `${Math.max(8, f.name.length + 2)}ch` }} onChange={(e) => F.change((x) => ({ ...x, name: e.target.value }), "flow-name")} />
@@ -48,7 +48,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
         {!phone && <span className="fe-grow" />}
         {wrong ? <button type="button" className="fe-wrong" onClick={() => wrong.id && stepOf(f, wrong.id) && F.set({ sel: wrong.id, open: wrong.id })}>{wrong.says}</button> : t.lastError && !run ? <span className="fe-err fe-cut">{t.lastError}</span> : null}
       </div>}
-    </header>
+    </div>
   );
 }
 /** The run that is shown: how it went, when, with what, and a way to stop it. */

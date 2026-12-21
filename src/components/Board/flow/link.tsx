@@ -116,7 +116,7 @@ export function stepKeys(F: FlowApi, e: React.KeyboardEvent, id: string, reveal:
     go(Math.abs(arrow) === 2 ? all[i + Math.sign(arrow)]?.id : arrow > 0 ? outOf(f, id)[0]?.to ?? all[i + 1]?.id : into(f, id)[0]?.from ?? all[i - 1]?.id);
   } else if (e.key === "Enter" || e.key === " ") { stop(); F.set({ open: id, sel: id }); }
   else if (/^n$/i.test(e.key)) { stop(); const [x, y] = mid(portEl(F, id, port) ?? nodeEl(F, id)!); openAdd(F, spotAfter(f, id, port), x, y); }
-  else if (/^c$/i.test(e.key)) { stop(); F.set({ link: { from: id, port, to: null, keys: true } }); const n = nodeEl(F, id)!.getBoundingClientRect(); hand.x = n.right + 60; hand.y = n.bottom + 40; }
+  else if (/^c$/i.test(e.key)) { stop(); if (!all.some((x) => landing(f, id, port, x.id).ok)) return F.say("There is no other step it can go to yet"); F.set({ link: { from: id, port, to: null, keys: true } }); const n = nodeEl(F, id)!.getBoundingClientRect(); hand.x = n.right + 60; hand.y = n.bottom + 40; }
   else if (e.key === "Delete" || e.key === "Backspace") { stop(); const prev = into(f, id)[0]?.from; F.takeOut(id); go(prev); }
 }
 /** The keys of the whole flow: undo, redo, run it once. */

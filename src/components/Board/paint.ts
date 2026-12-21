@@ -1,3 +1,4 @@
+import { HEAD as FLOW_HEAD } from "./flow/model";
 import { MARKER_O } from "@/lib/boardStyle";
 import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
@@ -357,13 +358,13 @@ function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
  * A goal frame's ground: a quiet panel with its band at the top. The window lays the goal's name, its line and its cards
  * over it; a guest, an export or a picture only ever gets the frame as a private chat box (gridCards pictureItems).
  */
-function paintGoal(ctx: CanvasRenderingContext2D, it: BoardGoal, ink: string) {
+function paintGoal(ctx: CanvasRenderingContext2D, it: BoardGoal, ink: string, head = GOAL_HEAD) {
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = ink;
   ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(18, it.w / 6, it.h / 6));
   ctx.globalAlpha = 0.035; ctx.fill();
   ctx.globalAlpha = 0.16; ctx.lineWidth = 1.25; ctx.stroke();
-  if (it.h > GOAL_HEAD * 1.5) { ctx.globalAlpha = 0.09; ctx.beginPath(); ctx.moveTo(it.x + 1, it.y + GOAL_HEAD); ctx.lineTo(it.x + it.w - 1, it.y + GOAL_HEAD); ctx.stroke(); }
+  if (it.h > head * 1.5) { ctx.globalAlpha = 0.09; ctx.beginPath(); ctx.moveTo(it.x + 1, it.y + head); ctx.lineTo(it.x + it.w - 1, it.y + head); ctx.stroke(); }
   ctx.restore();
 }
 
@@ -662,7 +663,7 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "chat") paintChat(ctx, it, ink);
   else if (it.t === "goal") paintGoal(ctx, it, ink);
-  else if (it.t === "auto") paintGoal(ctx, { t: "goal", goal: "", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the same ground; the window lays the nodes over it
+  else if (it.t === "auto") paintGoal(ctx, { t: "goal", goal: "", x: it.x, y: it.y, w: it.w, h: it.h }, ink, FLOW_HEAD); // the same ground; the window lays its steps over it
   else if (it.t === "widget" || it.t === "window") paintChat(ctx, { t: "chat", chat: "-", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the box under it; the window lays the widget or window over it
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
