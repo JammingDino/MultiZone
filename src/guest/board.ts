@@ -3,7 +3,7 @@
 // notes and text, moves and erases items, and sees everyone's cursors. Saves merge with everyone else's
 // (src/lib/boardLive.ts); undo takes back only the guest's own edits. A guest's token works on
 // /api/guest/… only.
-import { bounds, cleanItems, eraseAt, fitView, hits, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
+import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
 import { LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { paintItem, paintPaper } from "@/components/Board/paint";
@@ -409,11 +409,13 @@ function pick(accept: string, what: "image" | "pdf") {
   inp.click();
 }
 
+let odd: BoardItem[] = []; // what this page can't draw: part of every save, so drawing here deletes none of it
 async function loadBoard(first = false) {
   const v = await readBoard();
   me = v.me;
   $("title").textContent = v.board.title;
   paper = v.board.paper;
+  odd = undrawn(v.board.items);
   const fresh = cleanItems(v.board.items), ps = normPages(v.board.pages);
   sync.reset(fresh, ps, v.board.updatedAt);
   items = fresh;
@@ -506,8 +508,8 @@ function listen() {
 
 async function enter() {
   sync = new LiveSync({
-    get: async () => { const v = await readBoard(); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
-    put: async (list, ps, baseRev) => (await call("PUT", "/api/guest/board", { items: list, pages: ps, baseRev, knows: ["chat"] })).rev, // it draws chat cards (as private boxes): leaving one out deletes it
+    get: async () => { const v = await readBoard(); odd = undrawn(v.board.items); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
+    put: async (list, ps, baseRev) => (await call("PUT", "/api/guest/board", { items: [...list, ...odd], pages: ps, baseRev, knows: ["chat"] })).rev, // it draws chat cards (as private boxes): leaving one out deletes it
     local: () => ({ items, pages }),
     apply: (list, ps) => { items = list; pages = ps; page = Math.min(page, pages.length - 1); const here = new Set(pageItems().map((i) => i.u)); sel = sel.filter((u) => here.has(u)); redraw(); },
     idle: () => !drag,

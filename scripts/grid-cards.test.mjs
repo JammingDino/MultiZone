@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { askReach, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
-import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
+import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
 const facts = { exists: true, locked: false, streaming: null, approvals: 0, questions: 0, unseen: false };
@@ -249,4 +249,10 @@ test("the view comes to a new thing that can't be read from where it is, and sta
   assert.deepEqual(shown(w, see(w, { x: 0, y: 0, z: 1 }, false, 390, 400)), [12, 72, 366, 443], "no room for all of it: across the screen, from its top");
   const big = { x: -500, y: 40, w: 1560, h: 900 };
   assert.deepEqual(shown(big, see(big, { x: 0, y: 0, z: 1 }, false, 390, 760)), [12, 72, 1014, 585], "a goal on a phone: its start, still readable");
+});
+
+test("what this app can't draw is kept beside what it can: together they are the whole list", () => {
+  const list = [card, { t: "hologram", x: 1 }, { t: "note", x: "a", y: 0, w: 1, h: 1, s: "", bg: "" }, null, { t: "widget", kind: "zz", x: 0, y: 0, w: 10, h: 10 }];
+  assert.deepEqual([cleanItems(list).map((i) => i.t), undrawn(list)], [["chat", "widget"], [list[1], list[2], null]]);
+  assert.deepEqual([undrawn(undefined), undrawn([card])], [[], []]);
 });

@@ -11,7 +11,7 @@ import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, MARKER_O, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -873,10 +873,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     saveTimer.current = 0;
     if (live.current) { live.current.save(); return Promise.resolve(); }
     const push = async () => { // one at a time, each from the revision the last one left
-      const items = allItems(), pages = pagesRef.current, t0 = performance.now(), landed = sending();
+      const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending();
       try {
-        const b = await put(items, pages);
-        agreed.current = { items, pages, rev: b.updatedAt, wire: items };
+        const b = await put(wire, pages);
+        agreed.current = { items, pages, rev: b.updatedAt, wire };
         saveMs.current = [...saveMs.current.slice(-4), performance.now() - t0]; // the last five: one slow save doesn't hold up the next
         if (b.size) setRoom(b.size);
         setRefused(null);
@@ -917,9 +917,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A whole board as the app has it, in place of what is here. */
   const setBoardAs = (b: Board) => {
     if (b.size) setRoom(b.size);
-    setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
+    setAll(readItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
     agreed.current = { items: allItems(), pages: pagesRef.current, rev: b.updatedAt, wire: b.items };
   };
+  /** What of the board as last read this app can't draw (undrawn): not shown, and part of every save. */
+  const odd = useRef<BoardItem[]>([]);
+  const readItems = (v: unknown) => { const l = cleanItems(v); odd.current = l.length === (v as unknown[] | undefined)?.length ? [] : undrawn(v); return l; };
+  const withOdd = (items: BoardItem[]) => (odd.current.length ? [...items, ...odd.current] : items);
   /** The same items and pages with the view, the page in front and the selection kept. */
   const show = (items: BoardItem[], pages: BoardPage[]) => {
     const had = sel.current.map((i) => strokes.current[i]).filter(Boolean);
@@ -936,7 +940,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save. */
   const take = (b: Board) => {
     if (b.size) setRoom(b.size);
-    const theirs = cleanItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
+    const theirs = readItems(b.items), pages = normPages(b.pages), mine = allItems(), l = live.current, was = l ? { items: l.base, pages: l.basePages } : agreed.current;
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, was.items) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
     show(l ? merge3(was.items, withIds(mine), theirs) : mergeKnown(was.items, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
@@ -1110,8 +1114,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (on === !!live.current) { redraw(); return; }
     if (!on) { const l = live.current!; agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = null; redraw(); return; }
     live.current = new LiveSync({
-      get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: cleanItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
-      put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items, pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
+      get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
+      put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
       local: () => ({ items: allItems(), pages: pagesRef.current }),
       apply: show,
       idle,
@@ -1135,7 +1139,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setOffline(false);
     try { localStorage.removeItem(offKey); } catch { /* private window */ }
     void makeEditableCopy(boardId).then(async (c) => {
-      await api.updateBoard(c.id, { items: merge3(kept.base, kept.items, cleanItems(c.items)), pages: mergePages(kept.basePages, kept.pages, normPages(c.pages)) }, SOURCE);
+      await api.updateBoard(c.id, { items: [...merge3(kept.base, kept.items, cleanItems(c.items)), ...undrawn(c.items)], pages: mergePages(kept.basePages, kept.pages, normPages(c.pages)) }, SOURCE);
       setNote(`The host stopped sharing while you were offline. Your changes are in "${c.title}", a board of your own, in a tab beside this one.`);
     }).catch((e) => setNote(`The host stopped sharing and your waiting changes could not be copied: ${plainError(e)}`));
   }, [joinEnded]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters

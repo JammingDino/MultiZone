@@ -469,33 +469,34 @@ const str = (v: unknown) => typeof v === "string";
 const validWidget = (i: { kind?: unknown; filter?: unknown; x?: unknown; y?: unknown; w?: unknown; h?: unknown }) =>
   str(i.kind) && [i.x, i.y, i.w, i.h].every(num) && (i.w as number) > 0 && (i.h as number) > 0 && (i.filter === undefined || (!!i.filter && typeof i.filter === "object" && !Array.isArray(i.filter)));
 
-/** What came over the API, keeping only items the canvas can draw. */
-export function cleanItems(v: unknown): BoardItem[] {
-  if (!Array.isArray(v)) return [];
-  return relink(v.filter((i): i is BoardItem => {
-    if (!i || typeof i !== "object") return false;
-    switch (i.t) {
-      case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
-      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num) && (i.pts === undefined || (Array.isArray(i.pts) && i.pts.length % 2 === 0 && i.pts.every(num))) && (i.cv === undefined || (Array.isArray(i.cv) && i.cv.length === 2 && i.cv.every(num)));
-      case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c) && (i.w === undefined || (num(i.w) && i.w > 0));
-      case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
-      case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
-      case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);
-      case "ruler": return str(i.c) && [i.x1, i.y1, i.x2, i.y2].every(num);
-      case "angle": return str(i.c) && [i.w, i.x, i.y, i.x1, i.y1, i.x2, i.y2].every(num);
-      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1)) && (i.dim === undefined || i.dim === 3);
-      case "math": return str(i.c) && str(i.s) && [i.x, i.y, i.size].every(num);
-      case "frame": return [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.s === undefined || str(i.s));
-      case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
-      case "chat": return str(i.chat) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
-      case "goal": return str(i.goal) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
-      case "auto": return str(i.trigger) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.np === undefined || (!!i.np && typeof i.np === "object" && !Array.isArray(i.np)));
-      case "widget": return validWidget(i);
-      case "window": return str(i.tab) && (i.chat === undefined || str(i.chat)) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0; // a tab this app can't show says so (chatCards.ts)
-      default: return false;
-    }
-  }));
+/** Whether the canvas can draw what came over the API. */
+function drawable(i: any): i is BoardItem {
+  if (!i || typeof i !== "object") return false;
+  switch (i.t) {
+    case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
+    case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num) && (i.pts === undefined || (Array.isArray(i.pts) && i.pts.length % 2 === 0 && i.pts.every(num))) && (i.cv === undefined || (Array.isArray(i.cv) && i.cv.length === 2 && i.cv.every(num)));
+    case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c) && (i.w === undefined || (num(i.w) && i.w > 0));
+    case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
+    case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
+    case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);
+    case "ruler": return str(i.c) && [i.x1, i.y1, i.x2, i.y2].every(num);
+    case "angle": return str(i.c) && [i.w, i.x, i.y, i.x1, i.y1, i.x2, i.y2].every(num);
+    case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1)) && (i.dim === undefined || i.dim === 3);
+    case "math": return str(i.c) && str(i.s) && [i.x, i.y, i.size].every(num);
+    case "frame": return [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.s === undefined || str(i.s));
+    case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
+    case "chat": return str(i.chat) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
+    case "goal": return str(i.goal) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
+    case "auto": return str(i.trigger) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.np === undefined || (!!i.np && typeof i.np === "object" && !Array.isArray(i.np)));
+    case "widget": return validWidget(i);
+    case "window": return str(i.tab) && (i.chat === undefined || str(i.chat)) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0; // a tab this app can't show says so (chatCards.ts)
+    default: return false;
+  }
 }
+/** What came over the API, keeping only items the canvas can draw. */
+export const cleanItems = (v: unknown): BoardItem[] => (Array.isArray(v) ? relink(v.filter(drawable)) : []);
+/** The rest of it (a newer app's kind of item, or one that makes no sense): kept as it is and sent back with every save, never dropped. */
+export const undrawn = (v: unknown): BoardItem[] => (Array.isArray(v) ? v.filter((i) => !drawable(i)) : []);
 
 /** Where the turn handle of a selection box `b` sits at zoom `z`: on a stalk above the middle of its top, as the original's ring. */
 /** Where the turn handle sits over selection box `b`: on a stalk, further up after a pen or finger (the original's 28 / 38 px). */
