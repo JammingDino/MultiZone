@@ -54,7 +54,7 @@ async fn an_automation_from_before_paths_runs_as_it_did() {
     assert!(t.enabled && t.missing.is_none() && t.run_name.is_none());
     assert_eq!(json!(t.steps), steps, "saved as it was, nothing added");
     // The waiting one goes on when it is answered, to the step after it.
-    let (_, at, status) = take_answer(&db, "w", true, None, false, None).await.unwrap();
+    let (_, at, status, _) = take_answer(&db, "w", true, None, false, None).await.unwrap();
     assert_eq!((at, status), (1, "approved"));
     assert_eq!(claim(&db, "w", false).await.unwrap().1, [2]);
     assert_eq!(stands(&db, "w").await, ("running".into(), words(&["done", "approved", "running"])));
@@ -167,6 +167,26 @@ async fn closing_mid_run_ends_what_worked_and_leaves_the_question() {
     claim(&db, &run, false).await.unwrap();
     let p = restart::pick_up(&db, &run_row(&db, &run).await.unwrap()).await.unwrap();
     assert_eq!((p.on, p.asks), (vec![1, 2], false));
+}
+
+/// Closed while step 2 ran a command, then a step was put in before it: the answer is still about that command.
+#[tokio::test]
+async fn taking_a_cut_off_call_as_done_holds_when_the_automation_was_changed_meanwhile() {
+    let db = db().await;
+    let step = |id: &str| json!({ "type": "run", "id": id, "prompt": "p" });
+    let steps = |v: Vec<Value>| TriggerInput { kind: "webhook".into(), prompt: "p".into(), carry_on: Some(true), steps: Some(v), ..Default::default() };
+    let t = upsert(&db, steps(vec![step("pay")])).await.unwrap();
+    let run = fire_at(&db, &t.id, "s").await;
+    sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 0, "done", "a").await;
+    claim(&db, &run, false).await.unwrap();
+    put_entry(&db, &run, 1, &json!({ "type": "run", "id": "pay", "status": "cut_off", "canRepeat": true, "chatId": "c" })).await.unwrap();
+    sqlx::query("UPDATE trigger_runs SET status = 'waiting' WHERE id = ?1").bind(&run).execute(&db).await.unwrap();
+    upsert(&db, TriggerInput { id: Some(t.id.clone()), ..steps(vec![step("new"), step("pay")]) }).await.unwrap();
+
+    let (_, at, status, chat) = take_answer(&db, &run, true, None, false, None).await.unwrap();
+    assert_eq!((at, status, chat.as_deref()), (2, "running", Some("c")), "the command's own chat, wherever its step is now");
 }
 
 #[tokio::test]

@@ -1418,10 +1418,10 @@ async fn outcome(db: &SqlitePool, chat: String, since: i64) -> AppResult<(String
 /// one when two paths wait at once.
 pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<String>, again: bool, step: Option<usize>) -> AppResult<TriggerRun> {
     let db = app.state::<AppState>().db.clone();
-    let (run, at, status) = take_answer(&db, run_id, approve, note.as_deref(), again, step).await?;
+    let (run, at, status, half_done) = take_answer(&db, run_id, approve, note.as_deref(), again, step).await?;
     let going = Going::new(&run.trigger_id);
     if status == "running" {
-        if let Some(chat) = run.log().get(at).filter(|e| e["status"] == "cut_off").and_then(restart::cut_off_chat) {
+        if let Some(chat) = half_done {
             restart::answered(&db, &run, &chat, again, note.as_deref()).await?;
         }
         step_on(app, run_id, at, going);
@@ -1438,8 +1438,9 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
 }
 
 /// Write the user's answer on the step it is for, in one write with reading it, so two answers (phone and window) can't
-/// both carry it on. Gives the run as it was, the entry answered and what became of it.
-async fn take_answer(db: &SqlitePool, run_id: &str, approve: bool, note: Option<&str>, again: bool, step: Option<usize>) -> AppResult<(RunRow, usize, &'static str)> {
+/// both carry it on. Gives the run as it was, where the entry answered is now, what became of it, and the chat of the step
+/// a close had cut off (from the log as it was: the step may be at another place since).
+async fn take_answer(db: &SqlitePool, run_id: &str, approve: bool, note: Option<&str>, again: bool, step: Option<usize>) -> AppResult<(RunRow, usize, &'static str, Option<String>)> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_optional(&mut *tx).await?.ok_or_else(|| AppError::NotFound(format!("trigger run {run_id}")))?;
     if run.status != "waiting" {
@@ -1458,6 +1459,7 @@ async fn take_answer(db: &SqlitePool, run_id: &str, approve: bool, note: Option<
     if again && !(approve && cut_off && entry["canRepeat"] == true) {
         return Err(bad("This run has no half-done call to run again."));
     }
+    let half_done = Some(&*entry).filter(|_| cut_off).and_then(restart::cut_off_chat);
     // A run step that asked first runs now; a step that only asks is over.
     let status = match (approve, cut_off, entry["type"] == "approval") {
         (true, true, _) | (true, false, false) => "running",
@@ -1483,7 +1485,7 @@ async fn take_answer(db: &SqlitePool, run_id: &str, approve: bool, note: Option<
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok((run, at_now, status))
+    Ok((run, at_now, status, half_done))
 }
 
 /// A run that goes on after it waited or failed does what the automation says now, as it always did, with each entry of
