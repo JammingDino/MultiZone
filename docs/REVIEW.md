@@ -230,6 +230,7 @@ Everything marked (0.23.10) is in 0.23.10, released 20 Dec; the rest is in 0.23.
 
 | When | What | Your words |
 |---|---|---|
+| 22 Dec | Flow editor: Wires on a computer, Steps on a phone; splitting and joining again comes first; "Run once" acts for real and asks before a step that sends or writes; it wears the card look you choose in Appearance | "Go with your pics for the flow editor, I like them too" |
 | 20 Dec | Board Add menu: all three ways together (right-click "Add here…" with grouped sub-menus; an Add button on the toolbar with a card grid and a search; a button to dock it at the side to drag from). Design page "Board Add menu", code in src/prototypes/board-add | "Do all of them together" |
 | 20 Dec | Grid chats and widgets coloured by the app theme and alive (src/lib/gridTheme.ts); a chat close up looks exactly like the real chat (drawn by its own message components). Design page "Grid cards" | "chats and other widgets… should be dynamic and coloured by your app themes"; "the chats should use the same styling as the actual chats" |
 | 20 Dec | Shared boards: guests see a chat drawn like the real chat only if you also shared that chat; the rest stay private boxes | "Only chats I share." |
