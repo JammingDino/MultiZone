@@ -1569,7 +1569,7 @@ fn closed_page(url: &str) -> Option<String> {
 
 /// Why a resolved path must never be uploaded (credentials, keys, the app's own data), if it must not.
 fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'static str> {
-    if home.is_some_and(|h| crate::secret_places::holding(real, h).is_some()) {
+    if home.is_some_and(|h| crate::secret_places::names(h).holding(real).is_some()) {
         return Some("a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)");
     }
     if data.and_then(|d| d.canonicalize().ok()).is_some_and(|d| real.starts_with(d)) || crate::own_data::held().has(real) {

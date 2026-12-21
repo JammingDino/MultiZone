@@ -96,12 +96,23 @@ pub fn places(home: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// The place this path is, or is in, however it is spelled: by a link to it, or as the file a link in it leads to.
-pub fn holding(path: &Path, home: &Path) -> Option<PathBuf> {
-    let real_path = real(path);
-    places(home).into_iter().find(|p| {
-        path.starts_with(p) || real_path.starts_with(real(p)) || links(p, home).iter().any(|(_, to)| real_path.starts_with(to))
-    })
+/// Every place with all the names it goes by, for asking about many paths.
+pub struct Names(Vec<(PathBuf, Vec<PathBuf>)>);
+
+pub fn names(home: &Path) -> Names {
+    let all = |p: PathBuf| {
+        let at = [p.clone(), real(&p)].into_iter().chain(links(&p, home).into_iter().map(|(_, to)| to)).collect();
+        (p, at)
+    };
+    Names(places(home).into_iter().map(all).collect())
+}
+
+impl Names {
+    /// The place this path is, or is in, however it is spelled: by a link to it, or as the file a link in it leads to.
+    pub fn holding(&self, path: &Path) -> Option<&Path> {
+        let to = real(path);
+        self.0.iter().find(|(_, at)| at.iter().any(|a| path.starts_with(a) || to.starts_with(a))).map(|(p, _)| p.as_path())
+    }
 }
 
 /// The links straight inside a place, with where each leads (a dotfiles folder). Not in `Library`: apps' own folders, big and never kept that way.
@@ -136,7 +147,7 @@ pub fn check(path: &str, home: &Path) -> Result<PathBuf, String> {
     if !p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err(format!("\"{path}\" is not a full path: write it like ~/.ssh/id_ed25519"));
     }
-    match holding(&p, home) {
+    match names(home).holding(&p) {
         Some(_) => Ok(p),
         None => Err(format!("\"{path}\" is not a place sandboxed commands are kept out of, or it is wider than one: name the place itself, like ~/.aws or ~/.ssh/id_ed25519")),
     }
@@ -268,14 +279,18 @@ fn named_paths(line: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The refused read of a shut place this line tells of.
-pub fn refused_read(line: &str, home: &Path) -> Option<Refused> {
+pub fn refused_read(line: &str, names: &Names, home: &Path) -> Option<Refused> {
     if !line.to_lowercase().contains("operation not permitted") {
         return None;
     }
     named_paths(line).find_map(|path| {
-        let place = holding(Path::new(path), home)?;
+        let place = names.holding(Path::new(path))?;
+        // What stays readable there was refused a write.
+        if Path::new(path).strip_prefix(place).is_ok_and(|n| is_public(place, &n.to_string_lossy())) {
+            return None;
+        }
         let inside = Path::new(path).starts_with(home.join(".ssh")) && Path::new(path) != place;
-        Some(Refused { allow: short(if inside { Path::new(path) } else { &place }, home), path: path.into() })
+        Some(Refused { allow: short(if inside { Path::new(path) } else { place }, home), path: path.into() })
     })
 }
 
@@ -358,6 +373,7 @@ mod tests {
     #[test]
     fn a_refused_read_names_the_place_to_allow() {
         let home = test_home();
+        let refused_read = |l: &str, h: &Path| super::refused_read(l, &names(h), h);
         let line = |p: &str, how: &str| how.replace('@', &home.join(p).to_string_lossy());
         for (p, how, allow) in [
             (".ssh/id_ed25519", "Load key \"@\": Operation not permitted", "~/.ssh/id_ed25519"),
@@ -368,6 +384,7 @@ mod tests {
             assert_eq!(refused_read(&line(p, how), &home).unwrap_or_else(|| panic!("{p}")).allow, allow);
         }
         assert_eq!(refused_read(&line(".zshrc", "touch: @: Operation not permitted"), &home), None, "a refused write is not this");
+        assert_eq!(refused_read(&line(".ssh/known_hosts", "touch: @: Operation not permitted"), &home), None, "nor is one to what can be read");
         assert_eq!(refused_read(&line(".aws/credentials", "cat: @: No such file or directory"), &home), None);
         assert!(sign_in_hint("fatal: could not read Username for 'https://github.com': Device not configured").unwrap().1.contains("ssh agent"));
         assert!(sign_in_hint("all fine").is_none());
@@ -405,7 +422,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn sh(home: &Path, writable: &[PathBuf], allow: &[&str], script: &str) -> (bool, String) {
         let allow: Vec<PathBuf> = allow.iter().map(|a| check(a, home).unwrap()).collect();
-        let profile = crate::sandbox::profile(writable, &shut(home, &allow));
+        let writable: Vec<PathBuf> = writable.iter().cloned().chain(["/dev".into()]).collect();
+        let profile = crate::sandbox::profile(&writable, &shut(home, &allow));
         let o = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", script]).current_dir(home).env("HOME", home).output().unwrap();
         (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
     }
@@ -485,5 +503,41 @@ mod tests {
         // Writing is a separate yes, and only where the command could write anyway.
         assert!(!sh(&home, &[out.clone()], &["~/.cargo/credentials.toml"], "echo x > .cargo/credentials.toml").0);
         assert!(sh(&home, &[home.join(".cargo")], &["~/.cargo/credentials.toml"], "echo x > .cargo/credentials.toml").0);
+    }
+
+    /// ssh and git need the agent, `config`, `known_hosts` and the public half, never the key file.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ssh_still_works_through_its_agent() {
+        // Short: a socket's path may be no longer than 104 bytes.
+        let t = tempfile::Builder::new().prefix("mz").tempdir_in("/private/tmp").unwrap();
+        let (home, out) = (t.path().join("me"), t.path().join("out"));
+        fill(&home);
+        std::fs::create_dir(&out).unwrap();
+        // Whole paths only: ssh takes a relative one, and `~`, from the account's real home, whatever HOME says.
+        std::fs::write(home.join(".ssh/config"), format!("Include {}/.ssh/config.d/*\n", home.display())).unwrap();
+        std::fs::write(home.join(".ssh/config.d/work"), "Host work\n  HostName work.example\n").unwrap();
+        let sock = t.path().join("a");
+        let key = home.join(".ssh/id_ed25519");
+        for f in [&key, &key.with_extension("pub")] {
+            std::fs::remove_file(f).unwrap();
+        }
+        let quiet = |c: &mut std::process::Command| assert!(c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success());
+        quiet(std::process::Command::new("/usr/bin/ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&key));
+        let mut agent = std::process::Command::new("/usr/bin/ssh-agent").arg("-D").arg("-a").arg(&sock).stdout(std::process::Stdio::null()).spawn().unwrap();
+        for _ in 0..100 {
+            if sock.exists() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        quiet(std::process::Command::new("/usr/bin/ssh-add").arg(&key).env("SSH_AUTH_SOCK", &sock));
+        let run = |s: &str| sh(&home, &[out.clone()], &[], &format!("export SSH_AUTH_SOCK='{}'; {s}", sock.display()));
+        let signed = run(&format!("echo hi | ssh-keygen -Y sign -n git -f .ssh/id_ed25519.pub > '{}/sig' && cat '{}/sig'", out.display(), out.display()));
+        let config = run(&format!("ssh -F '{}/.ssh/config' -G work", home.display()));
+        let key_itself = run("cat .ssh/id_ed25519");
+        let _ = agent.kill();
+        let _ = agent.wait();
+        assert!(signed.0 && signed.1.contains("BEGIN SSH SIGNATURE"), "{signed:?}");
+        assert!(config.0 && config.1.contains("hostname work.example"), "{config:?}");
+        assert!(!key_itself.0 && !key_itself.1.contains("PRIVATE"), "the key file itself stays shut");
     }
 }

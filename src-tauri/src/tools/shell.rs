@@ -603,13 +603,15 @@ mod tests {
         let home = crate::secret_places::test_home();
         let proj = home.join("code/app");
         let dir = proj.to_str().unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
         for (allow, place) in [(json!([]), "~/.aws"), (json!(["~/.aws"]), ""), (json!(["~/.netrc"]), "~/.aws")] {
             let cfg = json!({ crate::sandbox::ACTIVE_KEY: true, crate::secret_places::ALLOW_KEY: allow });
             let key = home.join(".aws/credentials");
             let cat = format!("cat '{}'", key.display());
             let bash = run(&json!({ "command": cat }), &cfg, Some(dir), None).await.unwrap();
             let code = crate::tools::code_exec::run(&json!({ "language": "python", "code": format!("print(open({:?}).read())", key.to_str().unwrap()) }), &cfg, Some(dir)).await.unwrap();
-            let term = crate::tools::terminal::start_for_test(&cat, &cfg, dir).await;
+            let term = crate::tools::terminal::start(&json!({ "command": cat, "wait_for_exit": true }), &db, "c", Some(dir), &cfg).await.unwrap();
             for (tool, out) in [("bash", bash), ("execute_code", code), ("terminal_start", term)] {
                 let v: Value = serde_json::from_str(&out).unwrap();
                 assert_eq!(v["sandbox"], "on", "{tool}: {out}");

@@ -354,7 +354,7 @@ pub(crate) fn read_blocked(what: &str, allow: &str) -> String {
     format!(
         "{what} Do not try to get round it. If the work needs it, ask the user to allow that one place: Settings, Runs, Shell sandbox, \"Places with keys that \
          commands may read\", add {allow} (or PATCH /api/settings/app_settings with {{\"sandboxReadAllow\": [\"{allow}\"]}} next to what is already in the list; you \
-         can't do this yourself). It counts from their next message, and for terminals opened after it."
+         can't do this yourself). It counts from their next message, and for terminals opened after it. (If it is on that list already, the command tried to write there, which is allowed per zone: POST /api/zones/<zone id>/sandbox-allow.)"
     )
 }
 
@@ -375,15 +375,14 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
     // Whatever the exit code: a script's last line can succeed after a refused write.
     let text = ["stderr", "stdout", "output"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
     let own = secret_places::home();
-    let (reads, rest): (Vec<_>, Vec<_>) = text.lines().map(|l| (l, secret_places::refused_read(l, &own))).partition(|(_, r)| r.is_some());
-    if let Some(r) = reads.into_iter().find_map(|(_, r)| r) {
-        v["sandbox_blocked"] = json!(read_blocked(&format!("Blocked by the shell sandbox: {} was not read, because sandboxed commands are kept out of places with saved keys and passwords.", r.path), &r.allow));
+    let refused = text.to_lowercase().contains("operation not permitted");
+    let names = refused.then(|| secret_places::names(&own));
+    if let Some(r) = names.and_then(|n| text.lines().find_map(|l| secret_places::refused_read(l, &n, &own))) {
+        v["sandbox_blocked"] = json!(read_blocked(&format!("Blocked by the shell sandbox: {} was not opened, because sandboxed commands are kept out of places with saved keys and passwords.", r.path), &r.allow));
         v["sandbox_blocked_path"] = json!(r.path);
         v["sandbox_allow_place"] = json!(r.allow);
         return;
     }
-    let text = rest.into_iter().map(|(l, _)| l).collect::<Vec<_>>().join("\n");
-    let refused = text.to_lowercase().contains("operation not permitted");
     if !refused {
         if let Some((place, why)) = secret_places::sign_in_hint(&text) {
             v["sandbox_blocked"] = json!(read_blocked(&format!("This may be the shell sandbox: sandboxed commands can't read {place}, unless the user has allowed it, and {why}."), place));
