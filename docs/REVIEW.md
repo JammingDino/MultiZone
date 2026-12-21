@@ -57,6 +57,8 @@ Nothing here changes until you say.
 | Q26 | On a phone, several things added in a row stack on top of one another in the middle. Should each step aside from the last? | Yes. Built that way for now: T151 |
 | Q27 | The API takes board items that make no sense (a height of a billion, a widget kind that doesn't exist) and the board just ignores them. Refuse them with a clear error? | Yes. Built that way for now: T151 |
 | Q28 | Duplicating a goal or a self-filling frame makes a second card for the same goal or rule. Fine, or refuse? | Fine |
+| Q29 | Which start-up animation: Through the M, Meet, Unfold, Tiles, Swarm or Still? And should it play only while the app is loading, or every time you open it? The page to play them was linked in chat on 22 Dec (T169) | Through the M, only while loading. All six, and None, would be in Appearance either way |
+| Q30 | The phone as an agent: the five decisions at the end of [the design](designs/phone-agent.md) (T166) | Yes to all five as suggested: phone files and "ask my computer" first, then stop for you to try it |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
