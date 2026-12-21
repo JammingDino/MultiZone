@@ -4,10 +4,11 @@ import { useSyncExternalStore } from "react";
 import * as api from "./tauri";
 import { sendRecordingToComputer } from "./computerNotebook";
 import { plainError } from "./errors";
-import type { SavedConnection } from "./remote/connections";
+import { listConnections, type SavedConnection } from "./remote/connections";
+import { currentSession, isLocalBrowser, needsPairing } from "./remote/transport";
 import type { Notebook } from "./types";
 import { isNotFound } from "./goneIsDone";
-import { addPart, dropParts, partsLeft } from "./recStore";
+import { addPart, dropParts, partPlan, partsLeft } from "./recStore";
 import { dataUrl, recordWav, type WavRecording } from "./wavRecorder";
 import { useApp } from "@/store/app";
 import { liveJoin, liveLast, LIVE_CHUNK_SECONDS } from "./liveWords";
@@ -61,26 +62,34 @@ async function liveWords(id: string, rec: WavRecording) {
 
 const lockName = (id: string) => `multizone-recording-${id}`;
 
+/** The computer this page's notebooks are on, as `partPlan` names it. */
+const here = () => (isLocalBrowser() ? "own" : currentSession()?.deviceId ?? "own");
+
 /** Keep the recording on disk as it grows; the lock tells another page of this browser that it is still being made. */
 function keepSafe(id: string, rec: WavRecording) {
+  const on = here();
   void navigator.locks?.request(lockName(id), async () => {
     let from = 0;
     while (recs.get(id)?.rec === rec) {
       await new Promise((r) => setTimeout(r, 3000));
       const { chunks, rate } = rec.chunks(from);
       if (!chunks.length || recs.get(id)?.rec !== rec) continue;
-      try { await addPart({ id, rate, chunks }); from += chunks.length; } catch (e) { console.warn("this recording is not being kept on disk", e); }
+      try { await addPart({ id, rate, chunks, on }); from += chunks.length; } catch (e) { console.warn("this recording is not being kept on disk", e); }
     }
   });
 }
 
 /** A recording this page was making when it closed: back as one that could not be saved, for Try again. */
 async function recoverRecs() {
-  for (const [id, { rate, chunks }] of await partsLeft()) {
+  if (needsPairing()) return; // no computer to ask yet; the page is loaded again once there is
+  const saved = listConnections().map((c) => c.id);
+  for (const [id, { rate, chunks, on }] of await partsLeft()) {
+    const plan = partPlan(on, here(), saved);
+    if (plan === "leave") continue;
     await navigator.locks?.request(lockName(id), { ifAvailable: true }, async (free) => {
       if (!free || recs.has(id)) return; // another page is recording it now
       const gone = await api.getNotebook(id).then(() => false, isNotFound);
-      if (gone) return dropParts(id);
+      if (gone) return plan === "ours" ? dropParts(id) : undefined;
       put(id, { rec: null, src: await dataUrl(chunks, rate), error: "This page closed while it was recording." });
     });
   }
