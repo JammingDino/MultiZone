@@ -991,15 +991,29 @@ pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || i["t
 /// box, since boxes coming and going in a "running now" frame would say when the owner's chats run.
 pub fn ruled(i: &Value) -> bool { i["t"] == "chat" && i.get("rf").is_some_and(|f| !f.is_null()) }
 
-/// An item as anyone but the owner gets it: no rule a frame follows (it names a project, and the chats it placed), no
-/// PDF path, a chat's card as an empty box; none at all for a card a rule placed.
+/// An item nobody but the owner gets at all: a card a rule placed, or a kind this app doesn't know (a newer app's, come by
+/// sync), which may hold what is private. The kinds that go as they are were there from the start; a new one is a card
+/// above, or is added to them on purpose.
+pub fn hidden(i: &Value) -> bool {
+    ruled(i) || !(is_card(i) || i["t"].as_str().is_some_and(|t| crate::commands::boards::FIRST_KINDS.contains(&t)))
+}
+
+/// What of a drawing goes to others; any other field stays the owner's: a PDF's path, the rule a frame follows (it names a
+/// project, and the chats it placed), and what a newer app may have put there. scripts/board-guest-fields.test.mjs holds
+/// this to the fields in src/lib/types.ts.
+const FIELDS: &[&str] = &[
+    "t", "u", "id", "g", "pg", "at", "d", "lk", "ln", "x", "y", "w", "h", "x1", "y1", "x2", "y2", "c", "s", "size", "o", "rot", "k", "p", "e", "nib",
+    "n", "he", "hs", "hz", "a", "b", "cn", "ap", "bp", "af", "bf", "hatch", "r", "rr", "f", "dash", "pts", "cv", "calc", "font", "al", "bg",
+    "src", "cr", "fx", "fy", "pn", "off", "ar", "br", "kind", "fns", "x0", "y0", "deg", "dim", "z0", "z1", "az", "el", "rule",
+];
+
+/// An item as anyone but the owner gets it: only the fields that may be seen, a chat's card as an empty box, and none at
+/// all for what is `hidden`.
 pub fn for_others(i: &Value) -> Option<Value> {
-    if ruled(i) { return None; }
+    if hidden(i) { return None; }
     if is_card(i) { return Some(private_card(i)); }
     let mut i = i.clone();
-    if let Some(o) = i.as_object_mut() {
-        for k in ["pdf", "fill", "had", "rf", "rp"] { o.remove(k); }
-    }
+    if let Some(o) = i.as_object_mut() { o.retain(|k, _| FIELDS.contains(&k.as_str())); }
     Some(i)
 }
 
@@ -1046,27 +1060,19 @@ pub fn oversize_new_picture(current: &Value, incoming: &[Value]) -> bool {
     })
 }
 
-/// What a guest saves keeps the host's PDF paths they were never shown (by `u`),
-/// and no path of the guest's own: the host's Everything reads the file a path names.
+/// What a guest saves keeps what of the host's items they were never shown (by `u`: a PDF's path, a frame's rule, a field
+/// this app doesn't know), and none of the guest's own: the host's Everything reads the file a path names, and a guest's
+/// frame never fills with the host's chats.
 /// A chat card keeps the chat the host gave it (by `u`): a guest may move, size or delete the box they see, never add one
-/// or point one at a chat. A card the guest couldn't name (no `u`) stays.
+/// or point one at a chat. A card the guest couldn't name (no `u`), and what they were not shown at all, stays.
 pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
-    let hidden: HashMap<&str, &Value> = current
-        .as_array()
-        .map(|a| a.iter().filter_map(|i| Some((i.get("u")?.as_str()?, i.get("pdf")?))).collect())
-        .unwrap_or_default();
+    let held: HashMap<&str, &Value> = current.as_array().map(|a| a.iter().filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect()).unwrap_or_default();
     let cards: HashMap<&str, &Value> = current
         .as_array()
         .map(|a| a.iter().filter(|i| is_card(i) && !ruled(i)).filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect())
         .unwrap_or_default();
-    // A frame that fills itself keeps its rule, its name for itself and what it placed, wherever the guest put it.
-    let ruled_frames: HashMap<&str, &Value> = current
-        .as_array()
-        .map(|a| a.iter().filter(|i| crate::grid::rule_of(i).is_some()).filter_map(|i| Some((i.get("u")?.as_str()?, i))).collect())
-        .unwrap_or_default();
     incoming.retain_mut(|it| {
-        if it["t"] == "goal" || it["t"] == "widget" || it["t"] == "window" || it["t"] == "auto" { return false; } // a guest only ever sees a goal, a widget, a window or an automation as a box
-        if it["t"] != "chat" { return true; }
+        if it["t"] != "chat" { return it["t"].as_str().is_some_and(|t| crate::commands::boards::FIRST_KINDS.contains(&t)); } // a guest only ever sees a goal, a widget, a window or an automation as a box, and no kind we don't know
         let Some(held) = it["u"].as_str().and_then(|u| cards.get(u)).copied() else { return false };
         let mut kept = private_card(it); // where the guest put it, and nothing else of theirs
         match held.get("id") { Some(id) => kept["id"] = id.clone(), None => { if let Some(o) = kept.as_object_mut() { o.remove("id"); } } } // the host's name for it, which arrows tie to
@@ -1085,28 +1091,16 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         *it = kept;
         true
     });
-    if let Some(a) = current.as_array() {
-        incoming.extend(a.iter().filter(|i| is_card(i) && !ruled(i) && i.get("u").is_none()).cloned());
-    }
     for it in incoming.iter_mut() {
         let Some(o) = it.as_object_mut() else { continue };
-        // A guest never names a file on the host's computer: theirs is dropped, the host's own kept.
-        o.remove("pdf");
-        // Nor gives a frame a rule, or marks a card as a rule's: a guest's frame never fills with the host's chats.
-        for k in ["fill", "had", "rf", "rp"] { o.remove(k); }
-        if let Some(held) = o.get("u").and_then(Value::as_str).and_then(|u| ruled_frames.get(u)).copied().filter(|_| o.get("t").and_then(Value::as_str) == Some("frame")) {
-            for k in ["fill", "had", "id"] { if let Some(v) = held.get(k) { o.insert(k.into(), v.clone()); } }
-        }
-        // Nor marks a picture of theirs as a chat's (the host's own come back whole, above).
-        if o.get("t").and_then(Value::as_str) == Some("image") && !cards.contains_key(o.get("u").and_then(Value::as_str).unwrap_or("")) { o.remove("from"); }
-        if let Some(p) = o.get("u").and_then(Value::as_str).and_then(|u| hidden.get(u)) {
-            let p = (*p).clone();
-            o.insert("pdf".into(), p);
-        }
+        o.retain(|k, _| FIELDS.contains(&k.as_str()));
+        let Some(was) = o.get("u").and_then(Value::as_str).and_then(|u| held.get(u)).filter(|h| h.get("t") == o.get("t")).and_then(|h| h.as_object()) else { continue };
+        for (k, v) in was.iter().filter(|(k, _)| !FIELDS.contains(&k.as_str())) { o.insert(k.clone(), v.clone()); }
+        // The cards a rule placed go by the frame's name for itself.
+        if was.contains_key("fill") { if let Some(id) = was.get("id") { o.insert("id".into(), id.clone()); } }
     }
-    // The cards a rule placed, which the guest was never shown, stay as the host has them.
     if let Some(a) = current.as_array() {
-        incoming.extend(a.iter().filter(|i| ruled(i)).cloned());
+        incoming.extend(a.iter().filter(|i| hidden(i) || (is_card(i) && i.get("u").is_none())).cloned());
     }
 }
 
@@ -2133,6 +2127,63 @@ mod tests {
         assert!(back[0].get("pdf").is_none() && back[2].get("pdf").is_none(), "a guest can't point an item at a file of the host's");
     }
 
+    /// A board with a kind and a field from a newer app, come by sync.
+    async fn newer_board(db: &SqlitePool) -> crate::commands::boards::Board {
+        start_board(db, "b", None, None).await.unwrap();
+        let mut items = crate::commands::boards::get(db, "b").await.unwrap().items.unwrap();
+        items[0]["about"] = json!("SECRETFIELD");
+        let a = items.as_array_mut().unwrap();
+        a.push(json!({ "t": "diary", "u": "d1", "id": "dd", "x": 5, "y": 5, "w": 50, "h": 50, "s": "SECRETKIND" }));
+        a.push(json!({ "t": "diary", "x": 9, "y": 5, "s": "SECRETNAMELESS" }));
+        a.push(json!({ "t": "widget", "kind": "chats", "x": 0, "y": 90, "w": 380, "h": 320, "filter": { "q": "SECRETWORDS" } }));
+        sqlx::query("UPDATE boards SET items = ? WHERE id = 'b'").bind(items.to_string()).execute(db).await.unwrap();
+        crate::commands::boards::get(db, "b").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_kind_or_a_field_from_a_newer_app_reaches_nobody_but_the_owner() {
+        let db = board_db().await;
+        let b = newer_board(&db).await;
+        let held = b.items.clone().unwrap();
+        assert!(held.to_string().contains("SECRETKIND"), "{held}");
+        let (view, copy) = (guest_board_view(&b), crate::remote::joined::clean_items(&held));
+        for (to, text) in [("a guest or a public link", view.to_string()), ("a joined app", copy.to_string()), ("the host, from a joined app", crate::remote::joined::without_own_cards(held.clone()).to_string())] {
+            assert!(!text.contains("SECRET") && !text.contains("diary") && !text.contains("about") && !text.contains("secret.pdf"), "{to}: {text}");
+            assert!(text.contains("\"s\":\"a\""), "the note itself still goes to {to}: {text}");
+        }
+        assert_eq!(view["items"].as_array().unwrap().len(), 3, "the note, the picture and the widget's box");
+    }
+
+    #[tokio::test]
+    async fn a_guests_save_keeps_what_a_newer_app_put_there_as_the_owner_has_it() {
+        let db = board_db().await;
+        let b = newer_board(&db).await;
+        let held = b.items.clone().unwrap();
+        let seen: Vec<Value> = serde_json::from_value(guest_board_view(&b)["items"].clone()).unwrap();
+        let of = |l: &[Value], t: &str| -> Vec<Value> { l.iter().filter(|i| i["t"] == t).cloned().collect() };
+        let whole = held.as_array().unwrap();
+        // As it was, everything deleted, and one with things of the guest's own: never a loss, never a change by the guest.
+        let mut forged = seen.clone();
+        forged[0]["x"] = json!(70);
+        forged[0]["about"] = json!("theirs");
+        forged.push(json!({ "t": "diary", "u": "d1", "s": "theirs" }));
+        forged.push(json!({ "t": "diary", "u": "new", "s": "theirs" }));
+        forged.push(json!({ "t": "note", "u": "n9", "x": 0, "y": 0, "w": 9, "h": 9, "s": "hi", "bg": "#fff", "about": "theirs" }));
+        for mut save in [seen.clone(), vec![], forged.clone()] {
+            keep_hidden(&held, &mut save);
+            assert_eq!(of(&save, "diary"), of(whole, "diary"));
+            assert_eq!(of(&save, "widget"), of(whole, "widget"), "a card with no name of its own, whole");
+        }
+        keep_hidden(&held, &mut forged);
+        assert_eq!((&forged[0]["x"], &forged[0]["about"]), (&json!(70), &json!("SECRETFIELD")), "moved, and the owner's field kept");
+        assert!(!json!(forged).to_string().contains("theirs"), "{forged:?}");
+        // Through the save itself, and with a guest's app that says it knows the kind.
+        let b = crate::commands::boards::update(&db, "b", &json!({ "items": forged, "baseRev": b.updated_at, "knows": ["chat", "diary"] })).await.unwrap();
+        assert_eq!(b.items.unwrap().to_string().matches("SECRET").count(), 4);
+        // A guest sends the whole list or nothing: a change to it (`itemsDelta`) is no save of theirs.
+        assert!(serde_json::from_value::<BoardSave>(json!({ "itemsDelta": [[0, 1]], "itemsOf": 5, "baseRev": 1 })).is_err());
+    }
+
     #[tokio::test]
     async fn a_frame_that_fills_itself_reaches_a_guest_as_a_plain_frame_with_none_of_its_cards_and_never_fills_while_shared() {
         let db = board_db().await;
@@ -2413,8 +2464,8 @@ mod tests {
         assert_eq!(image_mime(&[0x89, b'P', b'N', b'G', 0, 0]), Some("image/png"));
         assert_eq!(image_mime(b"<svg onload=alert(1)>"), None);
         assert_eq!(image_mime(b"%PDF-1.4"), None);
-        let current = json!([{ "u": "a", "pdf": "/Users/host/x.pdf" }]);
-        let mut incoming = vec![json!({ "u": "a" }), json!({ "u": "b", "pdf": "/etc/hosts" })];
+        let current = json!([{ "t": "image", "u": "a", "pdf": "/Users/host/x.pdf" }]);
+        let mut incoming = vec![json!({ "t": "image", "u": "a" }), json!({ "t": "image", "u": "b", "pdf": "/etc/hosts" })];
         keep_hidden(&current, &mut incoming);
         assert_eq!(incoming[0]["pdf"], "/Users/host/x.pdf", "the host's own path is kept");
         assert!(incoming[1].get("pdf").is_none(), "a guest's invented path is dropped");

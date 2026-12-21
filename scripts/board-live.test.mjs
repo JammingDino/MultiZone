@@ -2,7 +2,7 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, mergePages, mergePlain, withIds } from "../src/lib/boardLive.ts";
+import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, withIds } from "../src/lib/boardLive.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
 const ink = (u, x) => ({ t: "stroke", u, c: "ink", w: 2, p: [x, 0, 0.5, x + 10, 10, 0.5] });
@@ -261,4 +261,23 @@ test("a merge told by identity gives what the merge by contents gives", () => {
     const mine = edit(base, round * 1000 + 500), theirs = edit(base, round * 1000 + 700);
     assert.deepEqual(JSON.parse(JSON.stringify(mergeKnown(base, mine, theirs))), JSON.parse(JSON.stringify(mergePlain(base, mine, theirs))), `round ${round}`);
   }
+});
+
+test("work done before a board is read, or between Share and the read after it, is all there once it is, with nothing twice", () => {
+  const item = (s, x = 0) => ({ t: "note", x, y: 0, w: 9, h: 9, s, bg: "#fff" }), says = (l) => l.map((i) => `${i.s}@${i.x}`);
+  // First read: nothing was known, and mine goes on top.
+  assert.deepEqual(says(mergeKnown([], [item("theirs")], [item("mine")])), ["theirs@0", "mine@0"]);
+  // Shared: the app gave every item a u, someone moved b and took c away; here a was moved, d deleted and e added.
+  const [a, b, c, d, twin] = [item("a"), item("b"), item("c"), item("d"), item("a")], base = [a, b, c, d, twin];
+  const theirs = [a, item("b", 7), d, twin].map((i, k) => ({ ...i, u: `u${k}` }));
+  const [B, M] = named(base, [{ ...a, x: 5 }, b, c, twin, item("e")], theirs);
+  assert.deepEqual(B.map((i) => i.u), ["u0", "u2", "u3"], "the ones still there, twins told apart");
+  const out = merge3(B, withIds(M), theirs);
+  assert.deepEqual(says(out).sort(), ["a@0", "a@5", "b@7", "e@0"]);
+  assert.equal(new Set(out.map((i) => i.u)).size, out.length);
+  // Nothing done here: the board as it came. Not shared, or named already: as they were.
+  const [B2, M2] = named(base, base, theirs);
+  assert.deepEqual(merge3(B2, withIds(M2), theirs), theirs);
+  assert.deepEqual(named(base, base, base), [base, base]);
+  assert.equal(named(theirs, theirs, [])[0], theirs);
 });

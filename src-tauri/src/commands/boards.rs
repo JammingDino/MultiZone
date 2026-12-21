@@ -481,7 +481,7 @@ fn delta_between(was: &str, now: &str) -> Option<(String, usize)> {
 }
 
 /// The kinds of item every app has drawn since boards began. An app names any other kind it knows in a save's `knows`.
-const FIRST_KINDS: &[&str] = &["stroke", "shape", "text", "note", "image", "dim", "ruler", "angle", "symbol", "graph", "math", "frame"];
+pub(crate) const FIRST_KINDS: &[&str] = &["stroke", "shape", "text", "note", "image", "dim", "ruler", "angle", "symbol", "graph", "math", "frame"];
 
 /// A whole list from an app that doesn't know a kind (`knows` leaves it out, and none is in the list) keeps the board's items
 /// of that kind, at the end: an older app drops what it can't draw, such as chat cards (0.23.10), and its save must not
