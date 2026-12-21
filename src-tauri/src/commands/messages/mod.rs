@@ -4205,6 +4205,8 @@ async fn run_participant_turn_inner(
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
         policy.autonomous = crate::goals::is_goal_chat(&ctx.db, chat_id).await;
+        // A step of an automation you ran once by hand asks before it sends, writes or runs anything.
+        let asks_first = crate::triggers::restart::asks_first(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still
@@ -4346,7 +4348,8 @@ async fn run_participant_turn_inner(
             // request is the "needs you" it leaves (docs/BROWSER.md).
             let nobody_here = unattended || agent_driven || sandbox.unattended || policy.autonomous;
             let pops_up = tc.function.name == "browser_show" && crate::browser::asks_first(nobody_here, &zone_config);
-            let decision = if pops_up && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
+            let has_effect = asks_first && !crate::plans::allowed_in_plan_mode(&tc.function.name);
+            let decision = if (pops_up || has_effect) && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
             let shown_arguments = match &submit {
                 Some(why) => {
                     let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
@@ -4460,7 +4463,7 @@ async fn run_participant_turn_inner(
                 // client reads can never be missing a call the stream has
                 // already told it about.
                 // A scheduled run or a goal that wants its window waits however long the user is away.
-                let timeout_secs = if pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
+                let timeout_secs = if asks_first || pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
                 crate::browser::hold(chat_id, true).await;
                 ctx.tool_approvals.lock().await.insert(
                     approval_key.clone(),
@@ -4485,7 +4488,7 @@ async fn run_participant_turn_inner(
                 });
 
                 if let Some(run) = &journal {
-                    crate::triggers::restart::waits(&ctx.db, run, true).await?;
+                    crate::triggers::restart::waits(&ctx.db, run, chat_id, true).await?;
                 }
                 let result = match timeout_secs {
                     Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
@@ -4498,7 +4501,7 @@ async fn run_participant_turn_inner(
                 ctx.tool_approvals.lock().await.remove(&approval_key);
                 crate::browser::hold(chat_id, false).await;
                 if let Some(run) = &journal {
-                    crate::triggers::restart::waits(&ctx.db, run, false).await?;
+                    crate::triggers::restart::waits(&ctx.db, run, chat_id, false).await?;
                 }
                 result
             } else {

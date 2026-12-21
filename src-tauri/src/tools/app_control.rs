@@ -175,6 +175,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         "retry" if p.starts_with("/api/trigger-runs/") => {
             Some("retrying an automation's run spends, which is the user's to say: tell them it failed, and they press Retry on it")
         }
+        "fire" if p.starts_with("/api/triggers/") => {
+            Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they press Run once on its board or Run now in Settings → Automations")
+        }
         "answer" if p.starts_with("/api/trigger-runs/") => {
             Some("an automation that waits for approval waits for the user's answer, not the model's; tell them it is waiting")
         }
@@ -382,6 +385,7 @@ mod tests {
         }
         assert!(refusal("POST", "/api/triggers").is_none() && refusal("POST", "/api/goals/g1/resume").is_none());
         assert!(refusal("DELETE", "/api/goal-templates/t1").is_some() && refusal("POST", "/api/goal-templates").is_none());
+        assert!(refusal("POST", "/api/triggers/t1/fire").unwrap().contains("Run once"));
         assert!(refusal("POST", "/api/trigger-runs/r1/retry").is_some() && refusal("POST", "/api/triggers/t1/board").is_none());
         // A file is written by the edit tools, under the user's edit rules; reading one is fine.
         assert!(refusal("PUT", "/api/fs/file").is_some());

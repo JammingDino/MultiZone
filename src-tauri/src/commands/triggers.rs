@@ -41,11 +41,17 @@ pub async fn set_trigger_enabled(app: AppHandle, state: State<'_, AppState>, id:
     Ok(out)
 }
 
-/// Fire now, as if the event happened; `event` fills the prompt's fields.
+/// Fire now, as if the event happened; `event` fills the prompt's fields. `ask` (Run once in the flow editor): it asks
+/// before anything that sends, writes or runs a command, whatever its zones may do unasked.
 #[tauri::command]
-pub async fn fire_trigger(app: AppHandle, id: String, event: Option<Value>) -> AppResult<Value> {
+pub async fn fire_trigger(app: AppHandle, state: State<'_, AppState>, id: String, event: Option<Value>, ask: Option<bool>) -> AppResult<Value> {
     let event = event.filter(|e| e.is_object()).unwrap_or_else(|| json!({}));
-    let run_id = triggers::fire(&app, &id, triggers::BY_HAND.into(), event, true).await?;
+    let t = triggers::get(&state.db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))?;
+    if let Some(m) = t.missing {
+        return Err(AppError::Invalid(format!("Not yet: {m}")));
+    }
+    let source = if ask.unwrap_or(false) { triggers::ONCE } else { triggers::BY_HAND };
+    let run_id = triggers::fire(&app, &id, source.into(), event, true).await?;
     Ok(json!({ "runId": run_id }))
 }
 
@@ -62,11 +68,11 @@ pub async fn list_trigger_runs(
 }
 
 #[tauri::command]
-pub async fn answer_trigger_approval(app: AppHandle, id: String, approve: bool, note: Option<String>, again: Option<bool>) -> AppResult<TriggerRun> {
-    triggers::answer(&app, &id, approve, note, again.unwrap_or(false)).await
+pub async fn answer_trigger_approval(app: AppHandle, id: String, approve: bool, note: Option<String>, again: Option<bool>, step: Option<usize>) -> AppResult<TriggerRun> {
+    triggers::answer(&app, &id, approve, note, again.unwrap_or(false), step).await
 }
 
-/// Retry a failed run from the step that failed (an automation frame's Retry).
+/// Retry a failed run from the step that failed (Retry in the flow editor).
 #[tauri::command]
 pub async fn retry_trigger_run(app: AppHandle, id: String) -> AppResult<TriggerRun> {
     triggers::retry(&app, &id).await
