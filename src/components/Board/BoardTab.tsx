@@ -3461,7 +3461,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const k = e.key.toLowerCase(), cv = canvasRef.current;
     if (e.key === "F5") { e.preventDefault(); startPresent(); return; }
     if (e.key === "Enter" && polyPend.current) { finishPoly(); return; }
-    if (e.key === "F2" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey)) { // edit the one selected thing's words; Enter on a box adds a sibling below
+    if (e.key === "F2" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !(e.target as HTMLElement).closest("button"))) { // (Enter on a focused button presses it) // edit the one selected thing's words; Enter on a box adds a sibling below
       if (sel.current.length !== 1) return;
       e.preventDefault();
       const it = strokes.current[sel.current[0]];
