@@ -920,6 +920,25 @@ mod tests {
         assert_eq!(keep_values(Some("{}"), "{}"), None);
     }
 
+    /// The library's own install and update, not only a pack file: an agent brings no zone that fences less than the one it replaces.
+    #[tokio::test]
+    async fn an_agent_brings_no_zone_with_a_looser_sandbox() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('here', 'Z', 'm', '{\"shell_sandbox\":\"always\"}', 0, 0)").execute(&db).await.unwrap();
+        let with = |mode: &str| { let mut p = pack("Be brief.", "[]", "{}"); p["zones"][0]["toolConfig"] = json!(json!({ "shell_sandbox": mode }).to_string()); p };
+        let id = pid(&with("off")["zones"][0]).to_string();
+        let here = [Tracked { kind: "zone".into(), pack_id: id, local_id: "here".into(), fp: String::new() }];
+        for (mode, tracked, agent, ok) in [("off", &[][..], true, false), ("unattended", &[][..], true, true), ("unattended", &here[..], true, false), ("always", &here[..], true, true), ("off", &here[..], false, true)] {
+            assert_eq!(refuse_rules(&db, &with(mode), tracked, agent).await.is_ok(), ok, "{mode} {agent} {}", tracked.len());
+        }
+        let src = include_str!("library_source.rs");
+        for f in ["pub async fn install(", "async fn prepare("] {
+            let at = src.find(f).unwrap();
+            assert!(src[at..at + src[at..].find("\n}\n").unwrap()].contains("refuse_rules(&db, "), "{f}");
+        }
+    }
+
     #[test]
     fn a_zones_sandbox_folders_and_kept_browser_survive_an_update_and_no_pack_sets_them() {
         let mut a = pack("Be brief.", "[]", "{}");

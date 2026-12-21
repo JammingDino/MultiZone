@@ -363,6 +363,9 @@ mod tests {
         }
         assert!(refusal("DELETE", "/api/chats/abc/browser").is_some() && refusal("GET", "/api/chats/abc/browser").is_none());
         assert!(refusal("POST", "/api/chats/abc/terminals/t1/input").is_none(), "asked about as shell");
+        for (p, is) in [("/api/chats/abc/terminals", true), ("/api/chats/abc/terminals?x=1", true), ("//api/chats/abc/terminals/t1/input#y", true), ("/api/chats/abc/terminals/t1/stop", false), ("/api/chats/abc/title", false)] {
+            assert_eq!(runs_unfenced(p), is, "{p}");
+        }
         assert!(refusal("POST", "/api/study/questions/q1/answer").is_none());
         // A review card's answers (The Grid, step 5): an agent's question, a change staged for review.
         assert!(refusal("POST", "/api/questions/q1/answer").unwrap().contains("user's to answer"));

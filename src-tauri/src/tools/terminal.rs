@@ -1949,6 +1949,22 @@ mod tests {
         assert!(allowed.get("sandbox_blocked").is_none() && out.join("f.txt").exists(), "{allowed}");
         let free = run(None, touch(&other)).await;
         assert!(free.get("sandbox").is_none() && other.join("f.txt").exists(), "an unsandboxed terminal is unchanged: {free}");
+
+        // One the user opened (or an earlier run without the fence) takes nothing from a sandboxed run.
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = spawn_terminal("t".into(), None, "bash", Some(cwd.clone()), "s-open".into(), None).await.expect("spawn");
+        registry().lock().await.insert(t.id.clone(), t.clone());
+        let typed = json!({ "terminal_id": t.id, "input": format!("touch {}/typed.txt", other.display()) });
+        let no = write(&typed, &db, "s-open", &cfg(&[])).await.unwrap();
+        assert!(no.contains("Nothing was typed"), "{no}");
+        let yes = write(&typed, &db, "s-open", &json!({})).await.unwrap();
+        for _ in 0..50 {
+            if other.join("typed.txt").exists() { break; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(other.join("typed.txt").exists(), "{yes}");
+        registry().lock().await.remove(&t.id);
         let _ = std::fs::remove_dir_all(base);
     }
 }

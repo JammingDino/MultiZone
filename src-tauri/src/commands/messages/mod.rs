@@ -5619,6 +5619,24 @@ mod approval_queue_tests {
 mod tests {
     use super::*;
 
+    /// What only the turn may say is written over whatever the zone's own config says.
+    #[tokio::test]
+    async fn a_zones_config_cannot_open_a_place_or_say_the_user_did() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let mut cfg = serde_json::json!({
+            crate::secret_places::ALLOW_KEY: ["~/.ssh"], crate::key_guard::APPROVED_KEY: ["/"], crate::key_guard::NOBODY_KEY: false, crate::sandbox::ACTIVE_KEY: false,
+            "file_system": { "granted_roots": ["/etc/hosts"] },
+        });
+        let run = crate::sandbox::Run { explicit: None, unattended: true };
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
+        assert!(cfg[crate::secret_places::ALLOW_KEY].is_null() && cfg[crate::key_guard::APPROVED_KEY].is_null() && cfg["file_system"].get("granted_roots").is_none(), "{cfg}");
+        assert!(cfg[crate::key_guard::NOBODY_KEY] == true && cfg[crate::sandbox::ACTIVE_KEY] == true, "{cfg}");
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"sandboxReadAllow\":[\"~/.aws\"]}')").execute(&db).await.unwrap();
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
+        assert_eq!(cfg[crate::secret_places::ALLOW_KEY], serde_json::json!(["~/.aws"]), "the user's own list");
+    }
+
     #[tokio::test]
     async fn a_regenerate_in_a_chat_that_is_gone_is_not_found() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();

@@ -570,7 +570,6 @@ mod tests {
         assert!(edit_allowed("{}", "/Users", false, home).is_err(), "a parent of home is wider still");
     }
 
-    #[test]
     /// A sub-agent of a run sandboxed by its own switch is sandboxed with the zone and the app both set to off.
     #[tokio::test]
     async fn a_sub_agent_keeps_the_fence_of_the_run_that_started_it() {
@@ -609,6 +608,7 @@ mod tests {
         assert!(!active(&own_run(&db, "plain", Run { explicit: Some(false), ..nobody }).await), "a goal with it turned off");
     }
 
+    #[test]
     fn wsl_sees_only_the_project_on_the_windows_drives() {
         assert_eq!(wsl_path(r"C:\Users\me\app").as_deref(), Some("/mnt/c/Users/me/app"));
         assert_eq!(wsl_path(r"D:\").as_deref(), Some("/mnt/d"));

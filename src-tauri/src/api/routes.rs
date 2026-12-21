@@ -74,7 +74,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
-    r("POST", "/api/zones/:id/sandbox-allow", "Allow a folder for this zone's sandboxed shell runs (bash, execute_code, terminal_*; wsl_exec on Windows) to write in: {path (absolute; not the home folder or wider), remove?: true to take it back} → {zoneId, allowed: [paths]}. Stored as toolConfig `shell_sandbox_allow`, so POST /api/zones with the zone's toolConfig can set the same list. A sandboxed result whose write was refused names the folder (`sandbox_allow_folder`)"),
+    r("POST", "/api/zones/:id/sandbox-allow", "Allow a folder for this zone's sandboxed shell runs (bash, execute_code, terminal_*; wsl_exec on Windows) to write in: {path (absolute; not the home folder or wider), remove?: true to take it back} → {zoneId, allowed: [paths]}. Stored as toolConfig `shell_sandbox_allow`, so POST /api/zones with the zone's toolConfig can set the same list. From an agent a new folder needs the user's yes on a card, and is refused in a sandboxed or unattended run. A sandboxed result whose write was refused names the folder (`sandbox_allow_folder`)"),
     r("POST", "/api/zones/:id/probe", "Ask a down zone's provider now rather than at the next scheduled probe → {zoneId, back}"),
     r("POST", "/api/zones/:id/return", "Stop answering with a zone's fallback without asking its provider first; its next turn tries it again → {zoneId, wasDown}"),
     r("GET", "/api/zone-library", "Zone library entries, curated and saved"),
@@ -295,14 +295,14 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/browser", "Close the chat's browser and delete its throwaway profile: {closed, profileDeleted}"),
     r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to"),
     r("GET", "/api/chats/:id/paths", "Folders and files handed to the chat beyond its working directory, inherited ones marked"),
-    r("POST", "/api/chats/:id/paths", "Give the chat a folder or file (`path`, `source`?); applies from its next turn"),
+    r("POST", "/api/chats/:id/paths", "Give the chat a folder or file (`path`, `source`?); applies from its next turn. From an agent it needs the user's yes on a card, and is refused in a sandboxed or unattended run"),
     r("DELETE", "/api/chats/:id/paths", "Take a granted path back (`path`)"),
     r("GET", "/api/fs/stat", "Whether `path` exists and is a folder, and its canonical form"),
     r("GET", "/api/fs/context", "Which project `path` belongs to, or whether it looks like one"),
     r("GET", "/api/home/chats", "The home screen's latest chats with words in them, newest first, sub-agents left out: {id, line, at}; `line` (the opening line of the newest message) is null for locked chats, chats kept out of Everything, and with `homeLastLines` off (`limit`?, default 12)"),
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
-    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
+    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
     r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
@@ -2531,7 +2531,7 @@ pub async fn stat_path(
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
-    agent_place_check(&st, &agent, &path).await?;
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::stat_path(path).await?).into_response())
 }
 
@@ -2541,17 +2541,17 @@ pub async fn path_context(
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
-    agent_place_check(&st, &agent, &path).await?;
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::path_context(app_state(&st), path).await?).into_response())
 }
 
 /// An agent asks about files only where a chat or project already has them, as `reveal_path` does.
-async fn agent_place_check(st: &ApiState, agent: &Option<axum::Extension<crate::api::FromAgent>>, path: &str) -> Result<(), ApiError> {
+async fn agent_place_check(db: &sqlx::SqlitePool, agent: &Option<axum::Extension<crate::api::FromAgent>>, path: &str) -> Result<(), ApiError> {
     if agent.is_none() {
         return Ok(());
     }
     let p = crate::own_data::real(std::path::Path::new(&crate::grants::clean_input(path)));
-    if crate::grants::within_known_roots(&st.db, &crate::grants::strip_verbatim(&p)).await? {
+    if crate::grants::within_known_roots(db, &crate::grants::strip_verbatim(&p)).await? {
         return Ok(());
     }
     Err(ApiError(crate::error::AppError::Invalid(format!("{path} is outside every folder a chat was given and every project; for the chat's own folder use the `read`, `glob` and `grep` tools"))))
@@ -2563,7 +2563,7 @@ pub async fn list_dir(
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
-    agent_place_check(&st, &agent, &path).await?;
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::list_dir(path).await?).into_response())
 }
 
@@ -2589,7 +2589,7 @@ pub async fn read_workspace_file(
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
-    agent_place_check(&st, &agent, &path).await?;
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::read_workspace_file(path).await?).into_response())
 }
 
@@ -5237,6 +5237,43 @@ mod tests {
         let mut ok = zone(json!({ "name": " Tidy ", "temperature": 0.7, "accentColor": "#2C5", "icon": " ", "toolConfig": "{}", "fallbackZoneId": "z2" }));
         assert!(zone_fields_check(&db, &mut ok).await.is_ok());
         assert_eq!((ok.name.as_str(), ok.accent_color.as_deref(), ok.icon.as_deref()), ("Tidy", Some("#22cc55"), None));
+    }
+
+    /// An agent asks the app about files only where a chat or a project has them; the user's own window and scripts ask anywhere.
+    #[tokio::test]
+    async fn an_agent_asks_about_files_only_where_a_chat_or_project_has_them() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap();
+        for d in ["mine", "other"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("a.txt"), "x").unwrap();
+        }
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'P', ?1, 0, 0)").bind(root.join("mine").to_string_lossy().as_ref()).execute(&db).await.unwrap();
+        let agent = Some(axum::Extension(crate::api::FromAgent));
+        for (path, ok) in [("mine/a.txt", true), ("mine", true), ("other/a.txt", false), ("other", false), ("mine/../other/a.txt", false)] {
+            let path = root.join(path).to_string_lossy().into_owned();
+            assert_eq!(agent_place_check(&db, &agent, &path).await.is_ok(), ok, "{path}");
+            assert!(agent_place_check(&db, &None, &path).await.is_ok(), "{path}");
+        }
+    }
+
+    /// The checks above are worth nothing uncalled, and these handlers need the running app: that each still makes its call is read from the source.
+    #[test]
+    fn every_route_an_agent_could_loosen_the_sandbox_by_asks_first() {
+        let src = include_str!("routes.rs");
+        for (handler, call) in [
+            ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
+            ("patch_setting", "agent_settings_check(&st, &patch).await?"), ("set_setting", "agent_settings_check(&st, &incoming).await?"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
+            ("create_goal", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"),
+            ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
+            ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
+        ] {
+            let at = src.find(&format!("async fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));
+            let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
+            assert!(body.contains(call), "{handler}: {call}");
+        }
     }
 
     /// Security review 2: an agent edits a zone, but never ticks a secret for it.
