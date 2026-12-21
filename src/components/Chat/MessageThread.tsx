@@ -229,6 +229,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     c.addEventListener("focusout", onBlur);
     return () => {
       settleRef.current?.disconnect();
+      settleRef.current = null; // else a later drag could never wait for its release again
       c.removeEventListener("scroll", onScroll);
       c.removeEventListener("focusin", onFocus);
       c.removeEventListener("focusout", onBlur);
