@@ -110,7 +110,7 @@ export function tailOf(msgs: { role: string; text: string }[], chars: number): B
     const m = msgs[i]!, bs = blocksOf(m.role === "user" ? m.text : m.text.slice(-Math.max(chars * 2, 400)), m.role === "user");
     for (let k = bs.length - 1; k >= 0 && left > 0; k--) {
       const b = bs[k]!;
-      if (b.s.length > left) { out.push({ ...b, s: "…" + b.s.slice(b.s.length - left) }); left = 0; }
+      if (b.s.length > left) { out.push({ ...b, s: "… " + b.s.slice(b.s.length - left).replace(/^\S*\s+/, "") }); left = 0; }
       else { out.push(b); left -= b.s.length + 20; } // a block's own line costs room too
     }
   }

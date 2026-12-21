@@ -1578,6 +1578,7 @@ html.glass .mz-splash-tile {
 .mz-gc-chip-i, .mz-gc-dots { display: inline-flex; align-items: center; flex-shrink: 0; }
 .mz-gc-chip-dot { width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
 .mz-gc-when { margin-left: auto; flex-shrink: 0; font-size: 10.5px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.mz-gc[data-slim="1"] .mz-gc-when { display: none; } /* narrow: the state in full before the time */
 .mz-gc-line { flex-shrink: 0; margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--gc-word); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .mz-gc-line:empty { display: none; }
 /* What says a card is alive: a run of light along the foot of a working one, its chip's dots, and a ring that breathes a few
@@ -1606,7 +1607,7 @@ html.glass .mz-splash-tile {
 .mz-card-thread { display: flex; flex-direction: column-reverse; height: 100%; overflow: hidden; }
 /* Nothing to hover or scroll in a still card: the same look with fewer pieces for the browser to put together each frame. */
 .mz-card-thread .msg-actions { opacity: 1; visibility: hidden; }
-.mz-card-thread pre { overflow: hidden !important; }
+.mz-card-thread .prismjs { overflow: hidden !important; }
 .mz-card-thread > div { flex-shrink: 0; margin-bottom: auto; } /* a short chat starts at the top, a long one shows its end */
 .mz-gc[data-deep="1"] > .mz-gc-head { height: 34px; padding: 0 8px 0 12px; background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
 .mz-gc[data-deep="1"] > :is(.mz-gc-say, .mz-gc-line, .mz-gc-body) { display: none; }
@@ -1654,7 +1655,8 @@ html.glass .mz-splash-tile {
 .mz-gc-chat[data-lv="0"][data-room="0"] :is(.mz-gc-head, .mz-gc-chip-w) { display: none; }
 .mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-say { margin: 0; }
 .mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-chip { padding: 0 4px; }
-.mz-gc[data-lv="1"] .mz-gc-body { gap: 2px; font-size: 12px; }
+.mz-gc[data-lv="1"] .mz-gc-body { position: relative; gap: 2px; font-size: 12px; }
+.mz-gc[data-lv="1"] .mz-gc-body::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 16px; background: linear-gradient(var(--gc-fill) 25%, transparent); } /* a line cut by the top fades out */
 .mz-gc[data-lv="1"] :is(.mz-gc-code:not(:last-child), .mz-gc-you) { display: none; }
 .mz-gc[data-lv="1"] .mz-gc-code { max-height: 5.6em; font-size: 11px; }
 .mz-gc-count {
@@ -1677,7 +1679,8 @@ html.glass .mz-splash-tile {
 .mz-gc-meta:empty, .mz-gc[data-lv="0"] .mz-gc-meta { display: none; }
 /* Step 7: widgets. The same card as a chat's (its colours, corners and type), holding a list, a figure or a goal's progress.
    Rows are 30 px on screen at any zoom (the widget lists fewer as it gets smaller); far out, only its name. */
-.mz-wg { padding: 11px 12px 9px; }
+.mz-wg { padding: 11px 12px 9px; container-type: inline-size; }
+@container (max-width: 160px) { .mz-wg > .mz-gc-head > .mz-wg-icon { display: none; } .mz-wg > .mz-gc-head > .mz-gc-title { font-size: 12px; } } /* narrow: its name first */
 .mz-wg > .mz-gc-head { gap: 8px; }
 .mz-wg-icon { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; color: var(--gc-word); background: var(--gc-chip); flex-shrink: 0; }
 .mz-wn .mz-wg-icon { width: auto; height: auto; background: none; }
@@ -1689,6 +1692,7 @@ html.glass .mz-splash-tile {
 .mz-wg[data-lv="0"] .mz-gc-title { font-size: 12px; }
 /* Far out the name wraps to two lines instead of "Nee…" and "Today'…". */
 .mz-wg[data-lv="0"] .mz-gc-title, .mz-wn[data-lv="0"] .mz-gc-title { white-space: normal; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.mz-wg[data-lv="0"] > .mz-gc-head { gap: 4px; } .mz-wg[data-lv="0"] .mz-gc-title { min-width: min-content; overflow-wrap: break-word; }
 .mz-wg[data-lv="0"] .mz-wg-icon, .mz-wg[data-lv="0"]:not([data-kind="needs"]) .mz-wg-count { display: none; } /* far out: its name first */
 .mz-wg[data-lv="1"] .mz-wg-big { font-size: 20px; }
 .mz-wg[data-lv="1"] .mz-wg-line { font-size: 11.5px; }

@@ -622,6 +622,7 @@ export class ChatCards {
     const lv = levelOf(sw, sh), bigger = Math.abs(sw - t.sw) > 8 || Math.abs(sh - t.sh) > 8;
     t.sw = sw; t.sh = sh;
     t.el.dataset.room = sw < 56 || sh < 34 ? "0" : sh < 62 ? "1" : "2"; // far out: only its state's mark; its name in a line; in two
+    t.el.dataset.slim = sw < 165 ? "1" : "";
     if (lv !== t.lv) { t.lv = lv; t.el.dataset.lv = String(lv); t.want = true; }
     if (t.want || bigger) this.draw(t);
     this.probe.changed = true; this.probe.layouts++;
@@ -805,7 +806,7 @@ export class ChatCards {
       const tail = tailFor(chat, row.updatedAt, () => { c.want = true; this.dirty.add(c); this.kick(); });
       const msgs = (tail?.messages ?? []).map((m) => ({ role: m.role, text: m.text })), now = st?.content ?? c.last;
       if (now) msgs.push({ role: "assistant", text: now });
-      last = tailOf(msgs, charsFor(c.sw, c.sh - (sub ? 18 : 0) - 24)).map((b) => el("div", `mz-gc-${b.k}`, b.s));
+      last = tailOf(msgs, charsFor(c.sw, c.sh - (sub ? 18 : 0) - (what || c.state === "working" ? 40 : 24))).map((b) => el("div", `mz-gc-${b.k}`, b.s));
     }
     c.body.replaceChildren(...last);
     this.drawAsk(c, lv === 2 ? what : "");
