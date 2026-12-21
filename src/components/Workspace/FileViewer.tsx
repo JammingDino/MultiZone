@@ -63,7 +63,7 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
       <button
         onClick={() => onChange(1)}
         title="Reset to 100%"
-        className="w-10 px-1 py-0.5 font-mono text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+        className="w-10 px-1 py-0.5 coarse:min-h-11 font-mono text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
       >
         {Math.round(value * 100)}%
       </button>
@@ -911,7 +911,7 @@ function ModeButton({ active, onClick, title, children }: { active: boolean; onC
       onClick={onClick}
       title={title}
       aria-pressed={active}
-      className={`px-1.5 py-0.5 ${
+      className={`px-1.5 py-0.5 coarse:min-h-11 coarse:min-w-11 ${
         active ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
       }`}
     >
@@ -938,7 +938,7 @@ function Action({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`shrink-0 rounded p-0.5 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 disabled:hover:bg-transparent ${
+      className={`shrink-0 rounded p-0.5 coarse:min-h-11 coarse:min-w-11 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 disabled:hover:bg-transparent ${
         accent ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       }`}
     >
