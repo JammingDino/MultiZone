@@ -55,24 +55,33 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
   };
 
   // ── Dragging ── pointer events, as every drag in the app: the browser's own drag-and-drop is off here, and a finger has none.
-  const dragged = useRef(false), ghost = useRef<HTMLDivElement>(null), hand = useRef({ x: 0, y: 0, over: false });
-  const [drag, setDrag] = useState<{ card: AddCard; row?: AddRow; size: { w: number; h: number; zoom: number } | null } | null>(null);
-  const follow = () => {
+  const dragged = useRef(false), ghost = useRef<HTMLDivElement>(null), outline = useRef<HTMLSpanElement>(null), hand = useRef({ x: 0, y: 0, over: false });
+  const [drag, setDrag] = useState<{ card: AddCard; row?: AddRow; size: { w: number; h: number; zoom: number } | null; /** the board in sight, which the outline stays inside */ clip: { left: number; top: number; width: number; height: number } } | null>(null);
+  const follow = useRef(() => {});
+  follow.current = () => {
     const el = ghost.current, { x, y, over } = hand.current;
     if (!el) return;
     el.style.transform = `translate(${x}px, ${y}px)`;
     el.toggleAttribute("data-over", over);
+    const o = outline.current;
+    if (!o || !drag?.size) return;
+    o.style.visibility = over ? "visible" : "hidden";
+    o.style.transform = `translate(${x - drag.clip.left - drag.size.w / 2}px, ${y - drag.clip.top - Math.min(GRIP * drag.size.zoom, drag.size.h / 2)}px)`;
   };
   const start = (e: React.PointerEvent<HTMLElement>, card: AddCard, row?: AddRow) => {
+    dragged.current = false; // a finger's drag ends without a click to clear it
     if (pop || (e.pointerType === "mouse" && e.button !== 0) || (card.pick && !row)) return;
     const board = ref.current?.parentElement?.closest("[data-board-tab]") ?? ref.current?.parentElement?.querySelector("[data-board-tab]"); // the sheet lies in the board, the side panel beside it
     followDrag(e, (x, y, phase) => {
       const under = phase === "cancel" ? null : document.elementFromPoint(x, y), over = !!under && !!board?.contains(under) && !under.closest("[data-board-add]");
       hand.current = { x, y, over };
-      if (phase === "move") { follow(); return; }
+      if (phase === "move") { follow.current(); return; }
       setDrag(null);
       if (phase === "drop" && over) onPick(card, row, { x, y });
-    }, dragged, () => setDrag({ card, row, size: sizeOf?.(card, row) ?? null }), true);
+    }, dragged, () => {
+      const b = board?.getBoundingClientRect() ?? new DOMRect(), end = mode === "sheet" ? ref.current!.getBoundingClientRect().top : b.bottom;
+      setDrag({ card, row, size: sizeOf?.(card, row) ?? null, clip: { left: b.left, top: b.top, width: b.width, height: end - b.top } });
+    }, true);
   };
   const press = (card: AddCard, row?: AddRow) => ({
     "data-add-item": "", onPointerDown: (e: React.PointerEvent<HTMLElement>) => start(e, card, row),
@@ -85,7 +94,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-panel-hover)] text-[var(--color-text)] group-hover:bg-[var(--color-bg)]"><c.Icon size={17} strokeWidth={1.75} /></span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-medium text-[var(--color-text)]">{c.label}{c.pick ? "…" : ""}</span>
-        <span className={`block text-2xs leading-snug text-[var(--color-text-muted)] ${pop ? "line-clamp-2" : "truncate"}`}>{c.blurb}</span>
+        <span className={`block text-2xs leading-snug text-[var(--color-text-muted)] ${mode === "side" ? "truncate" : "line-clamp-2"}`}>{c.blurb}</span>
       </span>
       {!pop && c.pick && <ChevronRight size={14} className="shrink-0 text-[var(--color-text-muted)]" />}
     </button>
@@ -101,16 +110,17 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
     );
   };
   const shown = found.rows.slice(0, MOST), dockSays = pop ? (onDock ? "Keep it open, to drag from" : "") : "Back to a pop-up";
+  const InHand = drag?.row?.Icon ?? drag?.card.Icon ?? Search;
   const nothing = !found.groups.length && !found.rows.length;
 
   return (
     <div ref={ref} role="dialog" aria-label="Add to the board" data-board-add={mode} tabIndex={-1} onKeyDown={keys} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => { if (e.target !== qRef.current) e.preventDefault(); }}
       style={style}
       className={`pointer-events-auto flex select-none flex-col bg-[var(--color-panel)] text-xs outline-none ${mode === "side" ? "w-[17rem] shrink-0 border-l border-[var(--color-border)]"
-        : `mz-ink mz-ink-pop absolute z-40 ${pop ? "left-1/2 w-[min(34rem,calc(100%-16px))] -translate-x-1/2 rounded-2xl" : "inset-x-0 bottom-0 rounded-t-2xl"}`}`}>
+        : `mz-ink mz-ink-pop absolute z-40 ${pop ? "inset-x-2 mx-auto max-w-[34rem] rounded-2xl" : "inset-x-0 bottom-0 rounded-t-2xl"}`}`}>
       <div className="flex items-center gap-1 px-2 pt-2">
         {open && <button type="button" aria-label="Back to everything" title="Back to everything" onClick={() => enter(null)} className={iconBtn}><ChevronLeft size={16} /></button>}
-        <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-[var(--color-panel-hover)] px-2 py-1.5 coarse:min-h-11"><Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
+        <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-[var(--color-panel-hover)] px-2 py-1.5 coarse:h-11 coarse:py-0"><Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
           <input ref={qRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={open ? `${open.pick!.title}?` : "Find something to add"} aria-label="Find something to add" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--color-text-muted)]" /></label>
         {onDock && <button type="button" aria-label={dockSays} title={dockSays} onClick={onDock} className={iconBtn}>{pop ? <PanelRight size={15} /> : <PanelBottom size={15} />}</button>}
         <button type="button" aria-label="Close" title="Close (Esc)" onClick={onClose} className={iconBtn}><X size={15} /></button>
@@ -134,10 +144,11 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
       </div>
       {!pop && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs text-[var(--color-text-muted)]"><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></p>}
       {drag && createPortal( // what is in the hand: its name, and over the board the outline of where it lands, at its size there
-        <div ref={(el) => { ghost.current = el; follow(); }} className="group pointer-events-none fixed left-0 top-0 z-[90]">
-          {drag.size && <span className="absolute hidden rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] group-data-[over]:block"
-            style={{ width: drag.size.w, height: drag.size.h, left: -drag.size.w / 2, top: -Math.min(GRIP * drag.size.zoom, drag.size.h / 2) }} />}
-          <span className="absolute left-3 top-3 flex w-max max-w-56 items-center gap-2 rounded-full bg-[var(--color-panel)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] opacity-70 shadow-lg group-data-[over]:opacity-100"><drag.card.Icon size={15} className="shrink-0" /><span className="truncate">{drag.row?.label ?? drag.card.label}</span></span>
+        <div ref={(el) => { if (el) follow.current(); }} className="pointer-events-none">
+          {drag.size && <div className="fixed z-[90] overflow-hidden" style={drag.clip}><span ref={outline} style={{ width: drag.size.w, height: drag.size.h, visibility: "hidden" }} className="absolute left-0 top-0 rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" /></div>}
+          <div ref={ghost} className="fixed left-0 top-0 z-[91] opacity-70 data-[over]:opacity-100">
+            <span className="absolute left-3 top-3 flex w-max max-w-56 items-center gap-2 rounded-full bg-[var(--color-panel)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] shadow-lg"><InHand size={15} className="shrink-0" /><span className="truncate">{drag.row?.label ?? drag.card.label}</span></span>
+          </div>
         </div>, document.body)}
     </div>
   );

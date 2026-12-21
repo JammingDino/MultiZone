@@ -3997,7 +3997,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className="pointer-events-auto absolute bottom-2 left-2 z-30 grid place-items-center mz-ink rounded-2xl bg-[var(--color-panel)] text-[var(--color-text-muted)] opacity-70 hover:text-[var(--color-text)] hover:opacity-100 focus-visible:opacity-100">{shown.clear ? <PanelsTopLeft size={17} /> : <Expand size={17} />}</button>
       )}
       {(toolsOn || bottomOn) && ( // zoom at the left, the tools in the middle, the pages at the right; the tools take a line of their own at the bottom when the three do not fit
-        <div className="pointer-events-none absolute inset-x-2 z-30 flex flex-col gap-1.5" style={{ bottom: stripOn ? "calc(min(34%, 220px) + 1rem)" : EDGE }}>
+        <div className="pointer-events-none absolute inset-x-2 z-30 flex flex-col gap-1.5" style={{ bottom: stripOn ? "calc(min(34%, 220px) + 1rem)" : EDGE, visibility: addOpen && addMode === "sheet" ? "hidden" : undefined }}> {/* the Add sheet covers them: not to be tabbed to */}
         {bottomOn && (
         <div className={`grid items-end ${compact ? "grid-cols-1 gap-1.5" : "grid-cols-[auto_minmax(0,1fr)] gap-3"}`}>
         <div role="toolbar" aria-label="Zoom" className="mz-board-bar mz-ink-bare pointer-events-auto flex w-max items-center gap-0.5 text-xs">
