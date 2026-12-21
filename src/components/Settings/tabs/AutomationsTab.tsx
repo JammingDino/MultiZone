@@ -15,7 +15,7 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import { rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
-import { ChangedNote, Field, SettingSelect, radioKeys } from "../controls";
+import { ChangedNote, GoneNote, Field, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
 import { rovingTab } from "@/lib/keyboard";
 import { curatedEntries } from "@/lib/zoneLibrary";
@@ -112,9 +112,10 @@ function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
-  const { draft, changed, open: setDraft, edit, meet } = useEditForm<TriggerInput>("automation");
+  const { draft, changed, open: setDraft, edit, look, gone, toSave } = useEditForm<TriggerInput>("automation");
   const stored = (l: Trigger[]) => { const t = l.find((x) => x.id === draft?.id); return t && asInput(t); };
-  useEffect(() => { meet(stored(triggers)); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = async () => stored(await api.listTriggers());
+  useEffect(() => { look(now).catch(() => {}); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startWith) setDraft(blank(startWith)); startWith = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);
   const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
@@ -145,8 +146,8 @@ export function AutomationsTab() {
   async function save() {
     if (!draft) return;
     try {
-      if (draft.id && meet(stored(await api.listTriggers()))) return;
-      await api.upsertTrigger(draft);
+      if (await look(now)) return;
+      await api.upsertTrigger(toSave!);
       setDraft(null);
     } catch (e) {
       reportError("Couldn't save the automation")(e);
@@ -460,9 +461,10 @@ export function AutomationsTab() {
             </div>
           )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
-          <ChangedNote show={changed} />
+          <ChangedNote show={changed && !gone} />
+          <GoneNote show={gone} also={draft.kind === "webhook" ? "It gets a new web address." : draft.kind === "imap" || draft.kind === "github" ? `Type the ${draft.kind === "imap" ? "app password" : "token"} again.` : undefined} />
           <div className="mt-3 flex gap-2">
-            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">Save</button>
+            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
           </div>
         </section>

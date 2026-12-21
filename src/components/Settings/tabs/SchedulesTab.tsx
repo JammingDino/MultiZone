@@ -9,7 +9,7 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { friendlyError } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
-import { ChangedNote, Field, SettingSelect } from "../controls";
+import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
 import { SchedulesNudge, useNudgeRun } from "../UsageNudge";
 
@@ -75,7 +75,7 @@ const asInput = (r: ScheduledRun): ScheduleInput => ({
  */
 export function SchedulesTab() {
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
-  const { draft, changed, open: setDraft, edit: change, meet } = useEditForm<ScheduleInput>("schedule");
+  const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<ScheduleInput>("schedule");
   const [askDelete, setAskDelete] = useState<ScheduledRun | null>(null);
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
@@ -91,7 +91,8 @@ export function SchedulesTab() {
   }, []);
 
   const stored = (l: ScheduledRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
-  useEffect(() => { meet(stored(runs)); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = async () => stored(await api.listScheduledRuns());
+  useEffect(() => { look(now).catch(() => {}); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function edit(r: ScheduledRun) {
     const was = asInput(r);
@@ -101,8 +102,8 @@ export function SchedulesTab() {
   async function save() {
     if (!draft) return;
     try {
-      if (draft.id && meet(stored(await api.listScheduledRuns()))) return;
-      await api.upsertScheduledRun(draft);
+      if (await look(now)) return;
+      await api.upsertScheduledRun(toSave!);
       setDraft(null);
     } catch (e) {
       reportError("Couldn't save the scheduled run")(e);
@@ -237,14 +238,15 @@ export function SchedulesTab() {
             </>
           )}
           <ToggleRow label="Enabled" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
-          <ChangedNote show={changed} />
+          <ChangedNote show={changed && !gone} />
+          <GoneNote show={gone} />
           <div className="mt-3 flex gap-2">
             <button
               onClick={save}
               disabled={!draft.prompt.trim()}
               className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50"
             >
-              Save
+              {gone ? "Save as new" : "Save"}
             </button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
               Cancel
