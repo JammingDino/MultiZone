@@ -390,6 +390,10 @@ pub async fn run(args: &Value, db: &SqlitePool, project: Option<&Path>) -> AppRe
 /// isn't already taken. The third element marks a skill that has more files to
 /// read past its entry instructions.
 pub(crate) async fn catalog_entries(db: &SqlitePool, project: Option<&Path>) -> Vec<(String, String, bool)> {
+    catalog_of(db, &skillpacks::discover_in(db, project).await).await
+}
+
+async fn catalog_of(db: &SqlitePool, packs: &[skillpacks::SkillPack]) -> Vec<(String, String, bool)> {
     let rows: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT name, description FROM skills WHERE enabled = 1 ORDER BY name")
             .fetch_all(db)
@@ -400,11 +404,11 @@ pub(crate) async fn catalog_entries(db: &SqlitePool, project: Option<&Path>) -> 
         .map(|(n, d)| (n, d.unwrap_or_default(), false))
         .collect();
 
-    for pack in skillpacks::discover_in(db, project).await {
+    for pack in packs {
         if !pack.enabled || out.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&pack.name)) {
             continue;
         }
-        out.push((pack.name, pack.description, pack.multi_file));
+        out.push((pack.name.clone(), pack.description.clone(), pack.multi_file));
     }
     out
 }
@@ -412,7 +416,13 @@ pub(crate) async fn catalog_entries(db: &SqlitePool, project: Option<&Path>) -> 
 /// Skills that exist but are turned off, each with the API call that turns it
 /// on. A pack whose name an enabled skill already takes is left out.
 pub(crate) async fn turned_off(db: &SqlitePool, project: Option<&Path>) -> Vec<(String, String)> {
-    let on = catalog_entries(db, project).await;
+    catalog_and_off(db, project).await.1
+}
+
+/// [`catalog_entries`] and [`turned_off`] from one read of the skill folders, which is what takes the time.
+pub(crate) async fn catalog_and_off(db: &SqlitePool, project: Option<&Path>) -> (Vec<(String, String, bool)>, Vec<(String, String)>) {
+    let packs = skillpacks::discover_in(db, project).await;
+    let on = catalog_of(db, &packs).await;
     let taken = |n: &str| on.iter().any(|(o, _, _)| o.eq_ignore_ascii_case(n));
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT id, name FROM skills WHERE enabled = 0 ORDER BY name")
@@ -424,14 +434,14 @@ pub(crate) async fn turned_off(db: &SqlitePool, project: Option<&Path>) -> Vec<(
         .filter(|(_, n)| !taken(n))
         .map(|(id, n)| (n, format!("POST /api/skills/{id}/enabled {{\"enabled\": true}}")))
         .collect();
-    for pack in skillpacks::discover_in(db, project).await {
+    for pack in packs {
         if pack.enabled || taken(&pack.name) || out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&pack.name)) {
             continue;
         }
         let how = "PATCH /api/settings/app_settings, taking it out of disabledSkillPacks".to_string();
         out.push((pack.name, how));
     }
-    out
+    (on, out)
 }
 
 /// Build the "Skills" catalog block injected into the system prompt: one line per

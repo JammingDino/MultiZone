@@ -55,7 +55,7 @@ async fn skills_dir(db: &sqlx::SqlitePool, chat_id: Option<&str>, project_id: Op
 }
 
 /// Every enabled skill a prompt can invoke as `/name` (0.20.1): name and
-/// description, DB skills and packs alike. Cheap — no file walk — because the
+/// description, DB skills and packs alike. It reads every skill folder, once: the
 /// composer asks for it whenever its menu opens. With a chat, its project
 /// folder's own skills are in the list too, as they are in its catalog.
 #[tauri::command]
@@ -64,16 +64,16 @@ pub async fn list_skill_commands(
     chat_id: Option<String>,
     project_id: Option<String>,
 ) -> AppResult<Vec<serde_json::Value>> {
-    use crate::tools::skills::{catalog_entries, command_name, turned_off};
+    use crate::tools::skills::{catalog_and_off, command_name};
     let dir = skills_dir(&state.db, chat_id.as_deref(), project_id.as_deref()).await;
-    let mut out: Vec<serde_json::Value> = catalog_entries(&state.db, dir.as_deref())
-        .await
+    let (on, off) = catalog_and_off(&state.db, dir.as_deref()).await;
+    let mut out: Vec<serde_json::Value> = on
         .into_iter()
         // The name as typed after the slash, so one with spaces is still one word.
         .map(|(name, description, _)| serde_json::json!({ "name": command_name(&name), "description": description }))
         .collect();
     // Turned-off skills too, so `/name` of one can say it is off.
-    out.extend(turned_off(&state.db, dir.as_deref()).await.into_iter().map(
+    out.extend(off.into_iter().map(
         |(name, _)| serde_json::json!({ "name": command_name(&name), "description": "", "off": true }),
     ));
     Ok(out)

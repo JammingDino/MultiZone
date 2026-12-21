@@ -211,8 +211,10 @@ pub async fn discover_in(db: &SqlitePool, project: Option<&Path>) -> Vec<SkillPa
 /// Packs under `roots`, skipping names already in `seen` (first root wins).
 fn scan_roots(roots: &[PathBuf], mut seen: Vec<SkillPack>) -> Vec<SkillPack> {
     let before = seen.len();
+    // Listed once for the scan, as it lists every profile's folder; each file is still checked against it.
+    let held = crate::own_data::held();
     for root in roots {
-        for pack in scan_root(root) {
+        for pack in scan_root(root, &held) {
             if !seen.iter().any(|p| p.name.eq_ignore_ascii_case(&pack.name)) {
                 seen.push(pack);
             }
@@ -239,7 +241,7 @@ fn skills_dirs(root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-fn scan_root(root: &Path) -> Vec<SkillPack> {
+fn scan_root(root: &Path, held: &crate::own_data::Held) -> Vec<SkillPack> {
     let mut out: Vec<SkillPack> = Vec::new();
     for dir in skills_dirs(root) {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -256,7 +258,7 @@ fn scan_root(root: &Path) -> Vec<SkillPack> {
             if SKIP_DIRS.contains(&dir_name) {
                 continue;
             }
-            if let Some(pack) = read_pack(&path, root) {
+            if let Some(pack) = read_pack(&path, root, held) {
                 if !out.iter().any(|p| p.name.eq_ignore_ascii_case(&pack.name)) {
                     out.push(pack);
                 }
@@ -270,12 +272,12 @@ fn scan_root(root: &Path) -> Vec<SkillPack> {
 ///
 /// Only the head of SKILL.md is read: discovery needs the frontmatter, not the
 /// body, and some of these files run to tens of KB.
-fn read_pack(dir: &Path, root: &Path) -> Option<SkillPack> {
+fn read_pack(dir: &Path, root: &Path, held: &crate::own_data::Held) -> Option<SkillPack> {
     let skill_md = dir.join("SKILL.md");
     if !skill_md.is_file() {
         return None;
     }
-    let head = read_head(&skill_md, FRONTMATTER_SCAN_BYTES)?;
+    let head = read_head(&skill_md, FRONTMATTER_SCAN_BYTES, held)?;
     let fallback = dir.file_name()?.to_str()?.to_string();
     let (name, description, _) = parse_frontmatter(&head, &fallback);
     Some(SkillPack {
@@ -304,10 +306,10 @@ fn has_more_than_skill_md(dir: &Path) -> bool {
 
 /// Read at most `max` bytes from the start of a file, truncated on a char
 /// boundary so the frontmatter parser gets valid UTF-8.
-fn read_head(path: &Path, max: usize) -> Option<String> {
+fn read_head(path: &Path, max: usize, held: &crate::own_data::Held) -> Option<String> {
     use std::io::Read;
     let mut buf = vec![0u8; max];
-    if crate::own_data::refuse(path).is_some() {
+    if held.has(path) {
         return None;
     }
     let mut file = std::fs::File::open(path).ok()?;
@@ -560,7 +562,7 @@ mod tests {
         fx.write("skills/hyperframes/SKILL.md", "---\nname: hyperframes\n---\nbody");
         fx.write("loose-skill/SKILL.md", "# no frontmatter");
 
-        let names: Vec<String> = scan_root(&fx.0).into_iter().map(|p| p.name).collect();
+        let names: Vec<String> = scan_root(&fx.0, &Default::default()).into_iter().map(|p| p.name).collect();
         assert!(names.contains(&"impeccable".to_string()), "{names:?}");
         assert!(names.contains(&"hyperframes".to_string()), "{names:?}");
         assert!(names.contains(&"loose-skill".to_string()), "{names:?}");
@@ -570,7 +572,7 @@ mod tests {
     fn ignores_directories_without_a_skill_md() {
         let fx = Fixture::new("empty");
         fx.write("skills/not-a-skill/README.md", "nope");
-        assert!(scan_root(&fx.0).is_empty());
+        assert!(scan_root(&fx.0, &Default::default()).is_empty());
     }
 
     #[test]
