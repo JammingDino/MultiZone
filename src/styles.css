@@ -2008,6 +2008,10 @@ body,
   min-width: 0;
   overflow: hidden;
 }
+/* A finger: Share's 44 px press area (.mz-hit) reaches past its 40 px box, so only the width is clipped. */
+@media (pointer: coarse) {
+  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) { overflow-x: clip; overflow-y: visible; }
+}
 /* Each pane's tab bar is a container, so its tabs and chat header follow the
    pane's width, not the window's. An overlay bar sizes to its tabs, so it is
    left out. */
