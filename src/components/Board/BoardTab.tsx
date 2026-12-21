@@ -779,6 +779,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Take the view there over a moment, so the eye can follow; from further than a few screens away it is a cut. */
   const go = (to: View, tau = 70) => {
     const a = view.current, z = Math.min(a.z, to.z), cv = canvasRef.current;
+    cards.current?.ahead(to);
     if (Math.hypot(to.x / to.z - a.x / a.z, to.y / to.z - a.y / a.z) * z > 4 * (cv?.clientWidth ?? 0)) view.current = to; else view.glide(to, tau);
     redraw();
   };

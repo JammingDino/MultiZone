@@ -4,6 +4,7 @@
 // (scripts/perf/grid-trial.mjs) keep it within 4.17 ms a frame at 4K:
 //   1. While the view moves, every card slides and scales as a picture of the last layout (one layer, one transform).
 //      0.1 s after it stops they are laid out again for the new size, one a frame (a few far ones), nearest the middle first.
+//      A glide to somewhere (a hop, "N need you") lays out at once what it will bring into sight that isn't yet (ahead).
 //   2. A card holds only the end of its chat that fits, not the whole answer.
 //   3. A card shows new words at most `gridCardUpdatesPerSecond` (4) times a second, one card a frame; nothing runs while
 //      nothing changes (no frame loop, no timer), and nothing at all while the board is behind another tab.
@@ -625,8 +626,28 @@ export class ChatCards {
     return { sx: S.x + it.x * S.z, sy: S.y + it.y * S.z, sw: it.w * S.z, sh: it.h * S.z, seen: inSight(it, V, this.W, this.H), near: inSight(it, V, this.W, this.H, 0.5) };
   }
 
-  /** Where item `it` goes in the layer, and what puts it at (x, y) there. */
-  private spot(it: Box) { const S = this.L!.S; return { ...this.box(it, S), S, at: (x: number, y: number) => `translate(${Math.round(x)}px,${Math.round(y)}px)` }; }
+  /** The view a glide is on its way to, and what was laid out for it before it came into sight. */
+  private aim: View | null = null;
+  private early = new Set<HTMLElement>();
+  /** The view is on its way to `to`: what will be in sight there and isn't laid out yet is laid out now, for its size there, and
+   * scales as a picture until the view gets there. What is laid out already stays the picture it was. */
+  ahead(to: View) {
+    if (this.asleep || !this.L || same(this.V, to)) return;
+    this.aim = { ...to };
+    const mid = (c: Card) => Math.hypot(to.x + (c.it.x + c.it.w / 2) * to.z - this.W / 2, to.y + (c.it.y + c.it.h / 2) * to.z - this.H / 2);
+    this.todo = [...this.cards.values()].filter((c) => c.lv === -1 && inSight(c.it, to, this.W, this.H)).sort((a, b) => mid(a) - mid(b));
+    if (this.todo.length) this.place(this.todo.shift()!); // the one it goes to: it may be in sight in the very next frame
+    this.placeFrames();
+    this.kick();
+  }
+  /** Where `e` of item `it` goes in the layer: its box in the view it is laid out for (the layer's, or for something `hidden` that a
+   * glide will bring into sight, the glide's end), and what puts it at (x, y) of that view. */
+  private spot(e: HTMLElement, it: Box, hidden: boolean) {
+    const L = this.L!.S, to = this.aim, early = !!to && (this.early.has(e) || (hidden && inSight(it, to, this.W, this.H)));
+    if (early) this.early.add(e);
+    const S = early && to.z !== L.z ? to : L, p = through(S, L), b = this.box(it, S);
+    return { ...b, S, near: b.near || early, at: (x: number, y: number) => (S === L ? `translate(${Math.round(x)}px,${Math.round(y)}px)` : `translate(${p.x + x * p.k}px,${p.y + y * p.k}px) scale(${p.k})`) };
+  }
   /** Everything but the chat cards, in the current layer: frames, review cards, widgets and windows. */
   private placeFrames() { this.placeGoals(); this.placeAutos(); this.placeReviews(); this.placeWidgets(); this.placeWins(); }
 
@@ -636,7 +657,7 @@ export class ChatCards {
     if (!L) return;
     const t = into;
     if (t.L !== L) { L.el.append(t.el); t.L = L; }
-    const b = this.spot(c.it), s = t.el.style;
+    const b = this.spot(t.el, c.it, t.lv === -1), s = t.el.style;
     t.near = b.near;
     if (!b.near) { s.display = "none"; t.lv = -1; return; }
     let { sx, sy, sw, sh } = b;
@@ -779,7 +800,7 @@ export class ChatCards {
     let flip = false;
     for (const r of this.revs.values()) {
       if (r.L !== L) { L.el.append(r.el); r.L = L; }
-      const o = (where ? where(r.of) : r.of) as Box, st = r.el.style, b = this.spot({ x: r.x + o.x - r.of.x, y: r.y + o.y - r.of.y, w: r.w, h: r.h }), { near, S } = b;
+      const o = (where ? where(r.of) : r.of) as Box, st = r.el.style, b = this.spot(r.el, { x: r.x + o.x - r.of.x, y: r.y + o.y - r.of.y, w: r.w, h: r.h }, r.lv === -1), { near, S } = b;
       let { sx, sy, sw, sh } = b;
       if (!near) { if (r.lv !== -1) { st.display = "none"; r.lv = -1; delete r.el.dataset.lv; flip = true; } continue; }
       const lv = sw >= REVIEW_READ[0] && sh >= REVIEW_READ[1] ? 1 : 0;
@@ -908,7 +929,7 @@ export class ChatCards {
     if (!L) return;
     for (const ge of this.goalEls.values()) {
       if (ge.L !== L) { L.el.append(ge.el); ge.L = L; }
-      const st = ge.el.style, { sx, sy, sw, sh, near, S, at } = this.spot((where ? where(ge.it) : ge.it) as BoardGoal);
+      const st = ge.el.style, { sx, sy, sw, sh, near, S, at } = this.spot(ge.el, (where ? where(ge.it) : ge.it) as BoardGoal, !ge.drawn || st.display === "none");
       st.display = near ? "" : "none";
       if (!near) continue;
       st.transform = at(sx, sy);
@@ -989,7 +1010,7 @@ export class ChatCards {
     if (!L) return;
     for (const ae of this.autoEls.values()) {
       if (ae.L !== L) { L.el.append(ae.el); ae.L = L; }
-      const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh, near, S, at } = this.spot(f);
+      const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh, near, S, at } = this.spot(ae.el, f, !ae.drawn || st.display === "none");
       st.display = near ? "" : "none";
       if (!near) continue;
       st.transform = at(sx, sy);
@@ -1202,7 +1223,7 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.widgets.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot((where ? where(w.it) : w.it) as BoardWidget);
+      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWidget, w.lv === -1);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
       st.transform = at(sx, sy);
@@ -1368,7 +1389,7 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.wins.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot((where ? where(w.it) : w.it) as BoardWindow);
+      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWindow, w.lv === -1);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
       st.transform = at(sx, sy);
@@ -1561,6 +1582,7 @@ export class ChatCards {
     this.beats ||= window.setInterval(this.beat, BEAT_MS);
     if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
     if (still && this.liveMoved) this.placeLive(true);
+    if (still && this.aim) { this.aim = null; this.early.clear(); }
     if (still && this.L && !same(this.laid, this.V)) {
       // Laid out again for this view: at a new zoom each card in its turn (rezoom); after a pan
       // the layer stays slid where the view went (its cards keep their places in it), and only what came near or went
@@ -1571,16 +1593,19 @@ export class ChatCards {
       this.lastW = this.W; this.lastH = this.H;
       const mid = (c: Card) => { const b = this.box(c.it, this.L!.S); return Math.hypot(b.sx + b.sw / 2 - this.W / 2, b.sy + b.sh / 2 - this.H / 2); };
       // After a pan, a card already in this layer keeps its place; one not yet in it (new) goes in.
-      this.todo = [...this.cards.values()].filter((c) => zoomed || c.L !== this.L || this.box(c.it, this.L!.S).near !== c.near).sort((a, b) => mid(a) - mid(b));
+      this.todo = [...this.cards.values()].filter((c) => zoomed || c.L !== this.L || (c.lv !== -1 && c.S?.z !== this.L!.S.z) || this.box(c.it, this.L!.S).near !== c.near).sort((a, b) => mid(a) - mid(b));
       this.frameBadges(this.needsList());
       this.placeFrames();
       this.wantRipe = true;
     }
     if (still && this.wantRipe) { this.wantRipe = false; this.ripenWins(); }
-    if (still && this.todo.length) {
+    if ((still || this.aim) && this.todo.length) {
       // One card a frame, nearest first; a few more when they are far (only a name), which cost next to nothing.
       for (let n = 0; this.todo.length && n < 4;) { const c = this.todo.shift()!; this.place(c); n += c.lv >= 1 ? 4 : 1; }
       if (!this.todo.length) this.frameBadges(this.needsList());
+    } else if (!still && this.aim) { // what was read meanwhile for what is laid out ahead
+      for (const c of this.dirty) if (this.early.has(c.el)) { this.draw(c); break; }
+      if (this.wDirty && t >= this.wAt + every) { this.wDirty = false; this.wAt = t; for (const w of this.widgets.values()) if (this.early.has(w.el)) this.drawWidget(w); else this.wDirty = true; }
     } else if (still) {
       // New words: one card a frame, each at most `gridCardUpdatesPerSecond` times a second.
       let next = Infinity, writing = 0;
