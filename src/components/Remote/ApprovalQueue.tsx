@@ -147,6 +147,10 @@ export function ApprovalQueue() {
         )}
       </div>
 
+      {queue.length === 1 && reason(first) && (
+        <div data-testid="approval-reason" className="-mt-1 pb-3 pl-16 pr-4 text-[13px] [overflow-wrap:anywhere] narrow:pl-4">{reason(first)}</div>
+      )}
+
       {expanded && (
         <div className="flex flex-col gap-2 px-4 pb-4 coarse:gap-2.5">
           {queue.map((item) => (
@@ -157,7 +161,9 @@ export function ApprovalQueue() {
               <div className="min-w-[14rem] flex-1">
                 <div className="truncate text-[13px] font-semibold">{toolName(item.tool)}{where(item)}</div>
                 {/* The command on its own line, in a box; the countdown below it never truncates. */}
-                <div className="mt-1 truncate rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs">{summarize(item)}</div>
+                {reason(item)
+                  ? <div data-testid="approval-reason" className="mt-0.5 text-[13px] [overflow-wrap:anywhere]">{reason(item)}</div>
+                  : <div className="mt-1 truncate rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs">{summarize(item)}</div>}
                 <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
@@ -213,6 +219,16 @@ function Answer({
   );
 }
 
+/** The sentence a call is asked about with (a place with saved keys, a form about to be sent): shown whole, since this bar can approve it. */
+function reason(item: PendingApproval): string | null {
+  try {
+    const said = JSON.parse(item.arguments)?.submits;
+    return typeof said === "string" ? said : null;
+  } catch {
+    return null;
+  }
+}
+
 /** One line about what the call would do — the file it touches, or the command
  *  it would run. Best-effort: the arguments are the model's JSON and a preview
  *  that cannot be built must not stop the call being answerable. */
@@ -220,7 +236,7 @@ function summarize(item: PendingApproval): string {
   if (item.diff?.path) return item.diff.path;
   try {
     const args = JSON.parse(item.arguments);
-    const first = args?.submits ?? args?.command ?? args?.path ?? args?.url ?? args?.query;
+    const first = args?.command ?? args?.path ?? args?.url ?? args?.query;
     if (typeof first === "string") return first.slice(0, 80);
   } catch {}
   return "no preview";

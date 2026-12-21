@@ -1027,8 +1027,8 @@ function ToolApprovalBanner({
               else gets the intent visual. Raw JSON stays available, one click
               down, for the times the shaped view is not enough. */}
           {typeof parsedArgs?.submits === "string" && (
-            // The agent's browser is about to submit, sign in or pay (docs/BROWSER.md).
-            <p className="mb-2 text-sm font-medium text-[var(--color-text)]" data-testid="browser-submit">
+            // The agent's browser is about to submit, sign in or pay (docs/BROWSER.md), or a tool to open a place with saved keys (docs/SANDBOX.md).
+            <p className="mb-2 text-sm font-medium text-[var(--color-text)] [overflow-wrap:anywhere]" data-testid="browser-submit">
               {parsedArgs.submits}
             </p>
           )}
@@ -1047,7 +1047,7 @@ function ToolApprovalBanner({
                 )}
               </>
             ) : (
-              <IntentVisual name={toolName} args={parsedArgs} />
+              <IntentVisual name={toolName} args={(({ submits: _said, ...rest }) => rest)(parsedArgs ?? {})} />
             )}
           </div>
           {showArgs && (
