@@ -295,14 +295,15 @@ pub fn folder_to_allow(path: &str, home: &Path) -> Option<String> {
 /// How `wsl.exe` is called for a sandboxed run: as root in a private mount
 /// namespace where every Windows drive is an empty tmpfs except the project
 /// (bound back at the same path) and the interop socket is hidden, then back to
-/// the user with no new privileges. `inner` is what runs after, e.g. `["bash"]`.
+/// the user with no new privileges. It sees only its own processes: through another's `/proc/<pid>/root` it
+/// would see the disk as it is. `inner` is what runs after, e.g. `["bash"]`.
 /// Not run anywhere but a Windows machine with WSL2 (see docs/SANDBOX.md).
 ///
 /// Places with saved keys in the Linux home (`secret_places`) are covered too: a
 /// file by an unreadable one, a folder by a read-only one holding only what is
 /// no secret or was allowed.
 pub fn wsl_args(project: Option<&str>, uid: u32, gid: u32, (shut, allow): &(String, String), inner: &[&str]) -> Vec<String> {
-    let mut a: Vec<String> = ["-u", "root", "-e", "unshare", "--mount", "--propagation", "private", "--", "bash", "-c", WSL_SCRIPT, "mz"]
+    let mut a: Vec<String> = ["-u", "root", "-e", "unshare", "--mount", "--propagation", "private", "--pid", "--fork", "--mount-proc", "--", "bash", "-c", WSL_SCRIPT, "mz"]
         .into_iter()
         .map(String::from)
         .collect();
@@ -617,7 +618,8 @@ mod tests {
         assert_eq!(&a[..4], ["-u", "root", "-e", "unshare"]);
         let n = a.len();
         assert_eq!(&a[n - 8..], ["1000", "1001", "/mnt/c/Users/me/app", ".ssh\n.aws", "", "bash", "-c", "ls"]);
-        let script = &a[10];
+        assert!(a[4..10].contains(&"--pid".into()) && a[4..10].contains(&"--mount-proc".into()));
+        let script = &a[13];
         assert!(script.contains("mount -t tmpfs") && script.contains("remount,ro") && script.contains("--no-new-privs"), "{script}");
         assert!(script.contains("/run/WSL"), "interop hidden: {script}");
         let none = wsl_args(None, 1, 2, &shut, &["bash"]);
