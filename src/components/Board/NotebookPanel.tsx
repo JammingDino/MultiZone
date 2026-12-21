@@ -289,7 +289,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
     if (editing.value.trim() === "" || !Number.isFinite(value)) { setError("A reading needs a number."); return; }
     if (editing.time.trim() && ms === null) { setError("Write the time as 1:05 (minutes and seconds)."); return; }
     setError(null);
-    void api.updateNotebookEntry(notebookId, editing.id, { label: editing.label, value, unit: editing.unit, ...(ms !== null ? { ms } : {}) }).then((n) => { setNb(n); setEditing(null); }).catch(fail);
+    void api.updateNotebookEntry(notebookId, editing.id, { label: editing.label, value, unit: editing.unit, ...(ms !== null ? { ms } : { clearMs: true }) }).then((n) => { setNb(n); setEditing(null); }).catch(fail);
   };
   const dropEntry = (e: NotebookEntry) => void api.deleteNotebookEntry(notebookId, e.id).then(setNb).catch(fail);
   const hear = (ms: number) => { const a = player.current; if (!a) return; a.currentTime = ms / 1000; void a.play().catch(() => {}); };
