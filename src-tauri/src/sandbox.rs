@@ -65,22 +65,29 @@ pub fn decide(zone_mode: Option<&str>, app_mode: Option<&str>, run: Run) -> bool
 /// Each chat's latest decision, so a sub-agent, a consult or a usage-limit
 /// continue follows the turn it belongs to. In memory: after a restart they
 /// fall back to the settings.
-fn last() -> &'static Mutex<HashMap<String, bool>> {
-    static LAST: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+fn last() -> &'static Mutex<HashMap<String, (bool, bool)>> {
+    static LAST: OnceLock<Mutex<HashMap<String, (bool, bool)>>> = OnceLock::new();
     LAST.get_or_init(Default::default)
 }
 
-pub fn record(chat_id: &str, on: bool) {
-    last().lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), on);
+/// `forced`: the run's own switch turned it on, whatever the settings say.
+pub fn record(chat_id: &str, on: bool, forced: bool) {
+    last().lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), (on, on && forced));
 }
 
 pub fn last_for(chat_id: &str) -> Option<bool> {
     last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).copied()
 }
 
-/// Whether a sub-agent's turn counts as unattended: a compete candidate or
-/// reviewer always does; any other follows the sandbox of the chat that started it.
-pub async fn inherited(db: &SqlitePool, chat_id: &str) -> bool {
+/// What a turn started by this chat's latest one brings: unattended if that was sandboxed, and sandboxed whatever the
+/// settings say if that was so by its own switch.
+pub fn following(chat_id: &str) -> Run {
+    let (on, forced) = last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).copied().unwrap_or_default();
+    Run { explicit: forced.then_some(true), unattended: on }
+}
+
+/// What a sub-agent's turn takes from the chat that started it. A compete candidate or reviewer always counts as unattended.
+pub async fn inherited(db: &SqlitePool, chat_id: &str) -> Run {
     let row: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT work_dir, parent_chat_id FROM chats WHERE id = ?1")
             .bind(chat_id)
@@ -88,11 +95,9 @@ pub async fn inherited(db: &SqlitePool, chat_id: &str) -> bool {
             .await
             .ok()
             .flatten();
-    match row {
-        Some((Some(_), _)) => true,
-        Some((None, Some(parent))) => last_for(&parent).unwrap_or(false),
-        _ => false,
-    }
+    let Some((work_dir, parent)) = row else { return Run::default() };
+    let from = parent.map(|p| following(&p)).unwrap_or_default();
+    Run { unattended: from.unattended || work_dir.is_some(), ..from }
 }
 
 /// The folders a sandboxed command may write in. Canonical, because Seatbelt

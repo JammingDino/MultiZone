@@ -949,7 +949,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // The shell sandbox, decided per zone: a zone switch can change it.
     let app_mode = app_settings_str(db, "shellSandbox").await;
     let on = crate::sandbox::decide(zone_config.get("shell_sandbox").and_then(Value::as_str), app_mode.as_deref(), sandbox);
-    crate::sandbox::record(chat_id, on);
+    crate::sandbox::record(chat_id, on, sandbox.explicit == Some(true));
     // The run's log says what was fenced.
     if on {
         tracing::info!("shell sandbox on for chat {chat_id}: wrapped {}", crate::sandbox::wrapped_tools().join(", "));
@@ -2953,13 +2953,15 @@ async fn run_participant_turn_inner(
     } = participant;
     let persp = persp_zone_id.as_deref();
     // A sub-agent follows the run that started it; a perspective or consult, its chat's turn.
-    if !sandbox.unattended {
-        sandbox.unattended = if agent_driven {
-            crate::sandbox::inherited(&ctx.db, chat_id).await
-        } else {
-            persp.is_some() && crate::sandbox::last_for(chat_id).unwrap_or(false)
-        };
-    }
+    let from = if agent_driven {
+        crate::sandbox::inherited(&ctx.db, chat_id).await
+    } else if persp.is_some() {
+        crate::sandbox::following(chat_id)
+    } else {
+        Default::default()
+    };
+    sandbox.unattended |= from.unattended;
+    sandbox.explicit = sandbox.explicit.or(from.explicit);
     // The zone failed over on an earlier turn and its provider has not
     // answered a probe since (0.22, `fallback`): start on the fallback rather
     // than pay the dead provider's failure again. The probe brings it back.
