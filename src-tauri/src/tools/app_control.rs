@@ -220,7 +220,7 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     call(ctx, sink, "GET", &normalize(path), None).await
 }
 
-pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<String> {
+pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, alone: bool) -> AppResult<String> {
     let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("").trim().to_uppercase();
     let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
     if path.is_empty() {
@@ -239,7 +239,16 @@ pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: 
     if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, chat_id).await {
         return Ok(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
     }
+    if alone && runs_unfenced(&path) {
+        return Ok(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
+    }
     call(ctx, sink, &method, &path, body).await
+}
+
+/// The user's own terminals: what runs in one is never sandboxed.
+fn runs_unfenced(path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    matches!(path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>()[..], ["api", "chats", _, "terminals"] | ["api", "chats", _, "terminals", _, "input"])
 }
 
 /// Whether this chat is an automation step's chat, or a sub-agent under one. The run row learns its chat only

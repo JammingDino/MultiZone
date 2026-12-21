@@ -1130,7 +1130,7 @@ pub async fn start(
     Ok(v.to_string())
 }
 
-pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, zone_config: &Value) -> AppResult<String> {
     let session = crate::tools::teamwork::session_root(db, chat_id).await?;
     let Some(id) = s(args, "terminal_id") else {
         return Ok(json!({ "error": "terminal_id is required", "error_kind": "invalid_args" }).to_string());
@@ -1139,6 +1139,9 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<St
         Ok(t) => t,
         Err(e) => return Ok(e.to_string()),
     };
+    if crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE && !term.sandboxed {
+        return Ok(json!({ "error": "this terminal runs outside the shell sandbox, and this run's commands are sandboxed: start your own with terminal_start. Nothing was typed.", "error_kind": "denied" }).to_string());
+    }
     let input = args.get("input").and_then(|v| v.as_str()).unwrap_or("");
 
     // The delay is the whole point of the parameter: it lets the program reach the
@@ -1941,7 +1944,7 @@ mod tests {
         let refused = run(prof(&cfg(&[])), touch(&out)).await;
         assert!(!out.join("f.txt").exists(), "{refused}");
         let why = refused["sandbox_blocked"].as_str().expect("a clear message");
-        assert!(why.contains("sandbox-allow") && refused["sandbox_allow_folder"] == out.to_string_lossy().as_ref(), "{refused}");
+        assert!(why.contains("Folders sandboxed commands may write in") && refused["sandbox_allow_folder"] == out.to_string_lossy().as_ref(), "{refused}");
         let allowed = run(prof(&cfg(&[&out])), touch(&out)).await;
         assert!(allowed.get("sandbox_blocked").is_none() && out.join("f.txt").exists(), "{allowed}");
         let free = run(None, touch(&other)).await;

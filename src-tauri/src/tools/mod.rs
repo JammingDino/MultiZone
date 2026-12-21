@@ -871,7 +871,7 @@ async fn dispatch_inner(
         "read_subchat" => subchat::read(args, db, chat_id).await,
         "ask_zone" => ask_zone::run(args, ctx, sink, chat_id, caller_zone_id).await,
         "terminal_start" => terminal::start(args, db, chat_id, project_dir, zone_config).await,
-        "terminal_write" => terminal::write(args, db, chat_id).await,
+        "terminal_write" => terminal::write(args, db, chat_id, zone_config).await,
         "terminal_read" => terminal::read(args, db, chat_id).await,
         "terminal_list" => terminal::list(db, chat_id).await,
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
@@ -895,7 +895,7 @@ async fn dispatch_inner(
             boards::write(&a, db, chat_id, sink.app()).await
         }
         "app_read" => app_control::read(args, ctx, sink).await,
-        "app_control" => app_control::control(args, ctx, sink, chat_id).await,
+        "app_control" => app_control::control(args, ctx, sink, chat_id, crate::key_guard::alone(zone_config)).await,
         n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id, project_dir, caller_zone_id).await,
         "team_status" => teamwork::status(db, chat_id).await,
         "claim_files" | "release_files" => Ok(teamwork::retired_claim()),
