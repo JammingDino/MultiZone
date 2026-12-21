@@ -462,7 +462,7 @@ async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &A
         .map_err(|e| format!("could not start {}: {e}", exe.display()))?;
     // A crash of ours must not leave it behind, least of all a window on the screen.
     crate::util::children::track(child.id());
-    match connect(&mut child, profile, dl_dir, dl, hands).await {
+    match connect(&mut child, exe, profile, dl_dir, dl, hands).await {
         Ok((cdp, port, id)) => Ok((child, cdp, port, id)),
         Err(e) => {
             let _ = child.kill().await;
@@ -471,18 +471,22 @@ async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &A
     }
 }
 
-async fn connect(child: &mut tokio::process::Child, profile: &Path, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(Cdp, u16, String), String> {
+async fn connect(child: &mut tokio::process::Child, exe: &Path, profile: &Path, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(Cdp, u16, String), String> {
     let port_file = profile.join("DevToolsActivePort");
+    let failed = |what: String| {
+        let name = exe.file_name().unwrap_or(exe.as_os_str()).to_string_lossy();
+        format!("{name} {what}. Pick another browser in Settings → Agents → Runs → Agent browser (setting browserPath)")
+    };
     let start = Instant::now();
     let port = loop {
         if let Some(p) = std::fs::read_to_string(&port_file).ok().and_then(|s| s.lines().next()?.trim().parse::<u16>().ok()) {
             break p;
         }
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("the browser exited at start ({status})"));
+            return Err(failed(format!("closed as soon as it was started ({status})")));
         }
         if start.elapsed() > Duration::from_secs(20) {
-            return Err("the browser did not open its DevTools port within 20 s".into());
+            return Err(failed("started but did not answer within 20 s".into()));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
@@ -1719,6 +1723,31 @@ mod tests {
 
     fn button(label: &str) -> Facts {
         Facts { tag: "button".into(), kind: "submit".into(), label: label.into(), submit_control: true, ..Default::default() }
+    }
+
+    #[cfg(unix)]
+    async fn start_error(script: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Stand-in Browser");
+        std::fs::write(&exe, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        launch(&exe, dir.path(), false, dir.path(), &Default::default(), &Default::default()).await.map(|_| ()).unwrap_err()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_browser_that_does_not_start_is_named_with_the_way_out() {
+        let e = start_error("exit 3").await;
+        assert!(e.starts_with("Stand-in Browser closed as soon as it was started") && e.contains("Agent browser"), "{e}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "waits the full 20 s"]
+    async fn a_browser_that_hangs_at_start_is_named_with_the_way_out() {
+        let e = start_error("exec sleep 60").await;
+        assert!(e.starts_with("Stand-in Browser started but did not answer") && e.contains("Agent browser"), "{e}");
     }
 
     #[test]
