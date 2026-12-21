@@ -3,14 +3,15 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, cardTone, chatsByState, goalLayout, goalLines, goalSize, levelOf, onCards, overCards, pictureItems, readingView, stateOf, subState, tailOf, toolTarget } from "../src/lib/gridCards.ts";
+import { READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
 const facts = { exists: true, locked: false, streaming: null, approvals: 0, questions: 0, unseen: false };
 
-test("what a card shows goes by its width on screen, not by the zoom", () => {
-  assert.deepEqual([levelOf(60), levelOf(119), levelOf(120), levelOf(225), levelOf(226), levelOf(900)], [0, 0, 1, 1, 2, 2]);
+test("what a card shows goes by its size on screen, not by the zoom", () => {
+  assert.deepEqual([levelOf(60), levelOf(119), levelOf(120), levelOf(279), levelOf(280), levelOf(900)], [0, 0, 1, 1, 2, 2]);
+  assert.equal(levelOf(600, 100), 1, "a wide low card has no room for the chat");
 });
 
 test("a card says its state in a word, so colour is never the only sign", () => {
@@ -23,8 +24,30 @@ test("a card says its state in a word, so colour is never the only sign", () => 
   assert.equal(stateOf("c", { ...facts, streaming: { content: "hi" } }).word, "Writing");
   assert.equal(stateOf("c", { ...facts, unseen: true }).state, "done");
   assert.equal(stateOf("c", facts).state, "idle");
-  // Each state has its own colours, on light paper and dark.
-  for (const light of [true, false]) assert.equal(new Set(["needs", "Working", "Done · new", "idle"].map((s) => cardTone(s, light).edge)).size, 4);
+  // Every state has a short word for the chip, at any size.
+  assert.deepEqual([["needs", "Needs your answer"], ["working", "Using read file"], ["done", "Done · new"], ["idle", "Idle"], ["private", "Private chat"], ["finished", "✓ Done · 2 tries"]].map((a) => chipWord(...a)), ["Needs you", "Working", "New answer", "Idle", "Private chat", "Done"]);
+  assert.deepEqual(["Needs your OK", "Using read file", "Done · new", "Locked", "Idle"].map(stateOfWord), ["needs", "working", "done", "locked", "idle"]);
+});
+
+test("a card says when its chat last moved on in words that do not go stale", () => {
+  const now = new Date(2026, 11, 21, 9, 30), at = (d, h) => new Date(2026, 11, d, h, 5).getTime();
+  assert.match(whenWord(at(21, 8), now), /8.05/);
+  assert.match(whenWord(at(20, 23), now), /^\D+$/, "yesterday evening is a day, not a time");
+  assert.match(whenWord(at(1, 8), now), /1/);
+});
+
+test("a card's messages are those read for it and those heard of since, once each and in order", () => {
+  const m = (id, createdAt) => ({ id, createdAt }), read = [m("a", 1), m("b", 2)];
+  assert.equal(joinRows(read, undefined), read);
+  assert.equal(joinRows(read, []), read);
+  assert.deepEqual(joinRows(read, [m("b", 2), m("c", 3)]).map((x) => x.id), ["a", "b", "c"]);
+  const live = [m("a", 1), m("b", 2), m("c", 3)];
+  assert.equal(joinRows(read, live), live, "the window's own list when it has them all");
+});
+
+test("the spend widget's line is the last seven days, a day with no spend at nothing", () => {
+  const days = [{ day: "2026-12-01", cost: 9 }, { day: "2026-12-19", cost: 1 }, { day: "2026-12-21", cost: 2 }, { day: "2026-12-21", cost: 0.5 }, { day: "2026-12-20", cost: null }];
+  assert.deepEqual(spendDays(days, new Date(2026, 11, 21)), [0, 0, 0, 0, 1, 0, 2.5]);
 });
 
 test("a card keeps only the end of its chat that fits, laid out as blocks", () => {
@@ -123,7 +146,6 @@ test("a sub-agent's card says its state: finished, failed and waiting by the ite
   assert.deepEqual(subState("working", working), working);
   assert.deepEqual(subState("working", idle), { state: "working", word: "Checking the work" }, "between its turns: the merge and the tests");
   assert.equal(subState("merged", { state: "needs", word: "Needs you" }).state, "needs", "waiting on you comes first");
-  assert.notEqual(cardTone("finished", false).edge, cardTone("working", false).edge);
   assert.equal(toolTarget('{"command":"npm test","timeout":5}'), "npm test");
   assert.equal(toolTarget('{"path":"src/a.ts","content":"x'), "src/a.ts");
   assert.equal(toolTarget('{"conte'), "");

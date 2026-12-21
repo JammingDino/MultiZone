@@ -1,4 +1,4 @@
-import type { BoardChat, BoardItem, BoardWidget, Trigger, TriggerRun, UsageDay, WidgetFilter } from "./types";
+import type { BoardChat, BoardItem, BoardWidget, Message, Trigger, TriggerRun, UsageDay, WidgetFilter } from "./types";
 import { bounds } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
@@ -8,37 +8,33 @@ import { bounds } from "./board.ts";
 export type CardState = "needs" | "working" | "done" | "idle" | "gone" | "locked" | "private" | "finished" | "failed";
 
 export const CARD_RADIUS = 12;
-/** What a card shows by its width on screen (never by the zoom number): name and state; then what it is doing and its
- * last words; then the end of the conversation laid out. */
-export const levelOf = (screenW: number): 0 | 1 | 2 => (screenW < 120 ? 0 : screenW <= 225 ? 1 : 2);
+/** What a card shows by its size on screen (never by the zoom number): name and state; then what it is doing and its last
+ * words; then the chat itself, drawn as in its tab, once there is room to read it. */
+export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (screenW < 120 ? 0 : screenW < 280 || screenH < 150 ? 1 : 2);
 /** However far out, a card that needs you stays this tall on screen, and this wide. */
-export const NEEDS_MIN: [number, number] = [96, 28];
+export const NEEDS_MIN: [number, number] = [96, 40];
 
-export interface Tone { fill: string; edge: string; edgeW: number; text: string; word: string }
-/** The card's colours: plain solid ones (no blur, no glow), so a layer of thirty costs what one does. Idle cards sink into
- * the board, finished ones are lighter until you use them, working ones are teal, one that needs you amber. */
-export function cardTone(state: string, lightPaper: boolean): Tone {
-  const k = state.toLowerCase(), s: CardState = k.startsWith("needs") ? "needs" : k.startsWith("working") || k.startsWith("writing") || k.startsWith("thinking") || k.startsWith("using") ? "working" : k.startsWith("done") || k.startsWith("new") ? "done" : (k as CardState);
-  if (lightPaper) {
-    switch (s) {
-      case "finished": return { fill: "#f6f7f9", edge: "#d3d8df", edgeW: 1, text: "#5b6270", word: "#6b7380" };
-      case "failed": return { fill: "#fff6e5", edge: "#c27c0e", edgeW: 1.5, text: "#1f2328", word: "#8a5100" };
-      case "needs": return { fill: "#fff6e5", edge: "#c27c0e", edgeW: 2, text: "#1f2328", word: "#8a5100" };
-      case "working": return { fill: "#ecf9f6", edge: "#0f9488", edgeW: 2, text: "#1f2328", word: "#0b6b62" };
-      case "done": return { fill: "#ffffff", edge: "#aab1bc", edgeW: 1.5, text: "#1f2328", word: "#3d4450" };
-      case "idle": return { fill: "#f3f4f6", edge: "#d6dae0", edgeW: 1, text: "#3d4450", word: "#5b6270" };
-      default: return { fill: "#f3f4f6", edge: "#c9ced6", edgeW: 1, text: "#5b6270", word: "#5b6270" };
-    }
+/** The state behind a card's word, for a card given only its word (an export that includes the chats). */
+export function stateOfWord(word: string): CardState {
+  const k = word.toLowerCase();
+  return k.startsWith("needs") ? "needs" : /^(working|writing|thinking|using)/.test(k) ? "working" : k.startsWith("done") || k.startsWith("new") ? "done" : k === "locked" ? "locked" : k.includes("deleted") ? "gone" : "idle";
+}
+
+/** A card's state in a word or two for its chip, whatever its size: the colour is never the only sign. */
+export function chipWord(state: CardState, word: string): string {
+  switch (state) {
+    case "needs": return "Needs you";
+    case "working": return "Working";
+    case "done": return "New answer";
+    case "gone": return "Deleted";
+    default: return word.replace(/^✓ /, "").split(" · ")[0]!;
   }
-  switch (s) {
-    case "finished": return { fill: "#181b20", edge: "#2f343d", edgeW: 1, text: "#8b93a0", word: "#7c8592" };
-    case "failed": return { fill: "#2a2114", edge: "#c98d2e", edgeW: 1.5, text: "#f3ecdf", word: "#f0b45a" };
-    case "needs": return { fill: "#2a2114", edge: "#e0a33a", edgeW: 2, text: "#f3ecdf", word: "#f0b45a" };
-    case "working": return { fill: "#13262a", edge: "#2bb3a3", edgeW: 2, text: "#e7eaee", word: "#62d6c6" };
-    case "done": return { fill: "#232830", edge: "#5a6474", edgeW: 1.5, text: "#eef0f3", word: "#c3c9d2" };
-    case "idle": return { fill: "#1a1d23", edge: "#2c313a", edgeW: 1, text: "#aab1bc", word: "#8b93a0" };
-    default: return { fill: "#1a1d23", edge: "#353b45", edgeW: 1, text: "#8b93a0", word: "#8b93a0" };
-  }
+}
+/** When a chat last moved on, as a card has it: the time today, the day this week, else the date. Never "2m ago": a card that
+ * nothing changes is not drawn again, so that would go stale. */
+export function whenWord(at: number, now = new Date()): string {
+  const d = new Date(at), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  return days <= 0 ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : days < 7 ? d.toLocaleDateString([], { weekday: "short" }) : d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
 /** What a card knows of its chat, from the store: enough to say its state in a word. */
@@ -119,6 +115,16 @@ export function tailOf(msgs: { role: string; text: string }[], chars: number): B
     }
   }
   return out.reverse();
+}
+
+/**
+ * A chat's newest messages for its card close up: those read for it (`read`), and those the window heard of since (`live`; for
+ * a chat not opened in it, only what came while it was running). The window's own list as it is when it has them all.
+ */
+export function joinRows(read: Message[], live: Message[] | undefined): Message[] {
+  if (!live?.length) return read;
+  const have = new Set(live.map((m) => m.id)), only = read.filter((m) => !have.has(m.id));
+  return only.length ? [...only, ...live].sort((a, b) => a.createdAt - b.createdAt) : live;
 }
 
 /** The cards that need you, nearest the middle of the view first: where "N need you" goes, in turn. */
@@ -374,6 +380,10 @@ export function spendToday(days: UsageDay[], today: string): { total: number; re
   }
   const zones = [...by].map(([name, cost]) => ({ name, cost })).filter((z) => z.cost > 0).sort((a, b) => b.cost - a.cost).slice(0, 3);
   return { total, requests, priced, zones };
+}
+/** What each of the last `n` days cost, today last, for the widget's little line. */
+export function spendDays(days: UsageDay[], today: Date, n = 7): number[] {
+  return Array.from({ length: n }, (_, i) => { const d = localDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1 - i))); return days.reduce((sum, u) => sum + (u.day === d ? u.cost ?? 0 : 0), 0); });
 }
 /** The local day as the usage history names it (YYYY-MM-DD). */
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

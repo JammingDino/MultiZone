@@ -15,27 +15,27 @@
 // what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
-import { useApp } from "@/store/app";
+import { useApp, type StreamingState } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
-import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
-import { AUTO_HEAD, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, cardTone, charsFor, finishedStatus, goalLayout, goalLines, levelOf, localDay, money, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type Block, type CardState, type WidgetChat } from "@/lib/gridCards";
+import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
+import { AUTO_HEAD, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, charsFor, finishedStatus, goalLayout, goalLines, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
+import { paletteOf, wearTheme } from "@/lib/gridTheme";
+import { reuseRows } from "@/lib/byId";
+import { drawFace, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Face, type WidgetFace } from "./cardFace";
+import { threadIn } from "./CardThread";
 import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 
 type Layer = { el: HTMLDivElement; S: View };
-interface Card {
+interface Card extends Face {
   key: string;
   it: BoardChat;
   z: number;
-  el: HTMLDivElement;
-  title: HTMLSpanElement;
-  word: HTMLDivElement;
-  body: HTMLDivElement;
-  ask: HTMLDivElement;
-  meta: HTMLDivElement;
+  /** Close up: the chat itself, by its own message components (CardThread.tsx). Kept, unseen, while the view is further out. */
+  thread: (ReturnType<typeof threadIn> & { el: HTMLDivElement }) | null;
   L: Layer | null;
   /** -1 not laid out (far off screen), else what its width on screen shows (gridCards levelOf). */
   lv: -1 | 0 | 1 | 2;
@@ -74,7 +74,7 @@ interface Rev extends Box { key: string; kind: ReviewKind; chat: string; goal: s
 /** A review card big enough to answer on: the board puts the chat's own approval, question, review queue or goal card into `body`. */
 export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; body: HTMLDivElement }
 /** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`. */
-interface WidgetEl { key: string; it: BoardWidget; z: number; el: HTMLDivElement; title: HTMLSpanElement; count: HTMLSpanElement; bar: HTMLDivElement | null; list: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1 | 2; sw: number; sh: number; drawn: string }
+interface WidgetEl extends WidgetFace { key: string; it: BoardWidget; z: number; bar: HTMLDivElement | null; L: Layer | null; lv: -1 | 0 | 1 | 2; sw: number; sh: number; drawn: string }
 interface Live { key: string; chat: string; tab?: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string; mounted: boolean; snap?: boolean }
 /** A window over the board (step 7): still, its name and a picture of what it last showed; real, a Live over it. */
 interface WinEl { key: string; it: BoardWindow; z: number; el: HTMLDivElement; title: HTMLSpanElement; sub: HTMLSpanElement; pic: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1; sw: number; sh: number; covered: boolean; drawn: string; shot: number }
@@ -108,6 +108,9 @@ const WINDOW_ICON: Record<string, string> = {
 };
 
 const SETTLE_MS = 100;
+/** How many cards hold their chat's own messages at once. More than this in sight at reading size (a 4K screen of small cards):
+ * the rest show their name, state and last words until there is room. */
+const MAX_THREADS = 40;
 const SEEN_KEY = "multizone.grid.seen";
 let seen: Record<string, number> | null = null;
 const seenOf = (): Record<string, number> => { if (!seen) { try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") ?? {}; } catch { seen = {}; } } return seen!; };
@@ -130,6 +133,26 @@ function tailFor(chat: string, updatedAt: number, then: () => void): api.ChatTai
   const asked = api.getChatTail(chat, TAIL_CHARS).then((tail) => { tails.set(chat, { at: updatedAt, tail }); then(); }, () => { tails.set(chat, { at: updatedAt, tail: t?.tail ?? null }); });
   tails.set(chat, { at: t?.at ?? -1, tail: t?.tail ?? null, asked });
   return t?.tail ?? null;
+}
+
+/** The newest messages of each chat a card shows close up, read once for every board and again when the chat moves on. */
+const newest = new Map<string, { at: number; read: Message[]; asked: boolean; live?: Message[]; out: Message[] }>();
+const newestWatch = new Set<(chat: string) => void>();
+const NEWEST = 60;
+function rowsFor(chat: string, updatedAt: number): Message[] | null {
+  const e = newest.get(chat) ?? { at: -1, read: [], asked: false, out: [] }, live = useApp.getState().messagesByChat[chat];
+  newest.set(chat, e);
+  if (e.at < updatedAt && !e.asked) {
+    e.asked = true;
+    // One long turn can be more messages than that: then all of them, so its steps are counted from the first.
+    api.newestMessages(chat, NEWEST).then((l) => (l.length < NEWEST || l.some((m) => m.role === "user") ? l : api.getMessages(chat))).then((l) => {
+      e.read = reuseRows(e.read, l);
+      const s = useApp.getState();
+      if (l.some((m) => m.toolCalls) && !s.turnChangesByChat[chat]) void s.loadCheckpoints(chat).catch(() => {}); // the files a turn changed are listed under it
+    }, () => {}).finally(() => { e.at = updatedAt; e.asked = false; e.out = []; newestWatch.forEach((f) => f(chat)); });
+  }
+  if (!e.out.length || e.live !== live) { e.live = live; e.out = joinRows(e.read, live); }
+  return e.at < 0 ? null : e.out;
 }
 
 /** How many changes each chat has staged for review (review mode), read once for every board and again when its turn ends. */
@@ -214,20 +237,21 @@ function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerR
 /** The automation as a write to it: the same, so a change on the board changes only what it names. */
 const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled,
   maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
-/** A node's state as a card's colour: working teal, done grey, failed amber, waiting for you amber. */
+/** A node's state as a card's colour: working, finished, failed, or waiting for you. */
 const AUTO_TONE: Record<AutoState, CardState> = { idle: "idle", working: "working", done: "finished", skipped: "finished", failed: "failed", waiting: "needs" };
 const RUN_WORD: Record<string, string> = { running: "Running", waiting: "Waiting for you", done: "Done", failed: "Failed", rejected: "Turned down", skipped: "Skipped", stopped: "Stopped" };
 
 // ── Today's spend (step 7), read once for every board that shows it and again a moment after a chat stops writing ──
-let spend: { day: string; v: ReturnType<typeof spendToday> | null; asked: boolean; stale: boolean } | null = null;
+type Spend = ReturnType<typeof spendToday> & { days: number[] };
+let spend: { day: string; v: Spend | null; asked: boolean; stale: boolean } | null = null;
 const spendWatch = new Set<() => void>();
-function spendNow(): ReturnType<typeof spendToday> | null {
+function spendNow(): Spend | null {
   const day = localDay();
   if (spend && spend.day === day && (!spend.stale || spend.asked)) return spend.v;
   // shortcut: the day turns over only when something else redraws the widget after midnight; add a timer if that matters
   const was = spend?.v ?? null;
   spend = { day, v: was, asked: true, stale: false };
-  api.usageHistory(1).then((h) => { spend = { day, v: spendToday(h.daily, day), asked: false, stale: false }; spendWatch.forEach((f) => f()); }, () => { if (spend) spend.asked = false; });
+  api.usageHistory(7).then((h) => { spend = { day, v: { ...spendToday(h.daily, day), days: spendDays(h.daily, new Date()) }, asked: false, stale: false }; spendWatch.forEach((f) => f()); }, () => { if (spend) spend.asked = false; });
   return was;
 }
 let spendSoon = 0;
@@ -235,16 +259,8 @@ let spendSoon = 0;
 function spendStale() { window.clearTimeout(spendSoon); spendSoon = window.setTimeout(() => { if (spend) { spend.stale = true; spendWatch.forEach((f) => f()); } }, 1500); }
 
 const COARSE = window.matchMedia("(pointer: coarse)");
-/** Each widget's mark in its head (paths in a 16 px box): a list, a bell, a coin, a flag. */
-const WIDGET_ICON: Record<string, string> = {
-  chats: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>',
-  needs: '<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3z"/><path d="M6.8 14.2a1.4 1.4 0 0 0 2.4 0"/>',
-  spend: '<circle cx="8" cy="8" r="5.8"/><path d="M9.8 6.2c-.3-.6-1-1-1.8-1-1 0-1.8.6-1.8 1.4 0 1.9 3.7 1 3.7 2.9 0 .8-.8 1.4-1.9 1.4-.8 0-1.6-.4-1.9-1M8 4v1.2M8 10.9V12"/>',
-  "goals-week": '<path d="M3 13V8M8 13V3M13 13V6"/>',
-  goal: '<path d="M3.5 14V2.5M3.5 3h8l-1.6 2.6L11.5 8.2h-8"/>',
-};
+const OPEN_ICON = mark('<path d="M6 3h7v7M13 3 4 12"/>');
 const same = (a: View | null, b: View | null) => !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z;
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
 /** Whether something from `t` up to `stop` would scroll by `dy` (so the wheel is its, not the board's). */
 function scrolls(t: EventTarget | null, stop: HTMLElement, dy: number): boolean {
@@ -275,7 +291,6 @@ export class ChatCards {
   private dirty = new Set<Card>();
   private raf = 0; private timer = 0;
   private asleep = false;
-  private light = false;
   private listN = -1;
   private badges: HTMLDivElement[] = [];
   private unsub: Array<() => void> = [];
@@ -347,6 +362,11 @@ export class ChatCards {
     const onStaged = () => { this.revSig = ""; this.changed(); };
     stagedWatch.add(onStaged);
     this.unsub.push(() => stagedWatch.delete(onStaged));
+    const onRows = (chat: string) => { for (const c of this.cards.values()) if (c.it.chat === chat) { c.want = true; this.dirty.add(c); } this.kick(); };
+    newestWatch.add(onRows);
+    this.unsub.push(() => newestWatch.delete(onRows));
+    wearTheme(paletteOf(useApp.getState().theme));
+    this.unsub.push(useApp.subscribe((s, p) => { if (s.theme !== p.theme) wearTheme(paletteOf(s.theme)); }));
     this.unsub.push(useApp.subscribe((s, p) => {
       if (s.streamingByChat !== p.streamingByChat || s.pendingApprovalByChat !== p.pendingApprovalByChat || s.questionsByChat !== p.questionsByChat || s.chats !== p.chats) this.changed();
       if (s.activeChatId !== p.activeChatId && s.activeChatId && this.has(s.activeChatId)) { markSeen(s.activeChatId); this.changed(); }
@@ -387,9 +407,8 @@ export class ChatCards {
   private has(chat: string) { for (const c of this.cards.values()) if (c.it.chat === chat) return true; return false; }
 
   /** Called with every board frame: the page's items and the view. Cheap when nothing of the cards changed. */
-  sync(items: BoardItem[], v: View, W: number, H: number, lightPaper: boolean, where?: (it: BoardItem) => BoardItem) {
+  sync(items: BoardItem[], v: View, W: number, H: number, where?: (it: BoardItem) => BoardItem) {
     if (this.asleep) return;
-    if (lightPaper !== this.light) { this.light = lightPaper; for (const c of this.cards.values()) { c.drawn = ""; this.tone(c); } }
     if (W !== this.W || H !== this.H) { this.W = W; this.H = H; this.moved = performance.now(); this.kick(); }
     if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
     if (items !== this.items) this.setItems(items);
@@ -434,6 +453,7 @@ export class ChatCards {
     this.revs.clear();
     this.live = []; this.entered = null;
     cancelAnimationFrame(this.raf); window.clearTimeout(this.timer);
+    for (const c of this.cards.values()) this.dropThread(c);
     this.host.replaceChildren();
     this.cards.clear();
   }
@@ -515,7 +535,7 @@ export class ChatCards {
       if (c.z !== z) { c.z = z; c.el.style.zIndex = String(z); }
       if (geo) { if (++moved <= 3 && this.L) this.place(c); else if (!this.todo.includes(c)) this.todo.push(c); }
     });
-    for (const [k, c] of this.cards) if (!keep.has(k)) { c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
+    for (const [k, c] of this.cards) if (!keep.has(k)) { this.dropThread(c); c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
     for (const [k, g] of this.goalEls) if (!keepG.has(k)) { g.el.remove(); this.goalEls.delete(k); }
     for (const [k, a] of this.autoEls) if (!keepA.has(k)) { a.el.remove(); this.autoEls.delete(k); }
     for (const [k, w] of this.widgets) if (!keepW.has(k)) { w.el.remove(); this.widgets.delete(k); }
@@ -543,16 +563,13 @@ export class ChatCards {
   }
 
   private make(key: string, it: BoardChat, z: number): Card {
-    const e = el("div", "mz-gc");
+    const f = makeFace(), e = f.el, open = el("button", "mz-gc-open");
     e.style.zIndex = String(z);
-    const head = el("div", "mz-gc-head"), dot = el("span", "mz-gc-dot"), title = el("span", "mz-gc-title"), open = el("button", "mz-gc-open");
     open.type = "button"; open.title = "Open this chat"; open.setAttribute("aria-label", "Open this chat");
-    open.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    open.innerHTML = OPEN_ICON;
     open.addEventListener("click", (ev) => { ev.stopPropagation(); if (it.chat) { markSeen(c.it.chat); this.opts.open(c.it.chat); } });
-    head.append(dot, title, open);
-    const word = el("div", "mz-gc-word"), meta = el("div", "mz-gc-meta"), body = el("div", "mz-gc-body"), ask = el("div", "mz-gc-ask");
-    e.append(head, word, meta, body, ask);
-    const c: Card = { key, it, z, el: e, title, word, meta, body, ask, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false, named: "" };
+    f.head.append(open);
+    const c: Card = { ...f, key, it, z, thread: null, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false, named: "" };
     e.dataset.chat = it.chat ? "1" : "";
     this.tone(c); // its colours from the start: a card that stays idle never changes state
     return c;
@@ -600,18 +617,15 @@ export class ChatCards {
     s.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
     s.width = `${Math.round(sw)}px`; s.height = `${Math.round(sh)}px`;
     s.borderRadius = `${Math.min(CARD_RADIUS * L.S.z, sw / 4, sh / 4).toFixed(1)}px`; // the box drawn under it has the same corners at every zoom
-    const lv = levelOf(sw), bigger = Math.abs(sw - t.sw) > 8 || Math.abs(sh - t.sh) > 8;
+    const lv = levelOf(sw, sh), bigger = Math.abs(sw - t.sw) > 8 || Math.abs(sh - t.sh) > 8;
     t.sw = sw; t.sh = sh;
+    t.el.dataset.room = sw < 56 || sh < 34 ? "0" : sh < 62 ? "1" : "2"; // far out: only its state's mark; its name in a line; in two
     if (lv !== t.lv) { t.lv = lv; t.el.dataset.lv = String(lv); t.want = true; }
     if (t.want || bigger) this.draw(t);
     this.probe.changed = true; this.probe.layouts++;
   }
 
-  private tone(c: Card) {
-    const k = cardTone(c.state, this.light), s = c.el.style;
-    s.setProperty("--gc-fill", k.fill); s.setProperty("--gc-edge", k.edge); s.setProperty("--gc-edge-w", `${k.edgeW}px`); s.setProperty("--gc-text", k.text); s.setProperty("--gc-word", k.word);
-    c.el.dataset.state = c.state;
-  }
+  private tone(c: Card) { c.el.dataset.state = c.el.dataset.tone = c.state; }
 
   /** The store moved on: each card whose chat changed is drawn again, within its rate. */
   private changed() {
@@ -683,7 +697,7 @@ export class ChatCards {
       for (const card of g?.cards ?? []) if (cardOpen(card)) { wants.push({ key: `g|${card.id}`, kind: "goal", chat: "", goal: ge.it.goal, card, of: ge.it, n: 1 }); titles.set(card.id, card.title); }
     }
     const nameOf = (w: (typeof wants)[number]) => titles.get(w.card?.id ?? w.chat) ?? "";
-    const sig = `${this.light}|` + wants.map((w) => `${w.key}/${w.n}/${w.of.x},${w.of.y},${w.of.w},${w.of.h}/${nameOf(w)}/${w.card ? `${w.card.rating}${w.card.ticked}${w.card.comment}` : ""}`).join("|");
+    const sig = wants.map((w) => `${w.key}/${w.n}/${w.of.x},${w.of.y},${w.of.w},${w.of.h}/${nameOf(w)}/${w.card ? `${w.card.rating}${w.card.ticked}${w.card.comment}` : ""}`).join("|");
     if (sig === this.revSig) return;
     this.revSig = sig;
     const blocks = (this.items ?? []).filter((it): it is BoardItem & Box => it.t === "chat" || it.t === "goal");
@@ -697,16 +711,10 @@ export class ChatCards {
       if (r.title.textContent !== title) r.title.textContent = title;
       if (r.word.textContent !== word) { r.word.textContent = word; }
       r.el.setAttribute("aria-label", `${word}: ${title}`);
-      this.toneRev(r);
     });
     for (const [k, r] of this.revs) if (!keep.has(k)) { r.el.remove(); this.revs.delete(k); }
     this.placeReviews();
     this.emitReviews();
-  }
-
-  private toneRev(r: Rev) {
-    const k = cardTone("needs", this.light), st = r.el.style;
-    st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
   }
 
   private makeRev(key: string, kind: ReviewKind, chat: string, goal: string): Rev {
@@ -714,11 +722,11 @@ export class ChatCards {
     const open = el("button", "mz-gc-open"); open.type = "button";
     const label = kind === "goal" ? "Open the goal" : "Open this chat";
     open.title = label; open.setAttribute("aria-label", label);
-    open.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    open.innerHTML = OPEN_ICON;
     open.addEventListener("click", (ev) => { ev.stopPropagation(); if (kind === "goal") openGoals(goal); else { markSeen(chat); this.opts.open(chat); } });
     head.append(dot, title, word, open);
     e.append(head, body);
-    e.dataset.kind = kind;
+    e.dataset.kind = kind; e.dataset.tone = "needs";
     e.style.display = "none"; // until it is placed near the view
     e.setAttribute("role", "region");
     const r: Rev = { key, kind, chat, goal, card: null, of: null as unknown as BoardItem & Box, n: 0, x: 0, y: 0, w: 0, h: 0, el: e, title, word, body, L: null, lv: -1 };
@@ -759,10 +767,11 @@ export class ChatCards {
   private emitReviews() { this.opts.reviews?.([...this.revs.values()].filter((r) => r.lv === 1).map((r) => ({ key: r.key, kind: r.kind, chat: r.chat, goal: r.goal, card: r.card, body: r.body }))); }
 
   /** What a card's words would be drawn from now; the same as last time draws nothing. */
-  private sigOf(c: Card, row: { title: string; updatedAt: number } | undefined, st: { content: string; runningTool: string | null } | null): string {
+  private sigOf(c: Card, row: Chat | undefined, st: StreamingState | null): string {
     const s = useApp.getState(), chat = c.it.chat;
     const sub = c.it.sub, k = sub ? `${sub.status ?? "lead"}/${sub.attempts ?? 0}/${(sub.spent ?? 0).toFixed(2)}/${sub.title ?? ""}` : "";
-    return `${k}|${c.state}|${c.lv}|${row?.title ?? ""}|${row?.updatedAt ?? 0}|${c.lv > 0 && st ? st.content.length + "/" + (st.runningTool ?? "") : ""}|${s.pendingApprovalByChat[chat]?.length ?? 0}/${staged.get(chat)?.n ?? 0}|${s.questionsByChat[chat]?.[0]?.id ?? ""}`;
+    const lanes = c.lv === 2 ? Object.values(s.perspectiveStreamsByChat[chat] ?? {}) : [], live = c.lv === 2 ? [st, ...lanes].map((x) => (x ? `${x.content.length}/${x.reasoning.length}/${x.phase}/${x.runningTool ?? ""}/${x.pendingTools.reduce((n, t) => n + 1 + t.args.length, 0)}` : "")).join() + `/${s.messagesByChat[chat]?.length ?? 0}` : "";
+    return `${k}|${c.state}|${c.lv}|${row?.title ?? ""}|${row?.updatedAt ?? 0}|${row?.zoneId ?? ""}|${c.lv > 0 && st ? st.content.length + "/" + (st.runningTool ?? "") : ""}|${live}|${s.pendingApprovalByChat[chat]?.length ?? 0}/${staged.get(chat)?.n ?? 0}|${s.questionsByChat[chat]?.[0]?.id ?? ""}`;
   }
 
   /** Puts the card's words in: its name and state, and as its width allows, what it is doing and the end of the chat. */
@@ -775,44 +784,71 @@ export class ChatCards {
     const said = stateOf(chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: st, approvals: c.state === "needs" ? yesOf(chat) : 0, questions: c.state === "needs" ? s.questionsByChat[chat]?.length ?? 0 : 0, unseen: c.state === "done" });
     const sub = c.it.sub, { word } = sub?.status ? subState(sub.status, said, sub.note) : said;
     const away = c.state === "gone" && this.away; // a board from the computer, on a phone working on its own
-    c.title.textContent = !chat ? "Private chat" : sub?.title || row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
-    c.word.textContent = away ? "On your computer" : word;
+    const title = !chat ? "Private chat" : sub?.title || row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
+    const words = c.lv > 0 && !!row && (c.state === "working" || c.state === "needs" || c.state === "done" || c.state === "idle" || c.state === "failed");
+    // Close up it is the chat itself; where that can't be (too many in sight), or further out, its last words.
+    const deep = words && c.lv === 2 && this.drawThread(c, row, st);
+    if (!words) this.dropThread(c); // locked, deleted, finished: nothing of it stays on the page
+    const lv = c.lv === 2 && words && !deep ? 1 : c.lv;
+    c.el.dataset.lv = String(lv);
+    const what = c.state === "needs" ? this.asks(chat) : "";
     // A goal's card: whose it is, its tries and what it has cost.
     const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
-    if (c.meta.textContent !== meta) c.meta.textContent = meta;
     if (sub) c.el.dataset.sub = sub.item ? "item" : "lead";
-    c.el.setAttribute("aria-label", `${c.title.textContent}: ${word}${meta ? `, ${meta}` : ""}`);
-    const words = c.lv > 0 && (c.state === "working" || c.state === "needs" || c.state === "done" || c.state === "idle" || c.state === "failed");
-    let blocks: Block[] = [];
-    if (words && row) {
+    drawFace(c, lv, { title, state: c.state, word: away ? "On your computer" : word, zone: c.state === "locked" ? null : s.zones.find((z) => z.id === row?.zoneId)?.accentColor, at: c.state === "locked" || c.state === "gone" ? 0 : row?.updatedAt,
+      line: lv === 1 ? what || (c.state === "working" ? word : "") : "", meta });
+    c.el.setAttribute("aria-label", `${title}: ${word}${meta ? `, ${meta}` : ""}`);
+    let last: HTMLElement[] = [];
+    if (words && !deep) {
       const tail = tailFor(chat, row.updatedAt, () => { c.want = true; this.dirty.add(c); this.kick(); });
-      const msgs = (tail?.messages ?? []).map((m) => ({ role: m.role, text: m.text }));
-      const now = st?.content ?? c.last;
+      const msgs = (tail?.messages ?? []).map((m) => ({ role: m.role, text: m.text })), now = st?.content ?? c.last;
       if (now) msgs.push({ role: "assistant", text: now });
-      blocks = tailOf(msgs, c.lv === 1 ? Math.max(60, Math.round((c.sw - 28) / 6.5) * 2) : charsFor(c.sw, c.sh - (c.state === "needs" || c.state === "failed" ? 90 : 0) - (sub ? 18 : 0)));
+      last = tailOf(msgs, charsFor(c.sw, c.sh - (sub ? 18 : 0) - 24)).map((b) => el("div", `mz-gc-${b.k}`, b.s));
     }
-    c.body.replaceChildren(...blocks.map((b) => el(b.k === "code" ? "pre" : "div", `mz-gc-${b.k}`, b.s)));
-    this.drawAsk(c);
+    c.body.replaceChildren(...last);
+    this.drawAsk(c, lv === 2 ? what : "");
     this.probe.changed = true; this.probe.updates++;
   }
 
-  /** Answering on the card: the same buttons as in the chat. Only a press answers (a click, a tap, Tab and Enter). */
-  private drawAsk(c: Card) {
-    const s = useApp.getState(), chat = c.it.chat;
+  /** What chat `chat` waits for, in a line; it is answered on its review card beside it, with the chat's own buttons (step 5). */
+  private asks(chat: string): string {
+    const s = useApp.getState(), a = s.pendingApprovalByChat[chat]?.[0], q = s.questionsByChat[chat]?.[0], ch = staged.get(chat)?.n ?? 0;
+    return a ? approvalLine(a.name, a.arguments) : q ? (q.questions.length === 1 ? q.questions[0]!.question : `${q.questions.length} questions`) : ch ? reviewWord("changes", ch) : "";
+  }
+
+  /** Close up: the end of the chat in its own message components. False when there is no room for one more (MAX_THREADS). */
+  private drawThread(c: Card, row: Chat, st: StreamingState | null): boolean {
+    if (!c.thread) {
+      const on = [...this.cards.values()].filter((x) => x.thread);
+      if (on.length >= MAX_THREADS) {
+        const spare = on.filter((x) => x.lv !== 2 || !this.box(x.it, this.L!.S).seen).sort((a, b) => a.at - b.at)[0];
+        if (!spare) return false;
+        this.dropThread(spare);
+      }
+      const e = el("div", "mz-gc-thread");
+      e.inert = true; // to look at: the card is clicked into to use it
+      c.ask.before(e);
+      c.thread = { ...threadIn(e), el: e };
+    }
+    const rows = rowsFor(row.id, row.updatedAt);
+    // Nothing read yet: its room stays empty for a moment rather than showing words that then change.
+    if (rows) c.thread.draw({ chatId: row.id, rows, streaming: st ?? undefined, lanes: useApp.getState().perspectiveStreamsByChat[row.id], w: c.sw, h: c.sh, at: Date.now() });
+    return true;
+  }
+  private dropThread(c: Card) {
+    if (!c.thread) return;
+    c.thread.drop(); c.thread.el.remove(); c.thread = null;
+  }
+
+  /** Under the chat close up, what it waits for; on a sub-agent's card that couldn't finish, why, and Retry. */
+  private drawAsk(c: Card, what: string) {
     const sub = c.it.sub;
-    if (c.state === "failed" && sub?.item && c.lv >= 1) { // a sub-agent that couldn't finish: why, and Retry
+    if (c.state === "failed" && sub?.item && c.lv >= 1) {
       const b = el("button", "mz-gc-btn yes", "Retry"); b.type = "button";
       b.addEventListener("click", (ev) => { ev.stopPropagation(); b.disabled = true; api.retryGoalItem(sub.goal, sub.item!).catch((e) => { b.disabled = false; b.title = String(e instanceof Error ? e.message : e); }); });
       const row = el("div", "mz-gc-btns"); row.append(b);
       c.ask.replaceChildren(...(sub.note ? [el("div", "mz-gc-what", sub.note.split("\n")[0]!)] : []), row);
-      return;
-    }
-    if (c.state !== "needs" || c.lv < 1) { if (c.ask.childElementCount) c.ask.replaceChildren(); return; }
-    // What it waits for, in a line; it is answered on its review card beside it, with the chat's own buttons (step 5).
-    const a = s.pendingApprovalByChat[chat]?.[0], q = s.questionsByChat[chat]?.[0];
-    const ch = staged.get(chat)?.n ?? 0;
-    const what = a ? approvalLine(a.name, a.arguments) : q ? (q.questions.length === 1 ? q.questions[0]!.question : `${q.questions.length} questions`) : ch ? reviewWord("changes", ch) : "";
-    c.ask.replaceChildren(...(what ? [el("div", "mz-gc-what", what)] : []));
+    } else c.ask.replaceChildren(...(what ? [el("div", "mz-gc-what", what)] : []));
   }
 
   /** Three or more that need you in one frame: a count on the frame. */
@@ -823,7 +859,7 @@ export class ChatCards {
       if (f.t !== "frame") continue;
       const n = needing.filter((c) => c.x >= f.x && c.y >= f.y && c.x + c.w <= f.x + f.w && c.y + c.h <= f.y + f.h).length;
       if (n < 3) continue;
-      const b = el("div", "mz-gc-count", `${n} need you`), S = this.L.S;
+      const b = el("div", "mz-gc-count", `${n} need you`), S = this.L.S; b.dataset.tone = "needs";
       b.style.transform = `translate(${Math.round(S.x + (f.x + f.w) * S.z)}px,${Math.round(S.y + f.y * S.z - 26)}px) translateX(-100%)`;
       this.L.el.append(b); this.badges.push(b);
     }
@@ -844,7 +880,7 @@ export class ChatCards {
       if (!near) continue;
       st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
-      const sig = `${goalVer}|${Math.round(sw)}|${Math.round(sh)}|${this.light}`;
+      const sig = `${goalVer}|${Math.round(sw)}|${Math.round(sh)}`;
       if (sig !== ge.drawn) { ge.drawn = sig; this.drawGoal(ge, S.z); }
       this.probe.changed = true;
     }
@@ -853,7 +889,6 @@ export class ChatCards {
   private drawGoal(ge: GoalEl, z: number) {
     const f = ge.it, { g, gone } = goalFor(f.goal), e = ge.el;
     e.replaceChildren();
-    e.dataset.light = this.light ? "1" : "0";
     const hh = GOAL_HEAD * z, fs = Math.max(11, Math.min(24, hh * 0.3));
     const head = el("div", "mz-goal-head");
     head.style.height = `${hh}px`; head.style.fontSize = `${fs.toFixed(1)}px`;
@@ -922,7 +957,7 @@ export class ChatCards {
       if (!near) continue;
       st.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
-      const sig = `${autoVer}|${Math.round(sw)}|${Math.round(sh)}|${this.light}|${ae.run}|${ae.edit}`;
+      const sig = `${autoVer}|${Math.round(sw)}|${Math.round(sh)}|${ae.run}|${ae.edit}`;
       if (sig !== ae.drawn && !(ae.edit && ae.el.contains(document.activeElement))) { ae.drawn = sig; this.drawAuto(ae, f, S.z); } // never under the typing
       this.probe.changed = true;
     }
@@ -931,7 +966,6 @@ export class ChatCards {
   private drawAuto(ae: AutoEl, f: BoardAuto, z: number) {
     const { t, gone, runs } = this.away ? { t: null, gone: true, runs: [] } : autoFor(f.trigger), e = ae.el;
     e.replaceChildren();
-    e.dataset.light = this.light ? "1" : "0";
     const hh = AUTO_HEAD * z, fs = Math.max(11, Math.min(24, hh * 0.32));
     const head = el("div", "mz-goal-head");
     head.style.height = `${hh}px`; head.style.fontSize = `${fs.toFixed(1)}px`;
@@ -991,9 +1025,7 @@ export class ChatCards {
       const b = boxes[k]!, s = states[n.key]!, sw = b.w * z, sh = b.h * z;
       const box = el("div", "mz-gc mz-an");
       Object.assign(box.style, { transform: `translate(${Math.round((b.x - f.x) * z)}px,${Math.round((b.y - f.y) * z)}px)`, width: `${Math.round(sw)}px`, height: `${Math.round(sh)}px`, borderRadius: `${Math.min(CARD_RADIUS * z, sw / 4, sh / 4).toFixed(1)}px` });
-      const tone = cardTone(AUTO_TONE[s.state], this.light), st = box.style;
-      st.setProperty("--gc-fill", tone.fill); st.setProperty("--gc-edge", tone.edge); st.setProperty("--gc-edge-w", `${tone.edgeW}px`); st.setProperty("--gc-text", tone.text); st.setProperty("--gc-word", tone.word);
-      box.dataset.state = AUTO_TONE[s.state]; box.dataset.kind = n.kind; box.dataset.node = n.key;
+      box.dataset.state = box.dataset.tone = AUTO_TONE[s.state]; box.dataset.kind = n.kind; box.dataset.node = n.key;
       const lv = sw < 110 || sh < 40 ? 0 : sw < 200 || sh < 110 ? 1 : 2;
       box.dataset.lv = String(lv);
       const zone = n.zoneId ? zones.find((x) => x.id === n.zoneId)?.name ?? "A deleted zone" : "";
@@ -1117,17 +1149,14 @@ export class ChatCards {
   }
 
   private makeWidget(key: string, it: BoardWidget, z: number): WidgetEl {
-    const e = el("div", "mz-gc mz-wg"), head = el("div", "mz-gc-head"), icon = el("span", "mz-wg-icon"), title = el("span", "mz-gc-title"), count = el("span", "mz-wg-count"), list = el("div", "mz-wg-list");
-    icon.setAttribute("aria-hidden", "true");
-    head.append(icon, title, count);
-    e.append(head, list);
+    const f = makeWidgetFace(), e = f.el;
     e.style.zIndex = String(z);
     e.style.display = "none"; // until it is placed near the view
     e.setAttribute("role", "region");
     // The wheel moves the board (a widget lists only what fits); two fingers too, never the page.
     e.addEventListener("wheel", (ev) => { ev.preventDefault(); this.opts.wheel?.(ev); }, { passive: false });
     for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) e.addEventListener(t, this.twoFingers, { passive: false });
-    return { key, it, z, el: e, title, count, bar: null, list, L: null, lv: -1, sw: 0, sh: 0, drawn: "" };
+    return { ...f, key, it, z, bar: null, L: null, lv: -1, sw: 0, sh: 0, drawn: "" };
   }
 
   /** Each widget over the board in the current layer; drawn again when its size on screen changed much. */
@@ -1163,8 +1192,9 @@ export class ChatCards {
   private drawWidget(w: WidgetEl) {
     const s = useApp.getState(), f = w.it.filter ?? {}, kind = w.it.kind;
     const names = { zone: s.zones.find((z) => z.id === f.zone)?.name, project: s.projects.find((p) => p.id === f.project)?.name, goal: "" };
-    type Row = { chat: string; title: string; word: string; state: string };
-    let rows: Row[] = [], count = "", tone = "done", lines: string[] = [], bar = -1, empty = "";
+    type Row = { chat: string; title: string; word: string; state: CardState };
+    let rows: Row[] = [], count = "", lines: string[] = [], steps: { done: number; working: number; of: number } | undefined, days: number[] | undefined, empty = "";
+    let tone: CardState = "done";
     const away = this.away && kind !== "spend";
     if (away) empty = "On your computer";
     else if (kind === "chats" || kind === "needs") {
@@ -1179,7 +1209,8 @@ export class ChatCards {
       empty = kind === "needs" ? "Nothing needs you" : f.q || f.zone || f.project || f.state ? "No chats like that" : "No chats yet";
     } else if (kind === "spend") {
       const v = spendNow();
-      lines = v ? [v.priced ? money(v.total) : "$0.00", `${v.requests} request${v.requests === 1 ? "" : "s"} today${v.requests && !v.priced ? ", not priced" : ""}`, ...v.zones.map((z) => `${z.name}\t${money(z.cost)}`)] : ["…", "Reading today's use"];
+      lines = v ? [v.priced ? money(v.total) : "$0.00", `${v.requests} request${v.requests === 1 ? "" : "s"} today${v.requests && !v.priced ? ", not priced" : ""}`, ...(v.priced && v.days.at(-2)! > 0 ? [`${money(Math.abs(v.total - v.days.at(-2)!))} ${v.total < v.days.at(-2)! ? "less" : "more"} than yesterday`] : []), ...v.zones.map((z) => `${z.name}\t${money(z.cost)}`)] : ["…", "Reading today's use"];
+      days = v?.days;
     } else if (kind === "goals-week") {
       const v = weekFor(f.goal ?? "");
       if (!v) empty = "Reading the week…";
@@ -1194,7 +1225,7 @@ export class ChatCards {
       if (!g) empty = gone ? (f.goal ? "This goal was deleted" : "No goal picked") : "Reading the goal…";
       else {
         const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.items.filter((i) => i.status === "working").length;
-        bar = n ? inn / n : g.status === "done" ? 1 : 0;
+        steps = { done: inn, working: g.status === "running" ? working : 0, of: n };
         count = n ? `${inn} of ${n}` : "";
         tone = g.status === "running" && working ? "working" : g.cards.some(cardOpen) ? "needs" : g.status === "done" ? "finished" : "done";
         lines = [g.status === "running" && working ? `${working} working` : STATUS_LABEL[g.status] ?? g.status, `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`];
@@ -1204,33 +1235,13 @@ export class ChatCards {
     const title = widgetTitle(w.it, names);
     const rowPx = COARSE.matches ? 40 : 30, room = Math.max(1, Math.floor((w.sh - 46 - (kind === "chats" && w.lv === 2 ? (COARSE.matches ? 82 : 66) : 0)) / rowPx)); // rows as tall on screen at any zoom
     const shown = w.lv === 0 ? [] : rows.slice(0, rows.length <= room ? rows.length : Math.max(1, room - 1)); // the last place says how many more
-    const sig = JSON.stringify([w.lv, Math.round(w.sw / 8), Math.round(w.sh / 8), this.light, title, count, tone, lines, bar, empty, shown, rows.length, f]);
+    const sig = JSON.stringify([w.lv, Math.round(w.sw / 8), Math.round(w.sh / 8), title, count, tone, lines, steps, days, empty, shown, rows.length, f]);
     if (sig === w.drawn) return;
     w.drawn = sig;
-    const k = cardTone(tone, this.light), st = w.el.style;
-    st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
-    if (w.el.dataset.kind !== kind) { w.el.dataset.kind = kind; (w.el.querySelector(".mz-wg-icon") as HTMLElement).innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${WIDGET_ICON[kind] ?? WIDGET_ICON.chats}</svg>`; }
-    w.el.dataset.tone = tone;
-    if (w.title.textContent !== title) w.title.textContent = title;
-    if (w.count.textContent !== count) w.count.textContent = count;
-    w.el.setAttribute("aria-label", `${title}${count ? `: ${count}` : ""}`);
     if (kind === "chats" && w.lv === 2) this.filterBar(w); else if (w.bar) { w.bar.remove(); w.bar = null; }
-    const out: HTMLElement[] = [];
-    for (const r of shown) {
-      const b = el("button", "mz-wg-row"); b.type = "button";
-      const dot = el("span", "mz-gc-dot"); dot.style.background = r.state === "idle" ? "transparent" : cardTone(r.state, this.light).word; if (r.state === "idle") dot.style.boxShadow = `inset 0 0 0 1.5px ${cardTone("idle", this.light).word}`;
-      b.append(dot, el("span", "mz-wg-name", r.title), el("span", "mz-wg-word", r.word));
-      b.dataset.state = r.state;
-      b.title = `Open "${r.title}"`;
-      b.addEventListener("click", (ev) => { ev.stopPropagation(); markSeen(r.chat); this.opts.open(r.chat); });
-      out.push(b);
-    }
-    if (rows.length > shown.length && w.lv > 0) out.push(el("div", "mz-wg-more", `${rows.length - shown.length} more`));
-    if (bar >= 0) { const t = el("div", "mz-wg-bar"), fill = el("div", "mz-wg-fill"); fill.style.width = `${Math.round(bar * 100)}%`; t.append(fill); t.setAttribute("role", "progressbar"); t.setAttribute("aria-valuenow", String(Math.round(bar * 100))); out.push(t); }
-    if (lines.length && w.lv > 0) lines.forEach((l, i) => { const [a, b] = l.split("\t"); const d = el("div", i === 0 && kind === "spend" ? "mz-wg-big" : "mz-wg-line", a); if (b) d.append(el("span", "mz-wg-num", b)); out.push(d); });
-    if (kind === "goal" && f.goal && w.lv > 0 && !away) { const o = el("button", "mz-gc-btn", "Open goal"); o.type = "button"; o.addEventListener("click", (ev) => { ev.stopPropagation(); openGoals(f.goal!); }); out.push(o); }
-    if (!rows.length && empty && w.lv > 0) out.push(el("div", "mz-wg-empty", empty));
-    w.list.replaceChildren(...out);
+    let foot: HTMLButtonElement | undefined;
+    if (kind === "goal" && f.goal && !away) { foot = el("button", "mz-gc-btn", "Open goal"); foot.type = "button"; foot.addEventListener("click", (ev) => { ev.stopPropagation(); openGoals(f.goal!); }); }
+    drawWidgetFace(w, w.lv, { kind, title, count, tone, rows: shown.map((r) => ({ ...r, open: () => { markSeen(r.chat); this.opts.open(r.chat); } })), more: w.lv > 0 ? rows.length - shown.length : 0, lines, days, steps, empty }, foot);
     this.probe.changed = true; this.probe.updates++;
   }
 
@@ -1291,7 +1302,7 @@ export class ChatCards {
     const e = el("div", "mz-gc mz-wn"), head = el("div", "mz-gc-head"), icon = el("span", "mz-wg-icon"), title = el("span", "mz-gc-title"), sub = el("span", "mz-wn-sub"), pic = el("div", "mz-wn-pic");
     icon.setAttribute("aria-hidden", "true");
     const open = el("button", "mz-gc-open"); open.type = "button"; open.title = "Open beside the board"; open.setAttribute("aria-label", "Open beside the board");
-    open.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    open.innerHTML = OPEN_ICON;
     const w: WinEl = { key, it, z, el: e, title, sub, pic, L: null, lv: -1, sw: 0, sh: 0, covered: false, drawn: "", shot: -1 };
     open.addEventListener("click", (ev) => { ev.stopPropagation(); if (this.canShow(w.it)) this.opts.openTab?.(w.it.tab, w.it.chat ?? ""); });
     head.append(icon, title, sub, open);
@@ -1300,8 +1311,7 @@ export class ChatCards {
     e.style.zIndex = String(z);
     e.style.display = "none"; // until it is placed near the view
     e.setAttribute("role", "img");
-    const k = cardTone("idle", this.light), st = e.style;
-    st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
+    e.dataset.tone = "idle";
     return w;
   }
 
@@ -1491,6 +1501,13 @@ export class ChatCards {
         if (due <= t) { this.draw(c); next = 0; break; }
         next = Math.min(next, due);
       }
+      // A chat close up that is working, with no new words (a tool runs): once a second, for the time it has taken.
+      if (next > 0) for (const c of this.cards.values()) {
+        if (!c.thread || !c.wasWorking || c.covered || c.lv !== 2 || !this.box(c.it, this.L!.S).seen) continue;
+        const due = c.at + 1000;
+        if (due <= t) { this.draw(c); next = 0; break; }
+        next = Math.min(next, due);
+      }
       if (next > 0 && next < Infinity) { this.timer = window.setTimeout(() => { this.timer = 0; this.kick(); }, next - t); return; }
     }
     if (!still || this.todo.length || ((this.dirty.size || this.wDirty) && !this.timer)) this.kick();
@@ -1508,7 +1525,7 @@ export class ChatCards {
     if (w ? !this.canShow(w.it) : !c || !c.it.chat || c.state === "gone" || c.state === "private") return false;
     if (this.camera?.l.key === key) this.stopCamera();
     let l = this.live.find((x) => x.key === key);
-    if (!l) l = c ? this.makeLive(key, c.it.chat, undefined, c.title.textContent || "Chat", c.word.textContent || "", c.state) : this.makeLive(key, w!.it.chat ?? "", w!.it.tab, w!.title.textContent || "Window", w!.sub.textContent || "", "idle");
+    if (!l) l = c ? this.makeLive(key, c.it.chat, undefined, c.title.textContent || "Chat", c.chip.textContent || "", c.state) : this.makeLive(key, w!.it.chat ?? "", w!.it.tab, w!.title.textContent || "Window", w!.sub.textContent || "", "idle");
     this.live = [l, ...this.live.filter((x) => x !== l)];
     for (const old of this.live.slice(this.maxLive())) this.dropLive(old);
     this.setIn(l);
@@ -1585,7 +1602,7 @@ export class ChatCards {
       return b;
     };
     head.append(dot, title, word,
-      btn("Open beside the board", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>', () => { if (tab) { this.opts.openTab?.(tab, chat); return; } markSeen(chat); this.opts.open(chat); }),
+      btn("Open beside the board", OPEN_ICON, () => { if (tab) { this.opts.openTab?.(tab, chat); return; } markSeen(chat); this.opts.open(chat); }),
       btn(tab ? "Back to a picture (Esc gives the keys back)" : "Back to a card (Esc gives the keys back)", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>', () => this.close(key)));
     const body = el("div", "mz-gc-live-body");
     e.append(head, body);
@@ -1603,9 +1620,7 @@ export class ChatCards {
     if (l.title.textContent !== title) { l.title.textContent = title; l.el.setAttribute("aria-label", l.tab ? `Window: ${title}` : `Chat: ${title}`); }
     if (l.word.textContent !== word) l.word.textContent = word;
     if (l.state !== state) {
-      l.state = state; l.el.dataset.state = state;
-      const k = cardTone(state, this.light), st = l.el.style;
-      st.setProperty("--gc-fill", k.fill); st.setProperty("--gc-edge", k.edge); st.setProperty("--gc-edge-w", `${k.edgeW}px`); st.setProperty("--gc-text", k.text); st.setProperty("--gc-word", k.word);
+      l.state = state; l.el.dataset.state = l.el.dataset.tone = state;
     }
   }
 

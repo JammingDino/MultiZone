@@ -5,7 +5,8 @@ import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
-import { CARD_RADIUS, GOAL_HEAD, cardTone } from "@/lib/gridCards";
+import { CARD_RADIUS, GOAL_HEAD, stateOfWord } from "@/lib/gridCards";
+import { gridTone, worn } from "@/lib/gridTheme";
 import type { BoardAngle, BoardChat, BoardGoal, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 /** The original's five line styles (render.js dashFor), scaled by the line's weight. */
@@ -331,7 +332,8 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
  * being drawn was given the chat's name (an export that includes the chats); the window lays the live card over it.
  */
 function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
-  const light = isLight(ink) === false, tone = cardTone(it.state ?? "", light), pad = 14;
+  // The app's own cards wear its theme; a private box (a guest's, a picture's) is a plain grey one on any paper.
+  const tone = worn && it.chat ? gridTone(stateOfWord(it.state ?? ""), worn) : isLight(ink) === false ? { fill: "#f3f4f6", edge: "#c9ced6", edgeW: 1, text: "#5b6270", word: "#5b6270" } : { fill: "#1a1d23", edge: "#353b45", edgeW: 1, text: "#8b93a0", word: "#8b93a0" }, pad = 14;
   ctx.save();
   ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(CARD_RADIUS, it.w / 4, it.h / 4));
   ctx.fillStyle = tone.fill; ctx.fill();

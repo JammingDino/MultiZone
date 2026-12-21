@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Loader2, Wrench, Cog, Brain, ShieldQuestion } from "lucide-react";
 import { LIVE_RATE_WINDOW_MS, useApp, type StreamingState, type TurnAggregate } from "@/store/app";
 import { formatTokens } from "@/lib/format";
-import { useInFront } from "@/lib/paneChat";
+import { CardDrawn, useInFront } from "@/lib/paneChat";
 import { usePoll } from "@/lib/usePoll";
 import { laneZone } from "@/lib/grouping";
 
@@ -164,6 +164,13 @@ function ZoneStatusLine({
   );
 }
 
+/** A turn's totals: followed in a chat, read as it draws on a board's card. */
+function useTurn(read: (s: ReturnType<typeof useApp.getState>) => TurnAggregate | undefined): TurnAggregate | undefined {
+  const card = useContext(CardDrawn) > 0;
+  const live = useApp((s) => (card ? undefined : read(s)));
+  return card ? read(useApp.getState()) : live;
+}
+
 /** The primary turn's status line, reading the chat-level turn aggregate. */
 export function PrimaryStatusLine({
   streaming,
@@ -174,7 +181,7 @@ export function PrimaryStatusLine({
   chatId: string;
   zoneId: string | null;
 }) {
-  const turn = useApp((s) => s.turnByChat[chatId]);
+  const turn = useTurn((s) => s.turnByChat[chatId]);
   const approving = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => !a.zoneId)?.name);
   const queued = useApp((s) => s.queuedByChat[chatId]);
   return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={zoneId} approving={approving} queued={queued} />;
@@ -191,7 +198,7 @@ export function PerspectiveStatusLine({
   zoneId: string;
 }) {
   // `zoneId` is the stream lane, which is `zone~consult` for an ask_zone answer.
-  const turn = useApp((s) => s.perspectiveTurnByChat[chatId]?.[zoneId]);
+  const turn = useTurn((s) => s.perspectiveTurnByChat[chatId]?.[zoneId]);
   const approving = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => a.zoneId === zoneId)?.name);
   return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={laneZone(zoneId)} approving={approving} />;
 }
@@ -232,10 +239,10 @@ function rollingRate(samples: [number, number][] | undefined): number | null {
  */
 function useLiveElapsed(origin: number | null): number {
   const [now, setNow] = useState(() => Date.now());
-  const inFront = useInFront(origin !== null);
-  usePoll(() => setNow(Date.now()), 250, origin !== null && inFront);
+  const inFront = useInFront(origin !== null), card = useContext(CardDrawn); // a board's card brings its own time with each draw
+  usePoll(() => setNow(Date.now()), 250, origin !== null && inFront && !card);
   if (origin === null) return 0;
-  return Math.max(0, now - origin);
+  return Math.max(0, (card || now) - origin);
 }
 
 function estimateTokens(chars: number): number {
