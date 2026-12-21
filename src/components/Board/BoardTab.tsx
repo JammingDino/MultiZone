@@ -60,6 +60,7 @@ import { BoardInfo } from "./BoardInfo";
 import { ChatStarter } from "./ChatStarter";
 import { askable, askedWords, intoCard, ownArrow, tieAsked } from "@/lib/handover";
 import { handoverParts } from "@/components/Chat/Handover";
+import { setBoardBack } from "@/lib/boardBack";
 import { PlaceBar, GoalSheet, NeedsSheet } from "./PhoneSheets";
 import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
@@ -1502,10 +1503,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return it.t === "window" ? windowOf(it.tab)?.name ?? "Window" : it.t === "auto" ? "Automation" : "Goal";
   };
   /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
-  const openChat = (chat: string) => { markSeen(chat); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
+  const openChat = (chat: string) => { markSeen(chat); if (window.matchMedia("(max-width: 640px)").matches) setBoardBack(boardId); void useApp.getState().setActiveChat(chat, window.matchMedia("(max-width: 640px)").matches ? "tab" : "right"); };
   /** Opens a window's tab: beside the board, or full screen on a phone. A workspace section opens about its chat. */
   const openWindowTab = (tab: string, chat: string) => {
     const s = useApp.getState(), sec = sectionOf(tab), phone = window.matchMedia("(max-width: 640px)").matches;
+    if (phone) setBoardBack(boardId);
     if (sec) { if (chat) void s.setActiveChat(chat, phone ? "tab" : "right").then(() => window.setTimeout(() => useApp.getState().focusWorkspace(sec as Section), 250)); return; } // once the chat is in front (a phone's drawer opens over it)
     if (tab === "@settings:automations") { useApp.setState({ settingsTab: "automations" }); s.openSettings(); return; }
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
