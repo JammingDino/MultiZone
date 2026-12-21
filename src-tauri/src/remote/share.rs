@@ -2567,6 +2567,8 @@ mod tests {
             sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, reasoning, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)")
                 .bind(id).bind(ID).bind(role).bind(content).bind(calls).bind(reasoning).execute(&db).await.unwrap();
         }
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('m4', ?1, 'assistant', 'other-zone-said', 'z1', 1)").bind(ID).execute(&db).await.unwrap();
         sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('goal-id', 'Goal errand', 'd', '/f', 'main', 'goal/x', 'lead-chat-id', 'done', 0, 0)").execute(&db).await.unwrap();
         crate::goals::apply_plan(&db, "goal-id", &[json!("Goal step")]).await.unwrap();
         sqlx::query("UPDATE goal_items SET chat_id = 'sub-chat-id' WHERE goal_id = 'goal-id'").execute(&db).await.unwrap();
