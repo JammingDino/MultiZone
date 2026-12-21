@@ -4259,7 +4259,7 @@ fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
 }
 
 /// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does).
-async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
+pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
     let app = commands::messages::app_settings_str(db, "shellSandbox").await;
     let of = |cfg: Option<&str>| {
