@@ -372,6 +372,32 @@ fn resume_note(i: &Interrupted) -> String {
     )
 }
 
+/// What the log says of a turn that is picked up again.
+fn resumed_label(reason: &str) -> &'static str {
+    match reason {
+        "outage" => "Resumed the run the provider outage stopped",
+        "stopped" => "Continued the run you stopped",
+        _ => "Resumed the run that was interrupted when MultiZone closed",
+    }
+}
+
+/// `resumed` takes the old turn off offer before the new one has begun. A resume that failed before its `turn_start`
+/// (the zone or provider deleted) gives it back, or the next Retry finds nothing.
+async fn give_back_if_not_started(db: &SqlitePool, chat_id: &str, turn_id: &str) {
+    let r = sqlx::query(
+        "DELETE FROM session_events WHERE turn_id = ?2 AND kind = 'resumed' AND ?2 =
+             (SELECT turn_id FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
+              ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+    )
+    .bind(chat_id)
+    .bind(turn_id)
+    .execute(db)
+    .await;
+    if let Err(e) = r {
+        tracing::warn!("couldn't put {chat_id}'s run back on offer: {e}");
+    }
+}
+
 /// Resume the chat's interrupted run (window and `POST /api/chats/:id/resume`).
 pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<()> {
     resume_as(ctx, sink, chat_id, TurnOverride::default()).await
@@ -413,13 +439,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
         Some(&i.turn_id),
         None,
         "resumed",
-        if i.reason == "outage" {
-            "Resumed the run the provider outage stopped"
-        } else if i.reason == "stopped" {
-            "Continued the run you stopped"
-        } else {
-            "Resumed the run that was interrupted when MultiZone closed"
-        },
+        resumed_label(i.reason),
         None,
     )
     .await;
@@ -427,6 +447,8 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
     crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
     let ov = TurnOverride { note: Some(resume_note(&i)), ..ov };
     let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await;
+    // Before `end_turn` lets go of the chat, so a second Retry can't come between.
+    give_back_if_not_started(&ctx.db, chat_id, &i.turn_id).await;
     super::end_turn(ctx, sink, chat_id, cancel.load(std::sync::atomic::Ordering::SeqCst)).await;
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
@@ -540,6 +562,26 @@ mod tests {
         // The message it answered is gone.
         sqlx::query("DELETE FROM messages").execute(&db).await.unwrap();
         assert!(turn_to_resume(&db, "c", true).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_retry_that_never_started_can_be_retried_again() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'user', '[]', 1)").execute(&db).await.unwrap();
+        let key = serde_json::json!({ "error": "400 bad request", "transient": false });
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_error", "x", Some(key)).await;
+        crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
+        give_back_if_not_started(&db, "c", "t1").await;
+        assert!(turn_to_resume(&db, "c", true).await.is_some(), "nothing ran, so Retry still has it");
+        // One that did begin stays taken.
+        crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
+        crate::events::record(&db, "c", Some("t2"), None, "turn_start", "x", None).await;
+        give_back_if_not_started(&db, "c", "t1").await;
+        let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE turn_id = 't1' AND kind = 'resumed'").fetch_one(&db).await.unwrap();
+        assert_eq!(taken, 1);
     }
 
     #[test]
