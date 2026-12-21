@@ -209,7 +209,8 @@ function readGoal(id: string) {
   api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, (x) => {
     const gone = isNotFound(x);
     goals.set(id, { g: gone ? null : e.g, gone, failed: !gone && !e.g, asked: false });
-    if (!gone) window.setTimeout(() => readGoal(id), 4000); // couldn't read it: try again by itself
+    // Couldn't read it: try again by itself, or, with no board open, when one next shows it.
+    if (!gone && !goalSoon.has(id)) goalSoon.set(id, window.setTimeout(() => { goalSoon.delete(id); if (goalWatch.size) readGoal(id); else goals.delete(id); }, 4000));
   })
     .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
 }
@@ -778,10 +779,16 @@ export class ChatCards {
     const nameOf = (w: (typeof wants)[number]) => titles.get(w.card?.id ?? w.chat) ?? "";
     const sig = wants.map((w) => `${w.key}/${w.n}/${w.of.x},${w.of.y},${w.of.w},${w.of.h}/${nameOf(w)}/${w.card ? `${w.card.rating}${w.card.ticked}${w.card.comment}` : ""}`).join("|");
     if (sig === this.revSig) return;
-    if (this.revs.size && (this.down || [...this.revs.values()].some((r) => r.el.contains(document.activeElement)))) { this.revWait = true; return; } // someone is drawing or typing: nothing moves under them; tried again when they stop
     this.revSig = sig;
     const ofAt = (w: (typeof wants)[number]) => `${w.of.x},${w.of.y},${w.of.w},${w.of.h}`;
-    const boxes = reviewPlaces(wants, wants.length ? (this.items ?? []).map((it) => { const [x, y, x1, y1] = bounds(it); return { x, y, w: x1 - x, h: y1 - y }; }) : [], wants.map((w) => { const r = this.revs.get(w.key); return r && r.ofAt === ofAt(w) ? r : undefined; })), keep = new Set<string>();
+    const was = wants.map((w) => { const r = this.revs.get(w.key); return r && r.ofAt === ofAt(w) ? r : undefined; }), keep = new Set<string>();
+    // While someone is drawing, or typing in one, the cards that are up hold their places even if something now lies there
+    // (what is answered still goes, what is new still comes); they are placed again when that stops.
+    const held = this.down || [...this.revs.values()].some((r) => r.el.contains(document.activeElement)) ? was : [];
+    this.revWait = held.some(Boolean);
+    const free = wants.map((_, i) => i).filter((i) => !held[i]), boxes: Box[] = wants.map((_, i) => held[i]!);
+    const blocks = wants.length ? (this.items ?? []).map((it) => { const [x, y, x1, y1] = bounds(it); return { x, y, w: x1 - x, h: y1 - y }; }) : [];
+    reviewPlaces(free.map((i) => wants[i]!), [...blocks, ...held.filter((r) => r !== undefined)], free.map((i) => was[i])).forEach((b, k) => { boxes[free[k]!] = b; });
     wants.forEach((w, i) => {
       keep.add(w.key);
       const r = this.revs.get(w.key) ?? this.makeRev(w.key, w.kind, w.chat, w.goal);
