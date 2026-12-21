@@ -3,6 +3,7 @@
 
 import type { ThemeColorKey, ThemePrefs } from "@/store/app";
 import { accentButton, accentInkOn, shade } from "@/lib/color";
+import { lookOf } from "@/lib/gridTheme";
 import { BASE_PALETTE, isTranslucent, surfaceVars, windowAlpha } from "@/lib/themes";
 
 export const THEME_COLOR_KEYS = {
@@ -41,6 +42,7 @@ export function paintTheme(theme: ThemePrefs) {
   // The composer's tokens are pure CSS (PromptHighlight), so they follow the
   // message style through a class rather than each overlay reading the store.
   html.classList.toggle("mz-editorial", theme.messageStyle === "editorial");
+  html.dataset.cards = lookOf(theme.gridCards); // the look of a board's cards (styles.css)
 
   // Glass and the see-through window: classes for which is on, and the numbers
   // they are drawn with (lib/themes.ts).

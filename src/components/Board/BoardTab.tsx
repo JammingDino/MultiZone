@@ -71,7 +71,7 @@ import { part } from "@/lib/part";
 import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, autoSize, chatsByState, followNode, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
-import { worn } from "@/lib/gridTheme";
+import { GRID_LOOKS, lookOf as cardLook, worn, wornLook } from "@/lib/gridTheme";
 import { ChatInCard, WindowInCard } from "@/components/Chat/ChatPanel";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
@@ -515,7 +515,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.clearRect(0, 0, cv.width, cv.height);
     paintGrid(ctx, m.paper, v, dpr, cv.width, cv.height, ink);
     (scene.current ??= new Scene(() => redraw())).draw(ctx, { items: shown, ink, units: m, img: imgVer.current, edit: editIdx.current, carry, landed: strokes.landed, sel: g ? undefined : sel.current, drag: g === "move" || g === "resize" || g === "crop", paper: paperFill.c, smooth: oldInk.smooth,
-      key: `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${dpr}|${cur.current}|${worn ? worn.panel + worn.border : ""}` }, v, dpr, cv.width, cv.height, view.end);
+      key: `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${dpr}|${cur.current}|${worn ? worn.panel + worn.border + worn.accent + wornLook : ""}` }, v, dpr, cv.width, cv.height, view.end);
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
     let live = snap.current ?? draft.current ?? shapeDraft.current, host: BoardItem | undefined;
@@ -3781,7 +3781,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (p && !phoneStandalone()) setPdf({ path: p, pages: "1" }); else setNote("This window can't read where a dropped PDF lives: use the PDF button.");
         });
       }}
-      style={{ "--cell": `${cell}px`, "--ink-now": colour === "ink" ? "var(--color-text)" : colour, "--on-ink": colour === "ink" ? "var(--color-bg)" : inkOn(colour), ...(meta.paperColor ? { background: meta.paperColor, "--ink-paper": meta.paperColor } : {}) } as React.CSSProperties}
+      style={{ "--cell": `${cell}px`, "--ink-now": colour === "ink" ? "var(--color-text)" : colour, "--on-ink": colour === "ink" ? "var(--color-bg)" : inkOn(colour), ...(meta.paperColor ? { background: meta.paperColor, "--ink-paper": meta.paperColor, "--paper-ink": inkOn(meta.paperColor) } : {}) } as React.CSSProperties}
       className={`overflow-clip bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 min-w-0 flex-1"}`}>
       <canvas
         ref={canvasRef}

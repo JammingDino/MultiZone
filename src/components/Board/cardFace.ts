@@ -2,6 +2,7 @@
 // board and keeps them up to date; the design page (src/prototypes/grid-cards) shows the same ones with made-up words. Their
 // colours come from the state they say (`data-tone`, lib/gridTheme.ts toneCss), their layout from styles.css.
 import { chipWord, whenWord, type CardState } from "@/lib/gridCards";
+import type { GridLook } from "@/lib/gridTheme";
 
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 /** A mark in a 16 px box, drawn in the text's colour. */
@@ -54,63 +55,118 @@ const WIDGET_ICON: Record<string, string> = {
   "goals-week": '<path d="M3 13V8M8 13V3M13 13V6"/>',
   goal: '<path d="M3.5 14V2.5M3.5 3h8l-1.6 2.6L11.5 8.2h-8"/>',
 };
-export interface WidgetFace { el: HTMLDivElement; title: HTMLSpanElement; count: HTMLSpanElement; list: HTMLDivElement }
+export interface WidgetFace { el: HTMLDivElement; head: HTMLDivElement; title: HTMLSpanElement; count: HTMLSpanElement; list: HTMLDivElement }
 export function makeWidgetFace(): WidgetFace {
   const e = el("div", "mz-gc mz-wg"), head = el("div", "mz-gc-head"), icon = el("span", "mz-wg-icon"), title = el("span", "mz-gc-title"), count = el("span", "mz-wg-count"), list = el("div", "mz-wg-list");
   icon.setAttribute("aria-hidden", "true");
   head.append(icon, title, count);
   e.append(head, list);
-  return { el: e, title, count, list };
+  return { el: e, head, title, count, list };
 }
+/** Something a widget's button does; `text` is its words, or its name when it is only a mark. */
+export interface Act { text: string; run: () => void }
+/** What waits for you, answered on the widget: `yes` and `no` answer it, `open` shows it where it is. */
+export interface Ask { what: string; from: string; when: string; yes?: Act; no?: Act; open: Act }
 export interface WidgetWords {
-  kind: string; title: string; count: string; tone: CardState;
-  rows: { title: string; word: string; state: CardState; open?: () => void }[]; more: number;
-  /** A figure and lines under it; a tab puts what follows on the right. */
+  kind: string; title: string; tone: CardState;
+  /** How many, beside its name. */
+  count: string;
+  chip?: { state: CardState; word: string };
+  rows: { title: string; word: string; state: CardState; when: string; open?: () => void }[]; more: number;
+  asks?: Ask[];
+  /** The one thing it is about ("$2.18"), what that is of ("of 6 done") and the line under it. */
+  big?: string; of?: string; sub?: string;
+  /** The last days' figures, oldest first, today last. */
+  days?: { name: string; v: number; money: string }[];
+  /** How many of each: finished, still open, failed, ready for you. */
+  facts?: { name: string; n: number; s: string }[];
+  /** A goal's items: how many are in, how many are being worked on, of how many; and each with its state. */
+  steps?: { done: number; working: number; of: number }; items?: { n: number; title: string; word: string; state: CardState }[];
+  /** Smaller lines under the rest; a tab puts what follows on the right. */
   lines: string[];
-  /** The last days' figures, today last, drawn as a small line beside the figure. */
-  days?: number[];
-  /** A goal's items: how many are in, how many are being worked on, of how many. */
-  steps?: { done: number; working: number; of: number };
+  /** Where its own page is: a mark in its head. */
+  open?: Act;
   empty: string;
 }
-/** Puts in what a widget shows; `lv` 0 is only its name. */
-export function drawWidgetFace(f: WidgetFace, lv: number, w: WidgetWords, foot?: HTMLElement) {
+
+const OPEN_MARK = mark('<path d="M6 3h7v7M13 3 4 12"/>');
+const button = (cls: string, a: Act, svg?: string) => {
+  const b = el("button", cls, svg ? undefined : a.text); b.type = "button";
+  if (svg) { b.innerHTML = svg; b.title = a.text; b.setAttribute("aria-label", a.text); }
+  b.addEventListener("click", (ev) => { ev.stopPropagation(); a.run(); });
+  return b;
+};
+/** A goal's items as a bar: a piece for each, past 24 one for each state. */
+function stepBar({ done, working, of }: { done: number; working: number; of: number }): HTMLElement {
+  const t = el("div", "mz-wg-steps"), put = (s: string, n = 1) => { const p = el("i", ""); p.dataset.s = s; if (n > 1) p.style.flexGrow = String(n); t.append(p); };
+  if (of <= 24) for (let i = 0; i < of; i++) put(i < done ? "done" : i < done + working ? "working" : "");
+  else for (const [n, s] of [[done, "done"], [working, "working"], [of - done - working, ""]] as const) if (n > 0) put(s, n);
+  t.setAttribute("role", "progressbar"); t.setAttribute("aria-valuenow", String(Math.round((100 * done) / of))); t.setAttribute("aria-label", `${done} of ${of} done${working ? `, ${working} being worked on` : ""}`);
+  return t;
+}
+/** The last days: bars with a letter each, a filled line, or a table (Ledger, today first). */
+function dayChart(look: GridLook, days: NonNullable<WidgetWords["days"]>): HTMLElement {
+  const top = Math.max(...days.map((d) => d.v)), pct = (v: number) => `${((v / top) * 100).toFixed(1)}%`;
+  if (look === "ledger") {
+    const t = el("div", "mz-wg-table");
+    [...days].reverse().forEach((d, i) => { const r = el("div", ""), bar = el("i", ""), at = el("span", "mz-wg-bar"); bar.style.width = pct(d.v); at.append(bar); r.append(el("span", "", i === 0 ? "Today" : i === 1 ? "Yesterday" : d.name), at, el("b", "", d.money)); t.append(r); });
+    return t;
+  }
+  const box = el("div", look === "glance" ? "mz-wg-area" : "mz-wg-bars");
+  box.setAttribute("role", "img"); box.setAttribute("aria-label", `The last ${days.length} days: ${days.map((d) => `${d.name} ${d.money}`).join(", ")}`);
+  if (look === "glance") {
+    const pts = days.map((d, i) => `${((i * 300) / (days.length - 1)).toFixed(1)},${(64 - (d.v / top) * 56).toFixed(1)}`).join(" ");
+    box.innerHTML = `<svg viewBox="0 0 300 66" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,66 ${pts} 300,66"/><polyline points="${pts}" vector-effect="non-scaling-stroke"/></svg>`;
+  } else for (const d of days) { const c = el("span", ""), bar = el("i", ""), at = el("span", "mz-wg-bar"); bar.style.height = pct(d.v); at.append(bar); c.append(at, el("em", "", d.name.slice(0, 1))); box.append(c); }
+  return box;
+}
+function askBlock(a: Ask): HTMLElement {
+  const e = el("div", "mz-wg-ask"), t = el("button", "mz-wg-askt"), from = el("span", "mz-wg-from", a.from), btns = el("div", "mz-gc-btns");
+  t.type = "button"; t.title = a.open.text; t.append(el("span", "mz-wg-what", a.what), from);
+  if (a.when) from.append(el("time", "", a.when));
+  t.addEventListener("click", (ev) => { ev.stopPropagation(); a.open.run(); });
+  if (a.yes) btns.append(button("mz-gc-btn yes", a.yes)); else btns.append(button("mz-gc-btn yes", a.open));
+  if (a.no) btns.append(button("mz-gc-btn", a.no));
+  for (const b of btns.querySelectorAll("button")) b.setAttribute("aria-label", `${b.textContent}: ${a.what} (${a.from})`);
+  e.append(t, btns);
+  return e;
+}
+/** Puts in what a widget shows in look `look`: each says its own thing first. `lv` 0 is only its name (in Glance, its one big thing too). */
+export function drawWidgetFace(f: WidgetFace, lv: number, w: WidgetWords, look: GridLook = "chat") {
   if (f.el.dataset.kind !== w.kind) { f.el.dataset.kind = w.kind; f.el.querySelector(".mz-wg-icon")!.innerHTML = mark(WIDGET_ICON[w.kind] ?? WIDGET_ICON.chats!); }
   f.el.dataset.tone = w.tone;
-  put(f.title, w.title); put(f.count, w.count);
-  f.el.setAttribute("aria-label", `${w.title}${w.count ? `: ${w.count}` : ""}`);
-  const out: HTMLElement[] = [];
+  put(f.title, w.title); put(f.count, lv === 0 && look === "glance" ? w.count || w.big || "" : w.count);
+  const says = w.big ? `${w.big}${w.of ? ` ${w.of}` : ""}` : w.count;
+  f.el.setAttribute("aria-label", `${w.title}${says ? `: ${says}` : ""}`);
+  f.head.querySelectorAll(":scope > :is(.mz-gc-chip, .mz-gc-open)").forEach((e) => e.remove());
+  if (w.chip && lv > 0 && (look === "chat" || w.tone === "needs")) { const c = el("span", "mz-gc-chip"); c.dataset.tone = w.chip.state; drawChip(c, w.chip.state, w.chip.word); f.head.append(c); }
+  if (w.open && lv > 0) f.head.append(button("mz-gc-open", w.open, OPEN_MARK));
+  const out: HTMLElement[] = [], add = (cls: string, text: string) => { const e = el("div", cls, text); out.push(e); return e; };
   if (lv > 0) {
     for (const r of w.rows) {
-      const b = el("button", "mz-wg-row"), dot = el("span", "mz-gc-dot"), word = el("span", "mz-wg-word", r.word); b.type = "button";
-      dot.dataset.tone = word.dataset.tone = r.state;
-      b.append(dot, el("span", "mz-wg-name", r.title), word);
-      b.dataset.state = r.state; b.title = `Open "${r.title}"`;
+      const b = el("button", "mz-wg-row"); b.type = "button";
+      b.dataset.state = b.dataset.tone = r.state; b.title = `Open "${r.title}"`;
+      b.append(el("span", "mz-gc-dot"), el("span", "mz-wg-name", r.title), el("span", "mz-wg-word", look === "glance" ? r.word : r.word.replace(/^✓ /, "").split(/: | · /)[0]!), el("time", "", r.when));
       b.addEventListener("click", (ev) => { ev.stopPropagation(); r.open?.(); });
       out.push(b);
     }
-    if (w.more > 0) out.push(el("div", "mz-wg-more", `${w.more} more`));
-    if (w.steps && w.steps.of > 0) {
-      const { done, working, of } = w.steps, t = el("div", "mz-wg-steps");
-      // A piece for each item, the ones being worked on breathing; past 24 it is one bar.
-      if (of <= 24) for (let i = 0; i < of; i++) { const s = el("i", ""); s.dataset.s = i < done ? "done" : i < done + working ? "working" : ""; t.append(s); }
-      else for (const [n, s] of [[done, "done"], [working, "working"], [of - done - working, ""]] as const) if (n > 0) { const p = el("i", ""); p.dataset.s = s; p.style.flexGrow = String(n); t.append(p); }
-      t.setAttribute("role", "progressbar"); t.setAttribute("aria-valuenow", String(Math.round((100 * done) / of)));
-      out.push(t);
+    for (const a of w.asks ?? []) out.push(askBlock(a));
+    if (w.more > 0) add("mz-wg-more", w.asks?.length ? `${w.more} more after ${w.asks.length === 1 ? "this" : "these"}` : `${w.more} more`);
+    const listed = look === "ledger" && !!w.items?.length;
+    if (w.big && !listed) { const e = add("mz-wg-big", w.big); if (w.of) e.append(el("small", "", ` ${w.of}`)); }
+    if (w.steps && w.steps.of > 0 && !listed) out.push(stepBar(w.steps));
+    if (listed) for (const t of w.items!) { const r = add("mz-wg-item", ""), word = el("em", "", t.word); word.dataset.tone = t.state; r.append(el("span", "", String(t.n)), el("b", "", t.title), word); }
+    if (w.facts) {
+      const all = w.facts.reduce((n, x) => n + (x.s === "needs" ? 0 : x.n), 0);
+      if (all && (look === "chat" || look === "colour")) { const bar = el("div", "mz-wg-split"); bar.setAttribute("aria-hidden", "true"); for (const x of w.facts) if (x.n && x.s !== "needs") { const i = el("i", ""); i.dataset.s = x.s; i.style.flexGrow = String(x.n); bar.append(i); } out.push(bar); }
+      const list = el("div", "mz-wg-facts");
+      for (const x of w.facts) { const r = el("div", ""); r.dataset.s = x.n ? x.s : ""; r.append(el("span", "", x.name), el("b", "", String(x.n))); list.append(r); }
+      out.push(list);
     }
-    w.lines.forEach((l, i) => {
-      const [a, b] = l.split("\t"), big = i === 0 && w.kind === "spend", d = el("div", big ? "mz-wg-big" : "mz-wg-line", a);
-      if (b) d.append(el("span", "mz-wg-num", b));
-      if (big && w.days?.some((v) => v > 0)) d.insertAdjacentHTML("beforeend", dayLine(w.days));
-      out.push(d);
-    });
-    if (foot) out.push(foot);
-    if (!w.rows.length && w.empty) out.push(el("div", "mz-wg-empty", w.empty));
+    if (w.sub) add("mz-wg-sub", w.sub);
+    if (w.days?.some((d) => d.v > 0)) out.push(dayChart(look, w.days));
+    for (const l of w.lines) { const [a, b] = l.split("\t"), e = add("mz-wg-line", a!); if (b) e.append(el("span", "mz-wg-num", b)); }
+    if (!w.rows.length && !w.asks?.length && w.empty) { const e = add("mz-wg-empty", w.empty); if (w.kind === "needs" && w.tone !== "needs") e.insertAdjacentHTML("afterbegin", mark('<path d="M3 8.5l3.4 3.4L13 5"/>', 18)); }
   }
   f.list.replaceChildren(...out);
-}
-function dayLine(days: number[]): string {
-  const max = Math.max(...days), W = 84, H = 28;
-  const pts = days.map((v, i) => `${((i * (W - 4)) / (days.length - 1) + 2).toFixed(1)},${(H - 3 - (v / max) * (H - 6)).toFixed(1)}`).join(" ");
-  return `<svg class="mz-wg-days" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline points="${pts}"/></svg>`;
 }

@@ -9,6 +9,7 @@ import {
   paneBlur, presetPalette, presetPrefs,
   type BackdropId, type ThemePreset, type WindowBlur,
 } from "@/lib/themes";
+import { GRID_LOOKS, LOOK_RADIUS, lookColours, lookOf, paletteOf, type GridLook } from "@/lib/gridTheme";
 import { HexColorField } from "@/components/common/ColorPicker";
 import { ToggleRow } from "@/components/common/Toggle";
 import { formatCount } from "@/lib/format";
@@ -166,6 +167,16 @@ export function AppearanceTab() {
             ["bubble", "Bubble", "A bold bubble on the right"],
             ["editorial", "Editorial", "Large text; commands as keycaps"],
           ]}
+        />
+      </section>
+
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Cards on boards</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Goals, lists, automations and windows on a board. Chat cards stay as they are.</p>
+        <OptionCards
+          value={lookOf(theme.gridCards)}
+          onChange={(gridCards) => setTheme({ gridCards })}
+          options={GRID_LOOKS.map(([look, label, what]) => [look, label, what, <LookPicture key={look} look={look} />] as const)}
         />
       </section>
 
@@ -535,6 +546,28 @@ export function AppearanceTab() {
 
         <CustomCssSection />
       </Advanced>
+    </div>
+  );
+}
+
+/** A board card in look `look`, small, in the colours of the theme in force. */
+function LookPicture({ look }: { look: GridLook }) {
+  const p = paletteOf(useApp((s) => s.theme)), c = lookColours(look, p), filled = look === "colour", ink = filled ? c.onSolid : c.text;
+  const faint = `color-mix(in srgb, ${ink} ${filled ? 40 : 20}%, transparent)`, rule = `1px solid ${look === "ledger" ? faint : p.border}`;
+  const line = look === "chat" || look === "ledger", now = filled ? c.onSolid : p.accent;
+  return (
+    <div aria-hidden className="relative h-[76px] w-full overflow-hidden rounded-md p-2" style={{ background: `color-mix(in srgb, ${p.text} 6%, ${p.bg})` }}>
+      <div className="flex h-full flex-col overflow-hidden" style={{ background: filled ? c.solid : c.card, borderRadius: LOOK_RADIUS[look] / 2, border: line ? rule : undefined }}>
+        <div className="flex h-3.5 shrink-0 items-center px-1.5" style={{ borderBottom: line ? rule : undefined, background: look === "chat" ? p.panel : undefined }}>
+          <span className="h-[3px] w-1/2 rounded-full" style={{ background: ink, opacity: look === "glance" ? 0.5 : 0.9 }} />
+        </div>
+        <span className={`shrink-0 px-1.5 font-semibold leading-tight tabular-nums ${look === "glance" ? "text-xl" : "text-xs"}`} style={{ color: ink }}>$2.18</span>
+        {look === "ledger"
+          ? <div className="mt-auto flex flex-col">{[90, 60].map((w, i) => <span key={w} className="flex h-[9px] items-center px-1.5" style={{ borderTop: rule }}><i className="h-[3px]" style={{ width: `${w}%`, background: i ? faint : now }} /></span>)}</div>
+          : look === "glance"
+            ? <svg viewBox="0 0 60 14" preserveAspectRatio="none" className="mt-auto h-3.5 w-full"><path d="M0 11 15 8 30 10 45 5 60 2V14H0Z" fill={now} opacity={0.25} /><path d="M0 11 15 8 30 10 45 5 60 2" fill="none" stroke={now} strokeWidth={1.5} vectorEffect="non-scaling-stroke" /></svg>
+            : <div className="mt-auto flex h-[18px] items-end gap-[3px] px-1.5 pb-1">{[35, 60, 45, 75, 100].map((h) => <i key={h} className="flex-1 rounded-t-[2px]" style={{ height: `${h}%`, background: h === 100 ? now : faint }} />)}</div>}
+      </div>
     </div>
   );
 }
