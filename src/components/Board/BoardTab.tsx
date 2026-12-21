@@ -19,6 +19,8 @@ import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
 import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
+import { AddPanel } from "./AddPanel";
+import { addGroups, addSections, landing } from "./addMenu";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
 import { ExportDialog } from "./ExportDialog";
@@ -126,6 +128,7 @@ const LASER_LIFE = 900; // the laser's trail fades over this, as the original's
 const MATH_STEP = 3; // formulas out of view typeset in one frame
 const HIDDEN_KEEP_MS = 20_000; // going back and forth between two boards stays instant
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
+const SHEET = 0.52; // how much of the board the Add sheet covers on a phone
 type Tool = "chat" | "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "node" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
 /** Tools drawn a corner at a time (press, drag, lift; tap the last point or Enter to finish): the polyline, and measuring a path or an area. */
@@ -198,18 +201,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const mathLayer = useRef<HTMLDivElement>(null);
   const cardsHost = useRef<HTMLDivElement>(null), cards = useRef<ChatCards | null>(null); // chats on the board, as live cards
   const [cardRows, setCardRows] = useState<CardRow[]>([]);
-  const goalRows = useRef<GoalSummary[]>([]); // for "Put a goal here…"
-  const autoRows = useRef<Trigger[]>([]); // for "Put an automation here…"
+  const goalRows = useRef<GoalSummary[]>([]); // for "Add here…" and the Add panel
+  const autoRows = useRef<Trigger[]>([]); 
+  const [, setAddRows] = useState(0); // counts their loads, so a panel that is open shows them
   useEffect(() => {
     let t = 0;
-    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; }, () => {}), autoRows.current.length ? 2000 : 0); };
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
     load();
     const off = api.onTriggersChanged(load);
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
   useEffect(() => {
     let t = 0;
-    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listGoals().then((g) => { goalRows.current = g; }, () => {}), goalRows.current.length ? 2000 : 0); };
+    const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listGoals().then((g) => { goalRows.current = g; setAddRows((n) => n + 1); }, () => {}), goalRows.current.length ? 2000 : 0); };
     load();
     const off = api.onGoalsChanged(load);
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
@@ -255,7 +259,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const prefs = useRef(useApp.getState().appSettings);
   useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
   const penList = useApp((st) => st.appSettings.boardPens);
-  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, more: a.boardStyleMore !== false, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser, notebook: a.boardNotebookShown, notebookSide: a.boardNotebookSide }; }));
+  const shown = useApp(useShallow((st) => { const a = st.appSettings; return { tools: a.boardToolsShown, style: a.boardStyleShown, more: a.boardStyleMore !== false, top: a.boardTopShown, bottom: a.boardBottomShown, clear: a.boardClear, touch: a.boardTouch, size: a.boardControlSize, pressure: pressureAmount(a), smooth: a.boardSmoothing ?? 0.5, hold: a.boardHoldMs ?? HOLD_MS, scribble: a.boardScribbleErase !== false, eraser: a.boardEraser, notebook: a.boardNotebookShown, notebookSide: a.boardNotebookSide, add: a.boardAddShown, addDocked: a.boardAddDocked }; }));
   const holdWas = useRef(HOLD_MS); // how long a hold was, for when snapping is turned on again
   /** The pressure to keep for a press, by the board's hand (light, firm) and the Pressure setting. */
   const pressOf = (kind: string, p: number) => withAmount(inkPressure(kind, p, (q) => pressureCurve(q, metaRef.current.pressure)), pressureAmount(prefs.current));
@@ -283,6 +287,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [moreOpen, setMoreOpen] = useState(false);
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
+  const [addHere, setAddHere] = useState(false), [roomy, setRoomy] = useState(false); // the Add panel over this board; whether there is room for it beside the board
   const edge = useRef<[number, number, number, number] | null>(null); // the ruler edge a stroke is running along
   const [cropOn, setCropOn] = useState(false); // dragging a picture's edges trims it
   const cropSide = useRef<0 | 1 | 2 | 3>(0);
@@ -1315,6 +1320,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (asleep.current) return;
       const c = finger.matches, w0 = wrap.clientWidth / ui.current; // in the controls' own px; a finger's buttons are wider
       setCoarse(c); setNarrow(w0 < 560); setTight(w0 < (c ? 1120 : 900)); setCompact(w0 < (c ? 800 : 760)); // compact: the style panel would cover the toolbar, so it starts folded
+      setRoomy((wrap.parentElement?.clientWidth ?? 0) / ui.current >= 272 + 640); // of the board and the panel together, so docking it can't change the answer
       const dpr = window.devicePixelRatio || 1;
       onPixel();
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
@@ -1605,7 +1611,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number) => {
+    const page = pagesRef.current[cur.current]?.id, had = new Set(strokes.current.map((it) => JSON.stringify(it)));
     void api.fillBoardFrame(boardId, rule, id, { x: Math.round(x), y: Math.round(y), page: cur.current + 1 })
+      .then(async (r) => {
+        if (!r.made) return r;
+        await takeRef.current(); // it came from the server, so its undo step is made here: the page without the frame and the cards it brought
+        if (pagesRef.current[cur.current]?.id !== page) return r;
+        const now = strokes.current, was = now.filter((it) => had.has(JSON.stringify(it)));
+        if (was.length < now.length) { undo.current = [...undo.current, { b: was, a: now }]; redo.current = []; setHist({ u: undo.current.length, r: 0 }); }
+        return r;
+      })
       .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
   };
   /** "N need you": the next card waiting for you, brought into view at reading size, its first button ready for the keyboard. */
@@ -2322,6 +2337,39 @@ export function BoardTab({ boardId }: { boardId: string }) {
     commit([...strokes.current, { t: "text", c: "ink", x, y, s: "a = 2 m\nb = 3 m\na * b", size: 18, calc: true }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); startEdit(strokes.current.length - 1);
   };
+  // ---------------------------------------------------------------- adding things (the menu's "Add here…", and the toolbar's Add panel)
+  /** Everything that can go on this board, as it is now. */
+  const addList = () => {
+    const st = useApp.getState(), front = st.chats.find((x) => x.id === st.activeChatId);
+    const tabs = [...new Set(allGroups(st.tabLayout).flatMap((g) => g.tabs))].filter((t) => windowOf(t) && !sectionOf(t) && t !== "goal:all" && t !== "@settings:automations");
+    const name = (t: string) => { const g = goalOf(t); return g && g !== "all" ? goalRows.current.find((x) => x.id === g)?.title || "A goal" : windowOf(t)!.name; };
+    return addGroups({ chats: st.chats, goals: goalRows.current, autos: autoRows.current, projects: st.projects, tabs: tabs.map((id) => ({ id, label: name(id) })), front: st.activeChatId ? { title: front?.title || "Untitled chat" } : null, joined: !!joined, standalone: phoneStandalone() });
+  };
+  /** How big one lands, in board units. */
+  const addSize = (key: string, row?: string): [number, number] => {
+    const auto = autoRows.current.find((t) => t.id === row);
+    return key === "note" ? [190, 190] : key === "graph" ? [320, 220] : key === "frame" ? [400, 280] : key === "calc" ? [140, 80] : key === "new-chat" ? [440, 320]
+      : key === "window" && !row?.startsWith("chat:") ? WINDOW_SIZE : key === "goal" ? goalSize(goalRows.current.find((g) => g.id === row)?.itemsTotal ?? 0)
+      : key === "auto" && auto ? autoSize(2 + auto.steps.length + auto.steps.filter((st) => st.if).length) : key === "fill" ? [960, 420] : key.startsWith("w-") ? WIDGET_SIZE[key.slice(2)] ?? [380, 320] : [440, 320];
+  };
+  /** Puts one on the board at a board point (`how`: see landing). */
+  const addThing = (key: string, row: string | undefined, p: readonly [number, number], how: "corner" | "grip" | "middle") => {
+    const [x, y] = landing(p, addSize(key, row), how, strokes.current);
+    const put = (it: BoardItem) => { commit(it.t === "frame" ? [it, ...strokes.current] : [...strokes.current, it]); sel.current = [it.t === "frame" ? 0 : strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); };
+    if (key === "new-chat") { setStarter({ bx: x, by: y }); setTool("chat"); }
+    else if (key === "chat") putChat(row!, x, y);
+    else if (key === "goal") { const g = goalRows.current.find((q) => q.id === row); if (g) putGoal(g, x, y); }
+    else if (key === "auto") { const t = autoRows.current.find((q) => q.id === row); if (t) putAuto(t, x, y); }
+    else if (key === "fill") fillHere(row ? "project" : "running", row || null, x, y);
+    else if (key === "window") putWindow(row!, sectionOf(row!) ? useApp.getState().activeChatId : null, x, y);
+    else if (key === "w-goal") putWidget("goal", { goal: row! }, x, y);
+    else if (key.startsWith("w-")) putWidget(key.slice(2) as WidgetKind, undefined, x, y);
+    else if (key === "note") { setTool("select"); setEdit({ i: -1, kind: "note", x, y, w: 190, h: 190, s: "" }); }
+    else if (key === "calc") addCalcBlock(x, y);
+    else if (key === "graph") put({ t: "graph", c: colour, x, y, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 });
+    else if (key === "page") addPage();
+    else if (key === "frame") put({ t: "frame", x, y, w: 400, h: 280 });
+  };
   /** What the menu offers for what is chosen (or, on bare paper, for the board). */
   const buildMenu = (c: { bx: number; by: number; locked: number; held?: boolean }): MenuModel => {
     const items = strokes.current, ix = sel.current, picked = ix.map((i) => items[i]).filter(Boolean);
@@ -2456,62 +2504,42 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) go(fitView([f], cv.clientWidth, cv.clientHeight, 24, 4)); };
     if (c.held) { // one movement: what a hand reaches for while drawing, and the rest a step further
       const full = buildMenu({ ...c, held: false });
-      // A ring round the pointer: the eight tools and Paste here a short slide away, colours over them, sizes under, and the rest (pen setups, …) in its middle.
+      // A ring round the pointer: the eight tools, Paste here and Add here a short slide away, colours over them, sizes under, and the rest (pen setups, …) in its middle.
       return { title: "Board", ring: true, subs: { ...full.subs, more: [full.main[0]!, ...full.main.filter((s) => s.k !== "tiles" && !(s.k === "title" && s.text === "Tool"))] }, main: [
         ...full.main.slice(2, 4),
-        { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by]))] }, // praised where it was: kept a slide away
+        { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), { label: "Add here", Icon: Plus, sub: "add" }] }, // Paste was praised where it was: kept a slide away
         { k: "swatches", label: "Colour", colours: darkUi ? COLOURS_DARK : COLOURS, value: colour, pick: (v) => { pickColour(v); if (tool !== "pen" && tool !== "highlighter") setTool("pen"); } },
         { k: "sizes", label: "Size", of: SIZES.length, value: sz, pick: (i) => { setSize(SIZES[i]); if (tool !== "pen" && tool !== "highlighter") setTool("pen"); } },
         { k: "rows", items: [{ label: "More…", Icon: Ellipsis, sub: "more" }] },
       ] };
     }
-    const recent = [...useApp.getState().chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
+    const add = addSections(addList(), (key, row) => addThing(key, row, [c.bx, c.by], "corner"));
     return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}`, pic: () => frameThumb(f) })) }],
-      chats: [{ k: "title", text: "Put a chat here" }, { k: "rows", items: recent.length ? recent.map((ch) => A(ch.title || "Untitled chat", MessageSquare, () => putChat(ch.id, c.bx, c.by))) : [A("No chats yet", MessageSquare, () => undefined, { off: true })] }, { k: "title", text: "Or drag one in from the sidebar" }],
-      fills: [{ k: "title", text: "A frame that fills itself" }, { k: "rows", items: [
-        A("What's running now", Activity, () => fillHere("running", null, c.bx, c.by)),
-        ...[...useApp.getState().projects].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12).map((p) => A(p.name || "Untitled project", Folder, () => fillHere("project", p.id, c.bx, c.by))),
-      ] }, { k: "title", text: "New chats join it; cards you move or remove stay as you left them" }],
-      widgets: [{ k: "title", text: "Put a widget here" }, { k: "rows", items: [
-        A("Chats", List, () => putWidget("chats", undefined, c.bx, c.by), { hint: "Filter it on the widget" }),
-        A("Needs you", Bell, () => putWidget("needs", undefined, c.bx, c.by)),
-        A("Today's spend", CircleDollarSign, () => putWidget("spend", undefined, c.bx, c.by)),
-        A("Goals this week", Flag, () => putWidget("goals-week", undefined, c.bx, c.by), { hint: "Finished, spend, estimate score" }),
-      ] }, { k: "title", text: "A goal's progress" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 8).map((g) => A(g.title || "Untitled goal", Flag, () => putWidget("goal", { goal: g.id }, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }],
-      windows: (() => { // any tab: the chat in front's terminal, browser and files, the goals, Automations, and what is open
-        const st = useApp.getState(), front = st.activeChatId, name = st.chats.find((x) => x.id === front)?.title || "Untitled chat";
-        const open = [...new Set(allGroups(st.tabLayout).flatMap((g) => g.tabs))].filter((t) => windowOf(t) && !sectionOf(t) && t !== "goal:all" && t !== "@settings:automations");
-        const label = (t: string) => { const g = goalOf(t); return g && g !== "all" ? goalRows.current.find((x) => x.id === g)?.title || "A goal" : windowOf(t)!.name; };
-        return [{ k: "title", text: front ? `Put a window here, of "${name}"` : "Put a window here" }, { k: "rows", items: [
-          ...(front ? [A("Terminal", TerminalSquare, () => putWindow("@ws:terminals", front, c.bx, c.by)), A("Browser", Globe, () => putWindow("@ws:browser", front, c.bx, c.by)), A("Files", Folder, () => putWindow("@ws:files", front, c.bx, c.by))] : [A("Open a chat for its terminal, browser and files", TerminalSquare, () => undefined, { off: true })]),
-          A("Goals", Flag, () => putWindow("goal:all", null, c.bx, c.by)),
-          ...(phoneStandalone() ? [] : [A("Automations", Zap, () => putWindow("@settings:automations", null, c.bx, c.by))]),
-        ] }, ...(open.length ? [{ k: "title", text: "A tab that is open" } as const, { k: "rows", items: open.slice(0, 10).map((t) => A(label(t), AppWindow, () => putWindow(t, null, c.bx, c.by))) } as const] : []), { k: "title", text: "Zoomed in, it works as the real thing; click into it for the keys" }];
-      })(),
-      autos: [{ k: "title", text: "Put an automation here" }, { k: "rows", items: autoRows.current.length ? autoRows.current.slice(0, 12).map((t) => A(t.name || "Untitled automation", Zap, () => putAuto(t, c.bx, c.by), { hint: t.enabled ? "On" : "Off" })) : [A("No automations yet", Zap, () => undefined, { off: true })] }],
-      goals: [{ k: "title", text: "Show a goal here, in detail" }, { k: "rows", items: goalRows.current.length ? goalRows.current.slice(0, 12).map((g) => A(g.title || "Untitled goal", Flag, () => putGoal(g, c.bx, c.by), { hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined })) : [A("No goals yet", Flag, () => undefined, { off: true })] }] }, main: [
+      ...add.subs, add: add.main,
+      measure: [{ k: "rows", items: [
+        A("Calculator", Calculator, () => { if (calc === null) toggleCalc(); }, { hint: "Ctrl+Shift+K" }),
+        A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
+        A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
+      ] }],
+      board: [{ k: "rows", items: [
+        A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
+        A(shown.clear ? "Show the panels" : "Clear the board of panels", shown.clear ? PanelsTopLeft : Expand, () => setApp({ boardClear: !shown.clear }), { hint: `${MOD}\\` }),
+        A("Board history…", History, () => setPanel("history"), { hint: "Ctrl+Shift+H" }), A("Board info…", Info, () => setPanel("info")),
+        A(notebookId ? "Notebook" : "Record a meeting (notebook)", Mic, () => void openNotebook()), A("Share as a pack…", Package, () => openPacks({ share: { boardIds: [boardId] } })), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }),
+      ] }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
       { k: "tiles", items: [tl("Laser", "laser", Crosshair), tl("Lasso", "lasso", Lasso), tl("Text", "text", Type), tl("Note", "note", StickyNote)] },
+      { k: "rows", items: [
+        { label: "Add here…", Icon: Plus, sub: "add" }, ...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []),
+        { label: "Measure…", Icon: Ruler, sub: "measure" }, { label: "Board…", Icon: Info, sub: "board" }, ...unlockAll,
+      ] },
       { k: "title", text: "Pen setups" },
       { k: "rows", items: [
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), 
-        // the original's rows, in its order, then ours
-        A("Calculator", Calculator, () => { if (calc === null) toggleCalc(); }, { hint: "Ctrl+Shift+K" }),
-        A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
-        A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
-        A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
-        ...(joined ? [] : [A("New chat here", MessageSquarePlus, () => { setStarter({ bx: c.bx, by: c.by }); setTool("chat"); }, { hint: "J" }), { label: "Put a chat here…", Icon: MessageSquare, sub: "chats" } as MenuItem, { label: "Put a goal here…", Icon: Flag, sub: "goals" } as MenuItem, { label: "Put an automation here…", Icon: Zap, sub: "autos" } as MenuItem, { label: "A frame that fills itself…", Icon: LayoutGrid, sub: "fills" } as MenuItem, { label: "Put a widget here…", Icon: LayoutDashboard, sub: "widgets" } as MenuItem, { label: "Put a window here…", Icon: AppWindow, sub: "windows" } as MenuItem]),
-        A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
-        A("New page here", FileText, () => addPage()),
-        A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
-        A(shown.clear ? "Show the panels" : "Clear the board of panels", shown.clear ? PanelsTopLeft : Expand, () => setApp({ boardClear: !shown.clear }), { hint: `${MOD}\\` }),
-        A("Board history…", History, () => setPanel("history"), { hint: "Ctrl+Shift+H" }), A("Board info…", Info, () => setPanel("info")),
-        A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), A(notebookId ? "Notebook" : "Record a meeting (notebook)", Mic, () => void openNotebook()), A("Share as a pack…", Package, () => openPacks({ share: { boardIds: [boardId] } })), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), ...unlockAll] },
       redoUndo,
     ] };
   };
@@ -3479,6 +3507,29 @@ export function BoardTab({ boardId }: { boardId: string }) {
     );
   };
   const railGap = <span aria-hidden className="mx-1 h-6 w-px shrink-0 bg-[var(--color-border)]" />;
+  // The Add panel: docked, it stands beside the board (or, with no room there, along its bottom) and stays; else it is a pop-up over the toolbar.
+  const addMode = !shown.addDocked ? "pop" : roomy ? "side" : "sheet", addOpen = !present && (addMode === "side" ? chrome && shown.add : addHere), addByHand = useRef(false);
+  const showAdd = (on: boolean) => {
+    addByHand.current = on;
+    if (addMode !== "side") setAddHere(on);
+    if (addMode === "side" ? shown.add !== on : !on && shown.add && !shown.addDocked) setApp({ boardAddShown: on });
+    if (!on) wrapRef.current?.focus({ preventScroll: true });
+  };
+  const dockAdd = () => { addByHand.current = true; setAddHere(true); setApp({ boardAddDocked: !shown.addDocked, boardAddShown: true }); };
+  const addWas = useRef(shown.add);
+  useEffect(() => { // the setting changed (the API, or another window): a pop-up follows it on the board in front; one left open last time doesn't come back
+    if (addWas.current === shown.add) return;
+    addWas.current = shown.add;
+    if (!shown.addDocked && inView) setAddHere(shown.add);
+  }, [shown.add]); // eslint-disable-line react-hooks/exhaustive-deps -- when it changes
+  const addPicked = (key: string, row: string | undefined, to?: { x: number; y: number }) => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    if (addMode === "pop") showAdd(false);
+    wrapRef.current?.focus({ preventScroll: true }); // Ctrl+Z is the board's again
+    if (to) addThing(key, row, board(at({ clientX: to.x, clientY: to.y })), "grip");
+    else addThing(key, row, board({ x: cv.clientWidth / 2, y: addMode === "sheet" ? (over * uiK + cv.clientHeight * (1 - SHEET)) / 2 : cv.clientHeight / 2 }), "middle"); // what the sheet leaves in view
+  };
   const railEl = ( // one pill along the bottom; on a phone it scrolls, its ends fading
     <div role="toolbar" aria-label="Board tools" aria-orientation="horizontal" className="mz-ink pointer-events-auto flex min-w-0 max-w-full items-center rounded-full bg-[var(--color-panel)] p-1.5">
       <div ref={railRef} onScroll={(e) => ends(e.currentTarget)} className="mz-ink-scroll flex min-w-0 items-center gap-1 overflow-x-auto">
@@ -3498,6 +3549,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {railTool("laser", "Laser pointer (Q): a red dot to point with, nothing is drawn", Crosshair)}
         {railTool("pan", "Pan (hold Space)", Hand)}
       </div>
+      {railGap}
+      <button type="button" aria-label="Add to the board" title="Add: chats, goals, widgets, windows, notes, maths" aria-haspopup="dialog" aria-expanded={addOpen} onClick={() => showAdd(!addOpen)}
+        className={`flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium ${narrow ? "w-11" : "px-3.5"} ${addOpen ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text)]"}`}><Plus size={18} strokeWidth={2} />{!narrow && "Add"}</button>
         <EdgeTab inline side="bottom" what="tools" open onToggle={() => setApp({ boardToolsShown: false })} className="h-11 w-7 rounded-full" /> {/* outside the scroll: always in view, under the zoom bar's own fold chevron */}
     </div>
   );
@@ -3524,6 +3578,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const toolH = 56, rowNow = toolsOn && bottomOn && inRow && !compact;
   const barsH = bottomOn ? (compact && !narrow ? barH * 2 + 6 : barH) : 0;
   const under = EDGE + (rowNow ? Math.max(barsH, toolH) : barsH + (toolsOn ? toolH + (barsH ? 6 : 0) : 0)), over = EDGE + barH + (narrow && bottomOn ? barH + 4 : 0);
+  const addPanel = addOpen && (
+    <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
+      sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
+      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(30rem, calc(100% - ${under + 14}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
+  );
   /** Which ends of the scrolling tool strip have more past them. */
   const ends = (el: HTMLElement) => { el.toggleAttribute("data-l", el.scrollLeft > 1); el.toggleAttribute("data-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
   useEffect(() => { // the tool in hand is in sight on a strip that scrolls (a key or the ring may pick one that is not)
@@ -3537,7 +3596,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!w) return;
     const bars = () => [railRef.current, w.querySelector<HTMLElement>('[role="toolbar"][aria-label="Zoom"]'), narrow ? null : w.querySelector<HTMLElement>('[role="group"][aria-label="Pages"]')] as const;
     const check = () => {
-      const [rail, zoom, pg] = bars(), W = w.clientWidth / ui.current - 16, t = rail?.scrollWidth ?? 0, side = Math.max(zoom?.scrollWidth ?? 0, pg?.scrollWidth ?? 0);
+      const [rail, zoom, pg] = bars(), W = w.clientWidth / ui.current - 16, t = rail ? rail.scrollWidth - rail.clientWidth + rail.parentElement!.offsetWidth - 12 : 0, /* the strip with its ends and Add */ side = Math.max(zoom?.scrollWidth ?? 0, pg?.scrollWidth ?? 0);
       setInRow(t + 12 + 2 * (side + 12) <= W);
       if (rail) ends(rail);
     };
@@ -3614,8 +3673,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   return (
     <>
+    <div className="flex min-h-0 flex-1"> {/* the board, and the Add panel when it is docked beside it */}
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
-      onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); }}
+      onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); if (addOpen && addMode === "pop" && !t.closest('[data-board-add], [aria-haspopup="dialog"]')) showAdd(false); }}
       onKeyUp={(e) => { if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { const t = e.dataTransfer.types; if (t.includes("text/plain") || t.includes("Files")) e.preventDefault(); }}
@@ -3633,7 +3693,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         });
       }}
       style={{ "--cell": `${cell}px`, "--ink-now": colour === "ink" ? "var(--color-text)" : colour, "--on-ink": colour === "ink" ? "var(--color-bg)" : inkOn(colour), ...(meta.paperColor ? { background: meta.paperColor, "--ink-paper": meta.paperColor } : {}) } as React.CSSProperties}
-      className={`overflow-clip bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
+      className={`overflow-clip bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 min-w-0 flex-1"}`}>
       <canvas
         ref={canvasRef}
         aria-label="Drawing board"
@@ -3693,6 +3753,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           onStart={(text, zone, more) => { const at = starter; setStarter(null); void startChat(text, zone, more, at); }} />;
       })()}
       {ctx && <BoardMenu key={`${ctx.x},${ctx.y}`} x={ctx.x / uiK} y={ctx.y / uiK} model={buildMenu(ctx)} held={ctx.held} big={coarseNow()} onClose={() => setCtx(null)} />}
+      {addMode !== "side" && addPanel}
       {up && !toolsOn && <EdgeTab side="bottom" what="tools" open={false} onToggle={() => setApp({ boardToolsShown: true })} style={{ bottom: under - EDGE }} className="left-1/2 -ml-6" />}
       {fly && toolsOn && (
         <div role="menu" aria-label="More tools" onPointerDown={(e) => e.stopPropagation()}
@@ -4270,6 +4331,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         state === "loading" ? <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">Loading the board…</p>
           : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(32rem,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
+    </div>
+    {addMode === "side" && addPanel}
     </div>
       {/* beside the board, not in it: its keys, pastes and drops are not the board's */}
       {exportOn && canvasRef.current && (() => {

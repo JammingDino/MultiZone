@@ -1543,6 +1543,9 @@ export interface AppSettings {
   /** The notebook's panel: out or put away, and the side of the board it is on. */
   boardNotebookShown: boolean;
   boardNotebookSide: "left" | "right";
+  /** The Add panel: docked beside the board (false: a pop-up over the tools), and out or put away. */
+  boardAddDocked: boolean;
+  boardAddShown: boolean;
   /** Every panel put away at once (Ctrl+\), whatever each one's own state. */
   boardClear: boolean;
   /** The line under the pen goes straight to the screen, ahead of the page; off if it flickers. */
@@ -2280,6 +2283,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardBottomShown: true,
   boardNotebookShown: false,
   boardNotebookSide: "right",
+  boardAddDocked: false,
+  boardAddShown: false,
   boardClear: false,
   boardFastInk: true,
   boardPens: [],

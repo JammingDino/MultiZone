@@ -1,13 +1,14 @@
 // The design page for the board's Add menu: today's right-click menu beside three slimmer ways, on a stand-in board.
-// Built into one file by scripts/build-prototype.mjs; the menu is the app's own BoardMenu, the panel the AddPanel that would ship.
+// Built into one file by scripts/build-prototype.mjs; the menu and the panel are the app's own BoardMenu and AddPanel.
 import "../../styles.css";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { LucideIcon } from "lucide-react";
 import { Circle, Eraser, Hand, Highlighter, MessageSquarePlus, MousePointer2, Pen, Plus, Ruler, Sigma, StickyNote, Type, ArrowUpRight, Crosshair } from "lucide-react";
 import { BoardMenu } from "../../components/Board/BoardMenu";
-import { AddPanel } from "./AddPanel";
-import { ADD_GROUPS, countMain, menuFor, type AddCard, type Variant } from "./models";
+import { AddPanel } from "../../components/Board/AddPanel";
+import type { AddCard, AddRow } from "../../components/Board/addMenu";
+import { ADD_GROUPS, countMain, menuFor, type Variant } from "./models";
 
 const WAYS: { v: Variant; name: string; says: string }[] = [
   { v: "all", name: "New", says: "Right-click: Add here… opens grouped sub-menus, and things land where you clicked. The toolbar's Add button opens the same list as cards, with a search. Its side button keeps it docked at the side (a sheet on a phone), where you drag cards onto the board." },
@@ -15,8 +16,7 @@ const WAYS: { v: Variant; name: string; says: string }[] = [
 ];
 
 interface Placed { id: number; x: number; y: number; title: string; kind: string; Icon: LucideIcon }
-const KIND: Record<string, string> = { "new-chat": "Chat", chat: "Chat", goal: "Goal", auto: "Automation", fill: "Filling frame", window: "Window", "w-chats": "Widget", "w-needs": "Widget", "w-spend": "Widget", "w-week": "Widget", calc: "Calc block", graph: "Graph", page: "Page", frame: "Frame" };
-const cardOf = (k: string) => ADD_GROUPS.flatMap((g) => g.cards).find((c) => c.key === k);
+const KIND: Record<string, string> = { "new-chat": "Chat", chat: "Chat", goal: "Goal", auto: "Automation", fill: "Filling frame", window: "Window", "w-chats": "Widget", "w-needs": "Widget", "w-spend": "Widget", "w-goals-week": "Widget", "w-goal": "Widget", note: "Note", calc: "Calc block", graph: "Graph", page: "Page", frame: "Frame" };
 
 function useHostTheme() { // the artifact viewer's theme: its data-theme when set, else the system's
   useEffect(() => {
@@ -42,11 +42,12 @@ function Page() {
 
   const middle = () => { const b = board.current!; return { x: b.clientWidth / 2, y: b.clientHeight / 2 - 40 }; };
   const put = (kind: string, title: string, Icon: LucideIcon, at = add ?? (menu ? { x: menu.x, y: menu.y } : middle())) => {
-    setPlaced((p) => [...p, { id: seq.current++, x: at.x, y: at.y, title, kind, Icon }]); setAdd(null); setNote(`Added: ${title}`);
+    setPlaced((p) => [...p, { id: seq.current++, x: at.x, y: at.y, title, kind, Icon }]); if (!docked) setAdd(null); setNote(`Added: ${title}`);
   };
   const model = menuFor(v, { place: (k, t, I) => put(k, t, I), note: setNote, openAdd: () => setAdd(menu ? { x: menu.x, y: menu.y } : middle()) });
   const openMenu = (x: number, y: number, big: boolean) => { setAdd(null); setMenu({ x, y, big }); };
   const local = (e: { clientX: number; clientY: number }) => { const r = board.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const narrow = matchMedia("(max-width: 767px)").matches, mode = !docked ? "pop" : narrow ? "sheet" : "side";
   const way = WAYS.find((w) => w.v === v)!;
 
   const tool = (Icon: LucideIcon, label: string, on = false) => (
@@ -78,9 +79,7 @@ function Page() {
           setMenu(null); if (!docked) setAdd(null);
           if (e.pointerType !== "mouse") { const p = local(e); window.clearTimeout(hold.current); hold.current = window.setTimeout(() => openMenu(p.x, p.y, true), 450); }
         }}
-        onPointerUp={() => window.clearTimeout(hold.current)} onPointerMove={() => window.clearTimeout(hold.current)}
-        onDragOver={(e) => { if (e.dataTransfer.types.includes("text/x-mz-add")) e.preventDefault(); }}
-        onDrop={(e) => { const [k, row] = e.dataTransfer.getData("text/x-mz-add").split("\n"); const c = cardOf(k!); if (c) { e.preventDefault(); put(k!, row ?? c.label, c.Icon, local(e)); } }}>
+        onPointerUp={() => window.clearTimeout(hold.current)} onPointerMove={() => window.clearTimeout(hold.current)}>
 
         {placed.length === 0 && <p className="pointer-events-none absolute inset-x-0 top-[38%] text-center text-sm text-[var(--color-text-muted)]">An empty board. Right-click anywhere.</p>}
         {placed.map((p) => (
@@ -92,11 +91,12 @@ function Page() {
 
         {menu && <BoardMenu x={menu.x} y={menu.y} big={menu.big} model={model} onClose={() => setMenu(null)} />}
         {add && v === "all" && (
-          <AddPanel groups={ADD_GROUPS} mode={docked ? "side" : "pop"} onDock={() => setDocked(!docked)} onClose={() => { setAdd(null); setDocked(false); }}
-            onPick={(c: AddCard, row?: string) => put(c.key, row ?? c.label, c.Icon)} />
+          <AddPanel key={mode} groups={ADD_GROUPS} mode={mode} onDock={() => setDocked(!docked)} onClose={() => { setAdd(null); setDocked(false); }}
+            style={mode === "pop" ? { bottom: "4.25rem", maxHeight: "min(30rem, calc(100% - 5.5rem))" } : mode === "sheet" ? { height: "52%" } : { position: "absolute", inset: "0 0 0 auto", zIndex: 40 }}
+            sizeOf={() => ({ w: 208, h: 60, zoom: 1 })} onPick={(c: AddCard, row?: AddRow, to?: { x: number; y: number }) => put(c.key, row?.label ?? c.label, c.Icon, to ? local({ clientX: to.x, clientY: to.y }) : undefined)} />
         )}
 
-        <div className={`pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2 ${add && docked ? "pr-[19.5rem] narrow:pr-2" : ""}`}>
+        <div className={`pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2 ${add && docked ? "pr-[17.5rem] narrow:pr-2" : ""}`}>
           <div role="toolbar" aria-label="Board tools" className="mz-ink pointer-events-auto flex min-w-0 max-w-full items-center rounded-full bg-[var(--color-panel)] p-1.5">
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
               {tool(MousePointer2, "Select")}{tool(Pen, "Pen", true)}{tool(Highlighter, "Highlighter")}{tool(Eraser, "Eraser")}{gap}

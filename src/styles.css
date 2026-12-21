@@ -1170,8 +1170,8 @@ html:not(.shadows) .trellis .trellis-menu {
   .mz-hit { position: relative; }
   .mz-hit::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; margin-top: -22px; }
 }
-/* A finger held on a sidebar chat: picked up, so a move now drags it into the panes (followDrag in Tiles.tsx). */
-[data-row-box][data-held] {
+/* A finger held on a sidebar chat: picked up, so a move now drags it into the panes (lib/followDrag.ts); the same for a card of the board's Add panel. */
+:is([data-row-box], [data-add-item])[data-held] {
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
   box-shadow: inset 0 0 0 1.5px var(--color-accent);
   color: var(--color-text);

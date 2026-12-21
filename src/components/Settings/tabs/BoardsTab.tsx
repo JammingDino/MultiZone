@@ -36,6 +36,7 @@ export function BoardsTab() {
         <ToggleRow label="Actions" description="Undo, share, export and more, along the top." checked={s.boardTopShown} onChange={(boardTopShown) => set({ boardTopShown })} />
         <ToggleRow label="Zoom and pages" description="Along the bottom." checked={s.boardBottomShown} onChange={(boardBottomShown) => set({ boardBottomShown })} />
         <ToggleRow label="Notebook" description="For boards with a recording." checked={s.boardNotebookShown} onChange={(boardNotebookShown) => set({ boardNotebookShown })} />
+        <ToggleRow label="Add panel at the side" description="Everything you can put on a board, beside it to drag from. Off, the Add button opens it over the tools." checked={s.boardAddDocked} onChange={(boardAddDocked) => set({ boardAddDocked, boardAddShown: boardAddDocked })} />
         <OptionCards value={s.boardNotebookSide} onChange={(boardNotebookSide) => set({ boardNotebookSide })} options={[["right", "Notebook on the right"], ["left", "Notebook on the left"]]} />
         <div className="mt-3"><OptionCards value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Control size: automatic", "Bigger on dense screens such as 4K at 100%."], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} /></div>
       </section>
