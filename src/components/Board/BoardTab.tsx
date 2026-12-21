@@ -143,6 +143,7 @@ const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
 const TWO_STEP: string[] = [...POLY_TOOLS, "angle", "arc", "measure", "node"];
 /** How far down `box` an element starts, in the box's own px. */
 /** A straight line or arrow (not a connector's elbow or a polyline): selected, it shows its two ends and no box, as the original's. */
+const inField = (e: React.SyntheticEvent) => !!(e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
 const bareLine = (it: BoardItem | undefined) => it?.t === "shape" && (it.k === "line" || it.k === "arrow") && !it.r && !it.pts;
 /** Tools whose points land on the ends, corners, middles and edges of what is near (Settings: Snap to points), as the original's shape, dimension and measure tools. */
 const SNAP_TOOLS: string[] = ["dim", "ruler", "angle", "measure", "mpath", "marea", "line", "arrow", "polyline", "force", "node", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "arc", "symbol", "wire"];
@@ -1011,7 +1012,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
-    if (ch.page) { unpage.current(ch.page); return; }
+    if (ch.page) { unpage.current(ch.page); setHist({ u: undo.current.length, r: redo.current.length }); return; }
     to.current.push(ch);
     // Shared: merge the step onto the board as it is now, so others' edits since stay.
     strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a);
@@ -1249,7 +1250,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   unpage.current = (id) => { // a page just added, undone: back to the one before it
     const i = pagesRef.current.findIndex((p) => p.id === id);
-    if (i < 0 || pagesRef.current.length < 2 || strokes.current.length) return;
+    if (i < 0 || pagesRef.current.length < 2) return;
+    if (strokes.current.length) { setNote("The new page stays: something else has been put on it since."); return; }
     setPageList(pagesRef.current.filter((_, k) => k !== i), idx().filter((k) => k !== i), Math.max(0, i - 1));
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
@@ -1697,15 +1699,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
-    const page = pagesRef.current[cur.current]?.id, had = new Set(strokes.current.map((it) => JSON.stringify(it)));
+    const page = pagesRef.current[cur.current]?.id;
     void api.fillBoardFrame(boardId, rule, id, { x: Math.round(x), y: Math.round(y), page: cur.current + 1 })
       .then(async (r) => {
-        if (!r.made) return r;
+        if (!r.made || r.item.t !== "frame") return r;
         await takeRef.current(); // it came from the server, so its undo step is made here: the page without the frame and the cards it brought
         if (pagesRef.current[cur.current]?.id !== page) return r;
-        const now = strokes.current, was = now.filter((it) => had.has(JSON.stringify(it)));
+        const made = r.item.id, now = strokes.current; // told by the frame's id, never by what else is there: something drawn meanwhile is not part of the step
+        const was = now.filter((it) => !(it.t === "frame" && it.id === made) && !(it.t === "chat" && it.rf === made));
         if (was.length < now.length) { undo.current = [...undo.current, { b: was, a: now }]; redo.current = []; setHist({ u: undo.current.length, r: 0 }); }
-        if (r.item.t === "frame") seeNew(r.item, chosen);
+        seeNew(r.item, chosen);
         return r;
       })
       .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
@@ -2013,12 +2016,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onPaste = (e: React.ClipboardEvent) => {
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; // into the chat in a card, or the Chat tool's box
     const words = e.clipboardData.getData("text/plain");
-    if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
+    if (isFlowchart(words) && !edit && !inField(e)) { e.preventDefault(); void addFlowchart(words); return; }
     const spot = pasteSpot.current ?? undefined;
     pasteSpot.current = null;
     const f = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"))?.getAsFile();
     if (f) { e.preventDefault(); pasteImage(f, spot); return; }
-    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return; // a field in a panel: the words are its own
+    if (inField(e)) return; // a field in a panel: the words are its own
     if (words ? pasteWords(words, spot) : pasteClip(spot)) e.preventDefault();
   };
   const pasteImage = (f: Blob, where?: [number, number]) => {
@@ -3438,6 +3441,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .mz-rc")) return; // the chat in a card (or a review card) has the keys until Esc
+    if (e.key !== "Escape" && inField(e)) return; // typed in a panel's field: its own, whatever is held with it
     if (presenting.current) {
       const k = e.key;
       if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) presentStep(1);
