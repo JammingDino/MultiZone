@@ -269,6 +269,7 @@ export class BoardTiles {
   /** One frame: `ctx` is the whole board's canvas (W by H device px), its transform left as the identity. `end`: the view a glide is on its way to. */
   draw(ctx: CanvasRenderingContext2D, v: View, dpr: number, W: number, H: number, ch: Change | null, end: View = v) {
     if (!W || !H) return;
+    window.clearTimeout(this.idle); // what the last view wanted in the quiet: left to run, it went through 138,000 cells a time once a 4K board had been zoomed far in from far out
     const r = v.z * dpr, gliding = end.z !== v.z, now = performance.now();
     if (this.lastZ !== v.z) { this.lastZ = v.z; this.turned = now; }
     const still = now - this.turned > REST; // between two moves of a pinch there are frames where nothing moved: those are not the end of it
@@ -322,7 +323,6 @@ export class BoardTiles {
 
   /** In the quiet after a frame: the tiles just out of view, then the far set. Nothing to show for it, so no frame is asked for. */
   private rest(v: View, dpr: number, W: number, H: number) {
-    window.clearTimeout(this.idle);
     const go = () => {
       const s = this.show;
       if (!s) return;

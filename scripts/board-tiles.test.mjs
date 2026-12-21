@@ -230,3 +230,16 @@ test("a tile not on show is painted a part at a time, shown only once whole, and
   assert.ok(main.laid.every(([c]) => drawn.get(c).part === 5) && main.laid.every((l) => Math.abs(l[3] - 512) <= 1), "ends sharp");
   t.free();
 });
+
+test("what a view wanted in the quiet is given up when the board moves on", () => {
+  const w = globalThis.window, timers = new Map(); let id = 0;
+  globalThis.window = { setTimeout: (f) => (timers.set(++id, f), id), clearTimeout: (n) => timers.delete(n) };
+  try {
+    const s = set(), far = { x: 13, y: -40, z: 0.1 };
+    s.settle(far);
+    assert.equal(timers.size, 1, "the tiles round the view wait for a quiet moment");
+    for (const z of [1, 2, 3]) { s.asked.n = 0; s.frame({ ...V, z }); assert.ok(s.asked.n, "still to be made sharp"); assert.equal(timers.size, 0); }
+    s.settle({ ...V, z: 3 });
+    assert.equal(timers.size, 1, "and for the view it came to, once that is whole");
+  } finally { globalThis.window = w; }
+});
