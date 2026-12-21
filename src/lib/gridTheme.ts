@@ -7,6 +7,7 @@ import type { CardState } from "./gridCards.ts";
 import type { ThemeColorKey } from "../store/app";
 
 export interface GridPalette { mode: "dark" | "light"; bg: string; panel: string; panelHover: string; border: string; text: string; textMuted: string; accent: string }
+const STATES: CardState[] = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
 /** One state's colours. `glow`: the soft ring a card that needs you, or is working, wears (none for the rest). */
 export interface GridTone { fill: string; edge: string; edgeW: number; text: string; word: string; chip: string; glow: string | null }
 
@@ -19,7 +20,7 @@ export function mix(a: string, b: string, t: number): string {
 /** What a chip of word `word` is filled with on `on`: the word's colour, faint enough that the word still reads on it at 4.5:1. */
 export function chipOn(word: string, on: string, dark: boolean): string {
   let k = dark ? 0.82 : 0.86;
-  while (k < 0.98 && contrast(word, mix(word, on, k)) < 4.5) k += 0.01;
+  while (k < 1 && contrast(word, mix(word, on, k)) < 4.5) k += 0.01;
   return mix(word, on, k);
 }
 /** The first of `want`, then the theme's text, that reads on `on` at 4.5:1. */
@@ -99,11 +100,10 @@ export function lookColours(look: GridLook, p: GridPalette): LookColours {
   // An accent near the "needs you" amber (Ember, Paper, High contrast) fills nothing with itself, as on the chat cards: the filled cards stay for what needs you.
   const { fill, ink } = accentButton(work);
   const needs = dark ? { fill: ask.edge, ink: "#1b1303" } : accentButton(ask.edge); // on light, deep enough for white
-  return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, look === "colour" ? [card, node, row("idle")] : [card, gridTone("idle", p).fill]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: needs.fill, onNeeds: needs.ink, node,
+  return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, look === "colour" ? [card, node, row("idle")] : look === "chat" ? [card, ...STATES.map((s) => gridTone(s, p).fill)] : [card]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: needs.fill, onNeeds: needs.ink, node,
     tint: look === "colour" ? p.accent : look === "glance" ? p.panel : p.bg, a: look === "colour" ? 0.11 : look === "glance" ? 0.62 : 0 };
 }
 
-const STATES: CardState[] = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
 /**
  * Every state's colours as CSS: an element says its state (`data-tone`) and wears `--gc-…`. One small style sheet for all
  * boards, so a new theme colours every card at once and no card is drawn again for it.

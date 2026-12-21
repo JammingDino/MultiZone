@@ -1032,7 +1032,7 @@ export class ChatCards {
     head.append(open);
     if (ready) { // at any size: its review cards are drawn only once there is room to read them
       const see = el("button", "mz-goal-look", lv === 2 ? `${ready} ready for your look` : `${ready} ready`); see.type = "button";
-      see.title = `${ready} ready for your look`;
+      see.title = `${ready} ready for your look`; see.dataset.tone = "needs";
       see.addEventListener("click", (ev) => { ev.stopPropagation(); const r = [...this.revs.values()].find((x) => x.goal === f.goal); if (r) this.opts.look?.(r); });
       title.after(see);
     }
@@ -1160,7 +1160,7 @@ export class ChatCards {
       const zone = n.zoneId ? zones.find((x) => x.id === n.zoneId)?.name ?? "A deleted zone" : "";
       box.setAttribute("aria-label", `${n.title}${zone ? `, ${zone}` : ""}: ${s.word || n.body}`);
       if (lv === 0) { e.append(box); return; }
-      const grip = el("div", "mz-gc-head mz-an-grip"), icon = el("span", "mz-an-icon"), name = el("span", "mz-gc-title", n.title), word = NODE_WORD[s.state] ?? "", says = s.word.replace(/^✓ /, "");
+      const grip = el("div", "mz-gc-head mz-an-grip"), icon = el("span", "mz-an-icon"), name = el("span", "mz-gc-title", n.title), word = NODE_WORD[s.state] ?? "", says = s.word.replace(/^✓ /, "").replace(/^./, (c) => c.toUpperCase());
       icon.innerHTML = mark(NODE_ICON[n.kind] ?? "");
       grip.append(icon, name);
       if (word) { const c = el("span", "mz-gc-chip"); c.dataset.tone = AUTO_TONE[s.state]; drawChip(c, AUTO_TONE[s.state], n.kind === "if" && s.state === "done" ? "Yes" : word); grip.append(c); }
@@ -1413,8 +1413,8 @@ export class ChatCards {
         if (!plain) lines.push(spent);
       }
     } else empty = "This widget needs a newer app";
-    if (look === "ledger") face.days = face.days?.slice(-Math.max(1, Math.floor((area - 60) / 28))); // whole rows only
-    if (face.days) lines = lines.slice(0, Math.max(0, Math.floor((area - (look === "ledger" ? 60 + face.days.length * 28 : look === "glance" ? 180 : 150)) / (look === "ledger" ? 28 : 22)))); // the days before the smaller lines
+    if (look === "ledger") face.days = face.days?.slice(-Math.max(1, Math.floor((area - 66) / 28))); // whole rows only
+    if (face.days) lines = lines.slice(0, Math.max(0, Math.floor((area - (look === "ledger" ? 66 + face.days.length * 28 : look === "glance" ? 180 : 150)) / (look === "ledger" ? 28 : 22)))); // the days before the smaller lines
     const title = widgetTitle(w.it, names);
     const shown = w.lv === 0 || face.asks ? [] : all.slice(0, fit(all.length, row)), more = w.lv > 0 ? all.length - (face.asks?.length ?? shown.length) : 0;
     const rows = shown.map((c) => ({ title: c.title, word: c.word, state: c.state, when: c.state === "locked" ? "" : whenWord(c.updatedAt), open: () => { markSeen(c.id); this.opts.open(c.id); } }));
