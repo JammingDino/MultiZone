@@ -9,7 +9,9 @@ import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/l
 import { paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
-import { keepWho, who } from "./who";
+import type { GuestCards } from "./cards";
+import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, TOKEN } from "./chats";
+import { keepWho, remember, who } from "./who";
 
 const KEY = "mz-guest-board";
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
@@ -17,6 +19,7 @@ const API = new URLSearchParams(location.search).get("api") ?? "";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 type Tool = "pen" | "select" | "note" | "text" | "eraser" | "pan" | "rect" | "ellipse" | "arrow";
+type Box = Extract<BoardItem, { t: "chat" }>;
 interface Person { id: string; name: string; kind: string }
 
 let token = "";
@@ -36,21 +39,52 @@ let drag: null | { kind: "pen" | "move" | "erase" | "pan" | "shape"; start: Boar
 let saveTimer = 0;
 let sync: LiveSync;
 let es: EventSource | null = null;
+let open: Record<string, string> = {}; // the boxes whose chats this guest may open, `{u: chat id}`: from the host, for the chat tokens held here
+let cards: GuestCards | null = null;
+let pinch: { v: View; d: number; mx: number; my: number } | null = null;
+const fingers = new Map<number, [number, number]>();
+let tap: { id: number; sx: number; sy: number; at: number; box: Box; was: boolean; start: BoardItem[] } | null = null;
 
 const stored = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null") as { token: string; code: string } | null; } catch { return null; } };
 const store = (v: { token: string; code: string } | null) => { try { if (v) localStorage.setItem(KEY, JSON.stringify(v)); else localStorage.removeItem(KEY); } catch { /* private window */ } };
 
-async function call(method: string, path: string, body?: unknown) {
-  const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function call(method: string, path: string, body?: unknown, chats?: string) {
+  const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
   if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
   return j;
 }
 
+/** The board, and which of its boxes the chat tokens held here open. */
+async function readBoard() {
+  const v = await call("GET", "/api/guest/board", undefined, joinedChats().map((c) => c.token).join(","));
+  open = v.openChats ?? {};
+  if (!cards && Object.keys(open).length) {
+    const m = await import("./cards").catch(() => null); // out of reach: the boxes stay private until the next read
+    if (m && !cards && Object.keys(open).length) cards = new m.GuestCards(API, $("over"), { open: openChat, changed: redraw, ended: () => { redraw(); say("The host has stopped sharing a chat with you. Its box is private again."); } });
+  }
+  return v;
+}
+const say = (text: string) => { const n = $("notice"); n.textContent = text; n.classList.remove("hidden"); };
+
+/** To the chat's own shared page, and back here from there. */
+function openChat(chat: string) {
+  const c = joinedChats().find((x) => x.chat === chat);
+  if (!c) return;
+  remember(TOKEN, c.token);
+  remember(CODE, c.code);
+  leaveBoard({ view, page });
+  window.clearTimeout(saveTimer);
+  if (me.canEdit) sync.save();
+  const go = () => (sync.busy ? void setTimeout(go, 30) : location.assign(import.meta.env.DEV ? `/guest-chat.html${location.search}` : "/guest")); // my last edit first
+  go();
+}
+
 const pageItems = () => splitPages(items, pages)[page] ?? [];
 const pageId = () => (page ? pages[page]?.id ?? null : null);
-const ink = () => (matchMedia("(prefers-color-scheme: dark)").matches ? "#ececf0" : "#1d1d1f");
+const root = document.documentElement;
+const ink = () => ((root.classList.contains("mz-worn") ? root.classList.contains("dark") : matchMedia("(prefers-color-scheme: dark)").matches) ? "#ececf0" : "#1d1d1f");
 const cv = () => $<HTMLCanvasElement>("cv");
 
 function draw() {
@@ -63,11 +97,45 @@ function draw() {
   paintPaper(ctx, paper, view, c.clientWidth, c.clientHeight, ink());
   const shown = pageItems();
   for (const it of shown) paintItem(ctx, it, ink());
+  cards?.show(shown, open, joinedChats(), view);
+  const top = overCards(shown, dpr) ?? ctx;
+  marks(top, dpr, shown);
+  (window as unknown as { __guestBoard?: unknown }).__guestBoard = { items, cursors: [...cursors.values()].map((x) => x.name), cursorSel: [...cursors.values()].flatMap((x) => x.sel), me, sel, view }; // read by the test scripts
+}
+/** With chats open: a canvas above them, with what was drawn on them. */
+function overCards(shown: BoardItem[], dpr: number): CanvasRenderingContext2D | null {
+  const o = $<HTMLCanvasElement>("over"), c = cv();
+  o.classList.toggle("hidden", !cards?.size);
+  if (!cards?.size) return null;
+  if (o.width !== c.width || o.height !== c.height) { o.width = c.width; o.height = c.height; }
+  const ctx = o.getContext("2d")!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, o.width, o.height);
+  ctx.setTransform(dpr * view.z, 0, 0, dpr * view.z, dpr * view.x, dpr * view.y);
+  ctx.lineCap = ctx.lineJoin = "round";
+  const on: Box[] = [], over: BoardItem[] = [];
+  for (const it of shown) {
+    if (it.t === "chat" && cards.has(it.u)) { on.push(it); continue; }
+    if (it.t === "frame" || !on.length) continue;
+    const b = bounds(it);
+    if (on.some((k) => b[0] < k.x + k.w && b[2] > k.x && b[1] < k.y + k.h && b[3] > k.y)) over.push(it);
+  }
+  if (over.length) {
+    ctx.save();
+    ctx.beginPath();
+    for (const k of on) ctx.roundRect(k.x, k.y, k.w, k.h, Math.min(12, k.w / 4, k.h / 4));
+    ctx.clip();
+    for (const it of over) paintItem(ctx, it, ink());
+    ctx.restore();
+  }
+  return ctx;
+}
+/** What is selected, and everyone's cursors. */
+function marks(ctx: CanvasRenderingContext2D, dpr: number, shown: BoardItem[]) {
   ctx.strokeStyle = personColour(me.id || "me");
   ctx.lineWidth = 1.5 / view.z;
   for (const u of sel) { const it = shown.find((i) => i.u === u); if (it) { const b = bounds(it); ctx.strokeRect(b[0] - 4, b[1] - 4, b[2] - b[0] + 8, b[3] - b[1] + 8); } }
   paintCursors(ctx, dpr, view, cursors.values(), shown, pageId());
-  (window as unknown as { __guestBoard?: unknown }).__guestBoard = { items, cursors: [...cursors.values()].map((x) => x.name), cursorSel: [...cursors.values()].flatMap((x) => x.sel), me, sel, view }; // read by the test scripts
 }
 let frame = 0;
 const redraw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); };
@@ -151,14 +219,32 @@ const sendCursor = throttleLast((sx: number, sy: number) => {
 });
 
 let held = -1; // the pointer that began the drag: a second finger or a resting palm must not join its line
+const YOUNG = 300; // ms: a second finger this soon after the first is a pinch, not a palm beside a line
+const between = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 }; };
+let downAt = 0;
 function onDown(e: PointerEvent) {
+  closeOffer();
+  if (e.pointerType === "touch") {
+    fingers.set(e.pointerId, pt(e));
+    if (fingers.size === 2 && (!drag || drag.kind === "pan" || performance.now() - downAt < YOUNG)) {
+      if (drag && drag.kind !== "pan") items = withPage(drag.start);
+      drag = tap = null;
+      cv().setPointerCapture(e.pointerId);
+      pinch = { v: { ...view }, ...between() };
+      redraw();
+      return;
+    }
+    if (fingers.size > 1) return;
+  }
+  downAt = performance.now();
   if (drag && e.pointerId !== held && !e.isPrimary) return;
   letGo(); // its lift never came
   held = e.pointerId;
   const [sx, sy] = pt(e), [x, y] = toBoard(view, sx, sy);
   cv().setPointerCapture(e.pointerId);
   const t: Tool = e.button === 1 || e.button === 2 || !me.canEdit ? "pan" : tool;
-  const start = pageItems();
+  const start = pageItems(), top = e.button === 0 && (t === "pan" || t === "select" || (t === "pen" && e.pointerType !== "pen")) ? [...start].reverse().find((it) => hits(it, x, y, 0)) : undefined;
+  tap = top?.t === "chat" ? { id: e.pointerId, sx, sy, at: performance.now(), box: top, was: sel.includes(top.u!), start } : null;
   if (t === "pan") { drag = { kind: "pan", start, from: [x, y], sx, sy, v: { ...view } }; return; }
   if (t === "pen") {
     drag = { kind: "pen", start, from: [x, y], sx, sy, v: view, moved: true };
@@ -183,7 +269,16 @@ function onDown(e: PointerEvent) {
 
 function onMove(e: PointerEvent) {
   const [sx, sy] = pt(e), [x, y] = toBoard(view, sx, sy);
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [sx, sy]);
+  if (pinch) {
+    if (fingers.size < 2) return;
+    const n = between(), z = zoomAt(pinch.v, pinch.mx, pinch.my, n.d / pinch.d);
+    view = { ...z, x: z.x + n.mx - pinch.mx, y: z.y + n.my - pinch.my };
+    redraw();
+    return;
+  }
   if (drag && e.pointerId !== held) return;
+  if (tap && Math.hypot(sx - tap.sx, sy - tap.sy) > (e.pointerType === "touch" ? 10 : 5)) tap = null;
   sendCursor(sx, sy);
   if (!drag) return;
   if (drag.kind === "pan") { view = { ...drag.v, x: drag.v.x + sx - drag.sx, y: drag.v.y + sy - drag.sy }; }
@@ -205,7 +300,54 @@ function onMove(e: PointerEvent) {
   redraw();
 }
 
-function onUp(e: PointerEvent) { if (e.pointerId === held) letGo(); }
+function onUp(e: PointerEvent) {
+  fingers.delete(e.pointerId);
+  if (pinch) { if (!fingers.size) pinch = null; return; }
+  const t = tap?.id === e.pointerId && e.type === "pointerup" && performance.now() - tap.at < 500 ? tap : null;
+  if (tap?.id === e.pointerId) tap = null;
+  if (e.pointerId !== held) return;
+  if (!t) { letGo(); return; }
+  if (drag?.kind === "pen") items = withPage(t.start); // the dot a tap would leave
+  drag = null;
+  redraw();
+  const chat = t.box.u && cards?.has(t.box.u) ? open[t.box.u] : undefined;
+  if (!chat) offer(t.box);
+  else if (tool !== "select" || !me.canEdit || t.was) openChat(chat); // with Select the first tap selects it
+}
+
+// ─── "Have a link to this chat?" ────────────────────────────────────────────
+// The same words on every private box, whatever is under it: a guest can't tell from it which chats are shared.
+let asked: Box | null = null;
+function offer(box: Box) {
+  asked = box;
+  const f = $("offer"), c = cv();
+  $("offerErr").textContent = "";
+  $<HTMLInputElement>("link").value = "";
+  f.classList.remove("hidden");
+  const x = view.x + box.x * view.z, y = view.y + box.y * view.z + Math.min(56, box.h * view.z);
+  f.style.left = `${Math.max(8, Math.min(x + 8, c.clientWidth - f.offsetWidth - 8))}px`;
+  f.style.top = `${Math.max(8, Math.min(y, c.clientHeight - f.offsetHeight - 8))}px`;
+}
+function closeOffer() { asked = null; $("offer").classList.add("hidden"); $<HTMLInputElement>("link").value = ""; }
+/** The chat's link, pasted: joined under the name used here, then the host is asked again which boxes that opens. */
+async function useLink(e: Event) {
+  e.preventDefault();
+  const box = asked, f = $<HTMLInputElement>("link"), err = $("offerErr"), c = codeIn(f.value);
+  err.textContent = "";
+  if (!c) { err.textContent = "That isn't a chat's link. It looks like http://…/guest#ABCD-EFGH-JKMN."; return; }
+  const BOARDS = "That link is for a board. Paste the one for the chat.";
+  if (c.board) { err.textContent = BOARDS; return; }
+  try {
+    const r = await call("POST", "/api/guest/join", { code: c.code, name: who().name || me.name, icon: who().icon });
+    if (r.boardId) { err.textContent = BOARDS; return; }
+    keepChat({ chat: r.chatId, token: r.token, code: c.code });
+    await readBoard();
+    redraw();
+    if (asked !== box) return;
+    if (box?.u && open[box.u] === r.chatId) closeOffer();
+    else { f.value = ""; err.textContent = Object.values(open).includes(r.chatId) ? "That chat is in another box here. It's open now." : "You're in that chat now, but it isn't on this board."; }
+  } catch (x) { err.textContent = x instanceof Error ? x.message : String(x); }
+}
 function letGo() {
   if (!drag) return;
   const d = drag;
@@ -268,7 +410,7 @@ function pick(accept: string, what: "image" | "pdf") {
 }
 
 async function loadBoard(first = false) {
-  const v = await call("GET", "/api/guest/board");
+  const v = await readBoard();
   me = v.me;
   $("title").textContent = v.board.title;
   paper = v.board.paper;
@@ -276,10 +418,30 @@ async function loadBoard(first = false) {
   sync.reset(fresh, ps, v.board.updatedAt);
   items = fresh;
   pages = ps;
-  if (first) { const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); }
+  if (first) { const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); standAgain(); }
   renderPeople(v.people);
   renderTools();
   redraw();
+}
+
+/** Back from a chat opened here: the board stands where it was left. */
+function standAgain() {
+  try {
+    const b = JSON.parse(fromBoard() ?? "null");
+    if (![b.view.x, b.view.y, b.view.z].every(Number.isFinite) || !pages[b.page]) return;
+    view = b.view;
+    page = b.page;
+  } catch { /* a first visit */ }
+}
+
+/** Chat tokens the board has no box for may be dead ones: those the host no longer takes are forgotten. */
+async function tidyChats() {
+  const on = new Set(Object.values(open));
+  for (const c of joinedChats()) {
+    if (on.has(c.chat)) continue;
+    const r = await fetch(`${API}/api/guest/me`, { headers: { Authorization: `Bearer ${c.token}` } }).catch(() => null);
+    if (r?.status === 401 || r?.status === 423) forgetChat(c.token);
+  }
 }
 
 async function refreshMe() {
@@ -317,6 +479,10 @@ async function loadMessages() {
 
 function ended() {
   es?.close();
+  cards?.drop();
+  cards = null;
+  open = {};
+  closeOffer();
   store(null);
   $("room").classList.add("hidden");
   $("join").classList.add("hidden");
@@ -340,7 +506,7 @@ function listen() {
 
 async function enter() {
   sync = new LiveSync({
-    get: async () => { const v = await call("GET", "/api/guest/board"); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
+    get: async () => { const v = await readBoard(); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
     put: async (list, ps, baseRev) => (await call("PUT", "/api/guest/board", { items: list, pages: ps, baseRev, knows: ["chat"] })).rev, // it draws chat cards (as private boxes): leaving one out deletes it
     local: () => ({ items, pages }),
     apply: (list, ps) => { items = list; pages = ps; page = Math.min(page, pages.length - 1); const here = new Set(pageItems().map((i) => i.u)); sel = sel.filter((u) => here.has(u)); redraw(); },
@@ -353,9 +519,18 @@ async function enter() {
   void call("GET", "/api/guest/me").then(keyBox).catch(() => {});
   listen();
   void loadMessages();
+  void tidyChats();
 }
 
 function setup() {
+  // A chat's link opened, or a chat ended, in another tab of this browser.
+  addEventListener("storage", (e) => { if (e.key === CHATS && sync) void readBoard().then(redraw, () => {}); });
+  // Nothing of a chat waits in the browser's memory for its Back button; coming back that way starts afresh.
+  addEventListener("pagehide", () => { cards?.drop(); cards = null; });
+  addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+  $("offer").onsubmit = (e) => void useLink(e);
+  $("offerX").onclick = closeOffer;
+  $("offer").onkeydown = (e) => { if (e.key === "Escape") closeOffer(); };
   const c = cv();
   c.addEventListener("pointerdown", onDown);
   c.addEventListener("pointermove", onMove);
@@ -365,6 +540,7 @@ function setup() {
   c.addEventListener("contextmenu", (e) => e.preventDefault());
   c.addEventListener("wheel", (e) => {
     e.preventDefault();
+    closeOffer();
     const [sx, sy] = [e.offsetX, e.offsetY];
     view = e.ctrlKey || e.metaKey ? zoomAt(view, sx, sy, Math.exp(-e.deltaY / 200)) : { ...view, x: view.x - e.deltaX, y: view.y - e.deltaY };
     redraw();

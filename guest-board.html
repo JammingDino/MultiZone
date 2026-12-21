@@ -9,17 +9,22 @@
 <style>
   :root { --bg: #f7f7f8; --panel: #fff; --text: #1d1d1f; --muted: #6e6e73; --line: #e3e3e8; --accent: #2f6fde; --warn: #fff4e0; --warn-text: #7a4b00; }
   @media (prefers-color-scheme: dark) { :root { --bg: #161618; --panel: #1f1f22; --text: #ececf0; --muted: #9a9aa2; --line: #2e2e33; --accent: #6c9bff; --warn: #3a2e14; --warn-text: #f5d391; } }
+  /* With a chat open on it, the board wears the host's theme (src/guest/cards.ts), whose styles come after these: hence
+     "html body", and nothing here reaches into a card (.mz-gc). */
+  html.mz-worn { --bg: var(--color-bg); --panel: var(--color-panel); --text: var(--color-text); --muted: var(--color-text-muted); --line: var(--color-border); --accent: var(--color-accent-fill); --on-accent: var(--color-on-accent); }
+  html.mz-worn.light { --warn: #fff4e0; --warn-text: #7a4b00; } html.mz-worn.dark { --warn: #3a2e14; --warn-text: #f5d391; }
+  html.mz-worn #tools button[aria-pressed="true"] { color: var(--color-accent-ink); }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; overflow: hidden; }
-  body { background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  html body { background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   .hidden { display: none !important; }
   #join, #ended { max-width: 380px; margin: 12vh auto 0; padding: 24px 16px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  p { color: var(--muted); margin: 0 0 16px; }
-  label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
-  input, textarea { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
-  button { font: inherit; border: 0; border-radius: 9px; padding: 8px 14px; background: var(--accent); color: #fff; cursor: pointer; }
-  button:disabled { opacity: .45; cursor: default; }
+  h1:where(:not(.mz-gc *)) { font-size: 20px; margin: 0 0 4px; }
+  p:where(:not(.mz-gc *)) { color: var(--muted); margin: 0 0 16px; }
+  label:where(:not(.mz-gc *)) { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  html body :is(input, textarea):where(:not(.mz-gc *)) { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+  button:where(:not(.mz-gc *)) { font: inherit; border: 0; border-radius: 9px; padding: 8px 14px; background: var(--accent); color: var(--on-accent, #fff); cursor: pointer; }
+  button:disabled:where(:not(.mz-gc *)) { opacity: .45; cursor: default; }
   .err { color: #d33; font-size: 14px; margin-top: 10px; min-height: 1.4em; }
   #room { position: fixed; inset: 0; display: flex; flex-direction: column; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -31,7 +36,18 @@
   #tools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   #notice { padding: 6px 12px; background: var(--warn); color: var(--warn-text); font-size: 13px; }
   #stage { position: relative; flex: 1; min-height: 0; display: flex; }
-  canvas { flex: 1; min-width: 0; touch-action: none; display: block; }
+  #sheet { position: relative; flex: 1; min-width: 0; overflow: hidden; overflow: clip; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #cards { position: absolute; inset: 0; isolation: isolate; transform-origin: 0 0; pointer-events: none; }
+  #over { pointer-events: none; }
+  #room .markdown { font-size: .9375rem; } #room .mz-code pre { font-size: .8125rem !important; }
+  #offer { position: absolute; z-index: 1; width: min(300px, calc(100% - 16px)); padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px -8px #0006; }
+  #offer label { margin: 0 28px 8px 0; font-size: 14px; font-weight: 600; color: var(--text); }
+  #offer div { display: flex; gap: 6px; }
+  #offer input { flex: 1; min-width: 0; font-size: 16px; }
+  #offer p { margin: 8px 0 0; font-size: 13px; }
+  #offer p:empty { display: none; }
+  html body #offerX { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; padding: 0; background: transparent; color: var(--muted); }
   #ask { width: 300px; max-width: 45vw; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
   #log { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
   .who { font-size: 11px; color: var(--muted); }
@@ -66,7 +82,16 @@
   <div id="tools" role="toolbar" aria-label="Tools"></div>
   <div id="notice" class="hidden" role="status"></div>
   <div id="stage">
-    <canvas id="cv" aria-label="The shared board"></canvas>
+    <div id="sheet">
+      <canvas id="cv" aria-label="The shared board"></canvas>
+      <canvas id="over" class="hidden" aria-hidden="true"></canvas>
+      <form id="offer" class="hidden" role="dialog" aria-labelledby="offerFor">
+        <label for="link" id="offerFor">Have a link to this chat?</label>
+        <div><input id="link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it here"><button type="submit">Open</button></div>
+        <p id="offerErr" role="alert"></p>
+        <button id="offerX" type="button" aria-label="Close">✕</button>
+      </form>
+    </div>
     <aside id="ask" class="hidden" aria-label="Ask the agent">
       <div id="log"></div>
       <form id="say"><textarea id="text" rows="2" placeholder="Ask about the board…"></textarea><button type="submit">Send</button></form>

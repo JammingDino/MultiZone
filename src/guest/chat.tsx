@@ -1,32 +1,35 @@
 // A shared chat's guest page (docs/LIVE_SHARING.md), served by the API at /guest: one chat, live, in the host's colours.
 // Not the app: it shares the app's styles, theme and Markdown, and its token works on /api/guest/… only.
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Activity, ArrowDown, ArrowUp, BarChart3, ChevronDown, ChevronRight, Clock, Globe, LineChart, Loader2, Moon, PenLine, Sun, Workflow, Wrench, type LucideIcon } from "lucide-react";
-import { PersonAvatar, whoStyle } from "@/components/Message/PersonAvatar";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Moon, Sun } from "lucide-react";
+import { PersonAvatar } from "@/components/Message/PersonAvatar";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { GUEST_ICONS } from "@/lib/guestIcons";
-import { emptyAsk, fromChat, onStream, refused, sent, type HostAsk, type HostMsg } from "@/lib/hostAsk";
+import { emptyAsk, onStream, refused, sent, type HostAsk } from "@/lib/hostAsk";
 import { plainError } from "@/lib/errors";
 import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
-import { GuestMarkdown } from "./GuestMarkdown";
-import { sameUnit, thread, type Unit } from "./thread";
+import { CODE, chatWithCode, forgetChat, fromBoard, keepChat, TOKEN } from "./chats";
+import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
+import { reread, thread } from "./thread";
+import { UnitView } from "./units";
 import { keepWho, recall, remember, who, type Who } from "./who";
 import "@/styles.css";
 import "./guest.css";
 
 // For a page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
 const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("api")) || "";
-const TOKEN = "mzGuest", CODE = "mzGuestCode", THEME = "mzGuestTheme", MODE = "mzGuestMode";
+/** The board this page was opened from, if it was. */
+const BOARD = fromBoard() && (import.meta.env.DEV ? `/guest-board.html${location.search}` : "/guest/board");
 const GONE = "The host has stopped sharing this chat with you.";
 let token = "";
 
 interface Me { id: string; name: string; icon: string | null; canEdit: boolean }
 interface Room {
-  chat: { title: string }; me: Me; people: SharePerson[]; theme?: ThemePrefs; busy: boolean;
+  chat: { id: string; title: string }; me: Me; people: SharePerson[]; theme?: ThemePrefs; busy: boolean;
   spentUsd: number; capUsd: number; capped: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
 }
 
@@ -42,15 +45,12 @@ async function call<T = any>(method: string, path: string, body?: unknown): Prom
 
 // ─── Colours ────────────────────────────────────────────────────────────────
 
-const PLAIN: Partial<ThemePrefs> = { accent: "#4f9cf9" };
-const system = () => (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
-
 /** The host's theme, kept for the next visit's first paint, with the guest's own light or dark over it if they chose one. */
 function useTheme() {
-  const [host, setHost] = useState<Partial<ThemePrefs> | null>(() => { try { return JSON.parse(recall(THEME) ?? "null"); } catch { return null; } });
+  const [host, setHost] = useState(readTheme);
   const [own, setOwn] = useState(() => recall(MODE));
-  const mode: ThemePrefs["mode"] = own === "light" || own === "dark" ? own : host?.mode ?? system();
-  useLayoutEffect(() => paintTheme({ ...PLAIN, ...host, mode } as ThemePrefs), [host, mode]);
+  const { mode } = guestTheme(host, own);
+  useLayoutEffect(() => paintTheme(guestTheme(host, own)), [host, own]);
   return {
     mode,
     wear: useCallback((t: ThemePrefs) => { setHost(t); remember(THEME, JSON.stringify(t)); }, []),
@@ -138,93 +138,6 @@ function Join({ theme, why, onIn }: { theme: ReturnType<typeof useTheme>; why: s
   );
 }
 
-// ─── Messages ───────────────────────────────────────────────────────────────
-
-/** The tools a guest is told of, in plain words (`GUEST_SAFE` in remote/share.rs, and a shared board's own). */
-const STEPS = new Map<string, [LucideIcon, string, string]>(Object.entries({
-  smart_search: [Globe, "Searched the web", "Searching the web"],
-  web_search: [Globe, "Searched the web", "Searching the web"],
-  get_current_datetime: [Clock, "Checked the date and time", "Checking the date and time"],
-  render_chart: [BarChart3, "Made a chart", "Making a chart"],
-  plot_function: [LineChart, "Plotted a function", "Plotting a function"],
-  draw_diagram: [Workflow, "Drew a diagram", "Drawing a diagram"],
-  board_write: [PenLine, "Drew on the board", "Drawing on the board"],
-}));
-const step = (name: string) => STEPS.get(name) ?? ([Wrench, "Used a tool", "Using a tool"] as [LucideIcon, string, string]);
-
-const clock = (at?: number) => (at ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
-
-const RULE = <span className="h-px min-w-4 flex-1 bg-[var(--color-border)]" />;
-
-function Steps({ names, running }: { names: string[]; running: boolean }) {
-  const [open, setOpen] = useState(false);
-  const last = step(names[names.length - 1]);
-  const label = running ? `${last[2]}…` : names.length === 1 ? last[1] : `Worked through ${names.length} steps`;
-  return (
-    <div data-steps={names.length} className="text-sm">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 rounded py-1 text-left text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text)] coarse:min-h-10">
-        {running ? <Loader2 size={14} className="shrink-0 animate-spin text-[var(--color-accent)]" /> : <Activity size={14} className="shrink-0" />}
-        <span className="truncate">{label}</span>
-        {RULE}
-        {open ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
-      </button>
-      {open && (
-        <div className="pb-1 pl-[1.375rem] pt-1">
-          <ol className="flex flex-col gap-1.5">
-            {names.map((n, i) => {
-              const [Icon, did, doing] = step(n);
-              const now = running && i === names.length - 1;
-              return <li key={i} className="flex items-center gap-2"><Icon size={14} className="shrink-0 text-[var(--color-accent-ink)]" />{now ? `${doing}…` : did}</li>;
-            })}
-          </ol>
-          <p className="mt-2 text-xs text-[var(--color-text-muted)]">Only the host can see what went in and came back.</p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Person({ msg, mine }: { msg: HostMsg; mine: boolean }) {
-  if (mine)
-    return <div className="mz-user-bubble ml-auto w-fit max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere]" data-mine title={clock(msg.at)}>{msg.text}</div>;
-  const id = msg.authorId ?? msg.author ?? "";
-  return (
-    <div className="flex gap-3" style={msg.author ? whoStyle(id) : undefined}>
-      <PersonAvatar kind={msg.author ? "guest" : "host"} id={id} icon={msg.icon} className="mt-0.5 h-8 w-8" />
-      <div className="min-w-0 max-w-[85%]">
-        <Name name={msg.author ?? "Host"} tag={msg.author && "guest"} at={msg.at} />
-        <div className="mz-guest-bubble w-fit whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</div>
-      </div>
-    </div>
-  );
-}
-
-function Name({ name, tag, at }: { name: string; tag?: string; at?: number }) {
-  return (
-    <div className="mb-1 flex items-baseline gap-2 text-xs text-[var(--color-text-muted)]">
-      <span className="mz-who-name truncate text-[0.8125rem]">{name}</span>
-      {tag && <span>{tag}</span>}
-      <time className="shrink-0 tabular-nums">{clock(at)}</time>
-    </div>
-  );
-}
-
-const UnitView = memo(function UnitView({ unit, me }: { unit: Unit; me: Me }) {
-  if (unit.kind === "person") return <Person msg={unit.msg} mine={unit.msg.authorId ? unit.msg.authorId === me.id : unit.msg.author === me.name} />;
-  return (
-    <div className="flex gap-3" data-agent>
-      <PersonAvatar kind="agent" className="mt-0.5 h-8 w-8" />
-      <div className="min-w-0 flex-1">
-        <Name name="Agent" at={unit.at} />
-        <div className="flex flex-col gap-2">
-          {unit.blocks.map((b, i) => (b.kind === "text" ? <GuestMarkdown key={b.id} source={b.text} /> : <Steps key={b.id} names={b.names} running={unit.running && i === unit.blocks.length - 1} />))}
-          {unit.thinking && <div className="flex items-center gap-2 py-1 text-sm text-[var(--color-text-muted)]" data-thinking><Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />Thinking…</div>}
-        </div>
-      </div>
-    </div>
-  );
-}, (a, b) => a.me.id === b.me.id && a.me.name === b.me.name && sameUnit(a.unit, b.unit));
-
 // ─── The room ───────────────────────────────────────────────────────────────
 
 function People({ people, me }: { people: SharePerson[]; me: Me }) {
@@ -308,7 +221,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const [jump, setJump] = useState(false);
   const { wear } = theme;
 
-  const end = useCallback(() => { setEnded(true); remember(TOKEN, null); }, []);
+  const end = useCallback(() => { setEnded(true); forgetChat(token); }, []);
   /** Who's here, what I've used and whether the agent is answering; with `all`, the messages too. */
   const reload = useCallback(async (all = false) => {
     const [r, m] = await Promise.all([call<Room>("GET", "/me"), all ? call("GET", "/messages") : null]);
@@ -316,12 +229,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     if (r.status !== 200) return;
     setRoom(r.body);
     if (r.body.theme) wear(r.body.theme);
-    setAsk((s) => {
-      const fresh = fromChat({ ...r.body, canEdit: r.body.me.canEdit, messages: m?.status === 200 ? m.body : [] });
-      // Mid-answer the stream is ahead of a read; otherwise the host's word frees a page that missed the turn's end.
-      const msgs = m?.status === 200 && !(s.busy && r.body.busy && s.msgs.length) ? fresh.msgs : s.msgs;
-      return { ...fresh, msgs, notice: s.notice };
-    });
+    setAsk((s) => reread(s, r.body, m?.status === 200 ? m.body : undefined));
   }, [end, wear]);
 
   useEffect(() => {
@@ -412,6 +320,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     <main id="room" className="mz-guest-page flex h-dvh flex-col">
       <header className="border-b border-[var(--color-border)] pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-14 w-full max-w-[49.5rem] items-center gap-2 px-3 sm:gap-3">
+          {BOARD && <a id="toBoard" href={BOARD} title="Back to the board" aria-label="Back to the board" className={`-ml-1 flex h-9 shrink-0 items-center gap-1 rounded-lg px-1.5 text-sm ${CHROME_QUIET}`}><ArrowLeft size={17} />Board</a>}
           <h1 id="title" className="min-w-0 flex-1 truncate text-[0.95rem] font-semibold">{room.chat.title || "Shared chat"}</h1>
           <People people={room.people} me={me} />
           <span className="flex items-center"><ModeButton theme={theme} /><You key={me.name + me.icon} room={room} reload={reload} /></span>
@@ -453,15 +362,17 @@ function Page() {
   const [why, setWhy] = useState<string | null>(null);
   const enter = useCallback(async () => {
     const r = await call<Room>("GET", "/me");
-    if (r.status === 200) { if (r.body.theme) theme.wear(r.body.theme); setRoom(r.body); return; }
-    if (r.status === 401) { token = ""; remember(TOKEN, null); setWhy("Your invite has ended. Ask the host for a new link."); return; }
+    if (r.status === 200) { if (r.body.theme) theme.wear(r.body.theme); keepChat({ chat: r.body.chat.id, token, code: recall(CODE) ?? "" }); setRoom(r.body); return; }
+    if (r.status === 401) { forgetChat(token); token = ""; setWhy("Your invite has ended. Ask the host for a new link."); return; }
     setWhy(r.body.error ?? "Couldn't open the chat.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     // Someone who joined before comes straight back in as themselves, unless the link is for another chat.
     const code = decodeURIComponent(location.hash.slice(1));
-    token = code && code !== recall(CODE) ? "" : recall(TOKEN) ?? "";
+    const known = code ? chatWithCode(code) : null;
+    if (known) { remember(TOKEN, known.token); remember(CODE, known.code); }
+    token = known?.token ?? (code && code !== recall(CODE) ? "" : recall(TOKEN) ?? "");
     if (token) void enter(); else setWhy("");
   }, [enter]);
   if (room) return <Room first={room} theme={theme} onOut={() => { token = ""; setRoom(null); setWhy(""); }} />;
