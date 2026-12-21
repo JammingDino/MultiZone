@@ -34,6 +34,7 @@ import { threadIn } from "./CardThread";
 import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
+import { zoneById } from "@/lib/zoneById";
 
 type Layer = { el: HTMLDivElement; S: View };
 interface Card extends Face {
@@ -873,7 +874,7 @@ export class ChatCards {
     // A goal's card: whose it is, its tries and what it has cost.
     const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
     if (sub) c.el.dataset.sub = sub.item ? "item" : "lead";
-    drawFace(c, lv, { title, state: c.state, word: away ? "On your computer" : word, zone: c.state === "locked" ? null : s.zones.find((z) => z.id === row?.zoneId)?.accentColor, at: c.state === "locked" || c.state === "gone" ? 0 : row?.updatedAt,
+    drawFace(c, lv, { title, state: c.state, word: away ? "On your computer" : word, zone: c.state === "locked" ? null : zoneById(s, row?.zoneId)?.accentColor, at: c.state === "locked" || c.state === "gone" ? 0 : row?.updatedAt,
       line: lv === 1 ? what || (c.state === "working" ? word : "") : "", meta });
     c.el.setAttribute("aria-label", `${title}: ${word}${meta ? `, ${meta}` : ""}`);
     let last: HTMLElement[] = [];
@@ -1279,7 +1280,7 @@ export class ChatCards {
   /** Puts in what a widget shows now; the same as last time changes nothing on the page. */
   private drawWidget(w: WidgetEl) {
     const s = useApp.getState(), f = w.it.filter ?? {}, kind = w.it.kind;
-    const names = { zone: s.zones.find((z) => z.id === f.zone)?.name, project: s.projects.find((p) => p.id === f.project)?.name, goal: "" };
+    const names = { zone: zoneById(s, f.zone)?.name, project: s.projects.find((p) => p.id === f.project)?.name, goal: "" };
     type Row = { chat: string; title: string; word: string; state: CardState };
     let rows: Row[] = [], count = "", lines: string[] = [], steps: { done: number; working: number; of: number } | undefined, days: number[] | undefined, empty = "";
     let tone: CardState = "done";

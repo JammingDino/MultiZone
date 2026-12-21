@@ -14,11 +14,12 @@ import {
   presetForBaseUrl,
   type ProviderPreset,
 } from "@/lib/providerPresets";
-import { pickModel } from "./pick";
+import { chats, pickModel, type Found } from "./pick";
+import { OnThisComputer, useOnThisComputer } from "./OnThisComputer";
+import { samePlace } from "@/lib/connect";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
-import { OptionCards } from "@/components/Settings/controls";
 import { isPlanProvider, type AgentsMode } from "@/lib/agentsMode";
 
 /**
@@ -60,7 +61,13 @@ export function Onboarding() {
   // Risky actions (4 Dec): a new install asks by default. Existing installs never
   // see this screen, so their autoApproveLevel stays as it was.
   const baseUrlRef = useRef<HTMLInputElement>(null);
+  const keyRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  // Models already running here come first (T172); the form is folded away while there is something to start on,
+  // and stays open once touched, so a server found late never takes a half-typed key away.
+  const here = useOnThisComputer(!isPhoneApp());
+  const [opened, setOpened] = useState(!!saved);
+  const formOpen = opened || !!here.found && !here.found.some((f) => f.kind === "models" && f.models.some(chats));
   // Four free services, the rest one press away (polish round 2): eight two-line rows pushed the form off the first screen.
   const [allFree, setAllFree] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +130,23 @@ export function Onboarding() {
     }
   }
 
+  /** Everything found here, connected in one press: the first server is the one a new chat uses. */
+  async function onStartHere(servers: Found[], chosen: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const had = useApp.getState().providers;
+      for (const f of servers) {
+        const old = had.find((p) => samePlace(p.baseUrl, f.url));
+        await api.upsertProvider({ id: old?.id, name: old?.name ?? f.name, baseUrl: f.url, apiKey: old?.apiKey ?? null, defaultModel: f === servers[0] ? chosen : pickModel(f.models) });
+      }
+      await settle("auto");
+    } catch (e: any) {
+      setError(`Couldn't finish setup. ${errorText(e)}`);
+      setBusy(false);
+    }
+  }
+
   async function onFinish() {
     if (!providerId || !model.trim()) return;
     setBusy(true);
@@ -143,16 +167,20 @@ export function Onboarding() {
       // Library (by the app-level one-time seeder) for the user to install. The
       // home screen starts on Quick chat, so the user is productive immediately.
 
-      await setAppSettings({ agentsDefault: agentsMode, autoApproveLevel: "safe_moderate", onboardingStarted: false });
-      await refreshProviders();
-      // Ready to type, on a screen with a keyboard of its own; a phone's would pop up unasked.
-      if (!isPhoneApp()) useApp.getState().focusComposer();
+      await settle(agentsMode);
       // The gate condition (provider with default model) is now satisfied, so
       // this overlay unmounts on the next render.
     } catch (e: any) {
       setError(`Couldn't finish setup. ${errorText(e)}`);
       setBusy(false);
     }
+  }
+
+  async function settle(agentsMode: AgentsMode) {
+    await setAppSettings({ agentsDefault: agentsMode, autoApproveLevel: "safe_moderate", onboardingStarted: false });
+    await refreshProviders();
+    // Ready to type, on a screen with a keyboard of its own; a phone's would pop up unasked.
+    if (!isPhoneApp()) useApp.getState().focusComposer();
   }
 
   /**
@@ -253,6 +281,21 @@ export function Onboarding() {
           </div>
         </div>
 
+        {step === "provider" && !isPhoneApp() && (
+          <div className="mb-5 flex flex-col gap-3">
+            <OnThisComputer here={here} busy={busy} onStart={(f, m) => void onStartHere(f, m)}
+              onKey={(n, url) => { setName(n); setBaseUrl(url); setOpened(true); setTimeout(() => { keyRef.current?.scrollIntoView({ block: "center" }); keyRef.current?.focus(); }, 0); }} />
+            {!formOpen && (
+              <button type="button" onClick={() => setOpened(true)} aria-expanded={false}
+                className="flex min-h-9 items-center justify-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-10">
+                Use a key, or a Claude or Codex plan <ChevronDown size={12} />
+              </button>
+            )}
+            {!formOpen && error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
+          </div>
+        )}
+
+        {(formOpen || isPhoneApp() || step === "model") && <>
         {/* Step indicator */}
         <div className="mb-5 flex items-center gap-2 text-xs">
           <StepDot active={step === "provider"} done={step === "model"} icon={<Server size={12} />} label="Provider" />
@@ -261,7 +304,7 @@ export function Onboarding() {
         </div>
 
         {step === "provider" ? (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3" onChange={() => setOpened(true)} onClick={() => setOpened(true)}>
             {/* The free tiers come first, and on their own, because "install a
                 local model" is not a real answer for most people — it wants a
                 capable machine and a download in gigabytes, and the result is
@@ -335,7 +378,7 @@ export function Onboarding() {
               <input ref={baseUrlRef} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="ob-input" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={ALONE ? "http://192.168.1.3:8000/v1" : "http://localhost:11434/v1"} />
             </FieldRow>
             <FieldRow label="API key (optional)">
-              <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="ob-input" placeholder="sk-… (leave blank for local)" />
+              <input ref={keyRef} value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="ob-input" placeholder="sk-… (leave blank for local)" />
             </FieldRow>
             <p className="text-2xs text-[var(--color-text-muted)]">
               {selectedPreset?.keyUrl ? (
@@ -406,6 +449,7 @@ export function Onboarding() {
             </div>
           </div>
         )}
+        </>}
 
         {/* Neither route needs the form above, so they sit outside the steps. */}
         <div className="mt-5 flex items-center justify-between border-t border-[var(--color-border)] pt-3">

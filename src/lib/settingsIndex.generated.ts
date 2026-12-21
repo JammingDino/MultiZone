@@ -230,7 +230,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
-    "heading": "Zone layout",
+    "heading": "Side by side layout",
     "description": "",
     "keywords": [
       "Chronological",
@@ -238,7 +238,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Stacked",
       "One column, the chat's own zone first.",
       "Columns",
-      "Side-by-side columns for direct comparison."
+      "A column for each answer, as Side by side chats always have."
     ],
     "advanced": true
   },
@@ -906,13 +906,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
-    "heading": "Multi-zone run mode",
-    "description": "",
+    "heading": "Side by side",
+    "description": "When several zones or models answer the same message.",
     "keywords": [
-      "Parallel",
-      "All zones at once — fastest.",
-      "Sequential",
-      "One at a time — each zone sees the replies before it. Easier on local VRAM."
+      "All at once",
+      "Fastest.",
+      "One at a time",
+      "Each sees the replies before it. Easier on local models' memory."
     ]
   },
   {

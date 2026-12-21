@@ -6,6 +6,7 @@ import {
   Users,
 } from "lucide-react";
 import { useApp } from "@/store/app";
+import { useZoneById } from "@/lib/zoneById";
 import * as api from "@/lib/tauri";
 import type { LibraryEntry, Provider, Zone } from "@/lib/types";
 import { ALL_TOOLS } from "@/lib/types";
@@ -62,7 +63,7 @@ function driftsFromLibrary(entry: LibraryEntry, zone: Zone): boolean {
  */
 export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.ReactNode }) {
   const closeSettings = useApp((s) => s.closeSettings);
-  const zones = useApp((s) => s.zones);
+  const zones = useApp((s) => s.zones), zoneOf = useZoneById();
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
   const pageSize = useApp((s) => s.appSettings.zoneLibraryPageSize) || 6;
@@ -177,7 +178,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   const pageAvailable = available.slice(start, start + pageSize);
 
   const selected = entries.find((e) => e.id === selectedId) ?? null;
-  const editorZone = editorZoneId ? zones.find((z) => z.id === editorZoneId) ?? null : null;
+  const editorZone = zoneOf(editorZoneId) ?? null;
 
   function openEditor(zoneId: string | null) {
     setEditorZoneId(zoneId);
@@ -207,11 +208,11 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   // Deleting the zone whose editor is open leaves the editor pointed at
   // nothing, whichever route the delete came in by — fall back to the library.
   useEffect(() => {
-    if (view === "editor" && editorZoneId && !zones.some((z) => z.id === editorZoneId)) {
+    if (view === "editor" && editorZoneId && !editorZone) {
       setEditorZoneId(null);
       setView("library");
     }
-  }, [view, editorZoneId, zones]);
+  }, [view, editorZoneId, editorZone]);
 
   async function onInstall(e: LibraryEntry) {
     if (!quickProvider || busy) return;

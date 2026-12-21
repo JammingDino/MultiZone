@@ -488,6 +488,8 @@ interface AppStore {
   /** The chat list has been read at least once. */
   chatsLoaded: boolean;
   zones: Zone[];
+  /** Zones that belong to one chat (models asked side by side): looked up by id (`lib/zoneById`), never listed. */
+  chatOnlyZones: Zone[];
   chats: Chat[];
   projects: Project[];
   /** Icons a model drew (see `GeneratedIcon`), loaded with the projects. */
@@ -1430,6 +1432,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   providersLoaded: false,
   chatsLoaded: false,
   zones: [],
+  chatOnlyZones: [],
   chats: [],
   projects: [],
   generatedIcons: [],
@@ -1539,8 +1542,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ providers, providersLoaded: true });
   },
   async refreshZones() {
-    const zones = await api.listZones();
-    set({ zones });
+    const every = await api.listZones(true);
+    const zones = every.filter((z) => !z.chatId);
+    set({ zones, chatOnlyZones: every.filter((z) => z.chatId) });
 
     // One-time cleanup: the retired `web_search` tool kept its provider and key
     // in each zone's `tool_config`. Nothing reads that block any more (the tool

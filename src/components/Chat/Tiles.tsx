@@ -41,6 +41,7 @@ import {
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
 import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { startSideBySide } from "@/components/Home/SideBySide";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
@@ -500,6 +501,7 @@ function boardEntries(): MenuEntry[] {
   const boards = useApp.getState().boards;
   const open = (b: { id: string; title: string }): MenuEntry => ({ label: b.title || "Untitled board", run: () => openBoard(b.id) });
   return [
+    { label: "Side by side", run: startSideBySide },
     { label: "New board", shortcut: "⌘⇧B", run: () => void newBoard().catch(reportError("Couldn't make the board")) },
     { label: "The Grid", run: () => void openTheGrid().catch(reportError("Couldn't make The Grid")) },
     boards.length === 0

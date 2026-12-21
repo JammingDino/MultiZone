@@ -78,6 +78,7 @@ import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penA
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, allGroups, boardTab, chatTab, goalOf, openTab, sectionOf, showBeside, type Section } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, Trigger, WidgetFilter, WidgetKind } from "@/lib/types";
+import { zoneById } from "@/lib/zoneById";
 const ReviewBody = part(() => import("./ReviewCards").then((m) => m.ReviewBody)); // what waits for your yes, beside its card (The Grid, step 5)
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
@@ -1995,7 +1996,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const app = useApp.getState();
     const chatId = app.activeChatId;
     const chat = app.chats.find((c) => c.id === chatId);
-    const zone = app.zones.find((z) => z.id === (chat?.zoneId ?? app.defaultZoneId));
+    const zone = zoneById(app, chat?.zoneId ?? app.defaultZoneId);
     // A chat whose zone can't read boards gets the text, unseen, with the picture.
     const tools = !chat?.smartRouting && zoneHasBoards(zone?.toolsEnabled);
     const att = boardPending(ref, url, tools, tools ? "" : itemsText(items, metaRef.current));

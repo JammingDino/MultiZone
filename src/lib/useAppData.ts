@@ -127,9 +127,10 @@ export function useAppData() {
       else if (path.startsWith("/api/chats")) {
         s.refreshChats();
         s.refreshTags();
-        // Perspectives added, removed or promoted to primary.
-        const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone)$/.exec(path);
+        // Zones that answer side by side added, removed or promoted to primary; models bring zones of their own.
+        const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone|models)$/.exec(path);
         if (zones) void s.loadChatZones(zones[1]);
+        if (zones?.[2] === "models") void s.refreshZones();
       }
       // A settings import writes every kind at once.
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }

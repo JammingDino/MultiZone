@@ -127,7 +127,10 @@ export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
 
 // Zones
-export const listZones = () => invoke<Zone[]>("list_zones");
+/** The user's zones; with `all`, also those that belong to one chat (`Zone.chatId`). */
+export const listZones = (all = false) => invoke<Zone[]>("list_zones", { all });
+/** Makes a zone that belongs to one chat one of the user's own. */
+export const keepZone = (id: string) => invoke<void>("keep_zone", { id });
 export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
   invoke<Zone>("upsert_zone", { zone });
 export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
@@ -303,6 +306,9 @@ export const addPerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("add_perspective_zone", { chatId, zoneId });
 export const removePerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("remove_perspective_zone", { chatId, zoneId });
+/** Side by side: these models answer in this chat, each through a zone only it has. */
+export const setChatModels = (chatId: string, models: { providerId: string; model: string }[]) =>
+  invoke<Zone[]>("set_chat_models", { chatId, models });
 export const setChatPerspectiveMode = (
   chatId: string,
   mode: "sequential" | "parallel" | null,

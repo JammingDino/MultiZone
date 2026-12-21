@@ -20,6 +20,7 @@ import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
 import { KeptScope } from "@/lib/kept";
 import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE, turnHeight, type Range } from "@/lib/threadWindow";
+import { zoneById } from "@/lib/zoneById";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
   scrollTop: c.scrollTop,
@@ -53,7 +54,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const chatZones = useApp((s) => s.chatZonesByChat[chatId]);
   const zoneOrder = useMemo(() => (chatZones ?? []).map((z) => z.zoneId), [chatZones]);
   const loadMessages = useApp((s) => s.loadMessages);
-  const layout = useApp((s) => s.appSettings.zoneLayout);
+  const layout = useApp((s) => byId(s.chats, chatId)?.zoneLayout ?? s.appSettings.zoneLayout);
   const containerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -277,7 +278,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
   const chatZone = useApp((s) => {
     const zid = byId(s.chats, chatId)?.zoneId ?? null;
-    return s.zones.find((z) => z.id === zid);
+    return zoneById(s, zid);
   });
   const autoSpokenIdRef = useRef<string | null>(null);
   // No TTS provider (a phone on its own, say): speak the finished answer with

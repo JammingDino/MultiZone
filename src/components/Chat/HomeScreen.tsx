@@ -37,6 +37,7 @@ import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
 import { newBoard, newNotebook } from "@/components/Sidebar/BoardList";
 import { DaySoFar, HomeList, useHomeFeed } from "@/components/Home/HomeList";
+import { OnlyOneModel, SideFields, useSideModels } from "@/components/Home/SideBySide";
 import { GoalFields, MakeFields, StartTabs, useStart } from "@/components/Home/StartBox";
 import { pickRows, rowsFor, tryRows, type TryKind } from "@/lib/homeFeed";
 import { useZoneModel } from "@/lib/useZoneModel";
@@ -161,6 +162,7 @@ const NEW_PROJECT_KINDS = [
 
 const PLACEHOLDER = {
   chat: "Send a message…",
+  side: "Ask two models the same thing…",
   research: "Ask a question to research…",
   goal: "What should be true when it's done?",
   board: "Name the board, or leave it empty",
@@ -189,6 +191,7 @@ export function HomeScreen() {
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
   const sendKey = useApp((s) => s.appSettings.sendKey);
   const refreshChats = useApp((s) => s.refreshChats);
+  const refreshZones = useApp((s) => s.refreshZones);
   const setActiveChat = useApp((s) => s.setActiveChat);
   const setChatSmart = useApp((s) => s.setChatSmart);
   const addChatTag = useApp((s) => s.addChatTag);
@@ -326,7 +329,10 @@ export function HomeScreen() {
   const [startKind, setStart] = useStart();
   const researchArmed = startKind === "research";
   const setResearchArmed = (on: boolean) => setStart(on ? "research" : "chat");
-  const chatLike = startKind === "chat" || startKind === "research";
+  const chatLike = startKind === "chat" || startKind === "research" || startKind === "side";
+  // Side by side: the models that answer stand in for the zone.
+  const sideOn = startKind === "side";
+  const side = useSideModels(sideOn);
   // The list under the box: what needs you, then your latest work.
   const showWork = useApp((s) => s.appSettings.homeWork) !== false;
   const rowSetting = useApp((s) => s.appSettings.homeRows) ?? 0;
@@ -345,7 +351,8 @@ export function HomeScreen() {
   }, []);
   const limit = rowsFor(paneHeight, rowSetting);
   const rows = useMemo(() => pickRows(feed.all, limit), [feed.all, limit]);
-  const tries = feed.ready ? tryRows(rows, feed.goals.length > 0, limit - rows.length - (noModel ? 1 : 0)) : [];
+  const hadSide = useMemo(() => useApp.getState().chats.some((c) => c.zoneLayout === "columns"), [feed.all]);
+  const tries = feed.ready ? tryRows(rows, feed.goals.length > 0, limit - rows.length - (noModel ? 1 : 0), hadSide) : [];
   function onTry(k: TryKind) {
     if (k === "file") fileRef.current?.click();
     else { setStart(k); taRef.current?.focus(); }
@@ -433,7 +440,7 @@ export function HomeScreen() {
   // itself a Response Leader. Either way the leader drives the chosen sub-agents
   // instead of perspective zones.
   const effectiveLeaderZone =
-    mode.type === "multizone"
+    sideOn ? null : mode.type === "multizone"
       ? leaderZones.find((z) => z.id === multizoneLeaderId) ?? leaderZones[0] ?? null
       : selectedZone?.isLeader
       ? selectedZone
@@ -452,15 +459,14 @@ export function HomeScreen() {
     // An audio chip carries no content until its transcript lands, so sending
     // mid-transcription would quietly drop the recording.
     !tray.transcribing &&
-    !quickSelectedButUnavailable &&
-    !multizoneSelectedButUnavailable;
+    (sideOn ? side.models.length > 1 : !quickSelectedButUnavailable && !multizoneSelectedButUnavailable);
 
   // Model that will answer the first message, mirroring the send-time zone
   // resolution above. Null when it can't be predicted (Smart routing). Drives
   // the OCR-fallback hint so the user learns pre-send that this model can't
   // see images — the exact confusion 0.7.4 fixes for quick chats.
   const effectiveModel =
-    mode.type === "smart"
+    sideOn ? side.models[0]?.model ?? null : mode.type === "smart"
       ? null
       : mode.type === "quick"
       ? quickModel
@@ -583,11 +589,12 @@ export function HomeScreen() {
     const currentPerspectiveIds = new Set(selectedPerspectiveIds);
     const currentSubagentIds = new Set(selectedSubagentIds);
     const currentLeaderSelected = leaderSelected;
+    const currentSide = sideOn ? side.models : null;
 
     // Quick mode uses the base zone if one is configured, otherwise null (legacy provider path).
     // Multizone mode uses the chosen leader zone as the chat's primary zone.
     const zoneId =
-      currentMode.type === "zone"
+      currentSide ? null : currentMode.type === "zone"
         ? currentMode.id
         : currentMode.type === "quick"
         ? (baseZoneId ?? null)
@@ -651,7 +658,10 @@ export function HomeScreen() {
             .catch(reportError("Couldn't draw the project icon"));
         }
       }
-      if (currentMode.type === "smart") {
+      if (currentSide) {
+        await api.setChatModels(chat.id, currentSide);
+        await refreshZones(); // the answers are named by these
+      } else if (currentMode.type === "smart") {
         await setChatSmart(chat.id, true);
       }
       // Multizone session: a leader primary delegates to a sub-agent roster
@@ -663,11 +673,11 @@ export function HomeScreen() {
           await api.setChatSubagents(chat.id, ids).catch(reportError("Couldn't give the leader its sub-agents"));
         }
       } else {
-        // Add perspective zones BEFORE sending so the first turn already runs
-        // them. Skip any that match the primary zone. Run mode inherits the
-        // global default (no per-chat override).
+        // Add the zones that answer beside it BEFORE sending so the first turn
+        // already runs them. Skip any that match the primary zone. Run mode
+        // inherits the global default (no per-chat override).
         for (const zid of currentPerspectiveIds) {
-          if (zid === zoneId) continue;
+          if (currentSide || zid === zoneId) continue;
           try {
             await api.addPerspectiveZone(chat.id, zid);
           } catch (e) {
@@ -892,8 +902,9 @@ export function HomeScreen() {
                 between them they broke onto two lines in the middle of the box, or lay under the folder button. */}
             <div className="flex min-w-0 flex-1 items-center gap-2 narrow:order-last narrow:basis-full">
 
+            {sideOn && <SideFields side={side} />}
             {/* Mode */}
-            <div className="shrink-0">
+            {!sideOn && <div className="shrink-0">
               <button
                 ref={menuBtnRef}
                 onClick={() => setMenuOpen((v) => !v)}
@@ -1047,11 +1058,11 @@ export function HomeScreen() {
                       </button>
                   </div>
                 </Popover>
-              </div>
+              </div>}
 
             {/* Multizone leader picker — choose which Response Leader orchestrates
                 (only when picking the dedicated Multizone mode with >1 leader). */}
-            {mode.type === "multizone" && leaderZones.length > 1 && (
+            {!sideOn && mode.type === "multizone" && leaderZones.length > 1 && (
               <LeaderPicker
                 leaderZones={leaderZones}
                 selectedId={effectiveLeaderZone?.id ?? null}
@@ -1061,7 +1072,7 @@ export function HomeScreen() {
               />
             )}
 
-            {/* Multizone sub-agents (leader primary) OR perspectives (any other
+            {/* Multizone sub-agents (leader primary) OR zones side by side (any other
                 primary) — the two are mutually exclusive per chat. */}
             {zones.length > 0 && leaderSelected && (
               <SubagentPicker
@@ -1080,7 +1091,7 @@ export function HomeScreen() {
                 }
               />
             )}
-            {zones.length > 0 && !leaderSelected && mode.type !== "multizone" && (
+            {zones.length > 0 && !sideOn && !leaderSelected && mode.type !== "multizone" && (
               <PerspectivePicker
                 zones={zones}
                 primaryZoneId={mode.type === "zone" ? mode.id : null}
@@ -1294,7 +1305,7 @@ export function HomeScreen() {
               onClick={start}
               disabled={!canSend}
               className={`flex shrink-0 items-center justify-center rounded-full p-2 ${PRIMARY_ACTION}`}
-              title={quickSelectedButUnavailable ? "Set a default model first" : "Send"}
+              title={sideOn && side.models.length < 2 ? "Connect a second model first" : quickSelectedButUnavailable && !sideOn ? "Set a default model first" : "Send"}
               aria-label="Send"
             >
               {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
@@ -1304,7 +1315,8 @@ export function HomeScreen() {
           </div>
         </div>
 
-        {quickSelectedButUnavailable && !noModel && chatLike && (
+        {sideOn && <OnlyOneModel side={side} />}
+        {quickSelectedButUnavailable && !noModel && chatLike && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
             {mode.type === "smart" ? "Smart chat" : "Quick chat"} needs a default model.
             <button onClick={openSettings} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
@@ -1312,7 +1324,7 @@ export function HomeScreen() {
             </button>
           </div>
         )}
-        {smartWithNoZones && (
+        {smartWithNoZones && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
             No zones yet — Smart chat will fall back to Quick chat until you
             <button onClick={() => openZoneEditor(null)} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline">
@@ -1320,7 +1332,7 @@ export function HomeScreen() {
             </button>
           </div>
         )}
-        {multizoneSelectedButUnavailable && (
+        {multizoneSelectedButUnavailable && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
             Multizone needs a Response Leader zone.
             <button onClick={() => openZoneEditor(null)} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline">
@@ -1328,10 +1340,10 @@ export function HomeScreen() {
             </button>
           </div>
         )}
-        {!leaderSelected && selectedPerspectiveIds.size > 0 && (
+        {!leaderSelected && !sideOn && selectedPerspectiveIds.size > 0 && (
           <p className="mt-2 text-center text-xs text-[var(--color-text-muted)]">
-            {selectedPerspectiveIds.size + 1} zones will answer in this chat — the
-            primary plus {selectedPerspectiveIds.size} more. Run mode: {globalPerspectiveMode} (change in Settings → Runs).
+            {selectedPerspectiveIds.size + 1} zones will answer side by side,{" "}
+            {globalPerspectiveMode === "sequential" ? "one at a time" : "all at once"} (change in Settings → Runs).
           </p>
         )}
         {leaderSelected && (
@@ -1353,8 +1365,8 @@ export function HomeScreen() {
   );
 }
 
-/** New-chat composer control for adding perspective zones — extra zones that
- * answer alongside the primary (mode) zone. Mirrors the in-chat header picker. */
+/** New-chat composer control for adding zones that answer side by side with the
+ * primary (mode) zone. Mirrors the in-chat header picker. */
 function PerspectivePicker({
   zones,
   primaryZoneId,
@@ -1384,7 +1396,7 @@ function PerspectivePicker({
       <button
         ref={openBtnRef}
         onClick={() => setOpen((v) => !v)}
-        title="Add zones — more zones answer in the same chat, and can ask each other"
+        title="Side by side: more zones answer in the same chat, and can ask each other"
         className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
           count > 0 || open ? CHROME_ACTIVE : CHROME_OUTLINED
         }`}
@@ -1403,7 +1415,7 @@ function PerspectivePicker({
       >
         <div>
             <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
-              Answer alongside the primary
+              Answer side by side with the zone you picked
             </div>
             {addable.length === 0 && (
               <div className="px-3 py-2 text-xs text-[var(--color-text-muted)]">
@@ -1435,7 +1447,7 @@ function PerspectivePicker({
             })}
             <div className="my-1 border-t border-[var(--color-border)]" />
             <div className="px-3 py-1.5 text-2xs text-[var(--color-text-muted)]">
-              Runs {globalMode} (set in Settings → Runs). The mode picker is the primary.
+              They answer {globalMode === "sequential" ? "one at a time" : "all at once"} (Settings → Runs).
             </div>
         </div>
       </Popover>

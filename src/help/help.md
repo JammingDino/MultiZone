@@ -1,5 +1,8 @@
 ## Zones
-A zone is a role for a model: a name, a model, instructions and the tools it may use. Make one in Settings > Zones > New zone, or install one from the Library. Pick the zone for a chat from the chip above the message box. Add several zones to one chat to get several answers side by side. A zone set to "Follow the chat" uses whatever model the chat uses.
+A zone is a role for a model: a name, a model, instructions and the tools it may use. Make one in Settings > Zones > New zone, or install one from the Library. Pick the zone for a chat from the chip above the message box. Add several zones to one chat and they answer side by side. A zone set to "Follow the chat" uses whatever model the chat uses.
+
+## Side by side
+Ask two models the same thing and read both answers next to each other. On the home screen pick Side by side, over the message box (or the button beside New chat, or the command palette). Two models you have are picked for you: press one to change it, or add a third. Every message in that chat then goes to all of them. The models stay in that chat and add nothing to your zones; to use one elsewhere, open the chat's panel and press Keep. You can also add zones to any chat, there or with Add zones in the message box. Settings > Runs > Side by side chooses whether they answer all at once or one at a time.
 
 ## Compete
 Compete runs the same task in several zones at once, each in its own copy of your files, and lets you compare the results. Use it when you want the best of a few tries, then keep the winner. Start one from the chat's menu or with /agents compete.

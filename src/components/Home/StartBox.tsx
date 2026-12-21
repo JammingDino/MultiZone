@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, LayoutGrid, Loader2, MessageSquare, PenLine, SlidersHorizontal, Telescope, Users } from "lucide-react";
+import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, LayoutGrid, Loader2, MessageSquare, PenLine, SlidersHorizontal, SplitSquareHorizontal, Telescope, Users } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { capWarning } from "@/lib/goals";
@@ -15,11 +15,12 @@ import { openTheGrid } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
 
-export const STARTS = ["chat", "research", "goal", "board", "meeting"] as const;
+export const STARTS = ["chat", "side", "research", "goal", "board", "meeting"] as const;
 export type Start = (typeof STARTS)[number];
 
 const TABS: { id: Start; label: string; Icon: typeof Flag; hint: string }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquare, hint: "Start a chat" },
+  { id: "side", label: "Side by side", Icon: SplitSquareHorizontal, hint: "Ask two models the same thing and read both answers" },
   { id: "research", label: "Research", Icon: Telescope, hint: "Search the web on a budget and answer with sources (/research)" },
   { id: "goal", label: "Goal", Icon: Flag, hint: "Hand over work that takes days: it plans, works, and asks you when it must" },
   { id: "board", label: "Board", Icon: PenLine, hint: "Draw, sketch flowcharts, mark up PDFs" },
@@ -40,7 +41,7 @@ export function useStart(): [Start, (s: Start) => void] {
   return [start, set];
 }
 
-/** The five starts, on top of the box like tabs. Arrow keys move along them. */
+/** The starts, on top of the box like tabs. Arrow keys move along them. */
 export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Start) => void }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const shown = TABS.filter((t) => t.id !== "goal" || !phoneStandalone());
@@ -58,10 +59,10 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
               onChange(shown[j].id);
               refs.current[j]?.focus();
             }}
-            className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[13px] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-2 ${
+            className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[13px] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-1.5 narrow:text-xs ${
               on ? "font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             }`}>
-            {/* On a phone the five fit one row by their words alone. */}
+            {/* On a phone they fit one row by their words alone. */}
             <t.Icon size={14} className={`narrow:hidden ${on ? "text-[var(--color-accent)]" : ""}`} />
             {t.label}
             <span aria-hidden className={`absolute inset-x-2 -bottom-px h-0.5 rounded-full transition-opacity ${on ? "bg-[var(--color-accent)] opacity-100" : "opacity-0"}`} />
