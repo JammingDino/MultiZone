@@ -168,7 +168,6 @@ pub fn allowed(zone_config: &Value, home: &Path) -> Vec<PathBuf> {
     zone_config.get(ALLOW_KEY).and_then(Value::as_array).into_iter().flatten().filter_map(|v| check(v.as_str()?, home).ok()).collect()
 }
 
-/// The places as they are on disk now.
 /// Each allowed place as named and where it really is, looked up once so nothing can change between the check and the rule made from it.
 /// One that leads somewhere else shut, or anywhere wide, is left out: a command that may write there could have put a link in its place.
 pub(crate) fn resolved(allow: &[PathBuf], home: &Path) -> Vec<(PathBuf, PathBuf)> {
@@ -187,6 +186,7 @@ pub(crate) fn resolved(allow: &[PathBuf], home: &Path) -> Vec<(PathBuf, PathBuf)
     allow.iter().map(|a| (a.clone(), real(a))).filter(|(a, to)| !too_wide(to, home) && !stray(a, to)).collect()
 }
 
+/// The places as they are on disk now.
 #[derive(Default)]
 pub struct Shut {
     /// Real paths, each with what in it stays readable.
@@ -356,9 +356,9 @@ const SECRET: &[&str] = &[
     ".kube/config", ".docker/config.json", ".git-credentials", ".config/gh/hosts.yml", ".netrc", ".npmrc", ".pypirc", ".config/pip/pip.conf", ".cargo/credentials.toml", ".m2/settings.xml",
     ".cache/huggingface/token", ".codex/auth.json", "Library/Keychains/login.keychain-db", "Library/Application Support/Google/Chrome/Default/Cookies",
     "Library/Application Support/Firefox/Profiles/a.default/logins.json", "Library/Safari/History.db",
+    "Library/Application Support/sops/age/keys.txt", ".tauri/app.key", ".config/configstore/firebase-tools.json", ".pulumi/credentials.json",
 ];
 #[cfg(test)]
-    "Library/Application Support/sops/age/keys.txt", ".tauri/app.key", ".config/configstore/firebase-tools.json", ".pulumi/credentials.json",
 const OPEN: &[&str] = &[
     ".ssh/config", ".ssh/config.d/work", ".ssh/known_hosts", ".ssh/id_ed25519.pub", ".gnupg/pubring.kbx", ".gnupg/gpg.conf", ".gitconfig", ".zshrc", ".config/git/ignore", ".config/other/settings.json", ".cargo/config.toml",
     ".cargo/registry/index", ".docker/daemon.json", ".cache/pip/x", ".pulumi/plugins/x", "Library/Application Support/Google/AndroidStudio/x", "Library/Caches/x", "code/app/.env", "code/app/.npmrc",
@@ -509,6 +509,10 @@ mod tests {
             // One call that copies a whole folder never asks about the files in it.
             format!("python3 '{o}/clone.py' clonefile .cargo '{o}/i' 0 && cat '{o}/i/credentials.toml'"), format!("python3 '{o}/clone.py' clonefile .ssh '{o}/j' 0 && cat '{o}/j/id_ed25519'"),
             format!("python3 '{o}/clone.py' clonefile .config '{o}/k' 0 && cat '{o}/k/gh/hosts.yml'"), format!("python3 '{o}/clone.py' clonefile \"$PWD\" '{o}/l' 0 && cat '{o}/l/.netrc'"),
+            // Nor for a folder deeper in a place, or its parent.
+            format!("python3 '{o}/clone.py' clonefile .aws/sso '{o}/n' 0 && cat '{o}/n/cache/a.json'"), format!("python3 '{o}/clone.py' clonefile .aws/sso/cache '{o}/o' 0 && cat '{o}/o/a.json'"),
+            format!("python3 '{o}/clone.py' clonefile 'Library/Application Support/Google/Chrome/Default' '{o}/p' 0 && cat '{o}/p/Cookies'"),
+            format!("python3 '{o}/clone.py' clonefile .aws/credentials '{o}/q' 0 && cat '{o}/q'"),
             // Swapping two folders is a rename of both (flag 2).
             format!("mkdir '{o}/m' && python3 '{o}/clone.py' renamex_np .cargo '{o}/m' 2 && cat '{o}/m/credentials.toml'"),
         ];
@@ -517,6 +521,14 @@ mod tests {
             assert!(!ok && !text.contains("sk-made-up"), "{s}: {text}");
         }
         assert!(home.join(".ssh/id_ed25519").exists() && home.join(".cargo/credentials.toml").exists());
+        // The same calls work on a folder with nothing shut in it, so it is the rule that stopped them.
+        for s in [
+            format!("python3 '{o}/clone.py' clonefile code '{o}/y' 0 && cat '{o}/y/app/.env'"),
+            format!("mkdir '{o}/z' && python3 '{o}/clone.py' renamex_np code '{o}/z' 2 && cat '{o}/z/app/.env'"),
+        ] {
+            let (ok, text) = sh(&home, &[out.clone(), home.clone()], &[], &s);
+            assert!(ok && text == "fine", "{s}: {text}");
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -534,6 +546,31 @@ mod tests {
         // Writing is a separate yes, and only where the command could write anyway.
         assert!(!sh(&home, &[out.clone()], &["~/.cargo/credentials.toml"], "echo x > .cargo/credentials.toml").0);
         assert!(sh(&home, &[home.join(".cargo")], &["~/.cargo/credentials.toml"], "echo x > .cargo/credentials.toml").0);
+    }
+
+    /// A command that may write where an allowed key is can put a link there; the next one must not get what it leads to.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_allowed_place_swapped_for_a_link_opens_nothing_else() {
+        let ln = |home: &Path, to: &str, at: &str| {
+            std::fs::remove_file(home.join(at)).unwrap();
+            std::os::unix::fs::symlink(home.join(to), home.join(at)).unwrap();
+        };
+        for (allow, to) in [(".cargo/credentials.toml", ".ssh"), (".cargo/credentials.toml", ""), (".cargo/credentials.toml", ".ssh/id_ed25519"), (".cargo/credentials.toml", ".config"), (".ssh/id_ed25519", ".ssh"), (".ssh/id_ed25519", ".ssh/work/deploy")] {
+            let (_t, home) = fresh();
+            ln(&home, to, allow);
+            let allowed = format!("~/{allow}");
+            for f in [".ssh/work/deploy", ".netrc", ".config/gh/hosts.yml", allow] {
+                let (ok, text) = sh(&home, &[home.clone()], &[&allowed], &format!("cat '{f}' '{f}/work/deploy'"));
+                assert!(!ok && !text.contains("sk-made-up"), "{allow} -> {to:?}, {f}: {text}");
+            }
+        }
+        // The user's own link to where the key is kept still works, and so does the plain file, in any letter case.
+        let (_t, home) = fresh();
+        std::fs::write(home.join("cargo-token"), "kept elsewhere").unwrap();
+        ln(&home, "cargo-token", ".cargo/credentials.toml");
+        assert!(sh(&home, &[], &["~/.cargo/credentials.toml"], "cat .cargo/credentials.toml").0);
+        assert!(sh(&home, &[], &["~/.ssh/ID_ed25519"], "cat .ssh/id_ed25519").0);
     }
 
     /// ssh and git need the agent, `config`, `known_hosts` and the public half, never the key file.
@@ -561,31 +598,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         quiet(std::process::Command::new("/usr/bin/ssh-add").arg(&key).env("SSH_AUTH_SOCK", &sock));
-    /// A command that may write where an allowed key is can put a link there; the next one must not get what it leads to.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn an_allowed_place_swapped_for_a_link_opens_nothing_else() {
-        let ln = |home: &Path, to: &str, at: &str| {
-            std::fs::remove_file(home.join(at)).unwrap();
-            std::os::unix::fs::symlink(home.join(to), home.join(at)).unwrap();
-        };
-        for (allow, to) in [(".cargo/credentials.toml", ".ssh"), (".cargo/credentials.toml", ""), (".cargo/credentials.toml", ".ssh/id_ed25519"), (".cargo/credentials.toml", ".config"), (".ssh/id_ed25519", ".ssh"), (".ssh/id_ed25519", ".ssh/work/deploy")] {
-            let (_t, home) = fresh();
-            ln(&home, to, allow);
-            let allowed = format!("~/{allow}");
-            for f in [".ssh/work/deploy", ".netrc", ".config/gh/hosts.yml", allow] {
-                let (ok, text) = sh(&home, &[home.clone()], &[&allowed], &format!("cat '{f}' '{f}/work/deploy'"));
-                assert!(!ok && !text.contains("sk-made-up"), "{allow} -> {to:?}, {f}: {text}");
-            }
-        }
-        // The user's own link to where the key is kept still works, and so does the plain file, in any letter case.
-        let (_t, home) = fresh();
-        std::fs::write(home.join("cargo-token"), "kept elsewhere").unwrap();
-        ln(&home, "cargo-token", ".cargo/credentials.toml");
-        assert!(sh(&home, &[], &["~/.cargo/credentials.toml"], "cat .cargo/credentials.toml").0);
-        assert!(sh(&home, &[], &["~/.ssh/ID_ed25519"], "cat .ssh/id_ed25519").0);
-    }
-
         let run = |s: &str| sh(&home, &[out.clone()], &[], &format!("export SSH_AUTH_SOCK='{}'; {s}", sock.display()));
         let signed = run(&format!("echo hi | ssh-keygen -Y sign -n git -f .ssh/id_ed25519.pub > '{}/sig' && cat '{}/sig'", out.display(), out.display()));
         let config = run(&format!("ssh -F '{}/.ssh/config' -G work", home.display()));

@@ -142,7 +142,7 @@ fn mark(result: String, fenced: bool) -> String {
         v["sandbox_blocked"] = json!(
             "Blocked by the shell sandbox: a write to a Windows drive outside the project was refused (\"Read-only file system\"). \
              A sandboxed wsl_exec sees only the project folder on the Windows drives. Do not try to get round it. The user can \
-             allow the folder for this zone (POST /api/zones/<zone id>/sandbox-allow) or turn the shell sandbox off for this zone or in Settings, Runs."
+             allow the folder for this zone (Zones, Behaviour, \"Folders sandboxed commands may write in\") or turn the shell sandbox off for this zone or in Settings, Runs."
         );
     } else if let Some(p) = v.get("output").and_then(Value::as_str).filter(|o| o.contains("Permission denied")).and_then(crate::secret_places::named_in_wsl) {
         v["sandbox_blocked"] = json!(crate::sandbox::read_blocked(&format!("This may be the shell sandbox: it keeps sandboxed commands out of {p}, where keys or passwords are saved."), &p));

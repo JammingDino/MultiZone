@@ -96,7 +96,7 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
     if dest.exists() {
         return Err(AppError::Invalid(format!("{} already exists", dest.display())));
     }
-    if let Some(why) = crate::own_data::refuse_tree(src) {
+    if let Some(why) = crate::own_data::refuse_tree(src).or_else(|| crate::key_guard::copy_refused(src)) {
         return Err(AppError::Invalid(why));
     }
     if let Some(parent) = dest.parent() {
@@ -126,7 +126,7 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
                 if let Some(p) = to.parent() {
                     std::fs::create_dir_all(p)?;
                 }
-                if crate::own_data::refuse(&src.join(rel)).is_none() {
+                if crate::own_data::refuse(&src.join(rel)).is_none() && !crate::key_guard::shut(&src.join(rel)) {
                     std::fs::copy(src.join(rel), to)?;
                 }
             }

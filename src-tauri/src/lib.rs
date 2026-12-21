@@ -125,6 +125,7 @@ mod updater_token;
 mod screen_lock;
 mod sandbox;
 mod secret_places;
+mod key_guard;
 mod browser;
 #[cfg(desktop)]
 mod perf;

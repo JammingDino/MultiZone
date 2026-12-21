@@ -655,6 +655,13 @@ pub async fn dispatch(
     }
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
 
+    // Places with saved keys, and folders this run wasn't given (`key_guard`): the turn loop asked the user, or
+    // refused; whatever still needs their yes here has none.
+    let needs = crate::key_guard::needs(name, &args, zone_config, project_dir, db).await;
+    if !needs.is_empty() {
+        return Ok(crate::key_guard::refusal(&needs, zone_config));
+    }
+
     // Applies a compete winner as this turn's change: checkpointed by the run itself.
     if name == crate::compete::run::PICK {
         return crate::compete::run::pick_tool(&args, ctx, sink, caller_zone_id, chat_id, turn_id).await;

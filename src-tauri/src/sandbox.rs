@@ -76,7 +76,7 @@ pub fn record(chat_id: &str, on: bool, forced: bool) {
 }
 
 pub fn last_for(chat_id: &str) -> Option<bool> {
-    last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).copied()
+    last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|(on, _)| *on)
 }
 
 /// What a turn started by this chat's latest one brings: unattended if that was sandboxed, and sandboxed whatever the
@@ -358,8 +358,8 @@ pub fn wrap(prog: &str, args: &[String], profile: &str) -> (String, Vec<String>)
 pub(crate) fn read_blocked(what: &str, allow: &str) -> String {
     format!(
         "{what} Do not try to get round it. If the work needs it, ask the user to allow that one place: Settings, Runs, Shell sandbox, \"Places with keys that \
-         commands may read\", add {allow} (or PATCH /api/settings/app_settings with {{\"sandboxReadAllow\": [\"{allow}\"]}} next to what is already in the list; you \
-         can't do this yourself). It counts from their next message, and for terminals opened after it. (If it is on that list already, the command tried to write there, which is allowed per zone: POST /api/zones/<zone id>/sandbox-allow.)"
+         agents may open\", add {allow}. Only they can. It counts from their next message, and for terminals opened after it. (If it is on that list already, a command tried to \
+         write there: that is Zones, Behaviour, \"Folders sandboxed commands may write in\".)"
     )
 }
 
@@ -402,9 +402,9 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
         let what = path.as_deref().map(|p| format!(" to {p}")).unwrap_or_default();
         let how = match &folder {
             Some(f) => format!(
-                "If the write is needed, ask the user to allow the folder {f} for this zone: POST /api/zones/<zone id>/sandbox-allow with {{\"path\": \"{f}\"}}, or add it to this chat (drop it on the chat, or Add folder)."
+                "If the write is needed, ask the user to allow the folder {f}: Zones, Behaviour, \"Folders sandboxed commands may write in\", or add it to this chat (drop it on the chat, or Add folder). Only they can."
             ),
-            None => "If the write is needed, ask the user to allow the specific folder for this zone (POST /api/zones/<zone id>/sandbox-allow with {\"path\": ...}) or add it to this chat.".to_string(),
+            None => "If the write is needed, ask the user to allow the specific folder (Zones, Behaviour, \"Folders sandboxed commands may write in\") or to add it to this chat. Only they can.".to_string(),
         };
         v["sandbox_blocked"] = json!(format!(
             "Blocked by the shell sandbox: a write{what} was refused (\"Operation not permitted\"). A sandboxed command may write only \
@@ -528,7 +528,7 @@ mod tests {
             assert_eq!(v["sandbox_blocked_path"], format!("{}/f.txt", dir.display()));
             assert_eq!(v["sandbox_allow_folder"], std::fs::canonicalize(&dir).unwrap().to_string_lossy().to_string());
             let why = v["sandbox_blocked"].as_str().unwrap();
-            assert!(why.contains("sandbox-allow") && why.contains("turn the shell sandbox off"), "{why}");
+            assert!(why.contains("Folders sandboxed commands may write in") && !why.contains("/api/") && why.contains("turn the shell sandbox off"), "{why}");
             assert!(v["sandbox_tools"].as_array().unwrap().iter().any(|t| t == "terminal_start"));
         }
         let _ = std::fs::remove_dir_all(dir);

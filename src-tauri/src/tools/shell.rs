@@ -620,7 +620,7 @@ mod tests {
                     assert!(v.get("sandbox_blocked").is_none(), "{tool}: {out}");
                 } else {
                     let why = v["sandbox_blocked"].as_str().unwrap_or_else(|| panic!("{tool}: {out}"));
-                    assert!(why.contains("Settings, Runs, Shell sandbox") && why.contains("sandboxReadAllow") && why.contains("can't do this yourself"), "{why}");
+                    assert!(why.contains("Settings, Runs, Shell sandbox") && why.contains("agents may open") && why.contains("Only they can"), "{why}");
                     assert_eq!((v["sandbox_allow_place"].as_str(), v["sandbox_blocked_path"].as_str()), (Some(place), key.to_str()), "{tool}");
                 }
             }

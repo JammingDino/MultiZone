@@ -721,7 +721,7 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
 ///     "allowed_roots": ["C:\\Users\\me\\project"]
 ///   }
 /// }
-fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
+pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = zone_config
         .get("file_system")
         .and_then(|v| v.get("allowed_roots"))
@@ -1555,6 +1555,14 @@ fn checked_path(
     }
 }
 
+/// The path a call to `tool` would act on, for `key_guard`; none when the tool will refuse it anyway.
+pub(crate) fn opens(tool: &str, path: &str, zone_config: &Value, project_dir: Option<&str>) -> Option<PathBuf> {
+    if tool == "present_file" {
+        return path_candidates(path, project_dir).into_iter().map(|c| c.path).find(|c| c.is_file());
+    }
+    checked_path(path, zone_config, project_dir).ok()
+}
+
 /// [`checked_path`] for a call that moves or deletes whatever is at the path, a whole folder included.
 fn checked_tree(path: &str, zone_config: &Value, project_dir: Option<&str>) -> Result<PathBuf, String> {
     let p = checked_path(path, zone_config, project_dir)?;
@@ -1804,7 +1812,7 @@ fn walk_files(root: &Path) -> Vec<PathBuf> {
 
 /// Search root: the caller's `path` when given, else the project directory, else
 /// the first allowed root. Always scope-checked.
-fn search_root(
+pub(crate) fn search_root(
     args: &Value,
     zone_config: &Value,
     project_dir: Option<&str>,

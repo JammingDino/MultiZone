@@ -970,6 +970,8 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     obj.insert(crate::sandbox::ACTIVE_KEY.to_string(), Value::Bool(on));
     // Always written, so a zone's own config can't bring one.
     obj.insert(crate::secret_places::ALLOW_KEY.to_string(), read_allow);
+    obj.insert(crate::key_guard::APPROVED_KEY.to_string(), Value::Null);
+    obj.insert(crate::key_guard::NOBODY_KEY.to_string(), Value::Bool(sandbox.unattended));
     // The longest `timeout` a bash call may ask for (0.23.3).
     if let Some(secs) = bash_cap {
         obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));
@@ -4351,6 +4353,16 @@ async fn run_participant_turn_inner(
             let nobody_here = unattended || agent_driven || sandbox.unattended || policy.autonomous;
             let pops_up = tc.function.name == "browser_show" && crate::browser::asks_first(nobody_here, &zone_config);
             let decision = if pops_up && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
+            // Places with saved keys, and folders that would widen what agents reach, are the user's yes whatever the
+            // categories say; a run with nobody at it is told no (`key_guard`).
+            let call_args: Value = serde_json::from_str(&tc.function.arguments).unwrap_or(Value::Null);
+            let needs = crate::key_guard::needs(&tc.function.name, &call_args, &zone_config, project_dir.as_deref(), &ctx.db).await;
+            let decision = match decision {
+                d @ crate::approvals::Decision::Deny { .. } => d,
+                d if needs.is_empty() => d,
+                _ if policy.autonomous || crate::key_guard::alone(&zone_config) => crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(&needs, &zone_config), rule: "savedKeys" },
+                _ => crate::approvals::Decision::Ask,
+            };
             let shown_arguments = match &submit {
                 Some(why) => {
                     let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
@@ -4365,6 +4377,13 @@ async fn run_participant_turn_inner(
                     let why = v["reason"].as_str().unwrap_or("").trim().to_string();
                     if let Some(o) = v.as_object_mut() {
                         o.insert("submits".into(), Value::String(format!("Opens its browser window on your computer{}", if why.is_empty() { String::new() } else { format!(": “{why}”") })));
+                    }
+                    v.to_string()
+                }
+                None if !needs.is_empty() => {
+                    let mut v = call_args;
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("submits".into(), Value::String(crate::key_guard::question(&tc.function.name, &needs)));
                     }
                     v.to_string()
                 }
@@ -4388,6 +4407,7 @@ async fn run_participant_turn_inner(
                         match *rule {
                             "editDeny" => "a path rule",
                             "planEntry" => "the plan mode setting",
+                            "savedKeys" => "the guard on places with saved keys",
                             _ => "a command rule",
                         }
                     ),
@@ -4512,6 +4532,8 @@ async fn run_participant_turn_inner(
             if approved && needs_approval && tools::always_asks(&tc.function.name) {
                 tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
             }
+            // Their yes is to these paths in this call, no longer.
+            let allowed_once = (approved && !needs.is_empty()).then(|| crate::key_guard::approve(&zone_config, &needs));
 
             // Approving part of a diff rewrites the call to exactly the content
             // the user agreed to, so a rejected hunk is a real outcome rather
@@ -4594,7 +4616,7 @@ async fn run_participant_turn_inner(
                 let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
                     &tc.function.name,
                     exec_arguments.as_deref().unwrap_or(&call_arguments),
-                    &zone_config,
+                    allowed_once.as_ref().unwrap_or(&zone_config),
                     &ctx.db,
                     chat_id,
                     &turn_id,

@@ -2526,24 +2526,44 @@ pub async fn revoke_chat_path(
 }
 
 pub async fn stat_path(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st, &agent, &path).await?;
     Ok(Json(commands::workspace::stat_path(path).await?).into_response())
 }
 
 pub async fn path_context(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st, &agent, &path).await?;
     Ok(Json(commands::workspace::path_context(app_state(&st), path).await?).into_response())
 }
 
+/// An agent asks about files only where a chat or project already has them, as `reveal_path` does.
+async fn agent_place_check(st: &ApiState, agent: &Option<axum::Extension<crate::api::FromAgent>>, path: &str) -> Result<(), ApiError> {
+    if agent.is_none() {
+        return Ok(());
+    }
+    let p = crate::own_data::real(std::path::Path::new(&crate::grants::clean_input(path)));
+    if crate::grants::within_known_roots(&st.db, &crate::grants::strip_verbatim(&p)).await? {
+        return Ok(());
+    }
+    Err(ApiError(crate::error::AppError::Invalid(format!("{path} is outside every folder a chat was given and every project; for the chat's own folder use the `read`, `glob` and `grep` tools"))))
+}
+
 pub async fn list_dir(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st, &agent, &path).await?;
     Ok(Json(commands::workspace::list_dir(path).await?).into_response())
 }
 
@@ -2564,9 +2584,12 @@ pub async fn recent_folders(
 }
 
 pub async fn read_workspace_file(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st, &agent, &path).await?;
     Ok(Json(commands::workspace::read_workspace_file(path).await?).into_response())
 }
 

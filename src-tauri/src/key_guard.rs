@@ -1,27 +1,39 @@
-//! Keeps an agent's own tools out of places with saved keys ([`secret_places`]) unless the user said so (docs/SANDBOX.md).
+//! Keeps an agent's own tools out of places with saved keys ([`secret_places`]) and holds a run nobody watches to the
+//! folders it was given, unless the user said so (docs/SANDBOX.md).
 //!
-//! One question, [`needs`], asked about every tool call twice. The turn loop asks it to put the call to the user, or to
-//! refuse it where nobody is there or commands are sandboxed. `tools::dispatch` asks it again and runs nothing that still
-//! needs a yes. The user's yes is for that one call ([`approve`]); `sandboxReadAllow` is the standing one.
+//! One question, [`needs`], asked about every tool call twice. The turn loop asks it, to put the call to the user on an
+//! approval card, or to refuse it where commands are sandboxed or nobody is there ([`alone`]). `tools::dispatch` asks it again and runs
+//! nothing that still needs a yes. The user's yes is for that one call ([`approve`]); `sandboxReadAllow` is the standing one.
 
 use crate::approvals::{call_paths, category_for, Category};
 use crate::own_data::{id, real, Id};
 use crate::secret_places::{self, entries, is_public, links, short};
-use crate::tools::filesystem;
+use crate::tools::{app_control, filesystem};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-/// The paths the user said yes to for this one call. In the call's own copy of the zone config, never in the turn's.
+/// The paths the user said yes to for this one call. In the call's own copy of the zone config; the turn's never has one.
 pub const APPROVED_KEY: &str = "saved_keys_approved";
+/// Whether nobody is at this run (scheduled, compete, a goal, or a sub-agent of one), written each turn beside the sandbox's decision.
+pub const NOBODY_KEY: &str = "run_unattended";
 
 /// Something a call would open or reach that only the user can say yes to.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Need {
-    pub path: PathBuf,
-    /// What to allow in Settings: the key itself in `~/.ssh`, else the whole place. `None` for a folder that has such places in it.
-    pub allow: Option<String>,
+pub enum Need {
+    /// A file (or folder) in a place with saved keys, and what to allow in Settings: the key itself in `~/.ssh`, else the whole place.
+    Key { path: PathBuf, allow: String },
+    /// A folder agents would reach from then on, and whether places with saved keys are in it.
+    Folder { path: PathBuf, keys: bool },
+}
+
+impl Need {
+    fn path(&self) -> &Path {
+        match self {
+            Need::Key { path, .. } | Need::Folder { path, .. } => path,
+        }
+    }
 }
 
 struct Place {
@@ -39,31 +51,39 @@ pub struct Guard {
     allow: Vec<PathBuf>,
 }
 
+fn listed(v: Option<&Value>) -> Vec<PathBuf> {
+    v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).collect()
+}
+
 impl Guard {
     pub fn new(zone_config: &Value) -> Self {
         let home = secret_places::home();
-        let listed = |v: Option<&Value>| v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).collect::<Vec<_>>();
         // A file the user handed the chat is their yes to that file; a folder is not one to every key in it.
         let handed = listed(zone_config.pointer("/file_system/granted_roots")).into_iter().filter(|p| p.is_file());
-        let allow = secret_places::allowed(zone_config, &home).into_iter().chain(listed(zone_config.get(APPROVED_KEY))).chain(handed).map(|p| real(&p)).collect();
+        let allowed = secret_places::resolved(&secret_places::allowed(zone_config, &home), &home).into_iter().map(|(_, to)| to);
+        let allow = allowed.chain(listed(zone_config.get(APPROVED_KEY)).into_iter().chain(handed).map(|p| real(&p))).collect();
         let places = secret_places::places(&home).into_iter().map(|p| Place { real: real(&p), id: id(&p), links: links(&p, &home), name: p }).collect();
         Self { home, places, allow }
+    }
+
+    fn open(&self, at: &Path) -> bool {
+        self.allow.iter().any(|a| at.starts_with(a))
     }
 
     /// The shut place this path is in, however it is spelled. What is no secret there (ssh's `config`, `*.pub`) may be read, not written.
     pub fn holding(&self, path: &Path, write: bool) -> Option<&Path> {
         let to = real(path);
-        if self.allow.iter().any(|a| to.starts_with(a)) {
+        if self.open(&to) {
             return None;
         }
         // `/System/Volumes/Data/…` and the like are other names for the same folder.
         let above: Vec<(Id, &Path)> = to.ancestors().filter_map(|a| Some((id(a)?, a))).collect();
         let plain = !path.components().any(|c| c == Component::ParentDir);
         let inside = |p: &Place| -> Option<PathBuf> {
-            let at = above.iter().find(|(i, _)| Some(i) == p.id.as_ref()).map(|(_, a)| *a);
-            to.strip_prefix(&p.real).ok().or_else(|| to.strip_prefix(at?).ok()).map(Path::to_path_buf)
-                .or_else(|| p.links.iter().find(|(_, l)| to.starts_with(l)).and_then(|(e, _)| Some(e.strip_prefix(&p.name).ok()?.to_path_buf())))
-                .or_else(|| path.strip_prefix(&p.name).ok().filter(|_| plain).map(Path::to_path_buf))
+            let same = above.iter().find(|(i, _)| Some(i) == p.id.as_ref()).and_then(|(_, a)| to.strip_prefix(a).ok());
+            let link = || p.links.iter().find(|(_, l)| to.starts_with(l)).and_then(|(e, _)| e.strip_prefix(&p.name).ok());
+            let named = || path.strip_prefix(&p.name).ok().filter(|_| plain);
+            to.strip_prefix(&p.real).ok().or(same).or_else(link).or_else(named).map(Path::to_path_buf)
         };
         let shut = |p: &&Place| inside(p).is_some_and(|name| write || !is_public(&p.name, &name.to_string_lossy()));
         self.places.iter().find(shut).map(|p| p.name.as_path()).or_else(|| self.linked(&to))
@@ -71,31 +91,354 @@ impl Guard {
 
     /// The place whose file this is under a second name (a hard link).
     fn linked(&self, to: &Path) -> Option<&Path> {
-        if !secret_places::second_name(to) {
+        if !secret_places::second_name(to, &self.home) {
             return None;
         }
-        let i = id(to)?;
-        let has = |p: &&Place| entries(&p.name, &self.home).iter().chain([&p.name]).any(|e| id(e).as_ref() == Some(&i) && !e.file_name().is_some_and(|n| is_public(&p.name, &n.to_string_lossy())));
-        self.places.iter().find(has).map(|p| p.name.as_path())
+        let i = id(to);
+        let is = |p: &Place, e: &PathBuf| id(e) == i && !self.open(&real(e)) && !e.file_name().is_some_and(|n| is_public(&p.name, &n.to_string_lossy()));
+        self.places.iter().find(|p| entries(&p.name, &self.home).iter().chain([&p.name]).any(|e| is(p, e))).map(|p| p.name.as_path())
     }
 
     /// Is there a shut place somewhere below this folder?
     pub fn above_one(&self, dir: &Path) -> bool {
-        let to = real(dir);
-        let i = id(dir);
+        let (to, i) = (real(dir), id(dir));
         let over = |p: &Path| p.starts_with(&to) || i.is_some() && p.ancestors().any(|a| id(a) == i);
-        let open = |p: &Path| self.allow.iter().any(|a| p.starts_with(a));
-        self.places.iter().filter(|p| p.id.is_some()).any(|p| [&p.real].into_iter().chain(p.links.iter().map(|(_, l)| l)).any(|at| !open(at) && over(at)))
+        self.places.iter().filter(|p| p.id.is_some()).any(|p| [&p.real].into_iter().chain(p.links.iter().map(|(_, l)| l)).any(|at| !self.open(at) && over(at)))
     }
 
-    /// Would a chat given this folder reach the shut places: one of them, the home folder, or anything above either?
+    /// Would an agent given this folder reach the shut places: is it the home folder, above that, or above one of them?
     fn too_wide(&self, dir: &Path) -> bool {
         real(&self.home).starts_with(real(dir)) || self.above_one(dir)
     }
 
-    fn need(&self, path: &Path, place: &Path) -> Need {
+    fn key(&self, path: &Path, place: &Path) -> Need {
         // As `secret_places::refused_read`: one key in `~/.ssh`, else the place.
-        let one = place == self.home.join(".ssh") && path.starts_with(place) && path != place;
-        Need { path: path.into(), allow: Some(short(if one { path } else { place }, &self.home)) }
+        let ssh = self.home.join(".ssh");
+        let one = real(path).strip_prefix(real(&ssh)).ok().filter(|n| place == ssh && !n.as_os_str().is_empty()).map(|n| ssh.join(n));
+        Need::Key { path: path.into(), allow: short(one.as_deref().unwrap_or(place), &self.home) }
+    }
+
+    fn wants(&self, path: &Path, write: bool) -> Option<Need> {
+        self.holding(path, write).map(|place| self.key(path, place))
+    }
+}
+
+/// Files an agent can't open by any tool that has no user to ask: what is read on its behalf without its asking.
+pub fn shut(path: &Path) -> bool {
+    Guard::new(&Value::Null).holding(path, false).is_some()
+}
+
+/// Why a whole folder may not be copied for agents to work in.
+pub fn copy_refused(dir: &Path) -> Option<String> {
+    let g = Guard::new(&Value::Null);
+    (g.holding(dir, false).is_some() || g.too_wide(dir)).then(|| format!("{} has places in it where keys or passwords are saved, so it isn't copied for agents: use a project folder", dir.display()))
+}
+
+/// Is this a run where a call that needs a yes is refused: its commands are sandboxed, or nobody is there to ask?
+pub fn alone(zone_config: &Value) -> bool {
+    crate::sandbox::active(zone_config) || zone_config[NOBODY_KEY] == true
+}
+
+/// What this call would open or reach that the user has not said yes to. Empty for nearly every call.
+pub async fn needs(tool: &str, args: &Value, zone_config: &Value, project_dir: Option<&str>, db: &SqlitePool) -> Vec<Need> {
+    let mut out = match tool {
+        "app_read" | "app_control" => app_needs(tool == "app_read", args, zone_config, project_dir, db).await,
+        _ => file_needs(tool, args, zone_config, project_dir),
+    };
+    let mut seen = HashSet::new();
+    out.retain(|n| seen.insert(n.path().to_path_buf()));
+    out
+}
+
+/// The file tools. Names stay visible, so listing a folder and finding files by name need nothing.
+fn file_needs(tool: &str, args: &Value, zone_config: &Value, project_dir: Option<&str>) -> Vec<Need> {
+    let edits = category_for(tool) == Category::Edit;
+    if !edits && !matches!(tool, "read" | "present_file" | "grep") {
+        return vec![];
+    }
+    let named = |p: &str| filesystem::opens(tool, p, zone_config, project_dir);
+    let paths: Vec<(PathBuf, bool)> = if tool == "grep" {
+        filesystem::search_root(args, zone_config, project_dir).ok().into_iter().map(|p| (p, false)).collect()
+    } else if tool == "copy_file" {
+        [("from", false), ("to", true)].iter().filter_map(|(k, write)| Some((named(args[*k].as_str()?)?, *write))).collect()
+    } else {
+        call_paths(&args.to_string()).iter().filter_map(|p| named(p)).map(|p| (p, edits)).collect()
+    };
+    if paths.is_empty() {
+        return vec![];
+    }
+    let g = Guard::new(zone_config);
+    let whole = matches!(tool, "move_file" | "delete_file");
+    paths.iter().filter(|(p, write)| *write || tool == "grep" || !p.is_dir()).filter_map(|(p, write)| {
+        g.wants(p, *write).or_else(|| (whole && g.above_one(p)).then(|| Need::Folder { path: p.clone(), keys: true }))
+    }).collect()
+}
+
+/// `app_read` and `app_control`: whatever route it is, a path in it is one the app would open, or hand to agents. Read from the
+/// call's own words, so a route added later is held too.
+async fn app_needs(reads: bool, args: &Value, zone_config: &Value, project_dir: Option<&str>, db: &SqlitePool) -> Vec<Need> {
+    let method = args["method"].as_str().unwrap_or("GET").trim().to_uppercase();
+    let url = reqwest::Url::parse(&format!("http://app{}", app_control::normalize(args["path"].as_str().unwrap_or("")))).ok();
+    let segs: Vec<String> = url.iter().flat_map(|u| u.path_segments()).flatten().filter(|s| !s.is_empty()).map(crate::tools::web_util::percent_decode).collect();
+    let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
+    // Taking a folder back is not reaching it, and names are no secret.
+    if method == "DELETE" || args["body"]["remove"] == true || reads && matches!(segs[..], ["api", "fs", "list" | "stat" | "context"]) {
+        return vec![];
+    }
+    let mut said: Vec<(String, String)> = url.iter().flat_map(|u| u.query_pairs()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    strings("", &args["body"], &mut said);
+    let home = secret_places::home();
+    let mut said: Vec<(String, String, PathBuf)> = said.into_iter().filter_map(|(k, s)| { let p = as_path(&s, &home)?; Some((k, s, p)) }).collect();
+    if said.is_empty() {
+        return vec![];
+    }
+    // A zone, project or settings row sent back as it is reaches nothing new.
+    let had = stored(&segs, &args["body"], db).await;
+    said.retain(|(_, s, _)| !had.contains(s));
+    let g = Guard::new(zone_config);
+    let mut reach = filesystem::allowed_roots(zone_config, project_dir);
+    reach.extend(crate::sandbox::allowed_folders(zone_config).into_iter().map(PathBuf::from).chain([std::env::temp_dir(), "/tmp".into()]));
+    let reach: Vec<PathBuf> = reach.iter().chain(&g.allow).map(|p| real(p)).collect();
+    let alone = alone(zone_config);
+    let gives = matches!(segs[..], ["api", "chats", _, "paths"] | ["api", "zones", _, "sandbox-allow"]);
+    said.iter().filter_map(|(key, _, p)| {
+        if let Some(n) = g.wants(p, false) {
+            return Some(n);
+        }
+        if reads || g.open(&real(p)) {
+            return None;
+        }
+        let keys = g.too_wide(p);
+        // With the user there, only what widens a fence is put to them; with nobody there, any place the run wasn't given.
+        let asked = alone || gives || matches!(key.as_str(), "allowed_roots" | crate::sandbox::ALLOW_KEY);
+        let new = asked && on_disk(p) && !reach.iter().any(|r| real(p).starts_with(r)) && !crate::own_data::in_folder(p);
+        (keys || new).then(|| Need::Folder { path: p.clone(), keys })
+    }).collect()
+}
+
+/// Every string in a body with the field it is under, those inside a field that holds JSON as text (a zone's `toolConfig`) too.
+fn strings(key: &str, v: &Value, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::String(s) => match s.trim_start().starts_with(['{', '[']).then(|| serde_json::from_str::<Value>(s).ok()).flatten() {
+            Some(inner) => strings(key, &inner, out),
+            None => out.push((key.into(), s.clone())),
+        },
+        Value::Array(a) => a.iter().for_each(|x| strings(key, x, out)),
+        Value::Object(o) => o.iter().for_each(|(k, x)| strings(k, x, out)),
+        _ => {}
+    }
+}
+
+/// The path a whole string names, if it could be one.
+fn as_path(s: &str, home: &Path) -> Option<PathBuf> {
+    let t = crate::grants::clean_input(s);
+    if t.len() > 4096 || t.contains('\n') {
+        return None;
+    }
+    crate::own_data::file_url(&t)
+        .or_else(|| (t == "~").then(|| home.into()))
+        .or_else(|| Some(home.join(t.strip_prefix("~/").or_else(|| t.strip_prefix("~\\"))?.trim_start_matches(['/', '\\']))))
+        .or_else(|| t.contains(['/', '\\']).then(|| t.into()))
+}
+
+/// Text that starts with `/` is not always a path: `/plan`, `/api/zones`.
+fn on_disk(p: &Path) -> bool {
+    p.is_absolute() && (p.exists() || p.parent().is_some_and(|up| up.parent().is_some() && up.exists()))
+}
+
+/// The strings the row this call writes already has.
+async fn stored(segs: &[&str], body: &Value, db: &SqlitePool) -> HashSet<String> {
+    let (sql, id) = match segs {
+        ["api", "settings", key] => ("SELECT value FROM settings WHERE key = ?1", Some(*key)),
+        ["api", "zones"] => ("SELECT tool_config FROM zones WHERE id = ?1", body["id"].as_str()),
+        ["api", "projects"] => ("SELECT directory FROM projects WHERE id = ?1", body["id"].as_str()),
+        ["api", "projects", id] => ("SELECT directory FROM projects WHERE id = ?1", Some(*id)),
+        _ => return HashSet::new(),
+    };
+    let row: Option<Option<String>> = sqlx::query_scalar(sql).bind(id).fetch_optional(db).await.ok().flatten();
+    let mut out = vec![];
+    strings("", &Value::String(row.flatten().unwrap_or_default()), &mut out);
+    out.into_iter().map(|(_, s)| s).collect()
+}
+
+/// This call's config once the user said yes to these.
+pub fn approve(zone_config: &Value, needs: &[Need]) -> Value {
+    let mut cfg = zone_config.clone();
+    cfg[APPROVED_KEY] = needs.iter().map(|n| n.path().to_string_lossy()).collect();
+    cfg
+}
+
+/// What the approval card asks, in the user's words.
+pub fn question(tool: &str, needs: &[Need]) -> String {
+    let does = if category_for(tool) == Category::Edit { "Changes" } else { "Opens" };
+    let home = secret_places::home();
+    let line = |n: &Need| match n {
+        Need::Key { path, .. } => format!("{does} {}, in a place where keys or passwords are saved", short(path, &home)),
+        Need::Folder { path, keys: true } if category_for(tool) == Category::Edit => format!("{does} {}, which has places in it where keys or passwords are saved", short(path, &home)),
+        Need::Folder { path, keys: true } => format!("Gives agents {}, with the places in it where your keys and passwords are saved", short(path, &home)),
+        Need::Folder { path, .. } => format!("Lets agents use {}", short(path, &home)),
+    };
+    needs.iter().map(line).collect::<Vec<_>>().join(". ")
+}
+
+/// The answer to a call that may not run, for the agent to pass on. Nothing ran.
+pub fn refusal(needs: &[Need], zone_config: &Value) -> String {
+    let run = if alone(zone_config) { "in a sandboxed or unattended run agents" } else { "without the user's yes agents" };
+    let key = needs.iter().find_map(|n| match n { Need::Key { path, allow } => Some((path, allow)), _ => None });
+    match (key, needs.first()) {
+        (Some((path, allow)), _) => {
+            let what = format!("{} was not opened: {run} are kept out of places with saved keys and passwords. Nothing ran.", path.display());
+            json!({ "error": crate::sandbox::read_blocked(&what, allow), "error_kind": "denied", "blocked_path": path, "sandbox_allow_place": allow })
+        }
+        (None, n) => {
+            let path = n.map(Need::path).unwrap_or(Path::new(""));
+            json!({ "error": format!(
+                "{} is outside the folders this run was given, or has places with saved keys and passwords in it, and {run} can't reach further than that. Nothing ran. Do not try to get round it. \
+                 If the work needs it, tell the user which folder and why: they can add it to this chat (Add folder), set it on the project or the zone, or ask you again in a chat they are in", path.display()
+            ), "error_kind": "denied", "blocked_path": path })
+        }
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secret_places::{test_home, ALLOW_KEY};
+
+    async fn db() -> SqlitePool {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        for sql in ["CREATE TABLE zones (id TEXT, tool_config TEXT)", "CREATE TABLE projects (id TEXT, directory TEXT)", "CREATE TABLE settings (key TEXT, value TEXT)"] {
+            sqlx::query(sql).execute(&db).await.unwrap();
+        }
+        db
+    }
+
+    /// The home folder as the chat's own: the widest a user can make it.
+    async fn asks(tool: &str, args: Value, cfg: &Value) -> Vec<Need> {
+        needs(tool, &args, cfg, Some(&test_home().to_string_lossy()), &db().await).await
+    }
+
+    fn key(n: &[Need]) -> &str {
+        match n { [Need::Key { allow, .. }] => allow, _ => panic!("{n:?}") }
+    }
+
+    #[tokio::test]
+    async fn every_file_tool_needs_a_yes_for_a_key_and_none_for_the_rest() {
+        let none = json!({});
+        for (path, allow) in [(".ssh/id_ed25519", "~/.ssh/id_ed25519"), (".aws/credentials", "~/.aws"), (".netrc", "~/.netrc"), ("code/../.config/gh/hosts.yml", "~/.config/gh"), ("Library/Application Support/Google/Chrome/Default/Cookies", "~/Library/Application Support/Google/Chrome")] {
+            for (tool, args) in [
+                ("read", json!({ "path": path })), ("grep", json!({ "path": path, "query": "x" })), ("present_file", json!({ "path": path })), ("write", json!({ "path": path, "content": "x" })),
+                ("edit", json!({ "path": path, "old_text": "a", "new_text": "b" })), ("edit", json!({ "edits": [{ "path": "code/app/.env" }, { "path": path }] })), ("delete_file", json!({ "path": path })),
+                ("move_file", json!({ "from": path, "to": "code/x" })), ("copy_file", json!({ "from": path, "to": "code/x" })), ("copy_file", json!({ "from": ".zshrc", "to": path })),
+            ] {
+                assert_eq!(key(&asks(tool, args.clone(), &none).await), allow, "{tool} {args}");
+            }
+        }
+        for path in [".ssh/config", ".ssh/known_hosts", ".ssh/id_ed25519.pub", ".gnupg/gpg.conf", ".zshrc", "code/app/.env", "code/app/.npmrc", ".ssh", ".aws", "."] {
+            assert!(asks("read", json!({ "path": path }), &none).await.is_empty(), "{path}");
+        }
+        assert!(asks("copy_file", json!({ "from": ".ssh/config", "to": "code/c" }), &none).await.is_empty());
+        assert_eq!(key(&asks("write", json!({ "path": ".ssh/config", "content": "ProxyCommand x" }), &none).await), "~/.ssh/config", "read, not written");
+        for (tool, args) in [("glob", json!({ "pattern": "*", "path": ".ssh" })), ("grep", json!({ "query": "x" })), ("bash", json!({ "command": "cat .netrc" })), ("move_file", json!({ "from": "code", "to": "code2" }))] {
+            assert!(asks(tool, args.clone(), &none).await.is_empty(), "{tool} {args}");
+        }
+        // Outside the chat's folders the tool says so itself; nobody is asked about it.
+        assert!(needs("read", &json!({ "path": test_home().join(".netrc") }), &none, Some("/usr/lib"), &db().await).await.is_empty());
+        // The whole folder above one, moved or deleted.
+        for (tool, args) in [("delete_file", json!({ "path": ".config", "recursive": true })), ("move_file", json!({ "from": ".config", "to": "code/c" }))] {
+            assert!(matches!(asks(tool, args, &none).await[..], [Need::Folder { keys: true, .. }]), "{tool}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_key_is_known_by_any_other_name() {
+        let home = test_home();
+        let dir = home.join("names");
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = |to: &str, at: &str| { let _ = std::fs::remove_file(dir.join(at)); std::os::unix::fs::symlink(home.join(to), dir.join(at)).unwrap(); };
+        link(".aws/credentials", "notes.txt");
+        link(".ssh", "docs");
+        let _ = std::fs::remove_file(dir.join("hard.txt"));
+        std::fs::hard_link(home.join(".pypirc"), dir.join("hard.txt")).unwrap();
+        let mut other = vec!["names/notes.txt".to_string(), "names/docs/id_ed25519".into(), "names/hard.txt".into(), "names/../.aws/credentials".into()];
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let m = std::fs::metadata(home.join(".netrc")).unwrap();
+            other.extend([".AWS/Credentials".into(), format!("/System/Volumes/Data{}", home.join(".aws/credentials").display()), format!("/.vol/{}/{}", m.dev(), m.ino())]);
+        }
+        let g = Guard::new(&Value::Null);
+        for p in &other {
+            assert!(g.holding(&home.join(p), false).is_some(), "{p}");
+        }
+        assert!(g.holding(&dir.join("docs/config"), false).is_none() && !shut(&home.join(".zshrc")) && shut(&dir.join("notes.txt")));
+        std::fs::remove_file(dir.join("hard.txt")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_the_users_yes_opens_one_and_only_that_one() {
+        let home = test_home();
+        let aws = json!({ "path": ".aws/credentials" });
+        let listed = json!({ ALLOW_KEY: ["~/.aws"] });
+        assert!(asks("read", aws.clone(), &listed).await.is_empty() && !asks("read", json!({ "path": ".netrc" }), &listed).await.is_empty());
+        // The very file handed to the chat, not a folder with it inside.
+        let handed = |p: &str| json!({ "file_system": { "granted_roots": [home.join(p)] } });
+        assert!(asks("read", aws.clone(), &handed(".aws/credentials")).await.is_empty());
+        assert!(!asks("read", aws.clone(), &handed(".aws")).await.is_empty());
+        // A yes on a card is for that call.
+        let n = asks("read", aws.clone(), &json!({})).await;
+        let once = approve(&json!({}), &n);
+        assert!(asks("read", aws, &once).await.is_empty() && !asks("read", json!({ "path": ".aws/sso/cache/a.json" }), &once).await.is_empty());
+        assert_eq!(question("read", &n), "Opens ~/.aws/credentials, in a place where keys or passwords are saved");
+        let no: Value = serde_json::from_str(&refusal(&n, &json!({ NOBODY_KEY: true }))).unwrap();
+        assert!(no["error"].as_str().unwrap().contains("sandboxed or unattended") && no["sandbox_allow_place"] == "~/.aws" && no["error_kind"] == "denied", "{no}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_reaches_further_only_with_a_yes_whatever_the_route() {
+        let home = test_home();
+        let h = home.to_string_lossy().to_string();
+        let code = home.join("code/app").to_string_lossy().to_string();
+        let post = |path: &str, body: Value| json!({ "method": "POST", "path": path, "body": body });
+        let run = |args: Value, cfg: Value| { let code = code.clone(); async move { needs("app_control", &args, &cfg, Some(&code), &db().await).await } };
+        for wide in [h.clone(), "~".into(), "~/".into(), "/".into(), format!("\"{h}\""), format!("{h}/code/.."), "~/.ssh".into(), "~/.config".into(), "~/.aws/credentials".into(), home.parent().unwrap().display().to_string()] {
+            for args in [
+                post("/api/chats/c/paths", json!({ "path": wide })), post("/api/projects", json!({ "name": "p", "directory": wide })), post("/api/goals", json!({ "folder": wide })),
+                json!({ "method": "PATCH", "path": "/api/settings/app_settings", "body": { "defaultDirectory": wide } }), json!({ "method": "PUT", "path": "/api/settings/app_settings", "body": { "value": json!({ "skillPackDirs": [wide] }).to_string() } }),
+                post("/api/zones", json!({ "name": "z", "toolConfig": json!({ "file_system": { "allowed_roots": [wide] } }).to_string() })), post("/api/triggers", json!({ "config": { "path": wide } })),
+            ] {
+                assert!(!run(args.clone(), json!({})).await.is_empty(), "{args}");
+            }
+        }
+        // Reading one through the app's own routes is opening it; naming a folder is not.
+        let app = |p: String| async move { needs("app_read", &json!({ "path": p }), &json!({}), None, &db().await).await };
+        assert_eq!(key(&app("/api/fs/file?path=~/.aws/credentials".into()).await), "~/.aws");
+        assert!(app("/api/fs/list?path=~/.ssh".into()).await.is_empty() && app("/api/fs/file?path=~/.zshrc".into()).await.is_empty() && app("/api/routes".into()).await.is_empty());
+
+        // An ordinary folder: a project as before, a chat's or a sandbox's folder on a card, and nothing new with nobody there.
+        let other = home.join("code/other").to_string_lossy().to_string();
+        std::fs::create_dir_all(&other).unwrap();
+        let project = post("/api/projects", json!({ "name": "p", "directory": other }));
+        let nobody = || json!({ NOBODY_KEY: true });
+        assert!(run(project.clone(), json!({})).await.is_empty() && !run(project, nobody()).await.is_empty());
+        for args in [post("/api/chats/c/paths", json!({ "path": other })), post("/api/zones/z/sandbox-allow", json!({ "path": other })), post("/api/zones", json!({ "toolConfig": json!({ "shell_sandbox_allow": [other] }).to_string() }))] {
+            assert!(!run(args.clone(), json!({})).await.is_empty() && !run(args.clone(), json!({ crate::sandbox::ACTIVE_KEY: true })).await.is_empty(), "{args}");
+        }
+        // Inside what it has, taking one back, and text that is no path.
+        for args in [
+            post("/api/projects", json!({ "directory": format!("{code}/sub") })), post("/api/zones/z/sandbox-allow", json!({ "path": other, "remove": true })), json!({ "method": "DELETE", "path": "/api/chats/c/paths", "body": { "path": h } }),
+            post("/api/runs", json!({ "template": "/plan do it", "name": "and/or", "text": "see https://a.b/c", "route": "/api/zones" })),
+        ] {
+            assert!(run(args.clone(), nobody()).await.is_empty(), "{args}");
+        }
+        // Sent back as it is, a row reaches nothing new; on another row it does.
+        let pool = db().await;
+        let cfg = json!({ "file_system": { "allowed_roots": [h] } }).to_string();
+        sqlx::query("INSERT INTO zones VALUES ('z', ?1)").bind(&cfg).execute(&pool).await.unwrap();
+        for (id, same) in [("z", true), ("y", false)] {
+            assert_eq!(needs("app_control", &post("/api/zones", json!({ "id": id, "toolConfig": cfg })), &nobody(), Some(&code), &pool).await.is_empty(), same, "{id}");
+        }
     }
 }

@@ -693,7 +693,7 @@ impl PathRule {
 /// Every path an edit-category call would touch. `from`/`to` are `move_file`
 /// and `copy_file`; `path` is everything else, and a multi-file `edit` names
 /// more on its `edits` blocks.
-fn call_paths(arguments: &str) -> Vec<String> {
+pub(crate) fn call_paths(arguments: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(arguments) else {
         return Vec::new();
     };

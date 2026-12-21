@@ -154,6 +154,11 @@ impl Held {
     }
 }
 
+/// Is this in the app's data folder (attachments, plans, worktrees)?
+pub fn in_folder(path: &Path) -> bool {
+    PLACES.get().is_some_and(|p| real(path).starts_with(real(&p.base)))
+}
+
 /// The path with its links and `..` resolved, whether or not it exists yet.
 pub fn real(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -209,7 +214,8 @@ fn linked_why(p: &Path) -> String {
 
 /// `std::fs::read` for something read on an agent's behalf.
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
-    match refuse(path) {
+    let kept = || crate::key_guard::shut(path).then(|| format!("{} is in a place where keys or passwords are saved, so the app doesn't read it for agents or keep a copy", path.display()));
+    match refuse(path).or_else(kept) {
         Some(w) => Err(io::Error::new(io::ErrorKind::PermissionDenied, w)),
         None => std::fs::read(path),
     }
@@ -249,12 +255,6 @@ pub(crate) fn escape(s: &str) -> String {
     s.chars().flat_map(|c| (!c.is_alphanumeric() && !"/ -_".contains(c)).then_some('\\').into_iter().chain([c])).collect()
 }
 
-/// Seatbelt rules that keep the folders above (and at) these paths in place: moving one would take what is in it out from
-/// under a rule that goes by name, and `clonefile` copies a whole folder without asking about the files in it.
-pub(crate) fn pin<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
-    let mut out = format!("(deny {}\n", stay_put());
-    let mut seen = HashSet::new();
-    for p in paths {
 /// Does this system's sandbox know the word? An unknown one makes it turn down the whole profile, and no command runs.
 #[cfg(target_os = "macos")]
 fn knows(word: &str) -> bool {
@@ -275,6 +275,12 @@ fn stay_put() -> &'static str {
     "file-write-unlink file-clone"
 }
 
+/// Seatbelt rules that keep the folders above (and at) these paths in place: moving one would take what is in it out from
+/// under a rule that goes by name, and `clonefile` copies a whole folder without asking about the files in it.
+pub(crate) fn pin<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
+    let mut out = format!("(deny {}\n", stay_put());
+    let mut seen = HashSet::new();
+    for p in paths {
         for a in p.ancestors().filter(|a| a.parent().is_some()) {
             if seen.insert(a) {
                 out.push_str(&format!("  (literal {})\n", crate::sandbox::quote(&a.to_string_lossy())));
@@ -346,12 +352,6 @@ mod tests {
     ];
     const OPEN: [&str; 8] = ["attachments/c1/notes.txt", "attachments/c1/settings-backup.json", "plans/p.md", "skills/s/SKILL.md", "compete/r/a/main.rs", "goals/g/README.md", "zone_library/z.json", "models-dev.json"];
 
-    #[test]
-    fn the_files_with_keys_are_held_however_they_are_spelled_and_the_rest_is_open() {
-        let d = test_folder();
-        for f in HELD {
-            assert!(refuse(&d.join(f)).is_some_and(|w| w.contains("app_read")), "{f}");
-            assert_eq!(read(&d.join(f)).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{f}");
     #[cfg(target_os = "macos")]
     #[test]
     fn a_word_this_macos_does_not_know_is_found_out_before_a_profile_uses_it() {
@@ -359,6 +359,12 @@ mod tests {
         assert_eq!(stay_put().contains("file-clone"), knows("file-clone"));
     }
 
+    #[test]
+    fn the_files_with_keys_are_held_however_they_are_spelled_and_the_rest_is_open() {
+        let d = test_folder();
+        for f in HELD {
+            assert!(refuse(&d.join(f)).is_some_and(|w| w.contains("app_read")), "{f}");
+            assert_eq!(read(&d.join(f)).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{f}");
         }
         for f in OPEN {
             assert!(refuse(&d.join(f)).is_none() && read(&d.join(f)).is_ok(), "{f}");
