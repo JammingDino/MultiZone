@@ -109,7 +109,7 @@ export const startPageRec = (id: string) => once(`start ${id}`, async () => {
   put(id, { rec });
   void liveWords(id, rec);
   keepSafe(id, rec);
-  try { return await api.startNotebookRecording(id, null, true); } catch (e) { put(id, null); void rec.stop(); throw e; }
+  try { return await api.startNotebookRecording(id, null, true); } catch (e) { put(id, null); void rec.stop(); void dropParts(id); throw e; } // it never started: nothing to bring back later
 });
 
 /** Stop this notebook's recording, wherever it runs, and hand it over: to this computer, or from a phone on its own to `computer`. One that could not be handed over stays, for another go. */
