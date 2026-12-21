@@ -13,7 +13,7 @@
 //!   setting), and the host's memories stay out of its prompt.
 //! - The host pays; each guest's turns count against a daily cap.
 
-use crate::api::{ApiError, ApiState};
+use crate::api::{ActiveStreams, ApiError, ApiState};
 use crate::commands::messages::{run_send_entry, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
 use crate::db::models::Message;
@@ -432,6 +432,8 @@ pub struct GuestCtx {
     pub cap_micros: i64,
     /// The shared board this guest's share opens, if it is a board's.
     pub board_id: Option<String>,
+    /// Came in through the public link, so stays only while the share is public.
+    pub public_only: bool,
 }
 
 /// A live guest token: not removed, and its share not ended.
@@ -455,7 +457,19 @@ pub async fn authenticate(db: &SqlitePool, token: &str) -> Option<GuestCtx> {
         .await
         .ok()
         .flatten()?;
-    Some(GuestCtx { guest, chat_id, cap_micros, board_id })
+    Some(GuestCtx { guest, chat_id, cap_micros, board_id, public_only: false })
+}
+
+/// The one rule for whether a guest token opens its share now: live, public if it came through the public link, and
+/// its chat not locked since.
+async fn let_in(db: &SqlitePool, token: &str, public_only: bool) -> Result<GuestCtx, (StatusCode, &'static str)> {
+    let Some(ctx) = authenticate(db, token).await.map(|c| GuestCtx { public_only, ..c }).filter(|c| !public_only || crate::remote::funnel::is_public(&c.chat_id)) else {
+        return Err((StatusCode::UNAUTHORIZED, "this invite has ended: the host stopped sharing or removed you"));
+    };
+    if crate::chat_lock::lock_root(db, &ctx.chat_id).await.ok().flatten().is_some() {
+        return Err((StatusCode::LOCKED, "the host locked this chat"));
+    }
+    Ok(ctx)
 }
 
 async fn guest_live(db: &SqlitePool, guest_id: &str) -> bool {
@@ -472,9 +486,9 @@ async fn guest_live(db: &SqlitePool, guest_id: &str) -> bool {
 }
 
 /// A guest's open stream stays only while they may still read the chat: not
-/// removed, the share not ended, and the chat not locked since.
+/// removed, the share not ended (nor taken off the public link they came by), and the chat not locked since.
 async fn still_in(db: &SqlitePool, ctx: &GuestCtx) -> bool {
-    guest_live(db, &ctx.guest.id).await && crate::chat_lock::lock_root(db, &ctx.chat_id).await.ok().flatten().is_none()
+    (!ctx.public_only || crate::remote::funnel::is_public(&ctx.chat_id)) && guest_live(db, &ctx.guest.id).await && crate::chat_lock::lock_root(db, &ctx.chat_id).await.ok().flatten().is_none()
 }
 
 // ─── Spend ──────────────────────────────────────────────────────────────────
@@ -851,6 +865,13 @@ pub async fn board_shared(db: &SqlitePool, board_id: &str) -> bool {
     active_board(db, board_id).await.ok().flatten().is_some()
 }
 
+/// Told when a chat is deleted (`commands::chats::after_delete`): its guests' streams end at once, not at the next tick.
+static DELETED: std::sync::LazyLock<tokio::sync::watch::Sender<()>> = std::sync::LazyLock::new(|| tokio::sync::watch::channel(()).0);
+
+pub fn chat_deleted() {
+    DELETED.send_replace(());
+}
+
 fn new_uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
 }
@@ -1089,13 +1110,35 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
     }
 }
 
-/// `GET /api/guest/board`: the shared board, and who's here.
-pub async fn board(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
+/// Where a board guest shows they are also a guest of chats: those chats' own guest tokens, with commas between.
+/// A header, so they stay out of addresses and logs.
+const CHATS_HEADER: &str = "x-guest-chats";
+const MAX_CHATS: usize = 50;
+
+/// The boxes on the board this guest may open, `{the box's u: its chat's id}`. A board's guest is no chat's guest, so
+/// each chat asks for its own token, by the rule its own routes use (`let_in`), and is then read on those routes with
+/// it. Beside the items, never in them: the boxes, a guest's save and a joined app's copy stay as they were.
+async fn open_cards(db: &SqlitePool, ctx: &GuestCtx, items: Option<&Value>, tokens: &str) -> Value {
+    let mut open = HashSet::new();
+    for t in tokens.split(',').take(MAX_CHATS) {
+        if let Some(c) = let_in(db, t.trim(), ctx.public_only).await.ok().filter(|c| c.board_id.is_none()) {
+            open.insert(c.chat_id);
+        }
+    }
+    let cards = items.and_then(Value::as_array).into_iter().flatten().filter(|i| i["t"] == "chat" && !ruled(i));
+    let mine = cards.filter_map(|i| Some((i["u"].as_str()?.to_string(), json!(open.get(i["chat"].as_str()?)?))));
+    Value::Object(mine.collect())
+}
+
+/// `GET /api/guest/board`: the shared board, who's here, and which of its boxes are chats this guest may open.
+pub async fn board(State(db): State<SqlitePool>, Extension(ctx): Extension<GuestCtx>, headers: header::HeaderMap) -> Result<Response, ApiError> {
     let Some(id) = ctx.board_id.as_deref() else { return Ok(not_a_board()) };
-    let b = crate::commands::boards::get(&st.db, id).await?;
-    let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&st.db).await.map_err(AppError::from)?;
+    let b = crate::commands::boards::get(&db, id).await?;
+    let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&db).await.map_err(AppError::from)?;
     let mut v = guest_view(&ctx, &title);
     v["board"] = guest_board_view(&b);
+    let tokens = headers.get(CHATS_HEADER).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    v["openChats"] = open_cards(&db, &ctx, b.items.as_ref(), tokens).await;
     Ok(Json(v).into_response())
 }
 
@@ -1269,7 +1312,7 @@ pub async fn join_route(State(st): State<ApiState>, public: Option<Extension<cra
 /// Every other guest route: a live guest token (a header, or `?token=` for the
 /// event stream, which a browser's EventSource can't give a header), and the
 /// chat not locked since it was shared.
-pub async fn guest_mw(State(st): State<ApiState>, mut req: axum::extract::Request, next: Next) -> Response {
+pub async fn guest_mw(State(db): State<SqlitePool>, mut req: axum::extract::Request, next: Next) -> Response {
     let header_token = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -1283,14 +1326,12 @@ pub async fn guest_mw(State(st): State<ApiState>, mut req: axum::extract::Reques
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauthorized" }))).into_response();
     };
     let public_only = req.extensions().get::<crate::remote::funnel::PublicListener>().is_some();
-    let Some(ctx) = authenticate(&st.db, &token).await.filter(|c| !public_only || crate::remote::funnel::is_public(&c.chat_id)) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "this invite has ended: the host stopped sharing or removed you" }))).into_response();
+    let ctx = match let_in(&db, &token, public_only).await {
+        Ok(ctx) => ctx,
+        Err((code, why)) => return (code, Json(json!({ "error": why }))).into_response(),
     };
-    if crate::chat_lock::lock_root(&st.db, &ctx.chat_id).await.ok().flatten().is_some() {
-        return (StatusCode::LOCKED, Json(json!({ "error": "the host locked this chat" }))).into_response();
-    }
     if ctx.guest.last_seen_at.map_or(true, |t| now_ts() - t > 60_000) {
-        let _ = sqlx::query("UPDATE chat_guests SET last_seen_at = ?2 WHERE id = ?1").bind(&ctx.guest.id).bind(now_ts()).execute(&st.db).await;
+        let _ = sqlx::query("UPDATE chat_guests SET last_seen_at = ?2 WHERE id = ?1").bind(&ctx.guest.id).bind(now_ts()).execute(&db).await;
     }
     req.extensions_mut().insert(ctx);
     next.run(req).await
@@ -1309,17 +1350,17 @@ fn guest_view(ctx: &GuestCtx, title: &str) -> Value {
     })
 }
 
-pub async fn me(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
-    let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&st.db).await.map_err(AppError::from)?;
+pub async fn me(State(db): State<SqlitePool>, State(running): State<ActiveStreams>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
+    let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&db).await.map_err(AppError::from)?;
     let mut v = guest_view(&ctx, &title);
     v["ownKey"] = json!(own_key_provider(&ctx.guest.id).is_some());
     // The page re-reads this after a dropped stream: a missed "done" must not leave it believing the agent is still answering.
-    v["busy"] = json!(st.active_streams.read().await.contains_key(&ctx.chat_id));
-    match key_target(&st.db, &ctx.chat_id).await {
+    v["busy"] = json!(running.read().await.contains_key(&ctx.chat_id));
+    match key_target(&db, &ctx.chat_id).await {
         Ok((_, name, host)) => v["keyFor"] = json!({ "provider": name, "host": host }),
         Err(why) => v["keyWhy"] = json!(why),
     }
-    v["theme"] = guest_theme(&st.db).await;
+    v["theme"] = guest_theme(&db).await;
     Ok(Json(v).into_response())
 }
 
@@ -1374,17 +1415,17 @@ async fn guest_theme(db: &SqlitePool) -> Value {
     theme_for_guests(raw.as_deref())
 }
 
-pub async fn messages(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
+pub async fn messages(State(db): State<SqlitePool>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
     let rows = sqlx::query_as::<_, Message>(
         "SELECT id, chat_id, role, content, tool_calls, tool_call_id, NULL AS reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon
            FROM messages WHERE chat_id = ?1 AND zone_id IS NULL AND role IN ('user', 'assistant') ORDER BY created_at ASC",
     )
     .bind(&ctx.chat_id)
-    .fetch_all(&st.db)
+    .fetch_all(&db)
     .await
     .map_err(AppError::from)?;
     let mut rows = json!(rows);
-    let shown = shown_steps(&st.db, &ctx).await;
+    let shown = shown_steps(&db, &ctx).await;
     rows.as_array_mut().into_iter().flatten().for_each(|m| guest_message(m, &shown));
     Ok(Json(rows).into_response())
 }
@@ -1585,36 +1626,43 @@ pub struct EventsQuery {
 /// `GET /api/guest/events`: the guest's chat live, and who's here. The guest
 /// is "here" while it is open; it ends when they are removed or sharing stops.
 pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Query(_q): Query<EventsQuery>) -> Response {
-    let mut rx = st.events.subscribe();
-    let db = st.db.clone();
-    let app = st.app.clone();
-    touch_guest(&app, &ctx.chat_id, &ctx.guest, None);
     struct Leave(AppHandle, String, String);
     impl Drop for Leave {
         fn drop(&mut self) {
             leave(&self.0, &self.1, &self.2);
         }
     }
-    let shown = shown_steps(&db, &ctx).await;
+    let rx = st.events.subscribe();
+    let here = Leave(st.app.clone(), ctx.chat_id.clone(), ctx.guest.id.clone());
+    touch_guest(&st.app, &ctx.chat_id, &ctx.guest, None);
+    let shown = shown_steps(&st.db, &ctx).await;
+    guest_stream(st.db, ctx, rx, shown, move |g| touch_guest(&here.0, &here.1, g, None))
+}
+
+/// What of the app's events goes to one guest. Each is sent only if they may still read the chat at that moment, so
+/// nothing follows the end of a share, a lock or a deletion, however the end was made. `here` is told every few seconds.
+fn guest_stream(db: SqlitePool, ctx: GuestCtx, mut rx: tokio::sync::broadcast::Receiver<crate::api::events::BusEvent>, shown: HashSet<String>, here: impl Fn(&Guest) + Send + 'static) -> Response {
     let mut words = Words::default();
+    let mut deleted = DELETED.subscribe();
     let stream = async_stream::stream! {
-        let _leave = Leave(app.clone(), ctx.chat_id.clone(), ctx.guest.id.clone());
         yield Ok::<Event, std::convert::Infallible>(Event::default().event("ready").data(json!({ "people": people(&ctx.chat_id) }).to_string()));
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
         loop {
             tokio::select! {
                 ev = rx.recv() => match ev {
                     Ok(ev) => {
+                        // The host changed how the app looks: the page follows.
+                        let theme = ev.name == "settings-updated" && serde_json::from_str::<Value>(&ev.payload).is_ok_and(|v| v["key"] == "theme");
+                        let theirs = for_chat(ev.name, &ev.payload, &ctx.chat_id, ctx.board_id.as_deref());
                         // Locking emits chats-changed: the guest must be out at once, not at the next tick.
-                        if (ev.name == "share-presence" || ev.name == "chats-changed") && !still_in(&db, &ctx).await {
+                        if (theirs || theme || ev.name == "chats-changed") && !still_in(&db, &ctx).await {
                             yield Ok(Event::default().event("ended").data("{}"));
                             break;
                         }
-                        // The host changed how the app looks: the page follows.
-                        if ev.name == "settings-updated" && serde_json::from_str::<Value>(&ev.payload).is_ok_and(|v| v["key"] == "theme") {
+                        if theme {
                             yield Ok(Event::default().event("theme").data(guest_theme(&db).await.to_string()));
                         }
-                        if for_chat(ev.name, &ev.payload, &ctx.chat_id, ctx.board_id.as_deref()) {
+                        if theirs {
                             if let Some(p) = words.pass(ev.payload).and_then(|p| guest_payload(p, &shown)) {
                                 yield Ok(Event::default().event(ev.name).data(p));
                             }
@@ -1626,6 +1674,12 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
+                Ok(()) = deleted.changed() => {
+                    if !still_in(&db, &ctx).await {
+                        yield Ok(Event::default().event("ended").data("{}"));
+                        break;
+                    }
+                }
                 _ = tick.tick() => {
                     if !still_in(&db, &ctx).await {
                         yield Ok(Event::default().event("ended").data("{}"));
@@ -1633,7 +1687,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                     }
                     // Keeps the guest "here" while the page is open.
                     let who = guest_now(&db, &ctx.guest).await;
-                    touch_guest(&app, &ctx.chat_id, &who, None);
+                    here(&who);
                 }
             }
         }
@@ -2383,5 +2437,362 @@ mod tests {
         let c = new_code();
         assert_eq!(c.len(), 14);
         assert_eq!(normalize_code(&c.to_lowercase().replace('-', "")), c);
+    }
+
+    // ─── Shared chats on a shared board (T142) ──────────────────────────────
+    //
+    // These act as a guest: the real guest routes behind the real guest check, and every byte that comes back.
+
+    #[derive(Clone)]
+    struct Srv {
+        db: SqlitePool,
+        running: ActiveStreams,
+        bus: tokio::sync::broadcast::Sender<crate::api::events::BusEvent>,
+    }
+    impl axum::extract::FromRef<Srv> for SqlitePool {
+        fn from_ref(s: &Srv) -> Self { s.db.clone() }
+    }
+    impl axum::extract::FromRef<Srv> for ActiveStreams {
+        fn from_ref(s: &Srv) -> Self { s.running.clone() }
+    }
+
+    /// `/api/guest/events` without the window it tells who's here.
+    async fn events_alone(State(s): State<Srv>, Extension(ctx): Extension<GuestCtx>) -> Response {
+        let shown = shown_steps(&s.db, &ctx).await;
+        guest_stream(s.db, ctx, s.bus.subscribe(), shown, |_| {})
+    }
+
+    impl Srv {
+        fn new(db: SqlitePool) -> Srv {
+            Srv { db, running: Default::default(), bus: tokio::sync::broadcast::channel(256).0 }
+        }
+
+        async fn ask(&self, public: bool, method: &str, path: &str, token: &str, chats: &str) -> Response {
+            use axum::routing::get;
+            use tower::ServiceExt;
+            let app = axum::Router::new()
+                .route("/api/guest/me", get(me))
+                .route("/api/guest/messages", get(messages))
+                .route("/api/guest/board", get(board))
+                .route("/api/guest/events", get(events_alone))
+                .route_layer(axum::middleware::from_fn_with_state(self.db.clone(), guest_mw))
+                .with_state(self.clone());
+            let mut rq = axum::extract::Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}"));
+            if !chats.is_empty() { rq = rq.header(CHATS_HEADER, chats); }
+            let mut rq = rq.body(axum::body::Body::empty()).unwrap();
+            if public { rq.extensions_mut().insert(crate::remote::funnel::PublicListener); }
+            app.oneshot(rq).await.unwrap()
+        }
+
+        /// The whole answer as it leaves: status, headers, body.
+        async fn raw(&self, public: bool, path: &str, token: &str, chats: &str) -> String {
+            let r = self.ask(public, "GET", path, token, chats).await;
+            let head = format!("{} {:?}\n", r.status().as_u16(), r.headers());
+            head + &String::from_utf8(axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
+        }
+
+        /// The board as this guest reads it.
+        async fn board(&self, token: &str, chats: &str) -> Value {
+            let raw = self.raw(false, "/api/guest/board", token, chats).await;
+            assert!(raw.starts_with("200 "), "{raw}");
+            serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap()
+        }
+
+        async fn listen(&self, public: bool, token: &str) -> Ear {
+            let r = self.ask(public, "GET", "/api/guest/events", token, "").await;
+            assert_eq!(r.status(), 200);
+            let mut ear = Ear(r.into_body().into_data_stream());
+            assert!(ear.hears().await.contains("ready"));
+            ear
+        }
+
+        fn emit(&self, name: &'static str, payload: Value) {
+            let _ = self.bus.send(crate::api::events::BusEvent { name, payload: payload.to_string() });
+        }
+
+        /// Everything the app says about a chat while it answers, and when it changes.
+        fn turn_in(&self, chat: &str, words: &str) {
+            for ev in [
+                json!({ "type": "assistant_start" }),
+                json!({ "type": "token", "delta": words }),
+                json!({ "type": "tool_call_start", "name": "bash", "args": words }),
+                json!({ "type": "assistant_saved", "message": { "id": "m", "role": "assistant", "content": words, "reasoning": words } }),
+                json!({ "type": "error", "message": words }),
+                json!({ "type": "done" }),
+            ] {
+                self.emit("stream", json!({ "chatId": chat, "event": ev }));
+            }
+            self.emit("chat-title-updated", json!({ "chatId": chat, "title": words }));
+            self.emit("share-presence", json!({ "chatId": chat, "people": [{ "id": "x", "name": words }] }));
+            self.emit("tool-approval", json!({ "chatId": chat, "args": words }));
+            self.emit("goals-changed", json!({ "chatId": chat, "title": words }));
+            self.emit("chats-changed", json!({ "chatId": chat, "title": words }));
+        }
+    }
+
+    /// An open event stream's bytes.
+    struct Ear(axum::body::BodyDataStream);
+    impl Ear {
+        /// What has come since, until it has been quiet a moment. Well under the 5 s tick, so an end is heard at once or not at all.
+        async fn hears(&mut self) -> String {
+            let mut got = String::new();
+            while let Ok(Some(b)) = tokio::time::timeout(std::time::Duration::from_millis(250), self.0.next()).await {
+                got += std::str::from_utf8(&b.unwrap()).unwrap();
+            }
+            got
+        }
+    }
+
+    const ID: &str = "chat-zeppelin-id";
+    /// The chat's id, title and words, and what its own shared page never shows either.
+    const OF_THE_CHAT: [&str; 4] = [ID, "Zeppelin budget", "walrus-question", "walrus-answer"];
+    const WITHHELD: [&str; 5] = ["thought-aloud", "reasoned-privately", "/Users/host/ledger.xls", "tool-found-this", "other-zone-said"];
+
+    fn holds_none(raw: &str, words: &[&str]) {
+        for w in words { assert!(!raw.contains(w), "{w} reached the guest: {raw}"); }
+    }
+
+    /// A shared board with a card of the chat ID, a card of a private chat, and a goal whose sub-agent's chat is `sub-chat-id`.
+    async fn board_with_cards() -> (Srv, String) {
+        let db = board_db().await;
+        for (id, title) in [(ID, "Zeppelin budget"), ("sub-chat-id", "Subagent errand"), ("lead-chat-id", "Lead errand"), ("quiet-chat-id", "Quiet matters")] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, ?2, 0, 0)").bind(id).bind(title).execute(&db).await.unwrap();
+        }
+        let calls = r#"[{"id":"t1","type":"function","function":{"name":"bash","arguments":"{\"cmd\":\"cat /Users/host/ledger.xls\"}"}}]"#;
+        for (id, role, content, calls, reasoning) in [
+            ("m1", "user", "walrus-question", None, None),
+            ("m2", "assistant", "<think>thought-aloud</think>walrus-answer", Some(calls), Some("reasoned-privately")),
+            ("m3", "tool", "tool-found-this", None, None),
+        ] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, reasoning, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)")
+                .bind(id).bind(ID).bind(role).bind(content).bind(calls).bind(reasoning).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('m4', ?1, 'assistant', 'other-zone-said', 'z1', 1)").bind(ID).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('goal-id', 'Goal errand', 'd', '/f', 'main', 'goal/x', 'lead-chat-id', 'done', 0, 0)").execute(&db).await.unwrap();
+        crate::goals::apply_plan(&db, "goal-id", &[json!("Goal step")]).await.unwrap();
+        sqlx::query("UPDATE goal_items SET chat_id = 'sub-chat-id' WHERE goal_id = 'goal-id'").execute(&db).await.unwrap();
+        crate::commands::boards::add_card(&db, "b", ID, &json!({ "x": 100, "y": 50 })).await.unwrap();
+        crate::commands::boards::add_card(&db, "b", "quiet-chat-id", &json!({ "x": 700, "y": 50 })).await.unwrap();
+        crate::commands::boards::add_goal(&db, "b", "goal-id", &json!({ "x": 10, "y": 900 })).await.unwrap();
+        crate::commands::boards::add_window(&db, "b", "@ws:terminals", ID, &json!({ "x": 10, "y": 2000 })).await.unwrap();
+        let share = start_board(&db, "b", None, None).await.unwrap();
+        let (token, _, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        (Srv::new(db), token)
+    }
+
+    const NOT_SHARED: [&str; 11] = [
+        "quiet-chat-id", "Quiet matters", "sub-chat-id", "Subagent errand", "lead-chat-id", "Lead errand", "goal-id", "Goal errand", "Goal step", "terminals", "\"goal\"",
+    ];
+
+    /// Every route a guest can read, with this token, and the stream while everything happens in every chat.
+    async fn everything(srv: &Srv, token: &str, chats: &str) -> String {
+        let mut raw = String::new();
+        for path in ["/api/guest/me", "/api/guest/board", "/api/guest/messages", &format!("/api/guest/messages?chatId={ID}&chat={ID}")] {
+            // What the test asked with is no leak.
+            raw += &srv.raw(false, path, token, chats).await;
+        }
+        let mut ear = srv.listen(false, token).await;
+        srv.turn_in(ID, "Zeppelin budget walrus-answer chat-zeppelin-id");
+        srv.turn_in("sub-chat-id", "Subagent errand sub-chat-id");
+        srv.turn_in("quiet-chat-id", "Quiet matters");
+        srv.emit("boards-changed", json!({ "id": "private", "deleted": false }));
+        raw + &ear.hears().await
+    }
+
+    async fn chat_guest(srv: &Srv, chat: &str, name: &str) -> (String, Guest) {
+        let share = start(&srv.db, chat, None, None).await.unwrap();
+        let (token, g, _) = join(&srv.db, &share.code, name, None, false).await.unwrap();
+        (token, g)
+    }
+
+    fn box_of(items: &Value, x: f64) -> String {
+        items.as_array().unwrap().iter().find(|i| i["x"].as_f64() == Some(x)).unwrap()["u"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_chat_on_a_shared_board_stays_private_until_it_is_shared_too_and_the_guest_is_in_it() {
+        let (srv, ana) = board_with_cards().await;
+        let rooms: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chat_shares WHERE board_id IS NULL").fetch_one(&srv.db).await.unwrap();
+        assert_eq!(rooms, 0, "sharing a board shares no chat");
+
+        // Not shared, whatever the guest claims: the chat's id guessed, a made-up token, their own board's token, rubbish.
+        for claim in ["", ID, "forged", &ana, ",,, ,", &format!("{ID},{ana},x")] {
+            let raw = everything(&srv, &ana, claim).await;
+            holds_none(&raw, &OF_THE_CHAT);
+            holds_none(&raw, &NOT_SHARED);
+            assert!(raw.contains(r#""openChats":{}"#), "{raw}");
+        }
+        let before = srv.raw(false, "/api/guest/board", &ana, "").await;
+
+        // Shared, and Ben is in it: to Ana nothing whatever changes, not one byte, not with its code or its share's id.
+        let (ben, _) = chat_guest(&srv, ID, "Ben").await;
+        let share = active(&srv.db, ID).await.unwrap().unwrap();
+        for claim in ["", ID, &share.code, &share.id] {
+            assert_eq!(srv.raw(false, "/api/guest/board", &ana, claim).await, before);
+            holds_none(&everything(&srv, &ana, claim).await, &OF_THE_CHAT);
+        }
+
+        // Ana joins the chat by its own link: its one box is named, and the rest of the board is as it was.
+        let (mine, _) = chat_guest(&srv, ID, "Ana").await;
+        let seen = srv.board(&ana, &format!("forged,{mine}")).await;
+        let u = box_of(&seen["board"]["items"], 100.0);
+        assert_eq!(seen["openChats"], json!({ u: ID }), "not the terminal window about the same chat");
+        let plain = srv.board(&ana, "").await;
+        assert_eq!(seen["board"], plain["board"], "the boxes are the same boxes");
+        let raw = srv.raw(false, "/api/guest/board", &ana, &mine).await;
+        holds_none(&raw, &OF_THE_CHAT[1..]);
+        holds_none(&raw, &NOT_SHARED);
+
+        // The chat itself comes from its own page's routes, with its own token: the same bytes as Ben's page gets.
+        let read = srv.raw(false, "/api/guest/messages", &mine, "").await;
+        assert!(read.contains("walrus-question") && read.contains("walrus-answer"), "{read}");
+        holds_none(&read, &WITHHELD);
+        assert_eq!(read, srv.raw(false, "/api/guest/messages", &ben, "").await);
+        // The board's token reads none of it, and the chat's token opens no board.
+        holds_none(&srv.raw(false, "/api/guest/messages", &ana, &mine).await, &OF_THE_CHAT);
+        assert!(srv.raw(false, "/api/guest/board", &mine, &mine).await.starts_with("404 "));
+
+        // The board's own stream still says nothing of the chat; the chat's own says what its page shows.
+        let (mut on_board, mut on_chat) = (srv.listen(false, &ana).await, srv.listen(false, &mine).await);
+        srv.turn_in(ID, "walrus-live");
+        srv.turn_in("quiet-chat-id", "Quiet matters");
+        holds_none(&on_board.hears().await, &["walrus-live", ID]);
+        let live = on_chat.hears().await;
+        assert!(live.contains("walrus-live") && !live.contains("tool_call_start") && !live.contains("tool-approval") && !live.contains("args"), "{live}");
+        holds_none(&live, &NOT_SHARED);
+
+        // The board's agent, which a guest may ask, reads it as a private chat still. A joined app keeps an empty box.
+        let b = crate::commands::boards::get(&srv.db, "b").await.unwrap();
+        holds_none(&crate::tools::boards::read_text_for(&share_room(&srv.db).await, &b), &OF_THE_CHAT);
+        holds_none(&crate::remote::joined::clean_items(&seen["board"]["items"]).to_string(), &OF_THE_CHAT);
+    }
+
+    #[tokio::test]
+    async fn ending_removing_locking_or_deleting_closes_the_chat_at_once_for_a_guest_already_in() {
+        // Each way out, as its command makes it: what it does to the database, then the event it emits (none, for a deletion).
+        for way in ["end", "remove", "lock", "delete"] {
+            let (srv, ana) = board_with_cards().await;
+            let (mine, me) = chat_guest(&srv, ID, "Ana").await;
+            let untouched = srv.board(&ana, "").await;
+            assert_eq!(srv.board(&ana, &mine).await["openChats"].as_object().unwrap().len(), 1);
+            let mut waiting = srv.listen(false, &mine).await;
+            let mut busy = srv.listen(false, &mine).await;
+            let mut on_board = srv.listen(false, &ana).await;
+            srv.turn_in(ID, "walrus-before");
+            assert!(busy.hears().await.contains("walrus-before") && waiting.hears().await.contains("walrus-before"));
+            match way {
+                "end" => end(&srv.db, ID).await.unwrap(),
+                "remove" => { remove_guest(&srv.db, ID, &me.id).await.unwrap(); }
+                "lock" => { sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = ?1").bind(ID).execute(&srv.db).await.unwrap(); }
+                _ => {
+                    sqlx::query("DELETE FROM chats WHERE id = ?1").bind(ID).execute(&srv.db).await.unwrap();
+                    crate::commands::chats::after_delete(&srv.db, ID).await;
+                    // Told by nothing but the deletion itself.
+                    assert!(waiting.hears().await.contains("event: ended"), "a stream with nothing to say ends too");
+                }
+            }
+            // A turn still running says more before anyone is told of the end: none of it goes out.
+            srv.turn_in(ID, "walrus-after");
+            let said = busy.hears().await;
+            assert!(said.contains("event: ended"), "{way}: {said}");
+            holds_none(&said, &["walrus-after"]);
+            holds_none(&(waiting.hears().await + &on_board.hears().await), &["walrus-after", "walrus-before", ID]);
+            // Reads: the box is private again, the chat's own routes refuse.
+            assert_eq!(srv.board(&ana, &mine).await, untouched, "{way}");
+            for path in ["/api/guest/messages", "/api/guest/me", "/api/guest/events"] {
+                let raw = srv.raw(false, path, &mine, "").await;
+                assert!(raw.starts_with(if way == "lock" { "423 " } else { "401 " }), "{way}: {raw}");
+                holds_none(&raw, &OF_THE_CHAT);
+            }
+            if way == "end" {
+                // Shared again: a new share, and the old token is still no part of it.
+                start(&srv.db, ID, None, None).await.unwrap();
+                assert_eq!(srv.board(&ana, &mine).await, untouched);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_changed_share_keeps_who_is_in_and_a_board_that_stops_takes_its_boxes_with_it() {
+        let (srv, ana) = board_with_cards().await;
+        let (mine, _) = chat_guest(&srv, ID, "Ana").await;
+        // A new link and a new limit: those already in stay, as on the chat's page.
+        update(&srv.db, ID, Some(2.0), Some(1), true).await.unwrap();
+        assert_eq!(srv.board(&ana, &mine).await["openChats"].as_object().unwrap().len(), 1);
+        // The board's share ends, by its command or by the board's deletion: its guest is out at once; the chat's own share goes on by itself.
+        let mut on_board = srv.listen(false, &ana).await;
+        crate::commands::boards::delete(&srv.db, "b").await.unwrap();
+        srv.emit("boards-changed", json!({ "id": "b", "deleted": true }));
+        assert!(on_board.hears().await.contains("event: ended"));
+        let raw = srv.raw(false, "/api/guest/board", &ana, &mine).await;
+        assert!(raw.starts_with("401 "), "{raw}");
+        holds_none(&raw, &OF_THE_CHAT);
+        assert!(srv.raw(false, "/api/guest/messages", &mine, "").await.contains("walrus-answer"));
+
+        let (srv, ana) = board_with_cards().await;
+        let (mine, _) = chat_guest(&srv, ID, "Ana").await;
+        end(&srv.db, &share_room(&srv.db).await).await.unwrap();
+        assert!(srv.raw(false, "/api/guest/board", &ana, &mine).await.starts_with("401 "));
+    }
+
+    #[tokio::test]
+    async fn a_goals_box_stays_shut_even_when_its_sub_agents_chat_is_shared() {
+        let (srv, ana) = board_with_cards().await;
+        let (sub, _) = chat_guest(&srv, "sub-chat-id", "Ana").await;
+        let raw = everything(&srv, &ana, &sub).await;
+        assert!(raw.contains(r#""openChats":{}"#), "the goal's box is no box of that chat");
+        holds_none(&raw, &NOT_SHARED);
+        // With a card of its own, that card opens; the goal's box beside it does not, nor says it is one.
+        crate::commands::boards::add_card(&srv.db, "b", "sub-chat-id", &json!({ "x": 5000, "y": 50 })).await.unwrap();
+        let v = srv.board(&ana, &sub).await;
+        assert_eq!(v["openChats"], json!({ box_of(&v["board"]["items"], 5000.0): "sub-chat-id" }));
+        holds_none(&v.to_string(), &["Subagent errand", "lead-chat-id", "Lead errand", "goal-id", "Goal errand", "Goal step", "\"goal\""]);
+        // A card a frame's rule placed is not on a guest's board, so it is not named either.
+        let mut items = crate::commands::boards::get(&srv.db, "b").await.unwrap().items.unwrap();
+        items.as_array_mut().unwrap().iter_mut().filter(|i| i["chat"] == "sub-chat-id").for_each(|i| i["rf"] = json!("f1"));
+        sqlx::query("UPDATE boards SET items = ?1 WHERE id = 'b'").bind(items.to_string()).execute(&srv.db).await.unwrap();
+        assert_eq!(srv.board(&ana, &sub).await["openChats"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn another_boards_guest_token_opens_no_box() {
+        let (srv, ana) = board_with_cards().await;
+        // The room chat of another shared board, put on this one as a card: its guests are that board's, not a chat's.
+        let other = start_board(&srv.db, "private", None, None).await.unwrap();
+        let (token, _, _) = join(&srv.db, &other.code, "Ana", None, false).await.unwrap();
+        crate::commands::boards::add_card(&srv.db, "b", &other.chat_id, &json!({ "x": 5000, "y": 50 })).await.unwrap();
+        let raw = srv.raw(false, "/api/guest/board", &ana, &token).await;
+        assert!(raw.contains(r#""openChats":{}"#), "{raw}");
+        holds_none(&raw, &[&other.chat_id, "Mine"]);
+    }
+
+    #[tokio::test]
+    async fn over_the_public_link_only_a_public_chat_opens_and_only_while_it_is_public() {
+        let (srv, ana) = board_with_cards().await;
+        let (mine, _) = chat_guest(&srv, ID, "Ana").await;
+        // The set of public chats is the app's own, shared by every test: this chat gets a name of its own in it.
+        let id = new_id();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 'Open to all', 0, 0)").bind(&id).execute(&srv.db).await.unwrap();
+        crate::commands::boards::add_card(&srv.db, "b", &id, &json!({ "x": 5000, "y": 50 })).await.unwrap();
+        let (open, _) = chat_guest(&srv, &id, "Ana").await;
+        let room = share_room(&srv.db).await;
+        assert!(srv.raw(true, "/api/guest/board", &ana, &open).await.starts_with("401 "), "the board isn't public");
+        crate::remote::funnel::mark_public(&room, true);
+        let both = format!("{mine},{open}");
+        assert!(srv.raw(true, "/api/guest/board", &ana, &both).await.contains(r#""openChats":{}"#), "neither chat is");
+        crate::remote::funnel::mark_public(&id, true);
+        let raw = srv.raw(true, "/api/guest/board", &ana, &both).await;
+        assert!(raw.contains(&id));
+        holds_none(&raw, &OF_THE_CHAT);
+        // Taken off the public link: whoever came by it is out, on reads and on a stream already open.
+        let mut ear = srv.listen(true, &open).await;
+        crate::remote::funnel::mark_public(&id, false);
+        srv.turn_in(&id, "said-later");
+        let said = ear.hears().await;
+        assert!(said.contains("event: ended") && !said.contains("said-later"), "{said}");
+        assert!(srv.raw(true, "/api/guest/board", &ana, &both).await.contains(r#""openChats":{}"#));
+        assert!(srv.raw(true, "/api/guest/messages", &open, "").await.starts_with("401 "));
+        crate::remote::funnel::mark_public(&room, false);
     }
 }

@@ -56,6 +56,13 @@ pub fn is_public(chat_id: &str) -> bool {
     PUBLIC.lock().map(|p| p.1.as_ref().is_some_and(|s| s.contains(chat_id))).unwrap_or(false)
 }
 
+#[cfg(test)]
+pub(crate) fn mark_public(chat_id: &str, on: bool) {
+    let mut p = PUBLIC.lock().unwrap();
+    let set = p.1.get_or_insert_with(HashSet::new);
+    if on { set.insert(chat_id.into()); } else { set.remove(chat_id); }
+}
+
 /// The public address of a public chat's share (`https://<name>.ts.net:8443`).
 pub fn public_base(chat_id: &str) -> Option<String> {
     if !is_public(chat_id) {

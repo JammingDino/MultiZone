@@ -162,7 +162,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/guest/key", "Guest token only: forget the guest's own key; the host pays again, up to the cap"),
     r("GET", "/api/guest/events", "Guest token only (or ?token=): SSE of the shared chat's stream, title and share-presence events, and `theme` when the host changes how the app looks (on a shared board also boards-changed for that board and board-cursor); `ended` when the guest is removed or sharing stops"),
     open("GET", "/guest/board", "A shared board's guest page (open the share's link): name yourself, then draw on the one board live, with everyone's cursors"),
-    r("GET", "/api/guest/board", "Guest token of a board share only: as /api/guest/me plus board {id, title, updatedAt, paper, unit, scale, pages, items (each with its u)}"),
+    r("GET", "/api/guest/board", "Guest token of a board share only: as /api/guest/me plus board {id, title, updatedAt, paper, unit, scale, pages, items (each with its u)} and openChats {the u of a chat's box: its chat id}: the boxes whose chats this guest is also a guest of, named only when the X-Guest-Chats header carries those chats' own guest tokens (commas between); read each on /api/guest/messages, /me and /events with its own token"),
     r("PUT", "/api/guest/board", "Guest token of a board share only: save {items, pages?, baseRev (the updatedAt it was merged onto)} → {rev}; 409 when someone saved since (read, merge, save again), 403 when view-only"),
     r("POST", "/api/guest/board/cursor", "Guest token of a board share only: {x, y, pg?, sel?} → everyone sees the guest's cursor and selection"),
     // Goals (docs/GOALS.md): multi-day code goals a lead plans and workers build in git worktrees
