@@ -70,7 +70,7 @@ export function toneCss(p: GridPalette): string {
     const t = gridTone(s, p);
     return `[data-tone="${s}"]{--gc-fill:${t.fill};--gc-edge:${t.edge};--gc-edge-w:${t.edgeW}px;--gc-text:${t.text};--gc-word:${t.word};--gc-chip:${t.chip};--gc-ring:${t.glow ? `0 0 0 4px ${t.glow}73` : "0 0 #0000"}}`; // 73: 45%
   }).join("\n") + `
-:root{--mz-needs:${needs.edge};--mz-needs-word:${needs.word};--gc-lift:${light ? "0 1px 2px #0000000f,0 6px 16px -6px #0000001f" : "0 8px 24px -12px #00000099"}}
+:root{--mz-needs:${needs.edge};--mz-needs-word:${needs.word};--mz-working:${work.edge};--mz-failed:${gridTone("failed", p).edge};--gc-lift:${light ? "0 1px 2px #0000000f,0 6px 16px -6px #0000001f" : "0 8px 24px -12px #00000099"}}
 .mz-goal{--goal-lit:${work.edge};--goal-amber:${needs.edge}}`;
 }
 

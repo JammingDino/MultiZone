@@ -45,3 +45,12 @@ test("the theme in force gives the palette, and every state its colours in the s
   const p = palOf(THEME_PRESETS.find((x) => x.id === "lagoon")), css = toneCss(p);
   for (const s of STATES) assert.ok(css.includes(`[data-tone="${s}"]{--gc-fill:${gridTone(s, p).fill};`), s);
 });
+
+test("the phone's lists get the cards' working and failed colours as page variables", () => {
+  for (const preset of THEME_PRESETS) {
+    const prefs = presetPrefs(preset), p = { ...presetPalette(preset), mode: prefs.mode, accent: prefs.accent };
+    const css = toneCss(p);
+    assert.ok(css.includes(`--mz-working:${gridTone("working", p).edge};`), `${preset.name}: working`);
+    assert.ok(css.includes(`--mz-failed:${gridTone("failed", p).edge};`), `${preset.name}: failed`);
+  }
+});
