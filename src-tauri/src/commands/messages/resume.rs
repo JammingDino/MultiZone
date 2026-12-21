@@ -187,11 +187,20 @@ pub async fn interrupted_turn(db: &SqlitePool, chat_id: &str) -> Option<Interrup
     turn_to_resume(db, chat_id, false).await
 }
 
-/// Did something since the turn began take its failure off the table: messages removed, a user message edited, or a usage-limit wait that carries on by itself?
+/// Did something since the turn began take its failure off the table: messages removed, or a usage-limit wait that carries on by itself? (An edit takes the *card* away, see [`edited_since`], but Retry still runs the edited message.)
 async fn failure_cleared(db: &SqlitePool, chat_id: &str, since: i64) -> bool {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM session_events WHERE chat_id = ?1 AND created_at >= ?2 AND kind IN ('messages_removed', 'message_edited', 'limit_wait')",
-    )
+    events_since(db, chat_id, since, "'messages_removed', 'limit_wait'").await
+}
+
+/// Was a user message edited since the turn began?
+async fn edited_since(db: &SqlitePool, chat_id: &str, since: i64) -> bool {
+    events_since(db, chat_id, since, "'message_edited'").await
+}
+
+async fn events_since(db: &SqlitePool, chat_id: &str, since: i64, kinds: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(&format!(
+        "SELECT COUNT(*) FROM session_events WHERE chat_id = ?1 AND created_at >= ?2 AND kind IN ({kinds})",
+    ))
     .bind(chat_id)
     .bind(since)
     .fetch_one(db)
@@ -293,7 +302,10 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     let failed = if running || limit_resume.is_some() || interrupted.is_some() {
         None
     } else {
-        turn_to_resume(&ctx.db, chat_id, true).await.filter(|i| i.reason == "failed")
+        match turn_to_resume(&ctx.db, chat_id, true).await.filter(|i| i.reason == "failed") {
+            Some(i) if !edited_since(&ctx.db, chat_id, i.at).await => Some(i),
+            _ => None,
+        }
     };
     TurnState { running, interrupted, failed, runaway, limit_resume, queued_for }
 }
@@ -511,11 +523,16 @@ mod tests {
         assert_eq!((failed.reason, failed.error.as_deref()), ("failed", Some("400 bad request")));
         assert!(interrupted_turn(&db, "c").await.is_none(), "not an interruption");
         // Each of these ends it for good.
-        for kind in ["messages_removed", "message_edited", "limit_wait"] {
+        for kind in ["messages_removed", "limit_wait"] {
             crate::events::record(&db, "c", None, None, kind, "x", None).await;
             assert!(turn_to_resume(&db, "c", true).await.is_none(), "{kind}");
             sqlx::query("DELETE FROM session_events WHERE kind = ?1").bind(kind).execute(&db).await.unwrap();
         }
+        // An edit takes the card away, but Retry (a stale card in another window) still runs the edited message.
+        crate::events::record(&db, "c", None, None, "message_edited", "x", None).await;
+        assert!(edited_since(&db, "c", failed.at).await);
+        assert!(turn_to_resume(&db, "c", true).await.is_some());
+        sqlx::query("DELETE FROM session_events WHERE kind = 'message_edited'").execute(&db).await.unwrap();
         // Retried (`resumed`), or stopped by the user: no card.
         crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
         assert!(turn_to_resume(&db, "c", true).await.is_none());

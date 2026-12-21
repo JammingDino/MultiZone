@@ -893,7 +893,7 @@ pub async fn update_message(
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("message {message_id}")))?;
-    // A failed answer's card was for the old words: it goes (resume.rs `failure_cleared`).
+    // A failed answer's card was for the old words: it goes (resume.rs `edited_since`); Retry still runs the edited message.
     if role == "user" {
         crate::events::record(&state.db, &chat_id, None, None, "message_edited", "A message was edited", None).await;
     }

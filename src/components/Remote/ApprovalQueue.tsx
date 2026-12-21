@@ -23,6 +23,7 @@ import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
 import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
+import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
@@ -53,6 +54,7 @@ export function ApprovalQueue() {
     try {
       const q = await api.pendingApprovals();
       setQueue(q);
+      recordDeadlines(q);
       // A call asked before this window loaded: its chat gets the card too (and loses it with the queue).
       const adopted = adoptQueuedApprovals(useApp.getState().pendingApprovalByChat, q);
       if (adopted) useApp.setState({ pendingApprovalByChat: adopted });
@@ -222,11 +224,4 @@ function summarize(item: PendingApproval): string {
     if (typeof first === "string") return first.slice(0, 80);
   } catch {}
   return "no preview";
-}
-
-function formatRemaining(secs: number | null): string {
-  if (secs === null) return "waiting for you";
-  if (secs <= 0) return "expiring";
-  if (secs < 60) return `${secs}s left`;
-  return `${Math.floor(secs / 60)}m ${secs % 60}s left`;
 }

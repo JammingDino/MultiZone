@@ -7,6 +7,7 @@ import { usePoll } from "@/lib/usePoll";
 import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
+import { useDeadline, waitText } from "@/lib/approvalClock";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
@@ -877,6 +878,7 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
           key={pa.zoneId ?? "__primary__"}
           // In the chat's own pane the top bar can tell this card is on the page and leave the question to it.
           approvalKey={inChat ? (pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId) : undefined}
+          clockKey={pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId}
           toolName={pa.name}
           toolArguments={pa.arguments}
           diff={pa.diff}
@@ -889,6 +891,21 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
   );
 }
 
+/** The card's subtitle: how long is left (it denies itself at zero), or that it waits for you. Ticks on its own, so the pane does not redraw. */
+function ApprovalWait({ clockKey, zoneName }: { clockKey: string; zoneName: string | null }) {
+  const deadline = useDeadline(clockKey);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (typeof deadline !== "number") return;
+    setNow(Date.now());
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [deadline]);
+  const wait = waitText(deadline, now);
+  if (zoneName) return <>{wait && typeof deadline === "number" ? `${zoneName} is waiting for your answer · ${wait}` : `${zoneName} is waiting for your answer.`}</>;
+  return <>{wait}</>;
+}
+
 /**
  * The approval prompt. For a file write it leads with the diff (0.10.2): the
  * question "may I write this" is unanswerable when what you are shown is a wall
@@ -898,6 +915,7 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
  */
 function ToolApprovalBanner({
   approvalKey,
+  clockKey,
   toolName,
   toolArguments,
   diff,
@@ -906,6 +924,7 @@ function ToolApprovalBanner({
   onDeny,
 }: {
   approvalKey?: string;
+  clockKey: string;
   toolName: string;
   toolArguments: string;
   diff: FileDiff | null;
@@ -998,7 +1017,7 @@ function ToolApprovalBanner({
             <div className="min-w-0 flex-1 leading-snug">
               <div className="truncate text-[15px] font-semibold">Allow {shownTool.label}?</div>
               <div className="text-[13px] text-[var(--color-text-muted)]">
-                {zoneName ? `${zoneName} is waiting for your answer.` : "It waits until you answer."}
+                <ApprovalWait clockKey={clockKey} zoneName={zoneName} />
               </div>
             </div>
           </div>
