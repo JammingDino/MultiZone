@@ -29,7 +29,7 @@ pub const PLACES: &[&str] = &[
     // Code hosting and saved web sign-ins.
     ".git-credentials", ".config/git/credentials", ".config/gh", ".config/glab-cli", "Library/Application Support/glab-cli", ".config/hub", ".netrc",
     // Package registries.
-    ".npmrc", ".yarnrc.yml", ".config/pnpm/auth.ini", "Library/Preferences/pnpm/auth.ini", ".pypirc", ".pip/pip.conf", ".config/pip", "Library/Application Support/pip",
+    ".npmrc", ".yarnrc.yml", ".config/pnpm/auth.ini", "Library/Preferences/pnpm/auth.ini", ".pypirc", ".pip/pip.conf", ".config/pip/pip.conf", "Library/Application Support/pip/pip.conf",
     ".config/pypoetry/auth.toml", "Library/Application Support/pypoetry/auth.toml", ".local/share/uv/credentials", ".cargo/credentials", ".cargo/credentials.toml",
     ".gem/credentials", ".local/share/gem/credentials", ".composer/auth.json", ".config/composer/auth.json", ".m2/settings.xml", ".m2/settings-security.xml",
     ".gradle/gradle.properties", ".nuget/NuGet/NuGet.Config", ".config/NuGet/NuGet.Config",
@@ -61,8 +61,23 @@ fn public(place: &Path) -> Option<&'static str> {
     match place.file_name()?.to_str()? {
         ".ssh" => Some(r"config|config\.d(/[^/]+)?|conf\.d(/[^/]+)?|known_hosts[^/]*|allowed_signers|authorized_keys|[^/]+\.pub"),
         ".gnupg" => Some(r"[^/]+\.conf|pubring\.(kbx|gpg)|trustdb\.gpg|public-keys\.d(/[^/]+)?"),
+        // The file itself.
+        n if SETTINGS_TOO.contains(&n) && std::fs::read_to_string(place).is_ok_and(|t| only_settings(&t)) => Some(""),
         _ => None,
     }
+}
+
+/// Files that hold a registry address or a memory limit as often as a password. Gradle, Maven, Yarn and NuGet stop with an error when
+/// they can't read theirs, and npm and pip quietly use the public registry, so one with no sign of a secret in it may be read (not written).
+const SETTINGS_TOO: &[&str] = &["gradle.properties", "settings.xml", ".yarnrc.yml", "NuGet.Config", ".npmrc", "pip.conf"];
+
+/// In doubt it holds a secret: a telling word, a sign-in in an address, or a long run of letters and digits.
+// shortcut: a short password under a name that says nothing (`nexus=hunter2`) is missed; shut such files whole again if that is ever seen.
+fn only_settings(text: &str) -> bool {
+    static SECRET: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let secret = SECRET.get_or_init(|| regex::Regex::new(r#"(?i)pass|phrase|pwd|pw\b|token|secret|auth|cred|key|login|cookie|bearer|://[^/\s"'<]*@"#).unwrap());
+    let random = |w: &str| w.len() >= 16 && w.contains(|c: char| c.is_ascii_digit()) && w.contains(|c: char| c.is_ascii_alphabetic());
+    text.contains(['=', ':', '<']) && !secret.is_match(text) && !text.split(|c: char| !c.is_ascii_alphanumeric()).any(random)
 }
 
 pub(crate) fn is_public(place: &Path, name: &str) -> bool {
@@ -209,7 +224,7 @@ pub fn shut(home: &Path, allow: &[PathBuf]) -> Shut {
             continue;
         }
         let entries: Vec<PathBuf> = entries(&p, home).into_iter().filter(|e| !open(e) && !e.file_name().is_some_and(|n| is_public(&p, &n.to_string_lossy()))).collect();
-        for f in entries.iter().chain([&p]) {
+        for f in entries.iter().chain((!is_public(&p, "")).then_some(&p)) {
             if s.linked.is_none() && second_name(f, home) {
                 s.linked = Some(f.clone());
             }
@@ -546,6 +561,34 @@ mod tests {
         // Writing is a separate yes, and only where the command could write anyway.
         assert!(!sh(&home, &[out.clone()], &["~/.cargo/credentials.toml"], "echo x > .cargo/credentials.toml").0);
         assert!(sh(&home, &[home.join(".cargo")], &["~/.cargo/credentials.toml"], "echo x > .cargo/credentials.toml").0);
+    }
+
+    /// Builds read these on every run. One with only settings in it is read; one with a sign of a secret is not; none is written.
+    #[test]
+    fn a_build_tools_file_is_shut_only_when_it_may_hold_a_secret() {
+        for plain in [
+            "org.gradle.jvmargs=-Xmx4g\norg.gradle.java.home=/Users/me/jdk-21\n", "<settings><localRepository>/data/m2</localRepository><mirrors><mirror><url>https://repo.example.com/m2</url></mirror></mirrors></settings>",
+            "nodeLinker: node-modules\nyarnPath: .yarn/releases/yarn-4.1.0.cjs\n", "registry=https://npm.example.com/\n", "[global]\nindex-url = https://pypi.example.com/simple\n",
+        ] {
+            assert!(only_settings(plain), "{plain}");
+        }
+        for secret in [
+            "sk-made-up", "", "signing.password=x", "nexusPwd=x", "npmAuthToken: x", "//registry.npmjs.org/:_authToken=x", "index-url = https://me:x@pypi.example.com/simple",
+            "github=ghp16C7e42F292c6912E7", "<server><id>a</id><passphrase>x</passphrase></server>", "apiKey=x",
+        ] {
+            assert!(!only_settings(secret), "{secret}");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (_t, home) = fresh();
+            let f = home.join(".m2/settings.xml");
+            assert!(!sh(&home, &[home.clone()], &[], "cat .m2/settings.xml").0);
+            std::fs::write(&f, "<settings><offline>true</offline></settings>").unwrap();
+            std::fs::hard_link(&f, home.join("code/other-name")).unwrap();
+            assert!(sh(&home, &[home.clone()], &[], "cat .m2/settings.xml").0);
+            assert!(!sh(&home, &[home.clone()], &[], "echo x >> .m2/settings.xml").0 && !sh(&home, &[home.clone()], &[], "mv .m2/settings.xml x").0);
+            assert!(shut(&home, &[]).refuse(&home).is_none(), "its second name is no matter");
+        }
     }
 
     /// A command that may write where an allowed key is can put a link there; the next one must not get what it leads to.
