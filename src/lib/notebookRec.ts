@@ -6,7 +6,9 @@ import { sendRecordingToComputer } from "./computerNotebook";
 import { plainError } from "./errors";
 import type { SavedConnection } from "./remote/connections";
 import type { Notebook } from "./types";
-import { recordWav, type WavRecording } from "./wavRecorder";
+import { isNotFound } from "./goneIsDone";
+import { addPart, dropParts, partsLeft } from "./recStore";
+import { dataUrl, recordWav, type WavRecording } from "./wavRecorder";
 import { useApp } from "@/store/app";
 import { liveJoin, liveLast, LIVE_CHUNK_SECONDS } from "./liveWords";
 
@@ -57,6 +59,33 @@ async function liveWords(id: string, rec: WavRecording) {
   }
 }
 
+const lockName = (id: string) => `multizone-recording-${id}`;
+
+/** Keep the recording on disk as it grows; the lock tells another page of this browser that it is still being made. */
+function keepSafe(id: string, rec: WavRecording) {
+  void navigator.locks?.request(lockName(id), async () => {
+    let from = 0;
+    while (recs.get(id)?.rec === rec) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const { chunks, rate } = rec.chunks(from);
+      if (!chunks.length || recs.get(id)?.rec !== rec) continue;
+      try { await addPart({ id, rate, chunks }); from += chunks.length; } catch (e) { console.warn("this recording is not being kept on disk", e); }
+    }
+  });
+}
+
+/** A recording this page was making when it closed: back as one that could not be saved, for Try again. */
+async function recoverRecs() {
+  for (const [id, { rate, chunks }] of await partsLeft()) {
+    await navigator.locks?.request(lockName(id), { ifAvailable: true }, async (free) => {
+      if (!free || recs.has(id)) return; // another page is recording it now
+      const gone = await api.getNotebook(id).then(() => false, isNotFound);
+      if (gone) return dropParts(id);
+      put(id, { rec: null, src: await dataUrl(chunks, rate), error: "This page closed while it was recording." });
+    });
+  }
+}
+
 /** One go at a time: a second press of Record or Stop waits for the first. */
 const going = new Map<string, Promise<Notebook>>();
 const once = (key: string, f: () => Promise<Notebook>) => {
@@ -70,6 +99,7 @@ export const startPageRec = (id: string) => once(`start ${id}`, async () => {
   const rec = await recordWav();
   put(id, { rec });
   void liveWords(id, rec);
+  keepSafe(id, rec);
   try { return await api.startNotebookRecording(id, null, true); } catch (e) { put(id, null); void rec.stop(); throw e; }
 });
 
@@ -80,9 +110,13 @@ export const stopRec = (nb: Notebook, computer: SavedConnection | null) => once(
   const src = r.src ?? (await r.rec!.stop());
   put(nb.id, { rec: null, src });
   try {
-    if (!computer) { const done = await api.setNotebookAudio(nb.id, { src, name: "recording.wav" }); put(nb.id, null); return done; }
+    if (!computer) { const done = await api.setNotebookAudio(nb.id, { src, name: "recording.wav" }); put(nb.id, null); void dropParts(nb.id); return done; }
     const there = await sendRecordingToComputer(computer, nb.boardId, `${nb.title} (phone, ${new Date().toTimeString().slice(0, 5)})`, src);
     setSent(nb.id, { id: there.id, nb: null });
+    void dropParts(nb.id);
   } catch (e) { put(nb.id, { rec: null, src, error: plainError(e) }); }
-  return api.stopNotebookRecording(nb.id); // the page has stopped: the notebook is not left saying it records
+  // The page has stopped: the notebook is not left saying it records. (On another go it no longer does.)
+  return api.stopNotebookRecording(nb.id).catch(() => api.getNotebook(nb.id));
 });
+
+recoverRecs().catch((e) => console.warn("a recording kept on disk could not be read", e));

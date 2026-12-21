@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useKept } from "@/lib/kept";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, PinOff, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -22,9 +23,9 @@ export function MemoryTab() {
   const refreshMemories = useApp((s) => s.refreshMemories);
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [draftTitle, setDraftTitle] = useState("");
+  const [editingId, setEditingId] = useKept<string | null>("memory.id", null);
+  const [draft, setDraft] = useKept("memory.text", "");
+  const [draftTitle, setDraftTitle] = useKept("memory.title", "");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   // Search runs server-side, with the same word matching recall uses, so what

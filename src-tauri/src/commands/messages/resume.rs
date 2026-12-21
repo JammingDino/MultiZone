@@ -38,6 +38,9 @@ use std::sync::Arc;
 /// when it is picked up again, so it is not offered twice.
 const ENDINGS: &[&str] = &["turn_end", "cancelled", "spend_limit", "turn_error", "resumed"];
 
+/// Noted on a turn whose half-written answer was kept when the app closed (`partial`).
+pub const CUT_OFF: &str = "answer_cut_off";
+
 /// How far back the startup scan looks. A run interrupted last month is not
 /// one anybody is waiting on; it can still be resumed from its own chat.
 const SCAN_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -152,7 +155,7 @@ fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> 
     let ending = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str()));
     match ending {
         None => {
-            let mid_flight = match last {
+            let mid_flight = events.iter().any(|(k, _)| k == CUT_OFF) || match last {
                 Some(("assistant", has_calls)) => has_calls,
                 Some(_) => true,
                 None => false,
@@ -362,7 +365,7 @@ fn resume_note(i: &Interrupted) -> String {
         ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
         ("outage", None) => "the provider could not be reached".to_string(),
         ("failed", e) => format!("the last attempt failed ({})", crate::llm::repair::clip(first_line(e.as_deref().unwrap_or("no reason given")), 200)),
-        _ => "MultiZone closed while it was running".to_string(),
+        _ => "MultiZone closed while it was running (if your last message above is an answer, it stops part-way: go on from its last word)".to_string(),
     };
     format!(
         "This run was interrupted before it finished: {why}. You are now resuming it. The \

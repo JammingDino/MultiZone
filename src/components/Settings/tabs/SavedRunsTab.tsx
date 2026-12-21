@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useKept } from "@/lib/kept";
 import { Bookmark, Download, FileUp, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -23,7 +24,7 @@ export function SavedRunsTab() {
   const runs = useApp((s) => s.savedRuns);
   const refresh = useApp((s) => s.refreshSavedRuns);
   const zones = useApp((s) => s.zones);
-  const [draft, setDraft] = useState<RunInput | null>(null);
+  const [draft, setDraft] = useKept<RunInput | null>("savedRun", null);
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 

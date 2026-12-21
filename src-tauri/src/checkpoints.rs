@@ -126,14 +126,15 @@ fn snapshot(path: &Path) -> Snapshot {
         return Snapshot::Unstorable("the checkpoint store is not configured".into());
     };
     // Content-addressed: identical bytes are already there and are the same
-    // bytes, so re-writing them would be pure cost.
-    if !dest.exists() {
+    // bytes, so re-writing them would be pure cost. One of another size was cut
+    // short (a full disk, before these were written atomically): written again.
+    if !dest.metadata().is_ok_and(|m| m.len() == bytes.len() as u64) {
         if let Some(parent) = dest.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 return Snapshot::Unstorable(format!("could not be stored: {e}"));
             }
         }
-        if let Err(e) = std::fs::write(&dest, &bytes) {
+        if let Err(e) = crate::util::atomic::write(&dest, &bytes) {
             return Snapshot::Unstorable(format!("could not be stored: {e}"));
         }
     }
@@ -652,6 +653,9 @@ pub async fn restore(
             continue;
         };
         let outcome = match std::fs::read(&blob).and_then(|bytes| {
+            if hex(&Sha256::digest(&bytes)) != hash {
+                return Err(std::io::Error::other("its stored copy is damaged, so the file was left as it is"));
+            }
             if let Some(parent) = p.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -1222,6 +1226,34 @@ mod tests {
         let two = json!({ "source_path": "a.ts", "destination_path": "b.ts" });
         assert_eq!(mutating_paths("move_file", &two), vec!["a.ts", "b.ts"]);
         assert_eq!(mutating_paths("copy_file", &two), vec!["b.ts"]);
+    }
+
+    /// A copy cut short (the disk was full when it was taken) was taken for the whole file from then on, and undo
+    /// wrote the stump over the user's file.
+    #[tokio::test]
+    async fn a_stored_copy_cut_short_is_never_restored() {
+        let (db, dir) = (pool().await, workspace("cut-short"));
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let file = dir.join("a.txt");
+        let args = json!({ "path": file.to_str().unwrap(), "content": "x" });
+        let whole = "the whole of the user's file, cut short once";
+        let blob = blob_path(&hex(&Sha256::digest(whole))).unwrap();
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(&blob, "").unwrap();
+
+        std::fs::write(&file, whole).unwrap();
+        capture(&db, "c", "t1", None, "write", &args, None).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&blob).unwrap(), whole, "the stump was replaced");
+        std::fs::write(&file, "x").unwrap();
+        let id: String = sqlx::query_scalar("SELECT id FROM checkpoints").fetch_one(&db).await.unwrap();
+        // Damaged after it was taken: the file is left alone, and the report says why.
+        std::fs::write(&blob, "the whole").unwrap();
+        let report = restore(&db, &id, None, true).await.unwrap();
+        assert_eq!((report.files[0].outcome.as_str(), std::fs::read_to_string(&file).unwrap().as_str()), ("skipped", "x"));
+        // Whole again: it comes back.
+        std::fs::write(&blob, whole).unwrap();
+        restore(&db, &id, None, true).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
     }
 
     /// The whole point: an edit lands, the user dislikes it, the file comes back.
