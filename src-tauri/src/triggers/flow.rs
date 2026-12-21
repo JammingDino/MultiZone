@@ -379,7 +379,7 @@ mod tests {
         assert!(e(&[diamond()[0].clone(), json!({ "type": "run", "prompt": "p" })]).contains("which answer"));
         assert!(e(&[run(json!([{ "step": 1, "answer": "yes" }]))]).contains("isn't a split"));
         assert!(e(&[run(json!([{ "step": 1 }, { "step": 1 }]))]).contains("twice"));
-        assert!(e(&[json!({ "type": "approval", "id": "on" })]).contains("its own"));
+        assert!(e(&[json!({ "type": "approval", "id": "on" })]).contains("id is letters"));
         assert_eq!(missing("p", &[run(json!([]))]).unwrap(), "Step 2 isn't connected to anything.");
         assert_eq!(missing("", &[json!({ "type": "approval" })]).unwrap(), "A trigger needs a prompt: what the zone should do when it fires.");
         assert!(missing("", &[run(json!([{ "step": 0 }]))]).is_none(), "its steps are what it does");

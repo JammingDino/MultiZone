@@ -155,7 +155,6 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   const stop = () => { const r = shownRun(), chats = r ? Object.values(didOf(r)).flatMap((d) => (d.state === "working" && d.chat ? [d.chat] : [])) : []; act("Couldn't stop it", Promise.all(chats.map((c) => api.cancelStream(c)))); };
 
   sync();
-  autoWatch.add(sync);
   return {
     id, board, openChat, store, get, set, root: null as HTMLElement | null,
     say, change, undo, redo, setStep, join, hand, addStep, moveStep, takeOut, cut, turn, runOnce, retry, answer, stop, shownRun, wrong, save,
@@ -170,7 +169,8 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
       if (i >= 0) { sent.splice(0, i); return; }
       if (now !== JSON.stringify(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
     },
-    drop() { void save(); over = true; autoWatch.delete(sync); },
+    /** On screen: follows the automation until what it gives back is called. */
+    live() { over = false; autoWatch.add(sync); sync(); return () => { void save(); over = true; autoWatch.delete(sync); }; },
   };
 }
 export type FlowApi = ReturnType<typeof makeFlow>;

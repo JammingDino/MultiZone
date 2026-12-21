@@ -170,7 +170,7 @@ export function lineTone(dids: ReturnType<typeof didsOf> | undefined, l: { from:
 /** The flow of an automation frame, put into it by the board (BoardTab.tsx). */
 export function BoardFlow({ host, board, openChat, made }: { host: FlowHost; board: (key: string) => FlowBoard; openChat: (chat: string) => void; made: (key: string, F: FlowApi | null) => void }) {
   const [F] = useState(() => makeFlow(host.it.trigger, board(host.key), openChat)), t = useFlowOf(F), z = useSyncExternalStore(host.zoom.sub, () => host.zoom.z);
-  useEffect(() => { made(host.key, F); return () => { made(host.key, null); F.drop(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once for its frame
+  useEffect(() => { made(host.key, F); const off = F.live(); return () => { made(host.key, null); off(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once for its frame
   useEffect(() => F.placed(host.it.np ?? {}), [host.it.np, F]);
   const over = useFlowOn(F); // the board is asked for a step, a line or an answer
   if (!t) return null;

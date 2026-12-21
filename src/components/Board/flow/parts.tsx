@@ -23,7 +23,7 @@ export const BTN = "fe-btn", MAIN = "fe-btn fe-main";
 const TONE: Record<Did["state"], CardState> = { working: "working", done: "done", failed: "failed", waiting: "needs", skipped: "finished", off: "finished" };
 export const toneOf = (d?: Did): CardState => (d ? TONE[d.state] : "idle");
 export function Chip({ d }: { d?: Did }) {
-  return d ? <span className="mz-gc-chip shrink-0" ref={(e) => { if (e) drawChip(e, toneOf(d), d.word); }} /> : null;
+  return d ? <span className="mz-gc-chip shrink-0" ref={(e) => { if (e) { drawChip(e, toneOf(d), d.word); if (d.state === "off" || d.state === "skipped") e.querySelector("path")?.setAttribute("d", "M4 8h8"); } }} /> : null;
 }
 /** The step's result, asking when its chat (or a helper of it) waits for a yes before something it wants to do. */
 export function useStepDid(id: string): Did | undefined {

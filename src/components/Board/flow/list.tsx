@@ -98,7 +98,7 @@ function Steps() {
 
 export function FlowSheet({ id, onOpen, onClose }: { id: string; onOpen: (chat: string) => void; onClose: () => void }) {
   const away = phoneStandalone(), [F] = useState(() => makeFlow(id, null, onOpen));
-  useEffect(() => { if (!away) readAutos([id]); return () => F.drop(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once
+  useEffect(() => { if (!away) readAutos([id]); return F.live(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once
   return <FlowCtx.Provider value={F}><Body away={away} onClose={onClose} /></FlowCtx.Provider>;
 }
 function Body({ away, onClose }: { away: boolean; onClose: () => void }) {
