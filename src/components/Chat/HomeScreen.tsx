@@ -769,7 +769,7 @@ export function HomeScreen() {
           </div>
         </div>
       )}
-      <div className="w-full max-w-3xl @[87rem]:max-w-[980px]">
+      <div data-mz-column className="w-full max-w-3xl @[87rem]:max-w-[980px]">
         {/* The greeting fades and the composer rises under it, so arriving here —
             on launch, or on coming back from a conversation — is a movement rather
             than a cut. Both are pure decoration and both are dropped under

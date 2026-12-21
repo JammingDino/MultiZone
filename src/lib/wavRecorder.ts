@@ -9,9 +9,11 @@ export interface WavRecording {
   stop: () => Promise<string>;
   /** The audio after `from` (a count of chunks) as a WAV data URL, and the count now: live words read a rolling slice. */
   since: (from: number) => Promise<{ src: string; end: number; seconds: number }>;
+  /** The raw chunks after `from`, to keep safe while recording. */
+  chunks: (from: number) => { chunks: Float32Array[]; rate: number };
 }
 
-const dataUrl = (chunks: Float32Array[], rate: number) =>
+export const dataUrl = (chunks: Float32Array[], rate: number) =>
   new Promise<string>((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => bad(fr.error); fr.readAsDataURL(new Blob([encodeWav(chunks, rate)], { type: "audio/wav" })); });
 
 /** 16-bit mono WAV of `chunks` at `rate`. */
@@ -28,11 +30,24 @@ export function encodeWav(chunks: Float32Array[], rate: number): ArrayBuffer {
   return buf.buffer as ArrayBuffer;
 }
 
+/**
+ * 16 kHz is all speech recognition uses (the computer brings it down to that anyway), and at the microphone's own 48 kHz a
+ * meeting over 70 minutes made a data URL longer than a browser's longest string: the recording was lost at Stop.
+ */
+function atSpeechRate(stream: MediaStream): [AudioContext, MediaStreamAudioSourceNode] {
+  try {
+    const ctx = new AudioContext({ sampleRate: 16000 });
+    return [ctx, ctx.createMediaStreamSource(stream)];
+  } catch {
+    const ctx = new AudioContext(); // Firefox: a microphone only at its own rate
+    return [ctx, ctx.createMediaStreamSource(stream)];
+  }
+}
+
 export async function recordWav(): Promise<WavRecording> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("This window cannot record sound.");
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  const ctx = new AudioContext();
-  const source = ctx.createMediaStreamSource(stream);
+  const [ctx, source] = atSpeechRate(stream);
   // shortcut: ScriptProcessorNode is deprecated but needs no worklet file; move to an AudioWorklet if it is removed.
   const proc = ctx.createScriptProcessor(4096, 1, 1);
   const chunks: Float32Array[] = [];
@@ -44,6 +59,7 @@ export async function recordWav(): Promise<WavRecording> {
       const part = chunks.slice(from), end = chunks.length;
       return { src: await dataUrl(part, ctx.sampleRate), end, seconds: part.reduce((a, c) => a + c.length, 0) / ctx.sampleRate };
     },
+    chunks: (from) => ({ chunks: chunks.slice(from), rate: ctx.sampleRate }),
     stop: async () => {
       proc.disconnect(); source.disconnect();
       stream.getTracks().forEach((t) => t.stop());

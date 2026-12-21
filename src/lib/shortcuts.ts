@@ -85,9 +85,9 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: [MOD, "←", "→", "↑", "↓"], description: "Move to the pane on that side (in a text field, only while it is empty)" },
       { keys: [MOD, "Shift", "←", "→", "↑", "↓"], description: "Move the pane itself to that side" },
-      { keys: [MOD, "Enter"], description: "Zoom the pane to fill the window, and back (when the text box has no use for it)" },
-      { keys: [MOD, "Esc"], description: "Zoom back out (where Windows does not take it for the Start menu)" },
-      { keys: [MOD, "Shift", "Enter"], description: "Zoom the pane, and back" },
+      { keys: [MOD, "Enter"], description: "Maximize the pane or floating window, and put it back (when the text box has no use for it)" },
+      { keys: [MOD, "Esc"], description: "Put a maximized pane back (where Windows does not take it for the Start menu)" },
+      { keys: [MOD, "Shift", "Enter"], description: "Maximize the pane or floating window, and put it back (always)" },
       { keys: [MOD, "+"], description: "Make the pane bigger (wider, or taller when it is in a column of its own)" },
       { keys: [MOD, "−"], description: "Make the pane smaller" },
       { keys: [MOD, "0"], description: "Even out the panes (the sidebar and workspace keep their width)" },

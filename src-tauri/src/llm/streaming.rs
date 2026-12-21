@@ -2,7 +2,7 @@ use crate::error::AppResult;
 use crate::llm::client::LlmStream;
 use crate::llm::responses::{Dialect, Translator};
 use crate::llm::types::{FunctionCall, StreamChunk, StreamToolCall, ToolCall, Usage};
-use eventsource_stream::Eventsource;
+use eventsource_stream::{Event, Eventsource};
 use futures_util::StreamExt;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -70,6 +70,30 @@ pub enum StreamEvent {
     },
 }
 
+/// `s` as (what can go out now, the last `hold` bytes that may be the start of a tag), cut between characters:
+/// cutting inside an "é" panicked, which lost the answer and left the chat running for good.
+fn split_safe(s: &str, hold: usize) -> (&str, &str) {
+    let mut at = s.len().saturating_sub(hold);
+    while !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    s.split_at(at)
+}
+
+/// A server that does not stream answers the whole reply as one JSON body: the same reply as a stream's only
+/// chunk. Other JSON (`{"error": …}`) stays as it is, for the reader to report.
+fn whole_reply(body: &[u8]) -> Option<Event> {
+    let mut v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    for choice in v.get_mut("choices").and_then(|c| c.as_array_mut()).into_iter().flatten() {
+        let Some(mut message) = choice.get_mut("message").map(|m| m.take()) else { continue };
+        for (i, call) in message.get_mut("tool_calls").and_then(|c| c.as_array_mut()).into_iter().flatten().enumerate() {
+            call["index"] = i.into();
+        }
+        choice["delta"] = message;
+    }
+    Some(Event { data: v.to_string(), ..Default::default() })
+}
+
 /// Stateful parser that splits inline `<think>…</think>` blocks out of the
 /// content token stream. Used for models (e.g. Gemma) that embed thinking in
 /// the normal content field rather than a dedicated `reasoning_content` field.
@@ -133,12 +157,12 @@ impl InlineThinkParser {
                 } else {
                     // Emit all but the last (tag_len - 1) bytes — they might be
                     // the start of a tag that spans chunk boundaries.
-                    let safe = self.pending.len().saturating_sub(OPEN.len() - 1);
-                    if safe > 0 {
-                        let emit = self.pending[..safe].to_string();
+                    let (out, rest) = split_safe(&self.pending, OPEN.len() - 1);
+                    if !out.is_empty() {
+                        let (emit, rest) = (out.to_string(), rest.to_string());
                         agg.content.push_str(&emit);
                         on_event(StreamEvent::Token { delta: emit });
-                        self.pending = self.pending[safe..].to_string();
+                        self.pending = rest;
                     }
                     break;
                 }
@@ -152,12 +176,12 @@ impl InlineThinkParser {
                     self.pending = self.pending[pos + CLOSE.len()..].to_string();
                     self.in_think = false;
                 } else {
-                    let safe = self.pending.len().saturating_sub(CLOSE.len() - 1);
-                    if safe > 0 {
-                        let think = self.pending[..safe].to_string();
+                    let (out, rest) = split_safe(&self.pending, CLOSE.len() - 1);
+                    if !out.is_empty() {
+                        let (think, rest) = (out.to_string(), rest.to_string());
                         agg.reasoning.push_str(&think);
                         on_event(StreamEvent::ThinkingToken { delta: think });
-                        self.pending = self.pending[safe..].to_string();
+                        self.pending = rest;
                     }
                     break;
                 }
@@ -197,7 +221,18 @@ where
     let mut translator = (stream.dialect == Dialect::Responses).then(Translator::default);
     let mut guard = reply_guard.then(crate::llm::runaway::ReplyGuard::default);
 
-    let mut stream = stream.response.bytes_stream().eventsource();
+    // Kept only for a reply that calls itself JSON: it may not be a stream at all (see `whole_reply`).
+    let json = stream.dialect == Dialect::ChatCompletions
+        && stream.response.headers().get(reqwest::header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
+    let body = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = body.clone();
+    let bytes = stream.response.bytes_stream().inspect(move |b| {
+        if let (true, Ok(b)) = (json, b) {
+            seen.lock().unwrap().extend_from_slice(b);
+        }
+    });
+    let mut stream = bytes.eventsource();
+    let mut finished = false;
 
     loop {
         // Raced against the stop flag rather than checked after each chunk: a
@@ -211,11 +246,17 @@ where
             agg.cancelled = true;
             break;
         }
+        let event = event.or_else(|| {
+            let whole = whole_reply(&std::mem::take(&mut *body.lock().unwrap())).filter(|_| !finished)?;
+            finished = true;
+            Some(Ok(whole))
+        });
         let Some(event) = event else { break };
         match event {
             Ok(ev) => {
                 let data = ev.data;
                 if data == "[DONE]" {
+                    finished = true;
                     break;
                 }
                 if data.is_empty() {
@@ -276,6 +317,7 @@ where
                     for choice in chunk.choices {
                         if let Some(reason) = &choice.finish_reason {
                             agg.finish_reason = Some(reason.clone());
+                            finished = true;
                         }
                         let thinking = choice
                             .delta
@@ -328,6 +370,15 @@ where
                 break;
             }
         }
+    }
+
+    // Every server ends a reply with a finish reason, `[DONE]` or both. One that just stops was cut off (a proxy or
+    // the server went away without breaking the connection), and half an answer must not pass for a whole one.
+    let said = !agg.content.is_empty() || !agg.reasoning.is_empty() || !tool_acc.is_empty() || think_parser.is_some();
+    if said && !finished && !agg.cancelled && agg.error.is_none() && agg.runaway.is_none() {
+        let message = "the connection closed before the answer was finished".to_string();
+        on_event(StreamEvent::Error { message: message.clone() });
+        agg.error = Some(message);
     }
 
     // Flush any buffered tag fragments from the inline-think parser.
@@ -472,6 +523,47 @@ mod tests {
         events
             .iter()
             .any(|e| matches!(e, StreamEvent::ToolCallStart { .. }))
+    }
+
+    /// What a server that answers `body` as `content_type` and then hangs up is read as.
+    async fn answer(content_type: &str, body: &str, inline_think: bool) -> StreamAggregate {
+        let r = axum::http::Response::builder().header("content-type", content_type).body(body.to_string()).unwrap();
+        let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions };
+        consume_stream(s, Arc::default(), inline_think, true, |_| {}).await.unwrap()
+    }
+    fn chunk(text: &str) -> String {
+        format!("data: {}\n\n", serde_json::json!({ "choices": [{ "index": 0, "delta": { "content": text } }] }))
+    }
+
+    /// Gemma's thinking is read out of its text: an "é" or a 日 where the text was cut used to panic.
+    #[tokio::test]
+    async fn inline_thinking_is_split_out_of_any_language() {
+        let said = ["<think>réflé", "chir 日本語</think>", "Il a mangé ", "à Québec, déjà ", "日本語のテキスト", "🙂🙂"];
+        let body: String = said.iter().map(|t| chunk(t)).collect::<String>() + "data: [DONE]\n\n";
+        let agg = answer("text/event-stream", &body, true).await;
+        assert_eq!((agg.reasoning.as_str(), agg.content.as_str()), ("réfléchir 日本語", "Il a mangé à Québec, déjà 日本語のテキスト🙂🙂"));
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_just_stops_is_not_taken_for_a_whole_one() {
+        let agg = answer("text/event-stream", &chunk("Half an"), false).await;
+        assert!(agg.content == "Half an" && agg.error.is_some(), "kept, and known to be cut off");
+        let done = answer("text/event-stream", &(chunk("All of it") + "data: [DONE]\n\n"), false).await;
+        assert!(done.error.is_none());
+        let reason = r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
+        assert!(answer("text/event-stream", &(chunk("All of it") + reason + "\n\n"), false).await.error.is_none());
+        assert!(answer("text/event-stream", "", false).await.error.is_none(), "nothing at all is an empty reply, told apart later");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_does_not_stream_is_still_read() {
+        let agg = answer("application/json", r#"{"choices":[{"message":{"role":"assistant","content":"The answer."},"finish_reason":"stop"}]}"#, false).await;
+        assert_eq!((agg.content.as_str(), agg.error), ("The answer.", None));
+        let call = r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{}"}}]}}]}"#;
+        assert_eq!(answer("application/json; charset=utf-8", call, false).await.tool_calls[0].function.name, "read");
+        assert_eq!(answer("application/json", r#"{"error":{"message":"model is not loaded"}}"#, false).await.error.as_deref(), Some("model is not loaded"));
+        // A stream that calls itself JSON is read as the stream it is.
+        assert_eq!(answer("application/json", &(chunk("Streamed") + "data: [DONE]\n\n"), false).await.content, "Streamed");
     }
 
     /// The common shape: id + name up front, then arguments-only deltas.

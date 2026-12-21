@@ -185,7 +185,6 @@ fn error_text(e: &str) -> String {
     }
 }
 
-#[cfg(test)]
 async fn head(db: &SqlitePool) -> AppResult<i64> {
     Ok(sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM sync_log").fetch_one(db).await?.unwrap_or(0))
 }
@@ -210,6 +209,12 @@ fn bind_json<'a>(q: Q<'a>, v: &Value) -> Q<'a> {
 /// rows changed. Unknown tables and columns (a peer on another version) are
 /// skipped.
 pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) -> AppResult<usize> {
+    apply_since(db, changes, origin, None).await
+}
+
+/// `apply`, refused whole when a board it would write was changed here after `seen` (the log's head
+/// when the write was decided on): drawing done while a sync was running is not written over.
+async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>) -> AppResult<usize> {
     let mut sorted: Vec<&Change> = changes.iter().filter(|c| TABLES.contains(&c.tbl.as_str())).collect();
     sorted.sort_by_key(|c| (TABLES.iter().position(|t| *t == c.tbl), c.seq));
     let mut info: HashMap<String, (Vec<(String, i64, bool)>, Vec<(String, String)>)> = HashMap::new();
@@ -221,6 +226,19 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
     let mut tx = db.begin().await?;
     // The triggers read this; inside our write transaction no other writer sees it.
     sqlx::query("UPDATE sync_meta SET origin = ?1 WHERE id = 1").bind(origin).execute(&mut *tx).await?;
+    if let Some(seen) = seen {
+        for c in sorted.iter().filter(|c| c.tbl == "boards" && !c.deleted) {
+            let drawn: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sync_log WHERE tbl = 'boards' AND row_id = ?1 AND seq > ?2 AND origin IS NOT ?3")
+                .bind(c.id.as_str())
+                .bind(seen)
+                .bind(origin)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if drawn.is_some() {
+                return Err(AppError::Other("a board was drawn on while syncing; it is taken in at the next sync".into()));
+            }
+        }
+    }
     let mut n = 0;
     for c in sorted {
         let (cols, fks) = &info[&c.tbl];
@@ -399,11 +417,58 @@ pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, sin
     let (cards, changes): (Vec<Change>, Vec<Change>) = changes.into_iter().partition(|c| c.tbl == "goal_cards");
     let changes = changes.into_iter().filter(|c| c.tbl != "goals" && c.tbl != "goal_items" && c.tbl != "goal_templates").collect();
     let mut changes = match since {
-        Some(s) => drop_stale(db, changes, s, origin, skew_ms).await?,
+        // Boards first: `drop_stale` would drop an older-stamped one, strokes and all.
+        Some(s) => drop_stale(db, copy_clashing_boards(db, changes, s, origin).await?, s, origin, skew_ms).await?,
         None => changes,
     };
     changes.extend(merge_cards(db, cards, skew_ms).await?);
     apply(db, &changes, Some(origin)).await
+}
+
+/// A board drawn on here since the phone's pull is not written over by the phone's: that one is
+/// kept beside it (logged as this computer's, so the phone gets it too), whichever stroke is later.
+async fn copy_clashing_boards(db: &SqlitePool, changes: Vec<Change>, since: i64, origin: &str) -> AppResult<Vec<Change>> {
+    let cols = columns(db, "boards").await?;
+    let mut out = Vec::new();
+    for c in changes {
+        let (true, false, Some(theirs)) = (c.tbl == "boards", c.deleted, c.row.as_ref()) else {
+            out.push(c);
+            continue;
+        };
+        let changed: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sync_log WHERE tbl = 'boards' AND row_id = ?1 AND seq > ?2 AND origin IS NOT ?3 AND deleted = 0")
+            .bind(&c.id)
+            .bind(since)
+            .bind(origin)
+            .fetch_optional(db)
+            .await?;
+        let mine = match changed {
+            Some(_) => row_json(db, "boards", &cols, &c.id).await?,
+            None => None,
+        };
+        if mine.is_none_or(|m| board_body(&m) == board_body(theirs)) {
+            out.push(c);
+            continue;
+        }
+        let new = copy_id(&c.id, origin, &updated(&c).unwrap_or(0).to_string());
+        if !exists(db, "boards", &new).await? {
+            apply(db, &[copy_of(theirs.clone(), new, "from phone")], None).await?;
+        }
+    }
+    Ok(out)
+}
+
+/// What of a board a hand can change.
+fn board_body(row: &serde_json::Map<String, Value>) -> Vec<Option<&Value>> {
+    ["title", "items", "pages", "paper", "paper_color", "touch", "pressure"].iter().map(|k| row.get(*k)).collect()
+}
+
+/// A board's row as a new board of its own, its title saying where it came from.
+fn copy_of(mut row: serde_json::Map<String, Value>, id: String, from: &str) -> Change {
+    let title = row.get("title").and_then(Value::as_str).unwrap_or("Board").to_string();
+    row.insert("id".into(), json!(id));
+    row.insert("title".into(), json!(format!("{title} ({from})")));
+    row.insert("updated_at".into(), json!(crate::commands::now_ts()));
+    Change { seq: 0, tbl: "boards".into(), id, chat_id: None, deleted: false, row: Some(row) }
 }
 
 /// Split into pushes of about `max` bytes; a row bigger than that goes alone.
@@ -518,10 +583,7 @@ pub fn resolve(remote: Vec<Change>, local: &[Change], skew_ms: i64) -> (Vec<Chan
 
 /// Boards changed on both sides to different content (a change the same on both is no clash).
 fn board_clashes(remote: &[Change], local: &[Change]) -> Vec<String> {
-    let body = |c: &Change| -> Option<Vec<Value>> {
-        let r = c.row.as_ref()?;
-        ["title", "items", "pages", "paper", "paper_color", "touch", "pressure"].iter().map(|k| r.get(*k).cloned()).collect()
-    };
+    let body = |c: &Change| c.row.as_ref().map(|r| board_body(r).into_iter().map(|v| v.cloned()).collect::<Vec<_>>());
     let mut v: Vec<String> = remote
         .iter()
         .filter(|r| r.tbl == "boards" && !r.deleted)
@@ -548,17 +610,15 @@ async fn exists(db: &SqlitePool, tbl: &str, id: &str) -> AppResult<bool> {
 /// The phone's version of a clashing board becomes a copy (logged as ours, so it is pushed).
 /// `version` is the computer's `updated_at` it clashed with.
 async fn board_copy(db: &SqlitePool, id: &str, me: &str, version: &str) -> AppResult<()> {
-    let new = copy_id(id, me, version);
+    let cols = columns(db, "boards").await?;
+    let Some(row) = row_json(db, "boards", &cols, id).await? else { return Ok(()) };
+    // By this device's version too: drawn on since a pass that failed, it is copied again, not taken as kept.
+    let mine = row.get("updated_at").and_then(Value::as_i64).unwrap_or(0);
+    let new = copy_id(id, me, &format!("{version}:{mine}"));
     if exists(db, "boards", &new).await? {
         return Ok(()); // made by a pass that failed later
     }
-    let cols = columns(db, "boards").await?;
-    let Some(mut row) = row_json(db, "boards", &cols, id).await? else { return Ok(()) };
-    let title = row.get("title").and_then(Value::as_str).unwrap_or("Board").to_string();
-    row.insert("id".into(), json!(new));
-    row.insert("title".into(), json!(format!("{title} (this phone)")));
-    row.insert("updated_at".into(), json!(crate::commands::now_ts()));
-    apply(db, &[Change { seq: 0, tbl: "boards".into(), id: new, chat_id: None, deleted: false, row: Some(row) }], None).await?;
+    apply(db, &[copy_of(row, new, "this phone")], None).await?;
     Ok(())
 }
 
@@ -647,6 +707,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             break;
         }
     }
+    let seen = head(db).await?;
     let mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
     let clashes = board_clashes(&remote, &mine);
     let (rest, forced): (Vec<Change>, Vec<Change>) = remote.iter().cloned().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
@@ -662,7 +723,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         let theirs = peer.pull(0, me, Some(chat)).await?.changes;
         branch(db, chat, &theirs, me).await?;
     }
-    st.pulled = apply(db, &take, Some(COMPUTER)).await?;
+    st.pulled = apply_since(db, &take, Some(COMPUTER), Some(seen)).await?;
     st.branched = both.len() + clashes.len();
     st.remote_seq = since;
 
@@ -1058,6 +1119,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_board_drawn_on_at_the_computer_during_a_sync_is_not_written_over_by_the_push() {
+        // Whichever stroke has the later stamp, both drawings are still there.
+        for (phone_t, computer_t) in [(2000, 3000), (9000, 3000)] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            board(&c, "b", "[0]", 1).await;
+            run(&p, &c, &mut st).await;
+            let since = st.remote_seq;
+            sqlx::query("UPDATE boards SET items = '[\"phone\"]', updated_at = ?1").bind(phone_t).execute(&p).await.unwrap();
+            sqlx::query("UPDATE boards SET items = '[\"computer\"]', updated_at = ?1").bind(computer_t).execute(&c).await.unwrap();
+            let pushed = changes(&p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+            apply_push(&c, pushed.clone(), "phone1", Some(since), 0).await.unwrap();
+            apply_push(&c, pushed, "phone1", Some(since), 0).await.unwrap(); // a push sent twice makes one copy
+            assert_eq!(ids(&c, "SELECT items FROM boards").await, vec!["[\"computer\"]", "[\"phone\"]"]);
+            st.local_seq = head(&p).await.unwrap(); // what a sync that pushed would have noted
+            run(&p, &c, &mut st).await;
+            assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"computer\"]", "[\"phone\"]"], "and the phone gets both");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_board_drawn_on_at_the_phone_during_a_sync_is_not_written_over_by_the_pull() {
+        let p = pool().await;
+        board(&p, "b", "[0]", 1).await;
+        let seen = head(&p).await.unwrap(); // what the sync decided from
+        sqlx::query("UPDATE boards SET items = '[\"drawn meanwhile\"]', updated_at = 5").execute(&p).await.unwrap();
+        let row = json!({ "id": "b", "title": "b", "items": "[\"computer\"]", "pages": "[]", "created_at": 1, "updated_at": 9 });
+        let take = vec![Change { seq: 1, tbl: "boards".into(), id: "b".into(), chat_id: None, deleted: false, row: row.as_object().cloned() }];
+        assert!(apply_since(&p, &take, Some(COMPUTER), Some(seen)).await.is_err());
+        assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"drawn meanwhile\"]"]);
+        apply_since(&p, &take, Some(COMPUTER), Some(head(&p).await.unwrap())).await.unwrap();
+        assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"computer\"]"]);
+    }
+
+    #[tokio::test]
     async fn a_retry_after_a_failed_sync_makes_no_second_copy() {
         let p = pool().await;
         // Boards: the same clash handled twice (the first pass failed after the copy).
@@ -1065,6 +1161,10 @@ mod tests {
         board_copy(&p, "b", "phone1", "3").await.unwrap();
         board_copy(&p, "b", "phone1", "3").await.unwrap();
         assert_eq!(ids(&p, "SELECT id FROM boards WHERE id != 'b'").await.len(), 1);
+        // Drawn on again before the retry: that goes into a copy too, not only what the first one holds.
+        sqlx::query("UPDATE boards SET items = '[\"more\"]', updated_at = 6 WHERE id = 'b'").execute(&p).await.unwrap();
+        board_copy(&p, "b", "phone1", "3").await.unwrap();
+        assert_eq!(ids(&p, "SELECT items FROM boards WHERE id != 'b'").await, vec!["[\"more\"]", "[\"phone\"]"]);
         // Chats: same again, and the second pass still resets the chat.
         chat(&p, "k", 1).await;
         msg(&p, "m0", "k", 1).await;

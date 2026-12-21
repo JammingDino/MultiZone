@@ -19,3 +19,30 @@ test("the build puts the changes in, and the stylesheet skips what they mark", (
   assert.match(at("vite.config.ts"), /patchTrellis\(/);
   assert.match(at("src/styles.css"), /\[data-behind\] > \[data-trellis-part="content"\][^{]*\{\s*content-visibility: hidden/);
 });
+
+// The two lines of maths Maximize runs on, taken out of the changed Trellis as the app gets it.
+const zoom = (() => {
+  const out = patchTrellis(read("dist/index.js"));
+  const from = out.indexOf("var mzHeld"), to = out.indexOf("var RectSpring");
+  return new Function(`${out.slice(from, to)}; return { mzSpring, mzHeld, mzOnce };`)();
+})();
+
+test("maximizing moves the same at any screen rate, never overshoots, and turns round without a jump", () => {
+  const run = (hz, ms, from = [0, 0], target = 1) => {
+    let [s, v] = from, top = 0;
+    for (let i = 0; i < Math.round((hz * ms) / 1000); i++) { [s, v] = zoom.mzSpring(s, v, target, 1 / hz); top = Math.max(top, s); }
+    return { s, v, top };
+  };
+  for (const ms of [50, 100, 200]) assert.ok(Math.abs(run(60, ms).s - run(240, ms).s) < 1e-9, `${ms} ms`);
+  assert.ok(run(240, 150).s > 0.9, "nearly there in 150 ms");
+  assert.ok(run(240, 400).s > 0.999 && run(240, 1000).top <= 1);
+  const half = run(240, 60), back = zoom.mzSpring(half.s, half.v, 0, 1 / 240);
+  assert.ok(back[0] > half.s && back[0] - half.s < 0.05, "it carries on a hair, then turns");
+  assert.ok(run(240, 600, [half.s, half.v], 0).s < 1e-3);
+});
+
+test("what is laid out once, held at its larger size, or laid out as it goes while a pane is maximized", () => {
+  const how = (tab) => (zoom.mzHeld.test(tab) ? "held" : zoom.mzOnce.test(tab) ? "once" : "live");
+  for (const [tab, want] of [["chat:1", "once"], ["@home", "once"], ["/a/b.md", "once"], ["C:\\a\\b.md", "once"], ["board:1", "held"], ["@ws:terminals", "held"], ["@ws:browser", "held"],
+    ["@ws:files", "live"], ["@sidebar", "live"], ["@settings", "live"], ["goal:1", "live"], ["plan:1", "live"], ["study:x", "live"]]) assert.equal(how(tab), want, tab);
+});

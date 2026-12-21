@@ -620,6 +620,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
         ref={containerRef}
       >
         <div
+          data-mz-column
           className={`mx-auto flex w-full flex-col gap-5 ${columnsMode ? "" : "max-w-3xl"}`}
           style={columnsMode ? { maxWidth: columnsMaxWidth } : undefined}
           ref={innerRef}
