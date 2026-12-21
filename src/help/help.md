@@ -37,7 +37,7 @@ An automation starts a run by itself: when a file lands in a folder, a webhook i
 A schedule runs a prompt in a zone at set times, for example a daily summary. Make one in Settings > Schedules (on a computer, or a phone connected to one). Runs show up as chats. They need the computer to be on.
 
 ## Local models
-Any server that speaks the OpenAI style API works: Ollama, LM Studio, oMLX and others. Add it in Settings > Providers with its address (for example http://localhost:11434/v1) and a key if it needs one. On a phone use the computer's network or Tailscale address, not localhost. Pictures go to a model as pictures when its own model list says it can see them; you can override this per model.
+Any server that speaks the OpenAI style API works: Ollama, LM Studio, oMLX and others. The first screen finds the ones running on your computer by itself, and Settings > Connections finds them later. For one on another computer, add it in Settings > Providers with its address (for example http://localhost:11434/v1) and a key if it needs one. On a phone use the computer's network or Tailscale address, not localhost. Pictures go to a model as pictures when its own model list says it can see them; you can override this per model.
 
 ## Import
 Bring your history in from ChatGPT, Claude.ai, Claude Code and Codex exports: Settings > Data > Import chats. Chats arrive as normal chats you can search and continue. You can also import a zone file or a whole settings export from the same page.
