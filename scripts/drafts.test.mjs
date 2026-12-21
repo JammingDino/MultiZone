@@ -67,9 +67,14 @@ test("a deleted or locked chat keeps no draft; the new-chat screen's stays", asy
   for (const id of ["gone", "here", "home"]) keepDraft(id, "words");
   await later();
   keepDraft("gone2", "words"); // still waiting
-  pruneDrafts((id) => id === "here");
+  pruneDrafts((id) => id.startsWith("gone"));
   await later();
   assert.deepEqual([...disk.keys()].sort(), ["ui.draft.here", "ui.draft.home"]);
+});
+
+test("switching computers keeps what was typed in the other one's chats", () => {
+  // The list of chats is the open computer's: one that is not in it was never deleted, only one that was in it before.
+  assert.match(readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8"), /pruneDrafts\(\(id\) => deleted\.has\(id\) \|\| !!lockRoot\(chats, id\)\)/);
 });
 
 test("an editor in Settings with a Save button keeps what was typed when Settings closes", () => {

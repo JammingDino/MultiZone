@@ -1570,7 +1570,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
-    pruneDrafts((id) => ids.has(id) && !lockRoot(chats, id));
+    pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));

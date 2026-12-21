@@ -49,11 +49,11 @@ export function watchDraft(id: string, changed: (was: string, now: string) => vo
 }
 
 /** Drop the drafts of chats that are gone or under a lock: what is typed there is not left readable. */
-export function pruneDrafts(keeps: (chatId: string) => boolean) {
+export function pruneDrafts(drop: (chatId: string) => boolean) {
   const ids = new Set([...waiting.keys(), ...unstored.keys()]);
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (k?.startsWith(PREFIX)) ids.add(k.slice(PREFIX.length));
   }
-  for (const id of ids) if (id !== "home" && !keeps(id)) keepDraft(id, "");
+  for (const id of ids) if (id !== "home" && drop(id)) keepDraft(id, "");
 }
