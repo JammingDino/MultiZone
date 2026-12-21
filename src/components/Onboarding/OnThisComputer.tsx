@@ -59,7 +59,7 @@ export function OnThisComputer({ here, busy, onStart, onKey }: {
 
   const again = (
     <button type="button" onClick={look} disabled={looking || busy}
-      className="flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 text-xs text-[var(--color-accent)] hover:underline disabled:opacity-60 disabled:hover:no-underline coarse:min-h-10">
+      className="-mr-1.5 flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 text-xs text-[var(--color-accent)] hover:underline disabled:opacity-60 disabled:hover:no-underline coarse:min-h-10">
       <RefreshCw size={12} className={looking ? "animate-spin motion-reduce:animate-none" : ""} /> {looking ? "Looking…" : "Look again"}
     </button>
   );
@@ -77,7 +77,7 @@ export function OnThisComputer({ here, busy, onStart, onKey }: {
           {ready.length > 1 && (
             <div>
               <OptionCards value={server.url} onChange={setPicked} options={ready.map((f) => [f.url, f.name, plural(f.models.length)] as const)} />
-              <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">{ready.length === 2 ? "Both are" : "All are"} connected. You start with the one you pick.</p>
+              <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">{ready.length === 2 ? "Both" : "All of them"} get connected. You start with the one you pick.</p>
             </div>
           )}
           <label className="block">
@@ -97,7 +97,7 @@ export function OnThisComputer({ here, busy, onStart, onKey }: {
             <span>
               {!found ? "Looking for models on this computer…"
                 : stuck.length ? "A model server is running here, but it needs one more thing."
-                : "No model server is running on this computer. Start Ollama or LM Studio and it shows up here, or use one of these."}
+                : "No model server is running here. Start Ollama or LM Studio and it shows up, or use one of these."}
             </span>
           </p>
           {found && again}

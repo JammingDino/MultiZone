@@ -296,12 +296,12 @@ export function Onboarding() {
         )}
 
         {(formOpen || isPhoneApp() || step === "model") && <>
-        {/* Step indicator */}
-        <div className="mb-5 flex items-center gap-2 text-xs">
+        {/* Step indicator: a computer rarely sees the second step, so there it shows only once it is reached. */}
+        {(isPhoneApp() || step === "model") && <div className="mb-5 flex items-center gap-2 text-xs">
           <StepDot active={step === "provider"} done={step === "model"} icon={<Server size={12} />} label="Provider" />
           <div className="h-px flex-1 bg-[var(--color-border)]" />
           <StepDot active={step === "model"} done={false} icon={<Sparkles size={12} />} label="Model" />
-        </div>
+        </div>}
 
         {step === "provider" ? (
           <div className="flex flex-col gap-3" onChange={() => setOpened(true)} onClick={() => setOpened(true)}>
