@@ -911,7 +911,7 @@ function ModeButton({ active, onClick, title, children }: { active: boolean; onC
       onClick={onClick}
       title={title}
       aria-pressed={active}
-      className={`px-1.5 py-0.5 coarse:min-h-11 coarse:min-w-11 ${
+      className={`px-1.5 py-0.5 coarse:flex coarse:items-center coarse:justify-center coarse:min-h-11 coarse:min-w-11 ${
         active ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
       }`}
     >
@@ -938,7 +938,7 @@ function Action({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`shrink-0 rounded p-0.5 coarse:min-h-11 coarse:min-w-11 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 disabled:hover:bg-transparent ${
+      className={`shrink-0 rounded p-0.5 coarse:flex coarse:items-center coarse:justify-center coarse:min-h-11 coarse:min-w-11 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 disabled:hover:bg-transparent ${
         accent ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       }`}
     >
