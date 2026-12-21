@@ -2656,6 +2656,16 @@ html.light [data-board-tab] {
 .mz-sheet-ready { background: color-mix(in srgb, #e0a33a 14%, transparent); }
 .mz-sheet-card { padding: 10px; border-radius: 12px; border: 1px solid var(--color-border); background: var(--color-panel); }
 .mz-sheet-empty { padding: 12px; color: var(--color-text-muted); }
+.mz-sheet-step { display: flex; flex-direction: column; gap: 6px; }
+.mz-sheet-step p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mz-sheet-step i { font-style: normal; font-size: 12px; color: var(--color-text-muted); }
+.mz-sheet-step[data-state="working"] { border-color: #2fb5a8; }
+.mz-sheet-step[data-state="failed"] { border-color: #e0a33a; }
+.mz-sheet-step[data-state="waiting"] { border-color: var(--color-accent); }
+.mz-sheet-step textarea, .mz-sheet-step select { width: 100%; min-height: 44px; padding: 8px; border-radius: 8px; border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text); font: inherit; }
+.mz-sheet-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mz-sheet-actions button { min-height: 44px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--color-border); font-weight: 600; color: var(--color-text); }
+.mz-sheet-actions button:disabled { opacity: .5; }
 .mz-sheet-open { margin-top: 8px; border-radius: 12px; border: 1px solid var(--color-border); font-weight: 600; }
 .mz-sheet-body .mz-gc-row[data-state="done"] .mz-gc-dot { background: var(--color-text-muted); opacity: 0.5; }
 .mz-empty-fill { position: absolute; left: 0; top: 0; text-align: center; font-size: 14px; line-height: 28px; color: var(--color-text-muted); }

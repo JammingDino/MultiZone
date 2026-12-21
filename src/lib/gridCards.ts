@@ -1,4 +1,4 @@
-import type { BoardChat, BoardItem, BoardWidget, Trigger, TriggerRun, UsageDay, WidgetFilter } from "./types";
+import type { BoardChat, BoardItem, BoardWidget, Trigger, TriggerRun, TriggerStep, UsageDay, WidgetFilter } from "./types";
 import { bounds } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
@@ -473,6 +473,14 @@ export function autoNodes(t: Pick<Trigger, "kind" | "config" | "prompt" | "zoneI
     else out.push({ key: `s${n}`, kind: "run", step: n, i, title: `Step ${n}`, body: st.prompt, zoneId: st.zoneId ?? t.zoneId });
   });
   return out;
+}
+
+/** Automation `t` with node `n`'s words (and zone, for a step that runs) changed: the pieces of a write that the frame's own Change saves. */
+export function withNodeText(t: Pick<Trigger, "prompt" | "zoneId" | "steps">, n: Pick<AutoNode, "i" | "kind">, text: string, zoneId: string | null): { prompt: string; zoneId: string | null; steps: TriggerStep[] } {
+  if (n.i < 0) return { prompt: text, zoneId: zoneId || t.zoneId, steps: t.steps };
+  const steps = [...t.steps], st = steps[n.i]!;
+  steps[n.i] = n.kind === "ok" ? { ...st, message: text } as TriggerStep : { ...st, type: "run", prompt: text, zoneId: zoneId || null } as TriggerStep;
+  return { prompt: t.prompt, zoneId: t.zoneId, steps };
 }
 
 const NODE_W: Record<AutoNodeKind, number> = { on: 260, run: 260, ok: 260, if: 260 };

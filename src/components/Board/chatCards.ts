@@ -196,27 +196,27 @@ function weekFor(goal: string): WeekSummary | null {
 
 // ── Automations on boards (step 8): every automation, read once for all boards, and each shown one's last runs ──
 const autos: { list: Trigger[] | null; runs: Map<string, TriggerRun[]> } = { list: null, runs: new Map() };
-const autoWatch = new Set<() => void>();
+export const autoWatch = new Set<() => void>();
 /** Goes up whenever an automation shown on a board (or one of its runs) changes: the frames are drawn again. */
 let autoVer = 0;
 let autoOff: Promise<() => void> | null = null, autoSoon = 0;
-function readAutos(ids: string[]) {
+export function readAutos(ids: string[]) {
   void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => {}).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
 /** Automation `id` as last read (null while it is first read, or if it is gone), with its last runs, newest first. */
-function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
+export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
   autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => readAutos([...autos.runs.keys()]), 150); }); // a burst of changes reads once
   if (!autos.runs.has(id)) { autos.runs.set(id, []); readAutos([id]); }
   const t = autos.list?.find((x) => x.id === id) ?? null;
   return { t, gone: !!autos.list && !t, runs: autos.runs.get(id) ?? [] };
 }
 /** The automation as a write to it: the same, so a change on the board changes only what it names. */
-const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled,
+export const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled,
   maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
 /** A node's state as a card's colour: working teal, done grey, failed amber, waiting for you amber. */
 const AUTO_TONE: Record<AutoState, CardState> = { idle: "idle", working: "working", done: "finished", skipped: "finished", failed: "failed", waiting: "needs" };
-const RUN_WORD: Record<string, string> = { running: "Running", waiting: "Waiting for you", done: "Done", failed: "Failed", rejected: "Turned down", skipped: "Skipped", stopped: "Stopped" };
+export const RUN_WORD: Record<string, string> = { running: "Running", waiting: "Waiting for you", done: "Done", failed: "Failed", rejected: "Turned down", skipped: "Skipped", stopped: "Stopped" };
 
 // ── Today's spend (step 7), read once for every board that shows it and again a moment after a chat stops writing ──
 let spend: { day: string; v: ReturnType<typeof spendToday> | null; asked: boolean; stale: boolean } | null = null;
