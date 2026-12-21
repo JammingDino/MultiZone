@@ -50,6 +50,8 @@ Nothing here changes until you say.
 | # | Question | Claude suggests |
 |---|---|---|
 | Q21 | Goals learning (phase 4): time and cost estimates per task from past tasks, a weekly summary (Goals page, phone, board widget) and goal templates. Okay the 7 decisions? (docs/designs/goals-p4-learning.md, "Decisions for you"). Built on 20 Dec with these suggestions while you were away (T105, T108-T110); any can still change | Yes to all 7 as recommended: ranges only after 3 similar tasks, a summary built from numbers only, a Monday 8:00 phone notice, a warning when the cost is likely over the cap, 5 built-in templates. About 21 worker hours, 8% of a week |
+| Q22 | If you reload after an answer fails, the red card and its Retry button are gone and your message just sits unanswered. Keep them after a reload? | Yes: keep the card until you retry or send something else |
+| Q23 | With a chat open, its approval shows twice: in the bar at the top and in the chat, each with its own Approve and Deny. Show it once? | Yes: only in the chat while you're looking at it, the bar for every other chat |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
