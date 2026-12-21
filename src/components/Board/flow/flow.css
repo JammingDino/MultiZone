@@ -285,7 +285,8 @@
 .fe-typed { padding: 4px 8px 8px; } .fe-typed .fe-in { width: 100%; } .fe-typed textarea.fe-in { padding: 6px 8px; resize: vertical; }
 .fe-hook { overflow-wrap: anywhere; user-select: text; font-family: var(--font-mono, monospace); }
 .fe-linkish { display: inline-flex; align-items: center; gap: 4px; color: var(--color-accent-ink); font-size: 12px; font-weight: 550; } .fe-linkish:hover { text-decoration: underline; }
-.fe-result[data-bare] { padding: 6px 0 0; margin-top: 2px; background: none; border-top: 1px solid color-mix(in srgb, var(--gc-edge) 60%, transparent); border-radius: 0; }
+.fe-result[data-bare]:empty { display: none; }
+.fe-result[data-bare] { gap: 0; padding: 6px 0 0; margin-top: 2px; background: none; border-top: 1px solid color-mix(in srgb, var(--gc-edge) 60%, transparent); border-radius: 0; }
 .fe-result[data-bare] .fe-io:has(.fe-peek) > summary { color: var(--gc-text); font-size: 12.5px; } .fe-result[data-bare] .fe-peek { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .fe-result[data-bare] .fe-io[open]:has(.fe-peek) > summary { color: var(--color-text-muted); }
 
@@ -293,6 +294,7 @@
 .fe-menu .fe-btn.fe-main:hover { background: var(--color-accent-fill-hover); }
 
 /* ── Steps, on a phone ── */
+.fe-phone { --goal-ink: var(--color-text); --goal-lit: var(--color-accent); --goal-amber: var(--mz-needs); } /* the last runs' dots, which a frame on the board colours itself */
 .mz-sheet-body:has(> .fe-phone) { padding: 0; overflow: hidden; }
 .fe-phone { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .fe-phone .fe-bar { position: static; container-type: normal; padding: 2px 10px 4px; border-bottom: 1px solid var(--color-border); }

@@ -41,7 +41,7 @@ function Row({ s, x, last, held, press, reveal }: { s: Step; x: number; last: bo
         <div className="fe-rhead">{open && s.kind !== "on" ? <input className="fe-name" type="text" aria-label="Name" placeholder={name} value={s.name} onChange={(e) => F.setStep(s.id, { name: e.target.value }, "name")} /> : <b>{name}</b>}<Chip d={d} />{s.kind === "run" && !open && <span className="fe-mv" data-move title="Drag to another place" aria-hidden><GripVertical size={15} /></span>}</div>
         {open ? <div className="fe-body"><StepEditor s={s} /></div> : <>
           {s.check && s.kind !== "split" && <p className="fe-cond"><b>Only if</b> {checkWords(f, s)}</p>}
-          <p className="fe-text">{s.kind === "run" ? <Pills text={s.prompt || "Nothing to do yet"} at={s.id} /> : sayStep(f, s)}</p>
+          {!(s.kind === "ask" && d?.asks) && <p className="fe-text">{s.kind === "run" ? <Pills text={s.prompt || "Nothing to do yet"} at={s.id} /> : sayStep(f, s)}</p>}
           {loose && <p className="fe-cond">Nothing leads here yet: open it to see how</p>}
           <Badges s={{ ...s, check: null }} />
           {s.kind !== "on" && <Result id={s.id} bare />}
