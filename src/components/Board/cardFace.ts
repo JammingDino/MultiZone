@@ -14,7 +14,7 @@ const CHIP_ICON: Partial<Record<CardState, string>> = {
   failed: '<path d="M8 2.6 14 13H2zM8 6.6v3M8 11.3v.1"/>', locked: '<path d="M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5"/>',
 };
 /** Puts state `state` and its word on chip `e`. */
-function drawChip(e: HTMLElement, state: CardState, word: string) {
+export function drawChip(e: HTMLElement, state: CardState, word: string) {
   const sig = `${state}|${word}`;
   if (e.dataset.sig === sig) return;
   e.dataset.sig = sig;

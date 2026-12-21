@@ -20,10 +20,10 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
-import { AUTO_HEAD, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, charsFor, finishedStatus, goalLayout, goalLines, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
+import { AUTO_HEAD, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { paletteOf, wearTheme } from "@/lib/gridTheme";
 import { reuseRows } from "@/lib/byId";
-import { drawFace, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Face, type WidgetFace } from "./cardFace";
+import { drawChip, drawFace, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Face, type WidgetFace } from "./cardFace";
 import { threadIn } from "./CardThread";
 import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -113,6 +113,8 @@ const BEAT_MS = 100;
 /** How many cards hold their chat's own messages at once. More than this in sight at reading size (a 4K screen of small cards):
  * the rest show their name, state and last words until there is room. */
 const MAX_THREADS = 40;
+/** How often a second the writing chats close up are drawn, all of them together: past four at once they take turns, so eight cost what four do. */
+const THREAD_DRAWS = 16;
 const SEEN_KEY = "multizone.grid.seen";
 let seen: Record<string, number> | null = null;
 const seenOf = (): Record<string, number> => { if (!seen) { try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") ?? {}; } catch { seen = {}; } } return seen!; };
@@ -1509,7 +1511,9 @@ export class ChatCards {
     } else if (still) {
       // New words: one card a frame, each at most `gridCardUpdatesPerSecond` times a second.
       const every = 1000 / Math.max(1, Math.min(60, useApp.getState().appSettings.gridCardUpdatesPerSecond ?? 4));
-      let next = Infinity;
+      let next = Infinity, writing = 0;
+      for (const c of this.cards.values()) if (c.thread && c.wasWorking && c.lv === 2) writing++;
+      const everyThread = Math.max(every, (1000 * writing) / THREAD_DRAWS);
       if (this.wDirty) { // the widgets, all at once, at most as often as a card
         const due = this.wAt + every;
         if (due <= t) { this.wDirty = false; this.wAt = t; for (const w of this.widgets.values()) if (w.lv >= 0) this.drawWidget(w); }
@@ -1517,7 +1521,7 @@ export class ChatCards {
       }
       for (const c of this.dirty) {
         if (c.lv < 0 || !c.L) { this.dirty.delete(c); continue; } // drawn when it is laid out
-        const due = c.at + every;
+        const due = c.at + (c.thread && c.wasWorking && c.lv === 2 ? everyThread : every);
         if (due <= t) { this.draw(c); next = 0; break; }
         next = Math.min(next, due);
       }
@@ -1547,6 +1551,7 @@ export class ChatCards {
     if (this.camera?.l.key === key) this.stopCamera();
     let l = this.live.find((x) => x.key === key);
     if (!l) l = c ? this.makeLive(key, c.it.chat, undefined, c.title.textContent || "Chat", c.chip.textContent || "", c.state) : this.makeLive(key, w!.it.chat ?? "", w!.it.tab, w!.title.textContent || "Window", w!.sub.textContent || "", "idle");
+    if (c) l.el.querySelector<HTMLElement>(".mz-gc-dot")!.style.background = c.dot.style.background;
     this.live = [l, ...this.live.filter((x) => x !== l)];
     for (const old of this.live.slice(this.maxLive())) this.dropLive(old);
     this.setIn(l);
@@ -1616,7 +1621,7 @@ export class ChatCards {
       h.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.opts.wheel?.(e); } }, { passive: false });
       for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) h.addEventListener(t, this.twoFingers, { passive: false });
     }
-    const e = el("div", "mz-gc-live"), head = el("div", "mz-gc-live-head"), dot = el("span", "mz-gc-dot"), title = el("span", "mz-gc-title"), word = el("span", "mz-gc-live-word");
+    const e = el("div", "mz-gc-live"), head = el("div", "mz-gc-live-head"), dot = el("span", "mz-gc-dot"), title = el("span", "mz-gc-title"), word = el("span", tab ? "mz-gc-live-word" : "mz-gc-chip");
     const btn = (label: string, svg: string, run: () => void) => {
       const b = el("button", "mz-gc-open"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label); b.innerHTML = svg;
       b.addEventListener("click", (ev) => { ev.stopPropagation(); run(); });
@@ -1639,7 +1644,8 @@ export class ChatCards {
 
   private headLive(l: Live, title: string, word: string, state: string) {
     if (l.title.textContent !== title) { l.title.textContent = title; l.el.setAttribute("aria-label", l.tab ? `Window: ${title}` : `Chat: ${title}`); }
-    if (l.word.textContent !== word) l.word.textContent = word;
+    if (!l.tab) drawChip(l.word, state as CardState, chipWord(state as CardState, word)); // the still card's own strip: nothing jumps as you go in
+    else if (l.word.textContent !== word) l.word.textContent = word;
     if (l.state !== state) {
       l.state = state; l.el.dataset.state = l.el.dataset.tone = state;
     }
