@@ -85,6 +85,10 @@ export function ApprovalQueue() {
     return () => { window.clearInterval(t); window.removeEventListener("resize", look); };
   }, [all]);
 
+  // An answer given in a chat shows here at once, rather than at the next poll (else the bar flashes the stale row once the chat's card is gone).
+  const asked = useApp((s) => Object.entries(s.pendingApprovalByChat).map(([c, l]) => `${c}:${l?.length ?? 0}`).join());
+  useEffect(() => { void refresh(); }, [asked, refresh]);
+
   usePoll(refresh, all.length ? POLL_MS : BACKSTOP_MS, anyLive || all.length > 0);
 
   // The stream is what makes the first appearance immediate rather than up to
