@@ -363,9 +363,10 @@ export function reviewWord(kind: ReviewKind, n = 1): string {
  * Where review cards go: each group (the same `of`, in order) a column beside what it belongs to, on its right, else its
  * left, under it or over it, never on anything else on the board (`blocks`: every item's box; what `of` itself lies in, a
  * frame or ink round it, doesn't count) nor on another group's column. Where a side is taken it goes on past what is there,
- * and the side that keeps it nearest wins. Answers a box for each, in the order given.
+ * and the side that keeps it nearest wins. Answers a box for each, in the order given. A group whose boxes in `prev` still
+ * stand free keeps them: a card moves only when something now really lies on its place.
  */
-export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box[]): Box[] {
+export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box[], prev: (Box | undefined)[] = []): Box[] {
   const out: Box[] = new Array(wants.length), cols: Box[] = [];
   const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   const groups = new Map<Box, number[]>();
@@ -373,6 +374,11 @@ export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box
   for (const [of, idx] of groups) {
     const W = Math.max(...idx.map((i) => REVIEW_SIZE[wants[i]!.kind][0])), H = idx.reduce((s, i) => s + REVIEW_SIZE[wants[i]!.kind][1], 0) + RGAP * (idx.length - 1);
     const taken = [...blocks.filter((b) => !(b.x <= of.x && b.y <= of.y && b.x + b.w >= of.x + of.w && b.y + b.h >= of.y + of.h)), ...cols];
+    const old = idx.map((i) => prev[i]), at = old[0];
+    let ny = at?.y ?? 0;
+    if (at && old.every((o, k) => { const [w, h] = REVIEW_SIZE[wants[idx[k]!]!.kind], ok = o && o.x === at.x && o.y === ny && o.w === w && o.h === h; ny += h + RGAP; return ok; }) && !taken.some((t) => hits({ x: at.x, y: at.y, w: W, h: H }, t))) {
+      cols.push({ x: at.x, y: at.y, w: W, h: H }); idx.forEach((i, k) => { out[i] = old[k]!; }); continue;
+    }
     const sides = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).map(([dx, dy]) => {
       const c = { x: dx > 0 ? of.x + of.w + RGAP : dx < 0 ? of.x - RGAP - W : of.x, y: dy > 0 ? of.y + of.h + RGAP : dy < 0 ? of.y - RGAP - H : of.y, w: W, h: H }, x0 = c.x, y0 = c.y;
       for (let b; (b = taken.find((t) => hits(c, t))); ) { // each step goes past one of them, so it ends

@@ -23,3 +23,6 @@ export function settledIsDone<T>(p: Promise<T>): Promise<T | undefined> {
     throw e;
   });
 }
+
+/** A read that failed: only a real "not found" means the thing is gone; anything else (a dropped link, a busy app) is "couldn't load". */
+export const isNotFound = (e: unknown) => (e instanceof Error ? e.message : String(e)).startsWith("not found");

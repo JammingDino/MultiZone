@@ -21,6 +21,7 @@
 import { useApp, type StreamingState } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
+import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
 import { AUTO_HEAD, ChatReads, askReach, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
@@ -77,7 +78,7 @@ interface AutoEl { key: string; it: BoardAuto; z: number; el: HTMLDivElement; L:
 /** A review card (step 5): what waits for your yes, beside the chat card or goal frame it belongs to (`of`), at `x, y, w, h`
  * on the board. Nothing of it is stored; it goes when it is answered. Drawn (`on`) only near the view and big enough on screen
  * to read; its body then holds the chat's own buttons (put in by the board through a portal). */
-interface Rev extends Box { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; on: boolean }
+interface Rev extends Box { ofAt: string; key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; on: boolean }
 /** A review card big enough to answer on: the board puts the chat's own approval, question, review queue or goal card into `body`. */
 export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; body: HTMLDivElement }
 /** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`. */
@@ -194,7 +195,7 @@ export function restage(chat: string) {
 }
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
-const goals = new Map<string, { g: GoalDetail | null; gone: boolean; asked: boolean }>();
+const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean }>();
 const goalWatch = new Set<() => void>();
 /** Goes up whenever a goal shown on a board changes: the frames' cards are laid out again. */
 let goalVer = 0;
@@ -205,11 +206,16 @@ function readGoal(id: string) {
   goals.set(id, e);
   if (e.asked) return;
   e.asked = true;
-  api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, () => { goals.set(id, { g: e.g, gone: !e.g, asked: false }); })
+  api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, (x) => {
+    const gone = isNotFound(x);
+    goals.set(id, { g: gone ? null : e.g, gone, failed: !gone && !e.g, asked: false });
+    // Couldn't read it: try again by itself, or, with no board open, when one next shows it.
+    if (!gone && !goalSoon.has(id)) goalSoon.set(id, window.setTimeout(() => { goalSoon.delete(id); if (goalWatch.size) readGoal(id); else goals.delete(id); }, 4000));
+  })
     .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
 }
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
-function goalFor(id: string): { g: GoalDetail | null; gone: boolean } {
+function goalFor(id: string): { g: GoalDetail | null; gone: boolean; failed?: boolean } {
   goalOff ??= api.onGoalsChanged((e) => {
     if (!goals.has(e.id) || goalSoon.has(e.id)) return;
     goalSoon.set(e.id, window.setTimeout(() => { goalSoon.delete(e.id); readGoal(e.id); }, 150)); // a burst of changes reads it once
@@ -379,6 +385,10 @@ export class ChatCards {
     const onSpend = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
     spendWatch.add(onSpend);
     this.unsub.push(() => spendWatch.delete(onSpend));
+    const press = (ev: Event) => { this.down = ev.type === "pointerdown"; if (!this.down && this.revWait) release(); };
+    const release = () => { if (!this.revWait) return; this.revWait = false; this.revSig = ""; this.changed(); };
+    window.addEventListener("pointerdown", press, true); window.addEventListener("pointerup", press, true); window.addEventListener("pointercancel", press, true); window.addEventListener("focusout", release, true);
+    this.unsub.push(() => { for (const t of ["pointerdown", "pointerup", "pointercancel"]) window.removeEventListener(t, press, true); window.removeEventListener("focusout", release, true); });
     const onStaged = () => { this.revSig = ""; this.changed(); };
     stagedWatch.add(onStaged);
     this.unsub.push(() => stagedWatch.delete(onStaged));
@@ -682,6 +692,7 @@ export class ChatCards {
     t.sw = sw; t.sh = sh;
     t.el.dataset.room = sw < (COARSE.matches ? 64 : 56) || sh < (COARSE.matches ? 38 : 34) ? "0" : sh < 62 ? "1" : "2"; // far out: only its state's mark; its name in a line; in two
     t.el.dataset.slim = sw < 165 ? "1" : "";
+    t.el.dataset.tight = sw < (COARSE.matches ? 112 : 96) ? "1" : ""; // its chip's word ("Needs you") would be cut: the mark alone, the word kept for a screen reader
     if (lv !== t.lv) { t.lv = lv; t.el.dataset.lv = String(lv); t.want = true; }
     if (t.want || bigger) this.draw(t);
     this.probe.changed = true; this.probe.layouts++;
@@ -742,11 +753,12 @@ export class ChatCards {
   private revs = new Map<string, Rev>();
   private revSig = "";
   private revHeld = false;
+  private down = false; private revWait = false;
 
   /** What waits for your yes now, as review cards beside what it belongs to. Cheap when nothing of it changed. */
   private syncReviews() {
     const s = useApp.getState(), byId = new Map(s.chats.map((c) => [c.id, c])), mine = new Set<string>();
-    const wants: Omit<Rev, "el" | "title" | "word" | "body" | "L" | "on" | keyof Box>[] = [];
+    const wants: Omit<Rev, "ofAt" | "el" | "title" | "word" | "body" | "L" | "on" | keyof Box>[] = [];
     const titles = new Map<string, string>();
     for (const c of this.cards.values()) {
       const chat = c.it.chat;
@@ -768,12 +780,20 @@ export class ChatCards {
     const sig = wants.map((w) => `${w.key}/${w.n}/${w.of.x},${w.of.y},${w.of.w},${w.of.h}/${nameOf(w)}/${w.card ? `${w.card.rating}${w.card.ticked}${w.card.comment}` : ""}`).join("|");
     if (sig === this.revSig) return;
     this.revSig = sig;
-    const boxes = reviewPlaces(wants, wants.length ? (this.items ?? []).map((it) => { const [x, y, x1, y1] = bounds(it); return { x, y, w: x1 - x, h: y1 - y }; }) : []), keep = new Set<string>();
+    const ofAt = (w: (typeof wants)[number]) => `${w.of.x},${w.of.y},${w.of.w},${w.of.h}`;
+    const was = wants.map((w) => { const r = this.revs.get(w.key); return r && r.ofAt === ofAt(w) ? r : undefined; }), keep = new Set<string>();
+    // While someone is drawing, or typing in one, the cards that are up hold their places even if something now lies there
+    // (what is answered still goes, what is new still comes); they are placed again when that stops.
+    const held = this.down || [...this.revs.values()].some((r) => r.el.contains(document.activeElement)) ? was : [];
+    this.revWait = held.some(Boolean);
+    const free = wants.map((_, i) => i).filter((i) => !held[i]), boxes: Box[] = wants.map((_, i) => held[i]!);
+    const blocks = wants.length ? (this.items ?? []).map((it) => { const [x, y, x1, y1] = bounds(it); return { x, y, w: x1 - x, h: y1 - y }; }) : [];
+    reviewPlaces(free.map((i) => wants[i]!), [...blocks, ...held.filter((r) => r !== undefined)], free.map((i) => was[i])).forEach((b, k) => { boxes[free[k]!] = b; });
     wants.forEach((w, i) => {
       keep.add(w.key);
       const r = this.revs.get(w.key) ?? this.makeRev(w.key, w.kind, w.chat, w.goal);
       this.revs.set(w.key, r);
-      Object.assign(r, { n: w.n, card: w.card, of: w.of }, boxes[i]);
+      Object.assign(r, { n: w.n, card: w.card, of: w.of, ofAt: ofAt(w) }, boxes[i]);
       const title = nameOf(w), word = reviewWord(w.kind, w.n);
       if (r.title.textContent !== title) r.title.textContent = title;
       if (r.word.textContent !== word) { r.word.textContent = word; }
@@ -796,7 +816,7 @@ export class ChatCards {
     e.dataset.kind = kind; e.dataset.tone = "needs";
     e.style.display = "none"; // until it is placed near the view
     e.setAttribute("role", "region");
-    const r: Rev = { key, kind, chat, goal, card: null, of: null as unknown as BoardItem & Box, n: 0, x: 0, y: 0, w: 0, h: 0, el: e, title, word, body, L: null, on: false };
+    const r: Rev = { ofAt: "", key, kind, chat, goal, card: null, of: null as unknown as BoardItem & Box, n: 0, x: 0, y: 0, w: 0, h: 0, el: e, title, word, body, L: null, on: false };
     // The wheel scrolls what it is over if that can scroll that way, else moves the board; with Ctrl it zooms the board.
     e.addEventListener("wheel", (ev) => { if (ev.ctrlKey || ev.metaKey || !scrolls(ev.target, e, ev.deltaY)) { ev.preventDefault(); this.opts.wheel?.(ev); } }, { passive: false });
     for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) e.addEventListener(t, this.twoFingers, { passive: false });
@@ -946,7 +966,7 @@ export class ChatCards {
   }
 
   private drawGoal(ge: GoalEl, z: number) {
-    const f = ge.it, { g, gone } = goalFor(f.goal), e = ge.el;
+    const f = ge.it, { g, gone, failed } = goalFor(f.goal), e = ge.el;
     e.replaceChildren();
     const hh = GOAL_HEAD * z, fs = Math.max(smallest(), Math.min(24, hh * 0.3));
     const head = el("div", "mz-goal-head");
@@ -958,7 +978,7 @@ export class ChatCards {
     head.append(flag, title);
     e.setAttribute("aria-label", `Goal: ${title.textContent}`);
     if (!g) {
-      head.append(el("span", "mz-goal-meta", gone ? (this.away ? "On your computer" : "This goal was deleted") : "Reading the goal…"));
+      head.append(el("span", "mz-goal-meta", gone ? (this.away ? "On your computer" : "This goal was deleted") : failed ? "Couldn't load this goal" : "Reading the goal…"));
       e.append(head);
       return;
     }
@@ -1288,9 +1308,9 @@ export class ChatCards {
         lines = weekLines(v);
       }
     } else if (kind === "goal") {
-      const { g, gone } = f.goal ? goalFor(f.goal) : { g: null, gone: true };
+      const { g, gone, failed } = f.goal ? goalFor(f.goal) : { g: null, gone: true, failed: false };
       names.goal = g?.title ?? (gone ? "A goal" : "");
-      if (!g) empty = gone ? (f.goal ? "This goal was deleted" : "No goal picked") : "Reading the goal…";
+      if (!g) empty = gone ? (f.goal ? "This goal was deleted" : "No goal picked") : failed ? "Couldn't load this goal" : "Reading the goal…";
       else {
         const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.items.filter((i) => i.status === "working").length;
         steps = { done: inn, working: g.status === "running" ? working : 0, of: n };

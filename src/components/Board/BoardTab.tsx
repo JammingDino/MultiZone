@@ -3524,7 +3524,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const barOn = barMode === "always" || (barMode === "touch" && (coarse || narrow));
   const divider = <span className="mx-1 h-5 w-px bg-[var(--color-border)]" aria-hidden />;
   // Every bar's button is one cell (`.mz-board-bar`), so a bar's height, and where the things over it start, follow from that.
-  const cell = coarse ? 40 : 28, barH = cell + 10, EDGE = 8;
+  const cell = coarse ? 44 : 28, barH = cell + 10, EDGE = 8;
   // ── The original's chrome: a tool rail on the left, a style panel on the right, a zoom bar bottom left ──
   const railCls = (on: boolean) => `relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-100 ${on ? "mz-ink-on" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
@@ -4059,7 +4059,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className="pointer-events-none absolute inset-x-2 z-30 flex flex-col gap-1.5" style={{ bottom: stripOn ? "calc(min(34%, 220px) + 1rem)" : EDGE, visibility: addOpen && addMode === "sheet" ? "hidden" : undefined }}> {/* the Add sheet covers them: not to be tabbed to */}
         {bottomOn && (
         <div className={`grid items-end ${compact ? "grid-cols-1 gap-1.5" : "grid-cols-[auto_minmax(0,1fr)] gap-3"}`}>
-        <div role="toolbar" aria-label="Zoom" className="mz-board-bar mz-ink-bare pointer-events-auto flex w-max items-center gap-0.5 text-xs">
+        <div role="toolbar" aria-label="Zoom" className="mz-board-bar mz-ink-bare pointer-events-auto flex w-max max-w-full items-center gap-0.5 text-xs">
           <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => zoomMid(0.8)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus /></button>
           <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[3rem] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
           <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => zoomMid(1.25)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus /></button>
