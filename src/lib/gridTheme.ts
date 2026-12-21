@@ -95,12 +95,12 @@ export function lookColours(look: GridLook, p: GridPalette): LookColours {
   const card = look === "glance" ? p.panel : look === "colour" ? mix(p.panel, p.accent, 0.15) : p.bg;
   const row = (s: CardState) => (s === "needs" || s === "failed" || s === "working" ? mix(p.panel, gridTone(s, p).edge, 0.2) : mix(card, p.panel, 0.65)); // Colour: each chat's own row
   const node = mix(p.panel, p.accent, dark ? 0.24 : 0.04);
-  const under = (s: CardState) => (look === "colour" ? [card, node, row(s)] : look === "chat" ? [card, gridTone(s, p).fill] : [card]);
+  const under = (s: CardState) => (look === "colour" ? [card, node, row(s)] : look === "glance" ? [card] : [card, gridTone(s, p).fill]);
   const reads = (want: string, on: string[]) => { const c = accentInkOn(want, on); return on.every((b) => contrast(c, b) >= 4.5) ? c : p.text; };
   // An accent near the "needs you" amber (Ember, Paper, High contrast) fills nothing with itself, as on the chat cards: the filled cards stay for what needs you.
   const { fill, ink } = accentButton(work);
   const needs = dark ? { fill: ask.edge, ink: "#1b1303" } : accentButton(ask.edge); // on light, deep enough for white
-  return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, look === "colour" ? [card, node, row("idle")] : look === "chat" ? [card, ...STATES.map((s) => gridTone(s, p).fill)] : [card]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: needs.fill, onNeeds: needs.ink, node,
+  return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, look === "colour" ? [card, node, row("idle")] : look === "glance" ? [card] : [card, ...STATES.map((s) => gridTone(s, p).fill)]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: needs.fill, onNeeds: needs.ink, node,
     tint: look === "colour" ? p.accent : look === "glance" ? p.panel : p.bg, a: look === "colour" ? 0.11 : look === "glance" ? 0.62 : 0 };
 }
 
