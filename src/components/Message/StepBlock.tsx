@@ -605,11 +605,14 @@ export function AskUserCard({
   chatId,
   questions,
   questionId,
+  quiet = false,
 }: {
   chatId: string;
   questions: AskQuestion[];
   /** Set when the turn is paused on this question: answering resumes it, no new message. */
   questionId?: string;
+  /** Don't take the keys as it appears (a card on a board comes into sight as you move about). */
+  quiet?: boolean;
 }) {
   const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
   const [picks, setPicks] = useState<string[][]>(() => questions.map(() => []));
@@ -785,7 +788,7 @@ export function AskUserCard({
               placeholder={sent ? "Answer sent…" : opts.length ? "Or type your own answer…" : "Type your answer…"}
               disabled={sent || submitting || isStreaming}
               className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-50"
-              autoFocus
+              autoFocus={!quiet}
             />
             <MicButton
               dictation={dictation}

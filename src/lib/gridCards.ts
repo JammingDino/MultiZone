@@ -1,5 +1,5 @@
 import type { BoardChat, BoardItem, BoardWidget, Message, Trigger, TriggerRun, TriggerStep, UsageDay, WidgetFilter } from "./types";
-import { bounds } from "./board.ts";
+import { bounds, type View } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
@@ -13,6 +13,19 @@ export const CARD_RADIUS = 12;
 export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (screenW < 120 ? 0 : screenW < 280 || screenH < 150 ? 1 : 2);
 /** However far out, a card that needs you stays this tall on screen, and this wide. */
 export const NEEDS_MIN: [number, number] = [96, 40];
+/** How big on screen, at zoom `z`, waiting card `it` is drawn: that much at least, but only as far as halfway to the other waiting
+ * ones (`others`), so none lies on another's words. The same for both of a pair, whichever is asked for. */
+export function waitingSize(it: Box, others: Box[], z: number): [number, number] {
+  const big = (b: Box) => [Math.max(b.w * z, NEEDS_MIN[0]), Math.max(b.h * z, NEEDS_MIN[1])] as const, [bw, bh] = big(it);
+  let w = bw, h = bh;
+  for (const o of others) {
+    const [ow, oh] = big(o), dx = Math.abs(it.x + it.w / 2 - o.x - o.w / 2) * z, dy = Math.abs(it.y + it.h / 2 - o.y - o.h / 2) * z;
+    if (dx >= (bw + ow) / 2 || dy >= (bh + oh) / 2) continue;
+    const gx = dx - ((it.w + o.w) * z) / 2, gy = dy - ((it.h + o.h) * z) / 2; // the room between the two as they are
+    if (gx >= gy) w = Math.min(w, it.w * z + Math.max(0, gx - 2)); else h = Math.min(h, it.h * z + Math.max(0, gy - 2));
+  }
+  return [w, h];
+}
 
 /** The state behind a card's word, for a card given only its word (an export that includes the chats). */
 export function stateOfWord(word: string): CardState {
@@ -215,6 +228,12 @@ export function overCards(items: BoardItem[]): { items: number[]; cards: number[
   return { items: out, cards: out.length ? cards : [] };
 }
 
+type Box = { x: number; y: number; w: number; h: number };
+/** Whether box `it` is in sight in view `v` of a board `W` by `H`, or within `m` screens of it. */
+export const inSight = (it: Box, v: View, W: number, H: number, m = 0) => { const x = v.x + it.x * v.z, y = v.y + it.y * v.z; return x < W * (1 + m) && y < H * (1 + m) && x + it.w * v.z > -W * m && y + it.h * v.z > -H * m; };
+/** What was laid out for view `from`, as a picture in view `to`: moved by x, y and scaled by k. */
+export const through = (from: View, to: View) => { const k = to.z / from.z; return { x: to.x - from.x * k, y: to.y - from.y * k, k }; };
+
 /** What a chat card takes along when it is moved: what lies on it (after it, its middle inside), as a frame does. */
 export function onCards(items: BoardItem[], sel: number[]): number[] {
   const cs = sel.filter((i) => items[i]?.t === "chat");
@@ -245,7 +264,6 @@ export interface GoalFacts {
   leadChatId: string | null;
   items: { id: string; title: string; status: ItemStatus; chatId: string | null; attempts: number; spentUsd?: number; note?: string | null }[];
 }
-type Box = { x: number; y: number; w: number; h: number };
 export interface GoalSlot extends Box { id: string; i: number; chat: string; title: string; status: ItemStatus; above: boolean; attempts: number; spent: number; note: string; jx: number }
 export interface GoalShape { head: Box; lead: Box | null; trunkY: number; x0: number; end: [number, number]; slots: GoalSlot[] }
 
@@ -320,8 +338,16 @@ export function goalSize(n: number): [number, number] {
 export type ReviewKind = "approval" | "question" | "changes" | "goal";
 /** A review card's size on the board (board units): room for a short diff, the question's options, a goal card's rating. */
 export const REVIEW_SIZE: Record<ReviewKind, [number, number]> = { approval: [440, 340], question: [400, 300], changes: [460, 360], goal: [400, 320] };
-/** On screen at least this big, a review card holds the chat's own buttons; smaller, its name and what it waits for. */
+/** On screen at least this big, a review card is drawn, with the chat's own buttons; smaller, the chat's card (or the goal's band) says it waits. */
 export const REVIEW_READ: [number, number] = [280, 180];
+export const reviewReads = (r: Box, z: number) => r.w * z >= REVIEW_READ[0] && r.h * z >= REVIEW_READ[1];
+/** What "N need you" brings into view on a board `W` by `H`: card `c` with its review cards, or only the first of those where both
+ * would not leave it big enough to answer on. */
+export function askReach(c: Box, revs: Box[], W: number, H: number, pad = 48): Box {
+  const all = [c, ...revs], x = Math.min(...all.map((b) => b.x)), y = Math.min(...all.map((b) => b.y)), w = Math.max(...all.map((b) => b.x + b.w)) - x, h = Math.max(...all.map((b) => b.y + b.h)) - y;
+  const z = Math.min((W - 2 * pad) / w, (H - 2 * pad) / h);
+  return !revs.length || revs.every((r) => reviewReads(r, z)) ? { x, y, w, h } : revs[0]!;
+}
 const RGAP = 24;
 /** The word a review card says what it waits for with (colour is never the only sign). */
 export function reviewWord(kind: ReviewKind, n = 1): string {
@@ -335,8 +361,9 @@ export function reviewWord(kind: ReviewKind, n = 1): string {
 
 /**
  * Where review cards go: each group (the same `of`, in order) a column beside what it belongs to, on its right, else its
- * left, else under it, wherever it covers no other card or frame (`blocks`) nor another group's column; on the right when
- * every side is taken. Answers a box for each, in the order given.
+ * left, under it or over it, never on anything else on the board (`blocks`: every item's box; what `of` itself lies in, a
+ * frame or ink round it, doesn't count) nor on another group's column. Where a side is taken it goes on past what is there,
+ * and the side that keeps it nearest wins. Answers a box for each, in the order given.
  */
 export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box[]): Box[] {
   const out: Box[] = new Array(wants.length), cols: Box[] = [];
@@ -345,8 +372,15 @@ export function reviewPlaces(wants: { kind: ReviewKind; of: Box }[], blocks: Box
   wants.forEach((w, i) => { const g = groups.get(w.of); if (g) g.push(i); else groups.set(w.of, [i]); });
   for (const [of, idx] of groups) {
     const W = Math.max(...idx.map((i) => REVIEW_SIZE[wants[i]!.kind][0])), H = idx.reduce((s, i) => s + REVIEW_SIZE[wants[i]!.kind][1], 0) + RGAP * (idx.length - 1);
-    const sides: Box[] = [{ x: of.x + of.w + RGAP, y: of.y, w: W, h: H }, { x: of.x - RGAP - W, y: of.y, w: W, h: H }, { x: of.x, y: of.y + of.h + RGAP, w: W, h: H }];
-    const col = sides.find((c) => !blocks.some((b) => b !== of && hits(c, b)) && !cols.some((b) => hits(c, b))) ?? sides[0]!;
+    const taken = [...blocks.filter((b) => !(b.x <= of.x && b.y <= of.y && b.x + b.w >= of.x + of.w && b.y + b.h >= of.y + of.h)), ...cols];
+    const sides = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).map(([dx, dy]) => {
+      const c = { x: dx > 0 ? of.x + of.w + RGAP : dx < 0 ? of.x - RGAP - W : of.x, y: dy > 0 ? of.y + of.h + RGAP : dy < 0 ? of.y - RGAP - H : of.y, w: W, h: H }, x0 = c.x, y0 = c.y;
+      for (let b; (b = taken.find((t) => hits(c, t))); ) { // each step goes past one of them, so it ends
+        if (dx) c.x = dx > 0 ? b.x + b.w + RGAP : b.x - RGAP - W; else c.y = dy > 0 ? b.y + b.h + RGAP : b.y - RGAP - H;
+      }
+      return { c, far: Math.abs(c.x - x0) + Math.abs(c.y - y0) };
+    });
+    const col = sides.reduce((a, b) => (b.far < a.far ? b : a)).c;
     cols.push(col);
     let y = col.y;
     for (const i of idx) { const [w, h] = REVIEW_SIZE[wants[i]!.kind]; out[i] = { x: col.x, y, w, h }; y += h + RGAP; }

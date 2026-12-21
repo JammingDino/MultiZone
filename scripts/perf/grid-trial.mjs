@@ -248,7 +248,7 @@ async function open(capped, cpu = CPU) {
 /** Puts the cards in, or says why it couldn't: a silent failure would time the bare board. */
 const addCards = async (b) => { if (REAL) { for (let i = 0; i < 50 && !(await b.evaluate("document.querySelectorAll('.mz-gc').length")); i++) await sleep(100); if (await b.evaluate("document.querySelectorAll('.mz-gc').length") < Math.min(CFG.n, FRAMES ? 24 : CFG.n)) throw new Error("the board has " + (await b.evaluate("document.querySelectorAll('.mz-gc').length")) + " chat cards, not " + CFG.n);
   for (let i = 0; i < 100 && REVIEWS && (await b.evaluate("document.querySelectorAll('.mz-rc').length")) < REVIEWS; i++) await sleep(100);
-  if (REVIEWS) console.log("review cards", await b.evaluate("JSON.stringify([...document.querySelectorAll('.mz-rc')].map((e) => e.dataset.lv ?? '-'))"));
+  if (REVIEWS) console.log("review cards", await b.evaluate("JSON.stringify([...document.querySelectorAll('.mz-rc')].map((e) => e.style.display ? '-' : 'shown'))"));
   return; }
   const r = await b.cdp("Runtime.evaluate", { expression: CARDS }); if (r.exceptionDetails || !(await b.evaluate("!!window.__grid"))) throw new Error("the cards didn't go in: " + JSON.stringify(r.exceptionDetails?.exception?.description ?? r.exceptionDetails ?? "no __grid")); };
 const keys = (b) => async (k, code = k, modifiers = 0) => { const o = { key: k, code, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : undefined }; await b.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...o }); await b.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...o }); };

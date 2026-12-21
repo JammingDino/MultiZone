@@ -1604,6 +1604,7 @@ html.glass .mz-splash-tile {
   position: relative; display: block; flex: 1; min-height: 0; overflow: clip; color: var(--color-text);
   font: 12px/1.3 var(--font-family, "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); /* the page's own, not the card's */
 }
+.mz-gc-thread > .mz-gc-body { height: 100%; margin: 0; padding: 6px 12px 10px; font-size: 12px; } /* its last words, until the chat is drawn */
 .mz-gc[data-deep="1"] > .mz-gc-thread::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 22px; background: linear-gradient(var(--color-bg), transparent); }
 .mz-card-thread { display: flex; flex-direction: column-reverse; height: 100%; }
 /* Nothing to hover or scroll in a still card: the same look with fewer pieces for the browser to put together each frame. */
@@ -1654,6 +1655,12 @@ html.glass .mz-splash-tile {
 .mz-gc[data-lv="0"] .mz-gc-title { font-size: 11.5px; line-height: 1.2; }
 .mz-gc-chat[data-lv="0"][data-room="2"] .mz-gc-title, .mz-gc-chat[data-lv="1"] .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .mz-gc-chat[data-lv="1"] .mz-gc-head { align-items: flex-start; }
+/* Wide but low (a finished sub-agent's card further out): its name and state in one line, not cut in two. */
+.mz-gc-chat[data-lv="1"]:not([data-room="2"]) { flex-direction: row; align-items: center; gap: 6px; padding: 0 8px; }
+.mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-head { flex: 1; min-width: 0; align-items: center; }
+.mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-title { display: block; white-space: nowrap; }
+.mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-say { margin: 0; }
+.mz-gc-chat[data-lv="1"]:not([data-room="2"]) :is(.mz-gc-dot, .mz-gc-when, .mz-gc-open, .mz-gc-line, .mz-gc-meta, .mz-gc-body, .mz-gc-ask) { display: none; }
 .mz-gc-chat[data-lv="1"] .mz-gc-dot { margin-top: 5px; }
 .mz-gc-chat[data-lv="0"][data-room="0"] { padding: 0; align-items: center; }
 .mz-gc-chat[data-lv="0"][data-room="0"] :is(.mz-gc-head, .mz-gc-chip-w) { display: none; }
@@ -1809,6 +1816,9 @@ html.glass .mz-splash-tile {
 }
 .mz-goal-chip:is([data-s="paused"], [data-s="capped"]) { color: var(--goal-amber); background: color-mix(in srgb, var(--goal-amber) 15%, transparent); }
 .mz-goal-chip:is([data-s="done"], [data-s="cancelled"]) { color: color-mix(in srgb, var(--goal-ink) 70%, transparent); background: color-mix(in srgb, var(--goal-ink) 9%, transparent); }
+.mz-goal-head[data-lv] .mz-goal-look { display: block; pointer-events: auto; font-size: max(11px, .7em); color: var(--goal-amber); background: color-mix(in srgb, var(--goal-amber) 15%, transparent); } /* at any zoom; by touch a tap on the frame opens its list */
+@media (pointer: coarse) { .mz-goal-head[data-lv] .mz-goal-look { pointer-events: none; font-size: max(12px, .7em); } }
+.mz-goal-look:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 .mz-goal-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .74em; color: color-mix(in srgb, var(--goal-ink) 62%, transparent); font-variant-numeric: tabular-nums; }
 .mz-goal-open {
   pointer-events: auto; margin-left: auto; flex-shrink: 0; font-size: .7em; font-weight: 550; padding: .5em 1em; border-radius: 99px;
@@ -1895,12 +1905,6 @@ html.glass .mz-splash-tile {
 .mz-rc-word { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--gc-word); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-rc-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 10px 12px; }
 .mz-rc-in > * { margin: 0; }
-.mz-rc[data-lv="0"] { cursor: zoom-in; background: var(--gc-fill); }
-.mz-rc[data-lv="0"] .mz-rc-body { display: none; }
-.mz-rc[data-lv="0"] .mz-rc-head { flex: 1; border-bottom: 0; flex-wrap: wrap; align-content: center; padding: 2px 8px; }
-.mz-rc[data-lv="0"] :is(.mz-gc-open, .mz-gc-dot) { display: none; }
-.mz-rc[data-lv="0"] .mz-gc-title { font-size: 12px; line-height: 1.25; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.mz-rc[data-lv="0"] .mz-rc-word { flex: 1 0 100%; font-size: 11px; }
 @media (pointer: coarse) { .mz-rc-head { min-height: 44px; } }
 /* The Chat tool's box: a zone and a message where you tapped. */
 .mz-gc-start {
@@ -2722,6 +2726,12 @@ html.light [data-board-tab] {
 @media (pointer: coarse) {
   :is(.mz-gc-meta, .mz-wg[data-lv="1"] .mz-wg-line, .mz-wg-word, .mz-goal-ww, .mz-an-zone, .mz-gc-list-h, .mz-gc-start-hint) { font-size: 12px; }
   .mz-wg-count { font-size: 12px; }
+  /* A card's name and state, a goal's or automation's band, however far out. */
+  :is(.mz-gc-chip, .mz-gc-when, .mz-gc-line, .mz-goal-n), .mz-gc[data-lv="0"] :is(.mz-gc-title, .mz-gc-chip) { font-size: 12px; }
+  .mz-gc[data-lv="0"] .mz-gc-chip { height: 17px; }
+  .mz-gc[data-lv="0"] .mz-gc-say { margin-top: 2px; }
+  :is(.mz-goal-chip, .mz-goal-open) { font-size: max(12px, .7em); }
+  .mz-goal-meta { font-size: max(12px, .74em); }
 }
 .mz-sheet { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--color-bg); }
 .mz-sheet header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--color-border); }

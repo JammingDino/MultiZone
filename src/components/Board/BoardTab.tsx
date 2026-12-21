@@ -779,6 +779,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Take the view there over a moment, so the eye can follow; from further than a few screens away it is a cut. */
   const go = (to: View, tau = 70) => {
     const a = view.current, z = Math.min(a.z, to.z), cv = canvasRef.current;
+    cards.current?.ahead(to);
     if (Math.hypot(to.x / to.z - a.x / a.z, to.y / to.z - a.y / a.z) * z > 4 * (cv?.clientWidth ?? 0)) view.current = to; else view.glide(to, tau);
     redraw();
   };
@@ -1575,7 +1576,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const phone = kind === "touch" && window.matchMedia("(max-width: 640px)").matches; // too narrow to use a card in place: a finger's tap opens its chat, whatever is in hand
     if (!(tool === "select" || tool === "lasso" || (kind === "touch" && fingerPans()) || phone)) return;
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
-    const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0)) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it
+    const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0)) ?? cards.current?.waitingAt(p.x, p.y) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it; far out a waiting one is drawn bigger than its place
     const key = card && cards.current?.keyOf(card);
     const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0)) : undefined) : undefined; // the pen's dot on it is not what was tapped; a note on it is
     if (frame?.t === "goal" || frame?.t === "auto") { // a goal or automation frame is too small to read: its list
@@ -1676,7 +1677,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const cv = canvasRef.current;
     if (!cv || !needs.length) return;
     const v = view.current, mid = toBoard(v, cv.clientWidth / 2, cv.clientHeight / 2), order = needsOrder(needs, mid), n = order[needAt.current++ % order.length]!;
-    const b = cards.current?.reach(n.key) ?? n; // the card and its review cards beside it
+    const b = cards.current?.reach(n.key) ?? n; // the card and its review cards beside it, or just the review card where both leave it too small
     go(fitView([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(1, v.z)));
     window.setTimeout(() => cards.current?.focus(n.key), 450);
   };
@@ -2036,8 +2037,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return { ...v, x: v.x + l - m };
   };
   const fitNow = () => { // as the original's Shift+1: the selection if there is one, else everything, 90 px clear, at most 200%; an empty page goes to 100% where it is
-    const these = sel.current.length ? chosen() : [...strokes.current, ...(cards.current?.reviewItems() ?? [])], /* review cards beside their cards too */ w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0;
-    go(these.length ? fitClear(these, w, h) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
+    const w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0, these = sel.current.length ? chosen() : strokes.current;
+    const all = sel.current.length ? these : [...these, ...(cards.current?.reviewItems() ?? [])], wide = fitClear(all, w, h); // review cards beside their cards too, if they are drawn that far out
+    go(these.length ? (all === these || cards.current?.reviewItems(wide.z).length ? wide : fitClear(these, w, h)) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
   };
   /** A colour for the next note, and for the notes selected now. */
   const pickNoteColour = (bg: string) => {
