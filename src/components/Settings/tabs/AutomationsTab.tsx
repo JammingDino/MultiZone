@@ -1,6 +1,6 @@
 import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
-import { useKept } from "@/lib/kept";
+import { useEditForm } from "@/lib/useEditForm";
 import { Check, ExternalLink, History, LayoutDashboard, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { boardTab, openTab } from "@/lib/tabLayout";
@@ -15,7 +15,7 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import { rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
-import { Field, SettingSelect, radioKeys } from "../controls";
+import { ChangedNote, Field, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
 import { rovingTab } from "@/lib/keyboard";
 import { curatedEntries } from "@/lib/zoneLibrary";
@@ -69,6 +69,9 @@ function describe(t: Trigger): string {
   }
 }
 
+/** An automation as the form holds it. */
+const asInput = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
+
 /** The address a webhook is reached at: the API's, from Settings → API. */
 function hookUrl(t: Trigger, s: { apiPort?: number; apiLan?: boolean; apiBindAddress?: string; apiEnabled?: boolean }): string {
   const host = s.apiLan && s.apiBindAddress ? s.apiBindAddress : "127.0.0.1";
@@ -109,7 +112,9 @@ function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
-  const [draft, setDraft] = useKept<TriggerInput | null>("automation", null);
+  const { draft, changed, open: setDraft, edit, meet } = useEditForm<TriggerInput>("automation");
+  const stored = (l: Trigger[]) => { const t = l.find((x) => x.id === draft?.id); return t && asInput(t); };
+  useEffect(() => { meet(stored(triggers)); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startWith) setDraft(blank(startWith)); startWith = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);
   const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
@@ -140,6 +145,7 @@ export function AutomationsTab() {
   async function save() {
     if (!draft) return;
     try {
+      if (draft.id && meet(stored(await api.listTriggers()))) return;
       await api.upsertTrigger(draft);
       setDraft(null);
     } catch (e) {
@@ -168,8 +174,8 @@ export function AutomationsTab() {
     }
   }
 
-  const set = (patch: Partial<TriggerInput>) => setDraft((d) => (d ? { ...d, ...patch } : d));
-  const setConfig = (patch: Record<string, any>) => setDraft((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
+  const set = (patch: Partial<TriggerInput>) => edit((d) => ({ ...d, ...patch }));
+  const setConfig = (patch: Record<string, any>) => edit((d) => ({ ...d, config: { ...d.config, ...patch } }));
   const kind = draft && KINDS.find((k) => k.id === draft.kind);
   const closed = draft && whileClosed(draft.kind, draft.config);
 
@@ -454,6 +460,7 @@ export function AutomationsTab() {
             </div>
           )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
+          <ChangedNote show={changed} />
           <div className="mt-3 flex gap-2">
             <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">Save</button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
@@ -491,7 +498,7 @@ export function AutomationsTab() {
                   </button>
                   <ShowOnBoard id={t.id} />
                   <button title="Run history" onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
-                  <button title="Edit" onClick={() => setDraft({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp })} className={ICON}><Pencil size={14} /></button>
+                  <button title="Edit" onClick={() => setDraft(asInput(t))} className={ICON}><Pencil size={14} /></button>
                   <button title="Delete" onClick={() => setAskDelete(t)} className={ICON}><Trash2 size={14} /></button>
                 </div>
                 {history?.id === t.id && (
