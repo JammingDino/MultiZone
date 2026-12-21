@@ -346,7 +346,7 @@ async function useLink(e: Event) {
     if (asked !== box) return;
     if (box?.u && open[box.u] === r.chatId) closeOffer();
     else { f.value = ""; err.textContent = Object.values(open).includes(r.chatId) ? "That chat is in another box here. It's open now." : "You're in that chat now, but it isn't on this board."; }
-  } catch (x) { err.textContent = x instanceof Error ? x.message : String(x); }
+  } catch (x) { err.textContent = (x instanceof Error ? x.message : String(x)).replace(/^not found: t/, "T"); }
 }
 function letGo() {
   if (!drag) return;

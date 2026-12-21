@@ -111,6 +111,7 @@ export class GuestCards {
     this.cards.delete(u);
     c.thread?.drop();
     c.el.remove();
+    c.el.replaceChildren(); c.title.textContent = ""; c.el.removeAttribute("aria-label"); // whatever still holds the element holds no words
   }
   /** Stops following chat `c`, and takes its cards off the page. */
   private close(c: Chat) {

@@ -76,6 +76,7 @@ class El {
   replaceChildren(...k) { this.kids = []; this.append(...k); }
   remove() { if (this.parentElement) this.parentElement.kids = this.parentElement.kids.filter((x) => x !== this); this.parentElement = null; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
   addEventListener() {}
   get all() { return JSON.stringify([this.tag, this.attrs, this.dataset, this.textContent, this.kids.map((k) => k.all)]); }
 }

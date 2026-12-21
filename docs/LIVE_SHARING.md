@@ -42,7 +42,7 @@ Guests are strangers, so what they write is never trusted. Names lose invisible 
 
 Press the people icon on a board's toolbar (also **Share board…** in its right-click menu, and **Share this board…** in the palette), set the daily limit per guest and press **Share this board**. The link is `http://…:8765/guest/board#ABCD-EFGH-JKMN`.
 
-A guest names themselves and draws on the one board with you, live: a pen in four colours, notes, text, select and move, the eraser, undo and redo, pan (drag with Pan, the middle or right button, or scroll) and zoom (Ctrl/⌘ + scroll). Double-click a note or text to change it.
+A guest names themselves and draws on the one board with you, live: a pen in four colours, notes, text, select and move, the eraser, undo and redo, pan (drag with Pan, the middle or right button, or scroll) and zoom (Ctrl/⌘ + scroll, or two fingers). Double-click a note or text to change it.
 
 - **Who's where**: everyone's cursor with their name, and a dashed box in their colour round what they have selected. The toolbar names who's here.
 - **Edits at once merge.** Two people drawing at once both keep their strokes; one moving a note while another rewrites it keeps both; a deletion wins over an edit. (How, below.)
@@ -54,20 +54,27 @@ A guest names themselves and draws on the one board with you, live: a pen in fou
 
 ## Chats on a shared board (T142)
 
-A chat on a shared board reaches guests as an empty private box, unless you have **also shared that chat**, and only for a guest who has joined that chat with its own link. Sharing a board shares no chat, and nothing here switches a share on. *The server half is built; the guest page still draws every chat as a private box until the drawing half lands.*
+A chat on a shared board reaches guests as an empty private box, unless you have **also shared that chat**, and only for a guest who has joined that chat with its own link. Sharing a board shares no chat, and nothing here switches a share on.
 
 - **Who may open it.** A guest belongs to one share, so being on the board says nothing about a chat. The rule is the chat's own: a guest token for that chat's share, live now, not removed, the chat not locked, and public if the guest came by the public link. A guest of the board who hasn't joined the chat gets the same bytes as if it weren't shared, so they can't tell that it is.
 - **What they get.** The board's answer names the box, nothing more. The chat itself is read on the routes its shared page uses, with the chat's own token, so the filter is that page's: no reasoning, tool inputs or results, files' text, approvals or other zones' turns.
 - **What stays shut.** Every other chat, and goals (even when a sub-agent's chat is shared), widgets, windows, automations, agents' pictures and the cards a frame's rule placed (these aren't sent at all). The board's agent still reads every chat on it as "a private chat". A friend's app that joined the board keeps empty boxes: it can't join a chat.
 - **When it stops.** Stopping the chat's share, removing the guest, locking or deleting the chat, or taking it off the public link ends the guest's open stream at once (`ended`) and the box is private on the next read. Every event is checked just before it is sent, so nothing follows the end. Stopping the board's share ends the board; the chat's own share goes on by itself.
 
-**For the drawing half:**
+**In the guest's browser** (`src/guest`):
 
-1. Send `GET /api/guest/board` with `X-Guest-Chats: <token>,<token>`: the guest tokens this browser holds for chats at this address (from `POST /api/guest/join` with a chat's code; up to 50). Never put them in the address.
+- **Getting in.** Opening a chat's share link in the same browser is enough: the board shows it, at once if it is open in another tab. Or tap a private box and paste the link under "Have a link to this chat?"; it is the same on every private box, so it says nothing about which chats are shared. The guest joins the chat under the name they use on the board.
+- **What they see.** The box is the owner's card (`cardFace.ts`, in the host's theme): far out its name and state, then its last words, and close up the chat, drawn by the shared-chat page's own messages (`units.tsx`) and live. Nothing appears that the chat's page doesn't show: no zone, cost, approvals or thinking. The rest of the board wears the host's theme too while a chat is open on it. Ink on a card stays above it.
+- **Opening it.** A tap (with Pen, Pan, or a second one with Select) or the card's arrow opens the chat's shared page; **Board** there comes back to the same view. A stylus only draws.
+- **When it stops.** The chat's token, words and name leave the page, its storage and its memory at once, and the private box is back with a line saying a share stopped. The board goes on.
+- **With no chat joined** the page is as it was, and none of the card code is fetched.
+
+How it asks, for any other client:
+
+1. `GET /api/guest/board` with `X-Guest-Chats: <token>,<token>`: the guest tokens this browser holds for chats at this address (from `POST /api/guest/join` with a chat's code; up to 50; `chats.ts` keeps them in this browser's storage). Never in the address.
 2. The answer has `openChats: {"<u of the box>": "<chat id>"}` beside `board`. The items don't change: each is still `{t: "chat", chat: "", …}`, and a save never carries `openChats`. The chat id is the `chatId` that `join` gave with the token, which says which token to use.
-3. For each open box, with **that chat's** token: `GET /api/guest/me` (`chat.title`, `busy`), `GET /api/guest/messages`, and `GET /api/guest/events` for it live. An open stream shows the guest as "here" in the chat, as its page does.
+3. For each open box, with **that chat's** token in a header: `GET /api/guest/me` (`chat.title`, `busy`, `theme`), `GET /api/guest/messages`, and `GET /api/guest/events` for it live (`stream.ts`, since EventSource can only put a token in the address). An open stream shows the guest as "here" in the chat, as its page does. The three largest in sight are followed live, because a browser opens only six connections to one address; any others are asked every 5 seconds.
 4. On `ended`, a 401 or a 423 for a chat, forget its token and what was drawn, and draw the private box. The board's stream says nothing of a chat's share, on purpose: it would tell the other guests.
-5. The chat page keeps one token at a time (`src/guest/chat.tsx`), so the board page needs its own place to keep them, and a way to give a chat's link.
 
 ## How a board merges
 
