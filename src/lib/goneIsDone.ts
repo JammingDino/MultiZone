@@ -3,6 +3,9 @@
  * another window or the phone deleting it first, answers 404 ("not found: …")
  * and must not show an error toast. Import-free so `node --test` loads it.
  */
+/** Whether a read failed because the thing is gone (404 "not found: …"), not because the connection hiccuped. */
+export const isGone = (e: unknown) => (e instanceof Error ? e.message : String(e)).startsWith("not found");
+
 export function goneIsDone<T>(p: Promise<T>): Promise<T | undefined> {
   return p.catch((e: unknown) => {
     // A Tauri command rejects with the error's text, the HTTP transport with an Error.

@@ -33,7 +33,7 @@ import { threadIn } from "./CardThread";
 import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
-
+import { isGone } from "@/lib/goneIsDone";
 type Layer = { el: HTMLDivElement; S: View };
 interface Card extends Face {
   key: string;
@@ -205,7 +205,7 @@ function readGoal(id: string) {
   goals.set(id, e);
   if (e.asked) return;
   e.asked = true;
-  api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, () => { goals.set(id, { g: e.g, gone: !e.g, asked: false }); })
+  api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, (err) => { const gone = isGone(err); goals.set(id, { g: gone ? null : e.g, gone: gone || !e.g, asked: false }); })
     .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
 }
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
