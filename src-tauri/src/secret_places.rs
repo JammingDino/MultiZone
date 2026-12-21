@@ -18,13 +18,14 @@ pub const ALLOW_KEY: &str = "sandbox_read_allow";
 /// Under the home folder; a folder is shut whole. `Library/…` is macOS, `.config/…` also follows `XDG_CONFIG_HOME`.
 pub const PLACES: &[&str] = &[
     // Keys.
-    ".ssh", ".gnupg", ".gnupg/private-keys-v1.d", ".password-store", ".config/sops/age", ".config/age",
+    ".ssh", ".gnupg", ".gnupg/private-keys-v1.d", ".password-store", ".config/sops/age", "Library/Application Support/sops/age", ".config/age", ".tauri",
     // Cloud and hosting tools.
     ".aws", ".azure", ".config/gcloud", ".boto", ".s3cfg", ".oci", ".aliyun", ".config/doctl", "Library/Application Support/doctl", ".config/hcloud",
     ".config/rclone", ".kube", ".docker/config.json", ".config/containers/auth.json", ".config/helm/registry", "Library/Preferences/helm/registry",
     ".terraform.d/credentials.tfrc.json", ".terraformrc", ".vault-token", ".databrickscfg", ".snowflake", ".fly/config.yml", ".config/op", ".config/stripe",
     ".config/netlify", "Library/Preferences/netlify", ".wrangler", ".config/.wrangler", "Library/Preferences/.wrangler",
-    "Library/Application Support/com.vercel.cli", ".local/share/com.vercel.cli", ".supabase/access-token", ".railway",
+    "Library/Application Support/com.vercel.cli", ".local/share/com.vercel.cli", ".supabase/access-token", ".railway", ".config/configstore",
+    ".pulumi/credentials.json",
     // Code hosting and saved web sign-ins.
     ".git-credentials", ".config/git/credentials", ".config/gh", ".config/glab-cli", "Library/Application Support/glab-cli", ".config/hub", ".netrc",
     // Package registries.
@@ -50,7 +51,7 @@ pub const PLACES: &[&str] = &[
 const VARS: &[(&str, &str)] = &[
     ("AWS_SHARED_CREDENTIALS_FILE", ""), ("AWS_CONFIG_FILE", ""), ("CLOUDSDK_CONFIG", ""), ("GOOGLE_APPLICATION_CREDENTIALS", ""), ("AZURE_CONFIG_DIR", ""),
     ("KUBECONFIG", ""), ("DOCKER_CONFIG", "config.json"), ("GNUPGHOME", ""), ("GH_CONFIG_DIR", ""), ("NPM_CONFIG_USERCONFIG", ""), ("npm_config_userconfig", ""),
-    ("PIP_CONFIG_FILE", ""), ("NETRC", ""), ("PGPASSFILE", ""), ("CARGO_HOME", "credentials"), ("CARGO_HOME", "credentials.toml"),
+    ("PIP_CONFIG_FILE", ""), ("NETRC", ""), ("PGPASSFILE", ""), ("SOPS_AGE_KEY_FILE", ""), ("CARGO_HOME", "credentials"), ("CARGO_HOME", "credentials.toml"),
     ("GRADLE_USER_HOME", "gradle.properties"),
 ];
 
@@ -355,9 +356,10 @@ const SECRET: &[&str] = &[
     "Library/Application Support/Firefox/Profiles/a.default/logins.json", "Library/Safari/History.db",
 ];
 #[cfg(test)]
+    "Library/Application Support/sops/age/keys.txt", ".tauri/app.key", ".config/configstore/firebase-tools.json", ".pulumi/credentials.json",
 const OPEN: &[&str] = &[
     ".ssh/config", ".ssh/config.d/work", ".ssh/known_hosts", ".ssh/id_ed25519.pub", ".gnupg/pubring.kbx", ".gnupg/gpg.conf", ".gitconfig", ".zshrc", ".config/git/ignore", ".config/other/settings.json", ".cargo/config.toml",
-    ".cargo/registry/index", ".docker/daemon.json", ".cache/pip/x", "Library/Application Support/Google/AndroidStudio/x", "Library/Caches/x", "code/app/.env", "code/app/.npmrc",
+    ".cargo/registry/index", ".docker/daemon.json", ".cache/pip/x", ".pulumi/plugins/x", "Library/Application Support/Google/AndroidStudio/x", "Library/Caches/x", "code/app/.env", "code/app/.npmrc",
 ];
 
 #[cfg(test)]
