@@ -202,10 +202,12 @@ export function useUpdater() {
    * from under a running agent to save the user one click is a bad trade.
    */
   const restart = useCallback(async () => {
+    set({ error: null });
     try {
       await relaunch();
     } catch (e) {
-      set({ stage: "error", error: errorText(e) });
+      // Still "ready": the update is installed, so Restart must stay on offer. "error" would say it didn't finish.
+      set({ error: errorText(e) });
     }
   }, [set]);
 

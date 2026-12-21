@@ -118,7 +118,7 @@ export function UpdatePrompt() {
                   {t.sub && <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{t.sub}</div>}
                 </div>
               </div>
-              {u.stage === "error" && (
+              {u.error && (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[13px] leading-relaxed">{u.error}</div>
               )}
             </>
