@@ -1558,7 +1558,7 @@ html.glass .mz-splash-tile {
 .mz-gc-host { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; contain: strict; }
 .mz-gc-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
 .mz-gc {
-  position: absolute; left: 0; top: 0; box-sizing: border-box; overflow: hidden; contain: strict; will-change: transform;
+  position: absolute; left: 0; top: 0; box-sizing: border-box; overflow: hidden; contain: strict; will-change: transform; transform-origin: 0 0;
   display: flex; flex-direction: column; padding: 11px 12px;
   background: var(--gc-fill); color: var(--gc-text); border: var(--gc-edge-w, 1px) solid var(--gc-edge); box-shadow: var(--gc-ring), var(--gc-lift);
   font: 13px/1.45 var(--font-family, "Inter", system-ui, sans-serif); text-align: left; user-select: none;
@@ -1608,7 +1608,7 @@ html.glass .mz-splash-tile {
 .mz-card-thread { display: flex; flex-direction: column-reverse; height: 100%; }
 /* Nothing to hover or scroll in a still card: the same look with fewer pieces for the browser to put together each frame. */
 .mz-card-thread .msg-actions { opacity: 1; visibility: hidden; }
-.mz-card-thread, .mz-card-thread .prismjs { overflow: clip !important; }
+.mz-card-thread { overflow: clip !important; }
 .mz-card-thread svg.lucide { overflow: visible; }
 .mz-card-thread .animate-spin:not(.absolute) { position: relative; z-index: 1; } /* over the fade at the top, which would else be a layer of its own for lying on something that moves */
 .mz-card-thread > div { flex-shrink: 0; margin-bottom: auto; } /* a short chat starts at the top, a long one shows its end */

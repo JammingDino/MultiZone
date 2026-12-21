@@ -54,6 +54,8 @@ const api = async (path, method = "GET", body) => {
 };
 
 // ── What is there: a full board, and one chat per writing card streaming from the mock (40 words a second, a quick model) ──
+// The mock takes minutes over a title it is asked for, with a spinner in the sidebar all the while: twice the processor in some runs.
+await api("/settings/app_settings", "PATCH", { autoTitle: false });
 const zone = (await api("/zones"))[0];
 const chats = [], all = await api("/chats");
 for (let i = 0; i < CFG.writing; i++) chats.push(all.find((c) => c.title === `Grid card ${i}`) ?? (await api("/chats", "POST", { title: `Grid card ${i}`, zoneId: zone.id })));
@@ -211,9 +213,10 @@ const CARDS = `(() => {
 })()`;
 
 // Every frame's gap, and whether the cards changed in it. Put in first, so its callback runs before the cards' in each frame.
-const PROBE = `(() => { const p = (window.__probe = { on: false, gaps: [], upd: [] }); let last = 0, k = 0;
+// New words are drawn from a timer (cards) or in a frame, so the frame that has them and the one after both count as theirs.
+const PROBE = `(() => { const p = (window.__probe = { on: false, gaps: [], upd: [] }); let last = 0, k = 0, was = 0;
   const speck = document.createElement("div"); speck.style.cssText = "position:fixed;left:0;bottom:0;width:2px;height:2px;background:#888;will-change:transform;pointer-events:none"; document.body.append(speck);
-  const tick = (t) => { speck.style.transform = "translateX(" + (k ^= 1) + "px)"; if (p.on && last) { p.gaps.push(+(t - last).toFixed(2)); p.upd.push(window.__grid?.changed ? 1 : 0); } if (window.__grid) window.__grid.changed = false; last = t; requestAnimationFrame(tick); };
+  const tick = (t) => { const now = window.__grid?.changed ? 1 : 0; speck.style.transform = "translateX(" + (k ^= 1) + "px)"; if (p.on && last) { p.gaps.push(+(t - last).toFixed(2)); p.upd.push(now || was ? 1 : 0); was = now; } if (window.__grid) window.__grid.changed = false; last = t; requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
   p.start = () => { p.gaps = []; p.upd = []; last = 0; p.on = true; }; p.stop = () => { p.on = false; return { gaps: p.gaps, upd: p.upd }; }; })()`;
 

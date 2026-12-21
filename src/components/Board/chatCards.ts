@@ -39,6 +39,8 @@ interface Card extends Face {
   /** Close up: the chat itself, by its own message components (CardThread.tsx). Kept, unseen, while the view is further out. */
   thread: (ReturnType<typeof threadIn> & { el: HTMLDivElement }) | null;
   L: Layer | null;
+  /** The view it was last laid out for, and where that put it. */
+  S: View | null; px: number; py: number;
   /** -1 not laid out (far off screen), else what its width on screen shows (gridCards levelOf). */
   lv: -1 | 0 | 1 | 2;
   near: boolean;
@@ -109,7 +111,7 @@ const WINDOW_ICON: Record<string, string> = {
   other: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6h11"/>',
 };
 
-const SETTLE_MS = 100;
+const SETTLE_MS = 140;
 /** How often what moves in the cards moves on (ChatCards.beat). */
 const BEAT_MS = 125;
 /** How many cards hold their chat's own messages at once. More than this in sight at reading size (a 4K screen of small cards):
@@ -294,7 +296,6 @@ function approvalLine(name: string, args: string): string {
 }
 
 export class ChatCards {
-  private layers: Layer[] = [];
   private L: Layer | null = null;
   private cards = new Map<string, Card>();
   private items: BoardItem[] | null = null;
@@ -584,26 +585,37 @@ export class ChatCards {
     open.innerHTML = OPEN_ICON;
     open.addEventListener("click", (ev) => { ev.stopPropagation(); if (it.chat) { markSeen(c.it.chat); this.opts.open(c.it.chat); } });
     f.head.append(open);
-    const c: Card = { ...f, key, it, z, thread: null, L: null, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false, named: "" };
+    const c: Card = { ...f, key, it, z, thread: null, L: null, S: null, px: 0, py: 0, lv: -1, near: false, sw: 0, sh: 0, state: "idle", drawn: "", at: 0, want: true, wasWorking: false, last: "", covered: false, named: "" };
     e.dataset.chat = it.chat ? "1" : "";
     this.tone(c); // its colours from the start: a card that stays idle never changes state
     return c;
   }
 
+  /** The one element all of it lies in, laid out for view S. */
   private layer(S: View): Layer {
     const e = el("div", "mz-gc-layer");
     this.host.append(e);
-    const l = { el: e, S: { ...S } };
-    this.layers.push(l);
-    return l;
+    return { el: e, S: { ...S } };
   }
 
-  /** Every layer slides and scales as a picture of the view it was laid out for. */
+  /** The layer slides and scales as a picture of the view it was laid out for. */
   private slide() {
-    const V = this.V!;
-    for (const l of this.layers) {
-      const k = V.z / l.S.z;
-      l.el.style.transform = same(l.S, V) ? "" : `translate(${V.x - l.S.x * k}px,${V.y - l.S.y * k}px) scale(${k})`;
+    const V = this.V!, l = this.L!, k = V.z / l.S.z;
+    l.el.style.transform = same(l.S, V) ? "" : `translate(${V.x - l.S.x * k}px,${V.y - l.S.y * k}px) scale(${k})`;
+  }
+
+  /**
+   * The layer is for the view as it is now, at a new zoom. Each card stays the picture it was, scaled on its own, until its turn
+   * to be laid out comes. (A new layer for each zoom had every card moved into it, and an element that is moved is styled and
+   * laid out from nothing, with the whole chat in it.)
+   */
+  private rezoom() {
+    const V = this.V!, l = this.L!;
+    l.S = { ...V };
+    this.slide();
+    for (const c of this.cards.values()) if (c.S && c.lv !== -1) {
+      const k = V.z / c.S.z;
+      c.el.style.transform = `translate(${V.x + (c.px - c.S.x) * k}px,${V.y + (c.py - c.S.y) * k}px) scale(${k})`;
     }
   }
 
@@ -622,14 +634,15 @@ export class ChatCards {
     if (t.L !== L) { L.el.append(t.el); t.L = L; }
     const b = this.box(c.it, L.S), s = t.el.style;
     t.near = b.near;
-    if (!b.near) { if (t.lv !== -1) { s.display = "none"; t.lv = -1; } return; }
+    if (!b.near) { s.display = "none"; t.lv = -1; return; }
     let { sx, sy, sw, sh } = b;
     if (t.state === "needs" && (sw < NEEDS_MIN[0] || sh < NEEDS_MIN[1])) { // however far out, one that needs you stays big enough to see and press
       const w = Math.max(sw, NEEDS_MIN[0]), h = Math.max(sh, NEEDS_MIN[1]);
       sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
     }
     s.display = "";
-    s.transform = `translate(${Math.round(sx)}px,${Math.round(sy)}px)`;
+    t.S = L.S; t.px = Math.round(sx); t.py = Math.round(sy);
+    s.transform = `translate(${t.px}px,${t.py}px)`;
     s.width = `${Math.round(sw)}px`; s.height = `${Math.round(sh)}px`;
     s.borderRadius = `${Math.min(CARD_RADIUS * L.S.z, sw / 4, sh / 4).toFixed(1)}px`; // the box drawn under it has the same corners at every zoom
     const lv = levelOf(sw, sh), bigger = Math.abs(sw - t.sw) > 8 || Math.abs(sh - t.sh) > 8;
@@ -1547,15 +1560,15 @@ export class ChatCards {
     if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
     if (still && this.liveMoved) this.placeLive(true);
     if (still && this.L && !same(this.laid, this.V)) {
-      // Laid out again for this view: at a new zoom in a new layer (the old ones stay pictures until emptied); after a pan
-      // the same layer stays slid where the view went (its cards keep their places in it), and only what came near or went
+      // Laid out again for this view: at a new zoom each card in its turn (rezoom); after a pan
+      // the layer stays slid where the view went (its cards keep their places in it), and only what came near or went
       // far is laid out.
       const zoomed = this.L.S.z !== this.V.z || this.W !== this.lastW || this.H !== this.lastH;
-      if (zoomed) this.L = this.layer(this.V);
+      if (zoomed) this.rezoom();
       this.laid = { ...this.V };
       this.lastW = this.W; this.lastH = this.H;
       const mid = (c: Card) => { const b = this.box(c.it, this.L!.S); return Math.hypot(b.sx + b.sw / 2 - this.W / 2, b.sy + b.sh / 2 - this.H / 2); };
-      // After a pan, a card already in this layer keeps its place; one not yet in it (new, or left in an older layer) goes in.
+      // After a pan, a card already in this layer keeps its place; one not yet in it (new) goes in.
       this.todo = [...this.cards.values()].filter((c) => zoomed || c.L !== this.L || this.box(c.it, this.L!.S).near !== c.near).sort((a, b) => mid(a) - mid(b));
       this.frameBadges(this.needsList());
       this.placeGoals();
@@ -1568,7 +1581,6 @@ export class ChatCards {
     if (still && this.todo.length) {
       // One card a frame, nearest first; a few more when they are far (only a name), which cost next to nothing.
       for (let n = 0; this.todo.length && n < 4;) { const c = this.todo.shift()!; this.place(c); n += c.lv >= 1 ? 4 : 1; }
-      for (const l of this.layers.splice(0)) if (l === this.L || l.el.childElementCount > 0) this.layers.push(l); else l.el.remove();
       if (!this.todo.length) this.frameBadges(this.needsList());
     } else if (still) {
       // New words: one card a frame, each at most `gridCardUpdatesPerSecond` times a second.
