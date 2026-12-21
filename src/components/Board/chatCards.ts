@@ -278,6 +278,8 @@ let spendSoon = 0;
 function spendStale() { window.clearTimeout(spendSoon); spendSoon = window.setTimeout(() => { if (spend) { spend.stale = true; spendWatch.forEach((f) => f()); } }, 1500); }
 
 const COARSE = window.matchMedia("(pointer: coarse)");
+/** The smallest letters of a frame's title, in screen px: 12 by touch (as the cards' own words, styles.css). */
+const smallest = () => (COARSE.matches ? 12 : 11);
 const OPEN_ICON = mark('<path d="M6 3h7v7M13 3 4 12"/>');
 const same = (a: View | null, b: View | null) => !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z;
 
@@ -678,7 +680,7 @@ export class ChatCards {
     s.borderRadius = `${Math.min(CARD_RADIUS * b.S.z, sw / 4, sh / 4).toFixed(1)}px`; // the box drawn under it has the same corners at every zoom
     const lv = levelOf(sw, sh), bigger = Math.abs(sw - t.sw) > 8 || Math.abs(sh - t.sh) > 8;
     t.sw = sw; t.sh = sh;
-    t.el.dataset.room = sw < 56 || sh < 34 ? "0" : sh < 62 ? "1" : "2"; // far out: only its state's mark; its name in a line; in two
+    t.el.dataset.room = sw < (COARSE.matches ? 64 : 56) || sh < (COARSE.matches ? 38 : 34) ? "0" : sh < 62 ? "1" : "2"; // far out: only its state's mark; its name in a line; in two
     t.el.dataset.slim = sw < 165 ? "1" : "";
     if (lv !== t.lv) { t.lv = lv; t.el.dataset.lv = String(lv); t.want = true; }
     if (t.want || bigger) this.draw(t);
@@ -945,7 +947,7 @@ export class ChatCards {
   private drawGoal(ge: GoalEl, z: number) {
     const f = ge.it, { g, gone } = goalFor(f.goal), e = ge.el;
     e.replaceChildren();
-    const hh = GOAL_HEAD * z, fs = Math.max(11, Math.min(24, hh * 0.3));
+    const hh = GOAL_HEAD * z, fs = Math.max(smallest(), Math.min(24, hh * 0.3));
     const head = el("div", "mz-goal-head");
     head.style.height = `${hh}px`; head.style.fontSize = `${fs.toFixed(1)}px`;
     head.dataset.lv = hh < 14 ? "0" : hh < 30 ? "1" : "2";
@@ -1002,7 +1004,7 @@ export class ChatCards {
       e.append(box);
     }
     const endN = el("div", "mz-goal-endw", g.status === "done" ? "Done" : n ? `${inn} of ${n}` : "");
-    Object.assign(endN.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z + Math.max(10, 30 * z)}px`, fontSize: `${Math.max(10, Math.min(15, 15 * z * 1.2)).toFixed(1)}px` });
+    Object.assign(endN.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z + Math.max(10, 30 * z)}px`, fontSize: `${Math.max(smallest(), Math.min(15, 15 * z * 1.2)).toFixed(1)}px` });
     if (z * 30 >= 8) e.append(endN);
     if (!n && f.w * z >= 120) { // no plan yet: say so, at a size that reads at any zoom (screen px, like the line's width)
       const none = el("div", "mz-goal-none", "No steps planned yet");
@@ -1033,7 +1035,7 @@ export class ChatCards {
   private drawAuto(ae: AutoEl, f: BoardAuto, z: number) {
     const { t, gone, runs } = this.away ? { t: null, gone: true, runs: [] } : autoFor(f.trigger), e = ae.el;
     e.replaceChildren();
-    const hh = AUTO_HEAD * z, fs = Math.max(11, Math.min(24, hh * 0.32));
+    const hh = AUTO_HEAD * z, fs = Math.max(smallest(), Math.min(24, hh * 0.32));
     const head = el("div", "mz-goal-head");
     head.style.height = `${hh}px`; head.style.fontSize = `${fs.toFixed(1)}px`;
     head.dataset.lv = hh < 14 ? "0" : hh < 30 ? "1" : "2";
