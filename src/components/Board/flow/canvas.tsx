@@ -92,6 +92,14 @@ function Canvas({ host }: { host: FlowHost }) {
     const over = [host.body.parentElement!, host.body.closest("[data-board-tab]")!]; over.forEach((e) => e.setAttribute("data-over", "")); return () => over.forEach((e) => e.removeAttribute("data-over"));
   }, [open, host.body]);
 
+  // The frame's edge goes round an open step, and round one in the hand; its size on the board stays that of its steps.
+  useLayoutEffect(() => {
+    if (!open && !drag) return;
+    const el = host.body.parentElement!, e = el.style, all = Object.values(boxes);
+    el.dataset.grown = ""; e.minWidth = `${(Math.max(...all.map((b) => b.x + b.w)) + 24) * z}px`; e.minHeight = `${(Math.max(...all.map((b) => b.y + b.h)) + 24) * z}px`;
+    return () => { delete el.dataset.grown; e.minWidth = e.minHeight = ""; };
+  }, [open, drag, boxes, z, host.body]);
+
   // After a zoom the steps are laid out for the new size two a frame, as the Grid's cards are.
   useLayoutEffect(() => {
     const l = root.current!, lv = z < 0.2 ? "far" : z < 0.36 ? "0" : z < 0.8 ? "1" : "2", big = String(Math.max(1, 1 / z));
