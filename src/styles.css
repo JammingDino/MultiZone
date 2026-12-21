@@ -1580,19 +1580,19 @@ html.glass .mz-splash-tile {
 .mz-gc-when { margin-left: auto; flex-shrink: 0; font-size: 10.5px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 .mz-gc-line { flex-shrink: 0; margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--gc-word); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .mz-gc-line:empty { display: none; }
-/* What says a card is alive: a run of light along the foot of a working one, its chip's dots, and a slow ring in one that needs
-   you. In steps (10 to 15 a second), never the screen's rate; none with Reduce Motion on. */
+/* What says a card is alive: a run of light along the foot of a working one, its chip's dots, and a ring that breathes a few
+   times in one that starts to need you. Held here and moved on ten times a second by chatCards.ts (beat), never at the
+   screen's rate; none with Reduce Motion on. */
+.mz-gc-layer :is(.mz-gc, .mz-gc *), .mz-gc-layer .mz-gc::after { animation-play-state: paused !important; }
 .mz-gc-run { position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; display: none; background: linear-gradient(90deg, transparent, var(--gc-edge) 40% 60%, transparent); animation: mz-gc-run 1.6s steps(20) infinite; }
 .mz-gc[data-state="working"] > .mz-gc-run { display: block; }
 @keyframes mz-gc-run { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .mz-gc-dots { gap: 2px; }
-.mz-gc-dots i { width: 3px; height: 3px; border-radius: 99px; background: currentColor; animation: mz-gc-dot 1.2s steps(6) infinite; }
+.mz-gc-dots i { width: 3px; height: 3px; border-radius: 99px; background: currentColor; animation: mz-gc-dot 1.2s steps(12) infinite; }
 .mz-gc-dots i:nth-child(2) { animation-delay: .15s; } .mz-gc-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes mz-gc-dot { 0%, 60%, 100% { opacity: .35; } 30% { opacity: 1; } }
-.mz-gc-chat[data-state="needs"]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 3px var(--gc-edge); opacity: 0; animation: mz-gc-ask 2.4s steps(12) infinite; }
+.mz-gc-chat[data-state="needs"]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 3px var(--gc-edge); opacity: 0; animation: mz-gc-ask 2.4s steps(12) 5; }
 @keyframes mz-gc-ask { 50% { opacity: .55; } }
-.mz-gc .animate-spin { animation-timing-function: steps(12); }
-.mz-gc .animate-pulse { animation-timing-function: steps(8); }
 @media (prefers-reduced-motion: reduce) { .mz-gc-run, .mz-gc-dots i, .mz-gc-chat[data-state="needs"]::after, .mz-wg-steps i, .mz-gc .animate-spin, .mz-gc .animate-pulse { animation: none; } .mz-gc-run { width: 100%; background: var(--gc-edge); } }
 /* Close up: the chat itself (CardThread.tsx), under the same strip as the one you click into. */
 .mz-gc-thread { display: none; }
@@ -1709,7 +1709,7 @@ html.glass .mz-splash-tile {
 .mz-wg-steps { flex-shrink: 0; display: flex; gap: 3px; margin: 4px 0 10px; }
 .mz-wg-steps i { flex: 1 1 0; min-width: 0; height: 6px; border-radius: 99px; background: color-mix(in srgb, var(--gc-text) 14%, transparent); }
 .mz-wg-steps i[data-s="done"] { background: var(--color-accent); }
-.mz-wg-steps i[data-s="working"] { background: color-mix(in srgb, var(--color-accent) 60%, transparent); animation: mz-gc-dot 1.8s steps(6) infinite; }
+.mz-wg-steps i[data-s="working"] { background: color-mix(in srgb, var(--color-accent) 60%, transparent); animation: mz-gc-dot 1.8s steps(12) infinite; }
 .mz-wg .mz-gc-btn { align-self: flex-start; margin-top: auto; }
 .mz-wg-filter { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .mz-wg-states { display: flex; gap: 4px; flex-wrap: nowrap; overflow: hidden; }

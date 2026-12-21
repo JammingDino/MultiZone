@@ -108,6 +108,8 @@ const WINDOW_ICON: Record<string, string> = {
 };
 
 const SETTLE_MS = 100;
+/** How often what moves in the cards moves on (ChatCards.beat). */
+const BEAT_MS = 100;
 /** How many cards hold their chat's own messages at once. More than this in sight at reading size (a 4K screen of small cards):
  * the rest show their name, state and last words until there is room. */
 const MAX_THREADS = 40;
@@ -439,7 +441,7 @@ export class ChatCards {
   /** Behind another tab: nothing is drawn or updated until it is back. */
   sleep(on: boolean) {
     this.asleep = on;
-    if (on) { cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.raf = this.timer = 0; this.stopCamera(); }
+    if (on) { cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.raf = this.timer = 0; this.hush(); this.stopCamera(); }
     else { for (const c of this.cards.values()) c.want = true; this.V = null; }
   }
 
@@ -452,7 +454,7 @@ export class ChatCards {
     this.wins.clear();
     this.revs.clear();
     this.live = []; this.entered = null;
-    cancelAnimationFrame(this.raf); window.clearTimeout(this.timer);
+    cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.hush();
     for (const c of this.cards.values()) this.dropThread(c);
     this.host.replaceChildren();
     this.cards.clear();
@@ -1451,6 +1453,20 @@ export class ChatCards {
     pictures.set(picKey(w.it), snapshot(l.body, l.body.clientWidth, l.body.clientHeight));
   }
 
+  private beats = 0;
+  /**
+   * What moves in the cards (dots, runs of light, spinners, the ring) is held still by the style sheet and moved on here, ten
+   * times a second, while the view is still: a CSS animation that runs costs every frame the screen draws, 240 a second on a
+   * fast one. It stops when nothing on the board moves.
+   */
+  private beat = () => {
+    if (document.hidden || performance.now() - this.moved <= SETTLE_MS) return;
+    const all = this.host.getAnimations({ subtree: true }).filter((a) => "animationName" in a && a.playState === "paused");
+    if (!all.length) this.hush();
+    for (const a of all) a.currentTime = Number(a.currentTime ?? 0) + BEAT_MS;
+  };
+  private hush() { window.clearInterval(this.beats); this.beats = 0; }
+
   private kick() {
     if (this.raf || this.asleep) return;
     window.clearTimeout(this.timer); this.timer = 0;
@@ -1461,6 +1477,7 @@ export class ChatCards {
     this.raf = 0;
     if (this.asleep || !this.V) return;
     const still = t - this.moved > SETTLE_MS;
+    this.beats ||= window.setInterval(this.beat, BEAT_MS);
     if (still && this.liveMoved) this.placeLive(true);
     if (still && this.L && !same(this.laid, this.V)) {
       // Laid out again for this view: at a new zoom in a new layer (the old ones stay pictures until emptied); after a pan
