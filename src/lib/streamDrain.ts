@@ -38,6 +38,8 @@ export function textWait(inView: boolean, a: AppActivity): number {
 export function streamDrain(apply: (batch: StreamEnvelope[]) => void): { push: (env: StreamEnvelope) => void; stop: () => void } {
   let queue: StreamEnvelope[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined, due = 0, last = 0;
+  /** Where each chat's last event is in the queue. Several chats write at once and their words come in turn: more of a chat's text joins what it has there, so eight of them are eight writes to the store, not hundreds. */
+  const ends = new Map<string, number>();
   /** The kind of text each run is in the middle of. */
   const saying = new Map<string, string>();
   const drain = () => {
@@ -46,16 +48,17 @@ export function streamDrain(apply: (batch: StreamEnvelope[]) => void): { push: (
     last = performance.now();
     const batch = queue;
     queue = [];
+    ends.clear();
     if (batch.length) apply(batch);
   };
   const push = (env: StreamEnvelope) => {
-    const run = `${env.chatId} ${env.perspectiveZoneId ?? ""}`, e = env.event as TextEvent, tail = queue.at(-1);
+    const run = `${env.chatId} ${env.perspectiveZoneId ?? ""}`, e = env.event as TextEvent, end = ends.get(env.chatId), tail = end === undefined ? undefined : queue[end];
     const more = TEXT.has(e.type) && saying.get(run) === e.type;
     if (TEXT.has(e.type)) saying.set(run, e.type); else saying.delete(run);
     const t = tail?.event as TextEvent | undefined;
-    if (more && t && tail!.chatId === env.chatId && tail!.perspectiveZoneId === env.perspectiveZoneId && t.type === e.type && t.index === e.index)
-      queue[queue.length - 1] = { ...tail!, event: { ...t, delta: t.delta + e.delta } as StreamEnvelope["event"] };
-    else queue.push(env);
+    if (more && t && tail!.perspectiveZoneId === env.perspectiveZoneId && t.type === e.type && t.index === e.index)
+      queue[end!] = { ...tail!, event: { ...t, delta: t.delta + e.delta } as StreamEnvelope["event"] };
+    else ends.set(env.chatId, queue.push(env) - 1);
     const now = performance.now(), inView = watched.has(env.chatId);
     const at = more ? Math.max(now + AT_ONCE_MS, last + (inView && onNextTick(drain) ? TICK_LOST_MS : textWait(inView, appActivity()))) : now + AT_ONCE_MS;
     if (timer !== undefined && due <= at) return;

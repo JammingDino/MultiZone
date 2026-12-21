@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type RefObject } from "react";
 import * as api from "@/lib/tauri";
+import { lastFirst } from "@/lib/lastFirst";
 import { holdsCommandOrPath, replaceRange, segments, slashAt } from "@/lib/promptTokens";
 import { skillPartText } from "@/lib/skillRuns";
 import { usePaneChatId } from "@/lib/paneChat";
@@ -130,24 +131,24 @@ export function hasTokens(text: string, commands: Set<string>, paths: string[], 
 // up without a restart. A chat's list adds its project folder's own skills.
 type Command = { name: string; description: string; off?: boolean };
 const cached = new Map<string, Command[]>();
-const inflight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 // A failed load used to leave the list empty until the window next regained
 // focus, so every skill read as plain text while `/plan` (built in) still
 // lit up. Retry a failure, backing off, until one load succeeds.
 const retryMs = new Map<string, number>();
-function load(key: string) {
-  if (inflight.has(key)) return;
+// One at a time: each list rereads every skill folder, and a board of chats asks for dozens at once. Those held all
+// six of a browser's connections, so the words of the board's cards waited behind them.
+const load = lastFirst((key) => {
   const project = key.startsWith("project:") ? key.slice(8) : null;
-  inflight.set(key, api.listSkillCommands(project ? null : key || null, project)
+  return api.listSkillCommands(project ? null : key || null, project)
     .then((l) => { cached.set(key, l); retryMs.delete(key); })
     .catch(() => {
       const ms = retryMs.get(key) ?? 1000;
       setTimeout(() => load(key), ms);
       retryMs.set(key, Math.min(ms * 2, 30_000));
     })
-    .finally(() => { inflight.delete(key); listeners.forEach((f) => f()); }));
-}
+    .finally(() => listeners.forEach((f) => f()));
+});
 
 /**
  * The skills a prompt can invoke as `/name` in the chat on this pane. The home

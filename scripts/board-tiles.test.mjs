@@ -129,6 +129,21 @@ test("a glide's sharp set is painted for where it will stop", () => {
   assert.ok(s.painted.length > 0 && s.painted.every((p) => p.r === end.z));
 });
 
+test("a zoom hands the graphics card no more than it can draw meanwhile, however little of the clock here that takes", () => {
+  const per = (ms) => { // frames `ms` apart: the most tiles begun in one, and how long until it is sharp
+    const s = set(), step = () => { clock += ms - 4; return s.frame(end); }, end = { ...V, z: 1.2 };
+    s.settle(V);
+    let most = 0, n = 0;
+    do { s.asked.n = 0; step(); most = Math.max(most, s.painted.length); n++; } while (s.asked.n && n < 200);
+    s.t.free();
+    return { most, took: n * ms };
+  };
+  const fast = per(4.17), slow = per(16.7);
+  assert.ok(fast.most <= 4, `${fast.most} in a frame of 4 ms`);
+  assert.ok(slow.most > fast.most && slow.most <= 14, `${slow.most} in a frame of 17 ms`); // fewer frames, more in each
+  assert.ok(fast.took < 150 && slow.took < 150, `sharp after ${fast.took} and ${slow.took} ms`);
+});
+
 test("tiles emptied by a reset of the graphics card are painted again", () => {
   const s = set();
   s.settle(V);

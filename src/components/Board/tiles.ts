@@ -28,6 +28,7 @@ const JUMP = 8; // past this the old tiles are no use even for a moment
 const EDGE = 10; // px past a change: a note's shadow is so many px at any zoom, and an edge is soft
 const KEEP = 80; // tiles kept for reuse while things move: about 80 MB, two 4K views of them
 const QUIET = 16; // and once the board is at rest
+const PART = 0.8; // ms of the graphics card's time set aside for one part of a tile not on show yet: about twice what it takes an M4 Pro, for the card has the rest of the frame to draw too. shortcut: the same on every card; on one much slower it falls behind again, as it did before this, so measure it there if a zoom hitches
 
 type State = 0 | 1 | 2; // never painted, out of date, right
 interface Tile { c: HTMLCanvasElement; g: CanvasRenderingContext2D; st: State; /** what it will look like, half painted: laid down only when it is whole */ on?: { t: Tile; paint: (ctx: CanvasRenderingContext2D) => boolean | null } }
@@ -37,7 +38,8 @@ type Cells = [number, number, number, number]; // first column, first row, last 
 let flush: CanvasRenderingContext2D | null = null;
 const spare: Tile[] = []; // shared by every open board
 let open = 0;
-/** A tile's strokes are turned into pixels only when it is first laid down: have that done now, so it counts in the time taken. */
+let busy = 0; // when the graphics card should be through with those it was given
+/** A tile's strokes are turned into pixels only when it is first laid down: have that begun now. They are handed to the graphics card, not waited for, so the clock here shows about a tenth of what they take (see PART). */
 export function settle(t: { c: HTMLCanvasElement }) {
   flush ??= document.createElement("canvas").getContext("2d")!;
   flush.drawImage(t.c, 0, 0, 1, 1, 0, 0, 1, 1);
@@ -71,6 +73,7 @@ export class BoardTiles {
   private shot: { c: HTMLCanvasElement; g: CanvasRenderingContext2D; r: number; x: number; y: number } | null = null; // the first picture: the view in one pass, shown where its tiles are still to come
   private lastZ = 0;
   private turned = 0; // when the zoom last changed
+  private drew = -1e9; // when the last frame was
   private idle = 0;
   src: Source;
   private again: () => void;
@@ -173,15 +176,18 @@ export class BoardTiles {
     }
   }
 
-  /** Paint the cells of `l` in `at` not right yet, nearest the middle first (but `first` before any), until `ms` have gone; true when all are. */
-  private fill(l: Level, at: Cells, ms: number, first?: (i: number, j: number) => boolean): boolean {
+  /** Paint the cells of `l` in `at` not right yet, nearest the middle first (but `first` before any), until `ms` have gone; true when all are.
+   * `lead`: for what is not on show yet, how many ms the graphics card may be behind. Given all it could be handed in `ms`, it held up a later frame until it had caught up (20 to 75 ms, in a zoom). */
+  private fill(l: Level, at: Cells, ms: number, first?: ((i: number, j: number) => boolean) | null, lead = Infinity): boolean {
     const need: [number, number, number][] = [], mx = (at[0] + at[2]) / 2, my = (at[1] + at[3]) / 2;
     for (let j = at[1]; j <= at[3]; j++) for (let i = at[0]; i <= at[2]; i++) if (l.tiles.get(`${i},${j}`)?.st !== 2) need.push([i, j, Math.hypot(i - mx, j - my) + (first?.(i, j) ? -1e6 : 0)]);
     need.sort((a, b) => a[2] - b[2]);
     const t0 = performance.now();
     let n = 0;
     for (const [i, j] of need) do {
-      if (n++ && performance.now() - t0 > ms) return false;
+      const now = performance.now();
+      if ((n++ && now - t0 > ms) || busy - now > lead) return false;
+      if (lead < Infinity) busy = Math.max(busy, now) + PART;
     } while (!this.more(l, i, j));
     return true;
   }
@@ -236,6 +242,7 @@ export class BoardTiles {
     const r = v.z * dpr, gliding = end.z !== v.z, now = performance.now();
     if (this.lastZ !== v.z) { this.lastZ = v.z; this.turned = now; }
     const still = now - this.turned > REST; // between two moves of a pinch there are frames where nothing moved: those are not the end of it
+    const gap = now - this.drew; this.drew = now;
     const near = (a: number) => Math.abs(a / r - 1) < 1e-6, drift = (a: number) => Math.max(a / r, r / a);
     if (ch) this.apply(ch, this.show && this.cells(this.show.r, v, dpr, W, H));
     let more = false, shoot = !!ch && !!this.shot; // the first picture never outlives a change
@@ -251,8 +258,8 @@ export class BoardTiles {
       const aim = end.z * dpr; // a glide's sharp set is painted for where it will stop, so it is ready when it gets there
       if (this.next && (gliding ? Math.abs(this.next.r / aim - 1) > 1e-6 : drift(this.next.r) > STEP)) { give(this.next); this.next = null; }
       if (!this.next && (still || gliding || drift(this.show.r) > STEP)) this.next = { r: aim, tiles: new Map() };
-      const ms = still ? 2.5 : 1.5;
-      if (this.next && (!gliding || this.fill(this.next, this.cells(aim, end, dpr, W, H), ms)) && (!gliding || drift(aim) < STEP) && this.fill(this.next, this.cells(this.next.r, v, dpr, W, H), ms)) { // all of it at once: no patchwork of sharp and soft
+      const ms = still ? 2.5 : 1.5, lead = gap < 40 ? Math.max(ms, gap * 0.6) : ms; // more of it a frame where there are fewer
+      if (this.next && (!gliding || this.fill(this.next, this.cells(aim, end, dpr, W, H), ms, null, lead)) && (!gliding || drift(aim) < STEP) && this.fill(this.next, this.cells(this.next.r, v, dpr, W, H), ms, null, lead)) { // all of it at once: no patchwork of sharp and soft
         give(this.show);
         this.show = this.next;
         this.next = null;
@@ -289,13 +296,13 @@ export class BoardTiles {
       const s = this.show;
       if (!s) return;
       const x0 = -v.x / v.z, y0 = -v.y / v.z, w = W / dpr / v.z, h = H / dpr / v.z;
-      let done = this.fill(s, this.cells(s.r, v, dpr, W, H, 1), 3) && this.src.ready?.([x0 - w, y0 - h, x0 + 2 * w, y0 + 2 * h], 3) !== false;
+      let done = this.fill(s, this.cells(s.r, v, dpr, W, H, 1), 3, null, 3) && this.src.ready?.([x0 - w, y0 - h, x0 + 2 * w, y0 + 2 * h], 3) !== false;
       if (done) {
         const b = this.wideAt?.box;
         const fits = this.wide && drifted(this.wide.r * WIDE, v.z * dpr) < 1.5 && b && x0 - w / 2 >= b[0] && y0 - h / 2 >= b[1] && x0 + w * 1.5 <= b[2] && y0 + h * 1.5 <= b[3];
         if (!fits) { give(this.wide); this.wide = { r: (v.z * dpr) / WIDE, tiles: new Map() }; this.wideAt = { box: [x0 - w, y0 - h, x0 + 2 * w, y0 + 2 * h] }; }
         const q = this.wideAt!.box, c = SIDE / this.wide!.r;
-        done = this.fill(this.wide!, [Math.floor(q[0] / c), Math.floor(q[1] / c), Math.ceil(q[2] / c) - 1, Math.ceil(q[3] / c) - 1], 3);
+        done = this.fill(this.wide!, [Math.floor(q[0] / c), Math.floor(q[1] / c), Math.ceil(q[2] / c) - 1, Math.ceil(q[3] / c) - 1], 3, null, 3);
       }
       if (!done) this.idle = window.setTimeout(go, 12);
       else for (const t of spare.splice(QUIET)) t.c.width = t.c.height = 0;
