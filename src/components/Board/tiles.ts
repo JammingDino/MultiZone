@@ -28,18 +28,44 @@ const JUMP = 8; // past this the old tiles are no use even for a moment
 const EDGE = 10; // px past a change: a note's shadow is so many px at any zoom, and an edge is soft
 const KEEP = 80; // tiles kept for reuse while things move: about 80 MB, two 4K views of them
 const QUIET = 16; // and once the board is at rest
-const PART = 0.8; // ms of the graphics card's time set aside for one part of a tile not on show yet: about twice what it takes an M4 Pro, for the card has the rest of the frame to draw too. shortcut: the same on every card; on one much slower it falls behind again, as it did before this, so measure it there if a zoom hitches
+const PART = 0.8, MOST = 4; // ms of the graphics card's time set aside for one part of a tile not on show yet: from about twice what it takes an M4 Pro, for the card has the rest of the frame to draw too (with half of it a board is sharp no sooner: the glide takes longer), to what a slow card is left (see `pace`)
+const BEHIND = 12; // ms after which a card not through with what it was given has fallen behind
+const LATE = 1000; // ms after which a set still not whole is painted no slower than PART, whatever the card says
 
 type State = 0 | 1 | 2; // never painted, out of date, right
 interface Tile { c: HTMLCanvasElement; g: CanvasRenderingContext2D; st: State; /** what it will look like, half painted: laid down only when it is whole */ on?: { t: Tile; paint: (ctx: CanvasRenderingContext2D) => boolean | null } }
-interface Level { r: number; tiles: Map<string, Tile> }
+interface Level { r: number; tiles: Map<string, Tile>; /** when it was begun, for the set a zoom waits for */ since?: number }
 type Cells = [number, number, number, number]; // first column, first row, last column, last row
 
 let flush: CanvasRenderingContext2D | null = null;
 const spare: Tile[] = []; // shared by every open board
 let open = 0;
 let busy = 0; // when the graphics card should be through with those it was given
-/** A tile's strokes are turned into pixels only when it is first laid down: have that begun now. They are handed to the graphics card, not waited for, so the clock here shows about a tenth of what they take (see PART). */
+let part = PART; // what is set aside now
+let gl: WebGL2RenderingContext | null | undefined, mark: WebGLSync | null = null, put = 0; // draws nothing: only for its marks
+/**
+ * Whether the graphics card keeps up, asked of the card: a mark goes in behind the parts it was given, and is looked for a frame
+ * later. The frames themselves don't tell: a page goes on at its usual rate with the card 100 ms behind, and a frame is late for many
+ * other reasons. Chromium (so WebView2 too) sends canvases and marks to the card in one line; other engines may not, and keep PART.
+ */
+function pace(now: number, lead: number, zooming: boolean) {
+  if (!mark) return;
+  if (gl!.isContextLost()) { gl = undefined; mark = null; part = PART; return; } // the card was reset, or it is another one now
+  const done = gl!.getSyncParameter(mark, gl!.SYNC_STATUS) === gl!.SIGNALED;
+  if (!done && now - put < Math.max(BEHIND, 2 * lead)) return;
+  if (!done) part = Math.min(MOST, part * 1.5);
+  else if (zooming) part = Math.max(PART, part * 0.95); // the few it gets in the quiet show nothing
+  if (!done) busy = Math.max(busy, now + BEHIND); // let it catch up
+  gl!.deleteSync(mark);
+  mark = null;
+}
+function setMark() {
+  if (mark || !gl) return;
+  mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  put = performance.now();
+}
+/** A tile's strokes are turned into pixels only when it is first laid down: have that begun now. They are handed to the graphics card, not waited for, so the clock here shows about a tenth of what they take (see `pace`). */
 export function settle(t: { c: HTMLCanvasElement }) {
   flush ??= document.createElement("canvas").getContext("2d")!;
   flush.drawImage(t.c, 0, 0, 1, 1, 0, 0, 1, 1);
@@ -182,14 +208,18 @@ export class BoardTiles {
     const need: [number, number, number][] = [], mx = (at[0] + at[2]) / 2, my = (at[1] + at[3]) / 2;
     for (let j = at[1]; j <= at[3]; j++) for (let i = at[0]; i <= at[2]; i++) if (l.tiles.get(`${i},${j}`)?.st !== 2) need.push([i, j, Math.hypot(i - mx, j - my) + (first?.(i, j) ? -1e6 : 0)]);
     need.sort((a, b) => a[2] - b[2]);
-    const t0 = performance.now();
-    let n = 0;
-    for (const [i, j] of need) do {
+    const t0 = performance.now(), paced = lead < Infinity;
+    if (paced) pace(t0, lead, !!l.since);
+    let cost = part;
+    if (t0 - (l.since ?? t0) > LATE) { cost = PART; busy = Math.min(busy, t0 + lead); }
+    let n = 0, given = false, whole = true;
+    out: for (const [i, j] of need) do {
       const now = performance.now();
-      if ((n++ && now - t0 > ms) || busy - now > lead) return false;
-      if (lead < Infinity) busy = Math.max(busy, now) + PART;
+      if ((n++ && now - t0 > ms) || busy - now > lead) { whole = false; break out; }
+      if (paced) { busy = Math.max(busy, now) + cost; given = true; }
     } while (!this.more(l, i, j));
-    return true;
+    if (given) setMark();
+    return whole;
   }
 
   /** Let go of tiles well out of view, so a long pan does not keep the whole board. */
@@ -257,11 +287,12 @@ export class BoardTiles {
     } else {
       const aim = end.z * dpr; // a glide's sharp set is painted for where it will stop, so it is ready when it gets there
       if (this.next && (gliding ? Math.abs(this.next.r / aim - 1) > 1e-6 : drift(this.next.r) > STEP)) { give(this.next); this.next = null; }
-      if (!this.next && (still || gliding || drift(this.show.r) > STEP)) this.next = { r: aim, tiles: new Map() };
+      if (!this.next && (still || gliding || drift(this.show.r) > STEP)) this.next = { r: aim, tiles: new Map(), since: now };
       const ms = still ? 2.5 : 1.5, lead = gap < 40 ? Math.max(ms, gap * 0.6) : ms; // more of it a frame where there are fewer
       if (this.next && (!gliding || this.fill(this.next, this.cells(aim, end, dpr, W, H), ms, null, lead)) && (!gliding || drift(aim) < STEP) && this.fill(this.next, this.cells(this.next.r, v, dpr, W, H), ms, null, lead)) { // all of it at once: no patchwork of sharp and soft
         give(this.show);
         this.show = this.next;
+        this.show.since = undefined;
         this.next = null;
       }
       more = !near(this.show.r);
@@ -295,6 +326,7 @@ export class BoardTiles {
     const go = () => {
       const s = this.show;
       if (!s) return;
+      if (gl === undefined) gl = /Chrome\//.test(navigator.userAgent) ? Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("webgl2", { antialias: false, depth: false, failIfMajorPerformanceCaveat: true }) : null; // made here, for it takes a few ms
       const x0 = -v.x / v.z, y0 = -v.y / v.z, w = W / dpr / v.z, h = H / dpr / v.z;
       let done = this.fill(s, this.cells(s.r, v, dpr, W, H, 1), 3, null, 3) && this.src.ready?.([x0 - w, y0 - h, x0 + 2 * w, y0 + 2 * h], 3) !== false;
       if (done) {
