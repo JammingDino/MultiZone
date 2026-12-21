@@ -288,6 +288,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   editNow.current = edit;
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
+  const cardsLook = useApp((s) => cardLook(s.theme.gridCards));
   /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
   const [narrow, setNarrow] = useState(false), [tight, setTight] = useState(false), [compact, setCompact] = useState(false), [inRow, setInRow] = useState(true); // phone width; the zoom bar and the page strip share a line only cut short; each has a line of its own
   /** No mouse or trackpad: a tablet, a phone, or a laptop with its keyboard folded away, which changes while a board is open. */
@@ -4362,6 +4363,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
             {(["auto", "draw", "pan"] as const).map((t) => (
               <button key={t} type="button" aria-pressed={shown.touch === t} onClick={() => setApp({ boardTouch: t })} title={t === "auto" ? "Draws until you use a pen here, then pans" : undefined}
                 className={`rounded px-2 py-0.5 coarse:min-h-11 ${shown.touch === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{t === "draw" ? "Draws" : t === "pan" ? "Pans" : "Automatic"}</button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]" title="How widgets, windows, goals and automations look, on every board">Cards</span>
+            {GRID_LOOKS.map(([k, name, what]) => (
+              <button key={k} type="button" aria-pressed={cardsLook === k} title={what} onClick={() => useApp.getState().setTheme({ gridCards: k })}
+                className={`rounded px-2 py-0.5 coarse:min-h-11 ${cardsLook === k ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{name}</button>
             ))}
           </div>
           <div className="flex items-center gap-1">

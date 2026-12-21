@@ -151,7 +151,8 @@ export function drawWidgetFace(f: WidgetFace, lv: number, w: WidgetWords, look: 
       out.push(b);
     }
     for (const a of w.asks ?? []) out.push(askBlock(a));
-    if (w.more > 0) add("mz-wg-more", w.asks?.length ? `${w.more} more after ${w.asks.length === 1 ? "this" : "these"}` : `${w.more} more`);
+    if (w.more > 0 && w.asks?.length === 1 && (look === "glance" || look === "colour")) out[0]!.querySelector(".mz-gc-btns")!.append(el("span", "mz-wg-after", `${w.more} more after this`));
+    else if (w.more > 0) add("mz-wg-more", w.asks?.length ? `${w.more} more after ${w.asks.length === 1 ? "this" : "these"}` : `${w.more} more`);
     const listed = look === "ledger" && !!w.items?.length;
     if (w.big && !listed) { const e = add("mz-wg-big", w.big); if (w.of) e.append(el("small", "", ` ${w.of}`)); }
     if (w.steps && w.steps.of > 0 && !listed) out.push(stepBar(w.steps));
@@ -160,12 +161,14 @@ export function drawWidgetFace(f: WidgetFace, lv: number, w: WidgetWords, look: 
       const all = w.facts.reduce((n, x) => n + (x.s === "needs" ? 0 : x.n), 0);
       if (all && (look === "chat" || look === "colour")) { const bar = el("div", "mz-wg-split"); bar.setAttribute("aria-hidden", "true"); for (const x of w.facts) if (x.n && x.s !== "needs") { const i = el("i", ""); i.dataset.s = x.s; i.style.flexGrow = String(x.n); bar.append(i); } out.push(bar); }
       const list = el("div", "mz-wg-facts");
-      for (const x of w.facts) { const r = el("div", ""); r.dataset.s = x.n ? x.s : ""; r.append(el("span", "", x.name), el("b", "", String(x.n))); list.append(r); }
+      for (const x of w.facts) { const r = el("div", ""); r.dataset.s = x.n ? x.s : ""; const b = el("b", "", String(x.n)); if (x.n && x.s === "needs") b.dataset.tone = "needs"; r.append(el("span", "", x.name), b); list.append(r); }
       out.push(list);
     }
     if (w.sub) add("mz-wg-sub", w.sub);
-    if (w.days?.some((d) => d.v > 0)) out.push(dayChart(look, w.days));
+    const days = w.days?.some((d) => d.v > 0) ? dayChart(look, w.days) : null;
+    if (days && look !== "glance") out.push(days);
     for (const l of w.lines) { const [a, b] = l.split("\t"), e = add("mz-wg-line", a!); if (b) e.append(el("span", "mz-wg-num", b)); }
+    if (days && look === "glance") out.push(days); // along the card's foot
     if (!w.rows.length && !w.asks?.length && w.empty) { const e = add("mz-wg-empty", w.empty); if (w.kind === "needs" && w.tone !== "needs") e.insertAdjacentHTML("afterbegin", mark('<path d="M3 8.5l3.4 3.4L13 5"/>', 18)); }
   }
   f.list.replaceChildren(...out);

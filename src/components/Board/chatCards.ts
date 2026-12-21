@@ -116,6 +116,10 @@ const WINDOW_ICON: Record<string, string> = {
   file: '<path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/>',
   other: '<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6h11"/>',
 };
+const windowIcon = (tab: string): string => {
+  const k = windowOf(tab);
+  return k?.section === "terminals" || k?.section === "browser" || k?.section === "files" ? k.section : k?.kind === "goal" || k?.kind === "goals" ? "goal" : k?.kind === "automations" || k?.kind === "file" ? k.kind : "other";
+};
 
 const SETTLE_MS = 140;
 /** How often what moves in the cards moves on (ChatCards.beat). */
@@ -557,6 +561,7 @@ export class ChatCards {
       if (it.t === "widget") {
         const key = `w|${keepW.size}`;
         keepW.add(key);
+        if (!this.widgets.size) this.askedBefore();
         const w = this.widgets.get(key) ?? this.makeWidget(key, it, z);
         if (w.it !== it) { w.it = it; w.drawn = ""; this.wDirty = true; this.wAt = -1e9; } // its filter changed: shown at once
         if (w.z !== z) { w.z = z; w.el.style.zIndex = String(z); }
@@ -608,11 +613,11 @@ export class ChatCards {
     this.kick();
   }
 
-  /** A question asked before this window loaded arrives as no event: read it back once for the new cards' chats. */
-  private askedBefore(chats: string[]) {
+  /** A question asked before this window loaded arrives as no event: read it back once for the new cards' chats, or for every chat a widget lists. */
+  private askedBefore(chats?: string[]) {
     void api.pendingQuestions().then((list) => {
       const cur = useApp.getState().questionsByChat, add: typeof cur = {};
-      for (const q of list) if (chats.includes(q.chatId) && !cur[q.chatId]?.some((x) => x.id === q.id)) (add[q.chatId] ??= [...(cur[q.chatId] ?? [])]).push(q);
+      for (const q of list) if ((!chats || chats.includes(q.chatId)) && !cur[q.chatId]?.some((x) => x.id === q.id)) (add[q.chatId] ??= [...(cur[q.chatId] ?? [])]).push(q);
       if (Object.keys(add).length) useApp.setState({ questionsByChat: { ...cur, ...add } });
     }).catch(() => {});
   }
@@ -1047,6 +1052,7 @@ export class ChatCards {
     if (reach > s.x0) path(`M${s.x0} ${s.trunkY}H${reach}`, "done");
     const end = el("div", "mz-goal-end"), k = Math.min(1, Math.max(0.3, z * 1.6));
     end.dataset.on = g.status === "done" ? "1" : "";
+    e.style.setProperty("--k", k.toFixed(2));
     Object.assign(end.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z}px`, fontSize: `${k.toFixed(2)}px` }); // its size is in em (styles.css)
     end.innerHTML = mark(WINDOW_ICON.goal!);
     e.append(svg, end, head);
@@ -1109,7 +1115,7 @@ export class ChatCards {
       return b;
     };
     const chip = btn("mz-auto-on", t.enabled ? "On" : "Off", () => api.setTriggerEnabled(t.id, !t.enabled).then(() => readAutos([t.id])), t.enabled ? "On: press to pause it" : "Off: press to turn it on");
-    chip.dataset.s = t.enabled ? "running" : "paused";
+    chip.dataset.tone = t.enabled ? "done" : "idle";
     chip.setAttribute("aria-pressed", String(t.enabled));
     const meta = el("span", "mz-goal-meta", `${money(t.spentTodayUsd)}${t.dailyCapUsd != null ? ` of ${money(t.dailyCapUsd)}` : ""} today, ${t.maxPerHour} runs an hour at most`);
     // The last runs as dots, oldest on the left: one opens that run on the nodes, again the latest.
@@ -1338,6 +1344,7 @@ export class ChatCards {
     const head = touch ? (look === "glance" ? 62 : 44) : { chat: 36, glance: 46, ledger: 34, colour: 42 }[look], tabs = kind === "chats" && w.lv === 2, picks = tabs && (w.more || !!(f.q || f.zone || f.project));
     const area = w.sh - head - (look === "ledger" ? 2 : 18) - (tabs && (look !== "glance" || picks || !!f.state) ? (touch ? 48 : look === "ledger" ? 31 : 34) : 0) - (picks ? (touch ? 52 : 34) : 0);
     const plain = w.lv === 1, row = plain ? (touch ? 44 : 30) : { chat: touch ? 44 : 32, glance: touch ? 52 : 49, ledger: touch ? 45 : 31, colour: touch ? 48 : 38 }[look];
+    let used = 0;
     const fit = (n: number, size: number, more = 26) => (n * size <= area ? n : Math.max(1, Math.floor((area - more) / size)));
     if (away) empty = "On your computer";
     else if (kind === "chats" || kind === "needs") {
@@ -1346,10 +1353,19 @@ export class ChatCards {
       if (kind === "needs") {
         if (all.length) tone = "needs"; else count = "";
         // Answered here where there is room for the words and the buttons; else only whose they are.
-        const one = look === "glance" || look === "colour", size = look === "ledger" ? (touch ? 112 : 79) : touch ? 118 : 103;
-        if (all.length && w.lv > 0 && w.sw >= 210 && area >= (one ? (touch ? 104 : 88) : size - 8)) {
-          const shown = all.slice(0, one ? 1 : fit(all.length, size)), chars = Math.floor(((w.sw - (look === "ledger" && !touch ? 125 : 30)) / { chat: 7.2, glance: w.sh < 190 ? 8.4 : 10.4, ledger: 7.2, colour: 9.2 }[look]) * 1.8); // two lines of it
-          face.asks = shown.map((c) => this.askOf(w, c, chars));
+        // The heights are styles.css's: an ask, a second line of its words, and the rule between two.
+        const rule = look === "ledger" ? 1 : 25;
+        const size = { chat: touch ? 90 : 76, glance: touch ? 105 : 97, ledger: touch ? 111 : 77, colour: touch ? 98 : 84 }[look], line = { chat: 19, glance: 24, ledger: 18, colour: 23 }[look];
+        const perLine = (w.sw - (look === "ledger" ? 135 : 36)) / { chat: 7.6, glance: 10.4, ledger: 7.2, colour: 9.4 }[look];
+        if (all.length && w.lv > 0 && w.sw >= 210) {
+          const asks: Ask[] = [];
+          for (const c of all) {
+            const a = this.askOf(w, c, Math.floor(perLine * 1.8)); // two lines of it
+            used += size + (a.what.length > perLine ? line : 0) + (asks.length ? rule : 0);
+            if (used + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
+            asks.push(a);
+          }
+          if (asks.length) face.asks = asks;
         }
       }
       empty = kind === "needs" ? "Nothing needs you" : f.q || f.zone || f.project || f.state ? "No chats like that" : "No chats yet";
@@ -1389,14 +1405,16 @@ export class ChatCards {
           face.sub = busy.length ? `Now: ${busy.map((i) => i.title).join(", ")}` : look2 || (STATUS_LABEL[g.status] ?? g.status);
           if (look === "ledger") { // the steps themselves, from the last one finished on
             count = `${inn} / ${n}`;
-            const room = Math.max(1, Math.floor((area - 60) / 31)), from = Math.max(0, Math.min(g.items.findIndex((i) => !finishedStatus(i.status)) - 1, n - room));
+            const room = Math.max(1, Math.floor((area - (plain ? 0 : 60)) / 31)), from = Math.max(0, Math.min(g.items.findIndex((i) => !finishedStatus(i.status)) - 1, n - room));
             face.items = g.items.slice(from, from + room).map((i, k) => ({ n: from + k + 1, title: i.title, ...(i.status === "working" ? { word: "Working", state: "working" as const } : i.status === "failed" ? { word: "Couldn't finish", state: "failed" as const } : { word: i.status === "skipped" ? "Skipped" : i.status === "pending" ? "Waiting" : "Done", state: "idle" as const }) }));
             if (busy.length) face.sub = look2; else if (!look2) face.sub = STATUS_LABEL[g.status] ?? g.status;
           } else if (busy.length && look2) lines.push(look2);
         } else { face.big = "No plan yet"; face.sub = look2 || (STATUS_LABEL[g.status] ?? g.status); }
-        lines.push(spent);
+        if (!plain) lines.push(spent);
       }
     } else empty = "This widget needs a newer app";
+    if (look === "ledger") face.days = face.days?.slice(-Math.max(1, Math.floor((area - 60) / 28))); // whole rows only
+    if (face.days) lines = lines.slice(0, Math.max(0, Math.floor((area - (look === "ledger" ? 60 + face.days.length * 28 : look === "glance" ? 180 : 150)) / (look === "ledger" ? 28 : 22)))); // the days before the smaller lines
     const title = widgetTitle(w.it, names);
     const shown = w.lv === 0 || face.asks ? [] : all.slice(0, fit(all.length, row)), more = w.lv > 0 ? all.length - (face.asks?.length ?? shown.length) : 0;
     const rows = shown.map((c) => ({ title: c.title, word: c.word, state: c.state, when: c.state === "locked" ? "" : whenWord(c.updatedAt), open: () => { markSeen(c.id); this.opts.open(c.id); } }));
@@ -1530,12 +1548,12 @@ export class ChatCards {
     const goal = kind?.kind === "goal" ? goalFor(w.it.tab.slice(5)).g : null;
     const title = !kind ? "Window" : kind.kind === "goal" ? goal?.title || "Goal" : kind.name;
     const sub = block === "Locked chat" ? "" : chat ? s.chats.find((c) => c.id === chat)?.title || "" : "";
-    const icon = kind?.section === "terminals" || kind?.section === "browser" || kind?.section === "files" ? kind.section : kind?.kind === "goal" || kind?.kind === "goals" ? "goal" : kind?.kind === "automations" ? "automations" : kind?.kind === "file" ? "file" : "other";
+    const icon = windowIcon(w.it.tab);
     const pic = block ? null : pictures.get(picKey(w.it)) ?? null;
     const sig = JSON.stringify([w.lv, title, sub, icon, block, pic?.at ?? 0]);
     if (sig !== w.drawn) {
       w.drawn = sig;
-      if (w.el.dataset.icon !== icon) { w.el.dataset.icon = icon; (w.el.querySelector(".mz-wg-icon") as HTMLElement).innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${WINDOW_ICON[icon]}</svg>`; }
+      if (w.el.dataset.icon !== icon) { w.el.dataset.icon = icon; (w.el.querySelector(".mz-wg-icon") as HTMLElement).innerHTML = mark(WINDOW_ICON[icon]!); }
       if (w.title.textContent !== title) w.title.textContent = title;
       if (w.sub.textContent !== sub) w.sub.textContent = sub;
       w.el.dataset.state = block === "Locked chat" ? "locked" : block ? "gone" : "idle";
@@ -1841,12 +1859,13 @@ export class ChatCards {
       h.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.opts.wheel?.(e); } }, { passive: false });
       for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) h.addEventListener(t, this.twoFingers, { passive: false });
     }
-    const e = el("div", "mz-gc-live"), head = el("div", "mz-gc-live-head"), dot = el("span", "mz-gc-dot"), title = el("span", "mz-gc-title"), word = el("span", tab ? "mz-gc-live-word" : "mz-gc-chip");
+    const e = el("div", "mz-gc-live"), head = el("div", "mz-gc-live-head"), dot = el("span", tab ? "mz-wg-icon" : "mz-gc-dot"), title = el("span", "mz-gc-title"), word = el("span", tab ? "mz-gc-live-word" : "mz-gc-chip");
     const btn = (label: string, svg: string, run: () => void) => {
       const b = el("button", "mz-gc-open"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label); b.innerHTML = svg;
       b.addEventListener("click", (ev) => { ev.stopPropagation(); run(); });
       return b;
     };
+    if (tab) { dot.innerHTML = mark(WINDOW_ICON[windowIcon(tab)]!); dot.setAttribute("aria-hidden", "true"); } // the same head as its picture's
     head.append(dot, title, word,
       btn("Open beside the board", OPEN_ICON, () => { if (tab) { this.opts.openTab?.(tab, chat); return; } markSeen(chat); this.opts.open(chat); }),
       btn(tab ? "Back to a picture (Esc gives the keys back)" : "Back to a card (Esc gives the keys back)", '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>', () => this.close(key)));

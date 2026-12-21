@@ -84,19 +84,22 @@ export interface LookColours {
   word: (s: CardState) => string; under: (s: CardState) => string[];
   /** Colour: a card or header filled with the theme's colour, and one that needs you, each with its words. */
   solid: string; onSolid: string; needs: string; onNeeds: string;
+  /** An automation's step in Colour. */
+  node: string;
   /** A goal's or automation's frame: `a` of `tint` over the board's paper. */
   tint: string; a: number;
 }
 export function lookColours(look: GridLook, p: GridPalette): LookColours {
   const dark = p.mode === "dark", ask = gridTone("needs", p), work = gridTone("working", p).edge;
   const card = look === "glance" ? p.panel : look === "colour" ? mix(p.panel, p.accent, 0.15) : p.bg;
-  const row = (s: CardState) => (s === "needs" || s === "failed" || s === "working" ? mix(card, gridTone(s, p).edge, dark ? 0.16 : 0.12) : mix(card, p.panel, 0.65)); // Colour: each chat's own row
-  const under = (s: CardState) => (look === "colour" ? [card, row(s)] : look === "chat" ? [card, gridTone(s, p).fill] : [card]);
+  const row = (s: CardState) => (s === "needs" || s === "failed" || s === "working" ? mix(p.panel, gridTone(s, p).edge, 0.2) : mix(card, p.panel, 0.65)); // Colour: each chat's own row
+  const node = mix(p.panel, p.accent, dark ? 0.24 : 0.04);
+  const under = (s: CardState) => (look === "colour" ? [card, node, row(s)] : look === "chat" ? [card, gridTone(s, p).fill] : [card]);
   const reads = (want: string, on: string[]) => { const c = accentInkOn(want, on); return on.every((b) => contrast(c, b) >= 4.5) ? c : p.text; };
   // An accent near the "needs you" amber (Ember, Paper, High contrast) fills nothing with itself, as on the chat cards: the filled cards stay for what needs you.
   const { fill, ink } = accentButton(work);
-  const onNeeds = contrast("#ffffff", ask.edge) >= 4.5 ? "#ffffff" : "#1b1303";
-  return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, [card, gridTone("idle", p).fill]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: ask.edge, onNeeds,
+  const needs = dark ? { fill: ask.edge, ink: "#1b1303" } : accentButton(ask.edge); // on light, deep enough for white
+  return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, look === "colour" ? [card, node, row("idle")] : [card, gridTone("idle", p).fill]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: needs.fill, onNeeds: needs.ink, node,
     tint: look === "colour" ? p.accent : look === "glance" ? p.panel : p.bg, a: look === "colour" ? 0.11 : look === "glance" ? 0.62 : 0 };
 }
 
@@ -119,7 +122,7 @@ const OTHERS = ":is(.mz-wg,.mz-wn,.mz-rc,.mz-goal,.mz-gc-live[data-tab])";
 /** The look's own colours as CSS: `--gl-…`, and each state's word and chip on this look's grounds, on every card that is not a chat. */
 export function lookCss(look: GridLook, p: GridPalette): string {
   const c = lookColours(look, p), dark = p.mode === "dark";
-  return `:root{--gl-card:${c.card};--gl-text:${c.text};--gl-mute:${c.mute};--gl-solid:${c.solid};--gl-on-solid:${c.onSolid};--gl-needs:${c.needs};--gl-on-needs:${c.onNeeds}}
+  return `:root{--gl-card:${c.card};--gl-text:${c.text};--gl-mute:${c.mute};--gl-solid:${c.solid};--gl-on-solid:${c.onSolid};--gl-needs:${c.needs};--gl-on-needs:${c.onNeeds};--gl-node:${c.node}}
 ` + STATES.map((s) => { const w = c.word(s), row = c.under(s).at(-1)!; return `${OTHERS}[data-tone="${s}"],${OTHERS} [data-tone="${s}"]:not(.mz-gc-chat){--gc-word:${w};--gc-chip:${chipOn(w, row, dark)};--gl-row:${row}}`; }).join("\n");
 }
 
