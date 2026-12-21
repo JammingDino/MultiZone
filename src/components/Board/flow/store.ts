@@ -45,6 +45,7 @@ export interface FlowState {
 const EMPTY: Flow = { name: "", on: "webhook", config: {}, zone: null, retries: 0, steps: [{ id: "on", kind: "on", name: "" }], lines: [], at: {} };
 /** What of an automation the flow shows: another write to the rest of it leaves the steps alone. */
 const sigOf = (t: Trigger) => JSON.stringify([t.name, t.config, t.prompt, t.runName ?? "", t.steps, t.zoneId, t.retries]);
+const OFF = "Off. Nothing runs until you turn it on";
 const needsPassword = (t: Trigger) => (t.kind === "imap" || t.kind === "github") && !t.hasPassword;
 
 export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: string) => void) {
@@ -83,6 +84,8 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
       } catch (e) { dirty = true; if (!over) failed("Not saved")(e); }
     }));
   };
+  /** Saved as it is shown here, or an error: what is started or turned on must be what you see. */
+  const saved = () => save().then(() => { if (dirty) throw new Error("its last change isn't saved"); });
   const later = () => { dirty = true; window.clearTimeout(timer); timer = window.setTimeout(() => void save(), get().t?.enabled && get().open ? 3000 : 500); }; // on, and a step open: a run meanwhile shouldn't get half a sentence
 
   /** Changes the flow. Changes to the same thing (`key`) in quick succession are one step of undo. */
@@ -105,7 +108,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   /** A change that makes the flow do more: while it is on, that spends, so it asks first. */
   function costly(words: string, fn: () => void) {
     if (!get().t?.enabled) return fn();
-    set({ adding: null, link: null, ask: { words: `This automation is on. ${words}`, yes: "Yes, do it", run: () => { set({ ask: null }); fn(); }, also: { label: "Turn it off, then do it", run: () => { set({ ask: null }); void turnOff().then(fn); } } } });
+    set({ adding: null, link: null, ask: { words: `This automation is on. ${words}`, yes: "Yes, do it", run: () => { set({ ask: null }); fn(); }, also: { label: "Turn it off, then do it", run: () => { set({ ask: null }); setOn(false).then(() => { say(OFF); fn(); }, failed("Nothing was changed, it couldn't be turned off")); } } } });
   }
   function join(from: string, port: Port, to: string) {
     const f = get().flow, v = landing(f, from, port, to), b = nameOf(f, stepOf(f, to));
@@ -118,7 +121,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     const s = stepOf(get().flow, from);
     set({ adding: null, link: null, drop: null });
     if (s?.kind !== "run") return say("Only a step that gives an answer can hand one to a chat");
-    costly(`With every run, ${nameOf(get().flow, s)}'s answer will go into "${chat.title}" and that chat will answer it, which spends.`, () => { void save().then(() => { board?.hand(from, chat.id); say(`"${chat.title}" gets its answer with each run`); }); });
+    costly(`With every run, ${nameOf(get().flow, s)}'s answer will go into "${chat.title}" and that chat will answer it, which spends.`, () => { saved().then(() => { board?.hand(from, chat.id); say(`"${chat.title}" gets its answer with each run`); }).catch(failed(`"${chat.title}" doesn't get it`)); });
   }
   function addStep(s: Step, spot: Spot, at?: [number, number]) {
     const no = full(get().flow, s.kind);
@@ -134,8 +137,8 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   // ── On, off and runs: only ever your own press ──
   const wrong = () => { const s = get(); return [...missing(s.flow), ...(s.t && needsPassword(s.t) ? [{ id: "on", says: s.t.kind === "imap" ? "It needs the mail account's app password" : "It needs a GitHub token" }] : [])]; };
   const notYet = () => { const w = wrong().find((m) => !("soft" in m && m.soft)); if (w) { set({ sel: w.id ?? null }); say(`Not yet: ${w.says.replace(/^It /, "it ")}`); } return !!w; };
-  const setOn = (on: boolean) => save().then(() => api.setTriggerEnabled(id, on)).then((t) => { stamp = t.updatedAt; set({ t }); readAutos([id]); });
-  const turnOff = () => setOn(false).then(() => say("Off. Nothing runs until you turn it on"), failed("Couldn't turn it off"));
+  const setOn = (on: boolean) => (on ? saved() : save()).then(() => api.setTriggerEnabled(id, on)).then((t) => { stamp = t.updatedAt; set({ t }); readAutos([id]); });
+  const turnOff = () => setOn(false).then(() => say(OFF), failed("Couldn't turn it off"));
   function turn(on: boolean, when: string) {
     if (!on) return void turnOff();
     if (notYet()) return;
@@ -146,11 +149,11 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   function runOnce(event?: Record<string, unknown>) {
     if (notYet()) return;
     set({ shown: "", ask: null });
-    save().then(() => { if (dirty) throw new Error("its last change isn't saved"); return api.fireTrigger(id, event, true); }).then(() => readAutos([id])).catch(failed("It didn't run"));
+    saved().then(() => api.fireTrigger(id, event, true)).then(() => readAutos([id])).catch(failed("It didn't run"));
   }
   const shownRun = (s = get()) => (s.shown === null ? undefined : s.runs.find((r) => r.id === s.shown) ?? s.runs[0]);
   const act = (what: string, go: Promise<unknown>) => { go.then(() => readAutos([id])).catch(failed(what)); };
-  const retry = () => { const r = shownRun(); if (r) act("Couldn't try again", save().then(() => api.retryTriggerRun(r.id))); };
+  const retry = () => { const r = shownRun(); if (r) act("Couldn't try again", saved().then(() => api.retryTriggerRun(r.id))); };
   const answer = (d: Did, yes: boolean, again = false) => { const r = shownRun(); if (r) act("Couldn't answer", api.answerTriggerApproval(r.id, yes, undefined, again, d.n)); };
   const stop = () => { const r = shownRun(), chats = r ? Object.values(didOf(r)).flatMap((d) => (d.state === "working" && d.chat ? [d.chat] : [])) : []; act("Couldn't stop it", Promise.all(chats.map((c) => api.cancelStream(c)))); };
 
