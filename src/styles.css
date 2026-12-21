@@ -1609,6 +1609,7 @@ html.glass .mz-splash-tile {
 /* Nothing to hover or scroll in a still card: the same look with fewer pieces for the browser to put together each frame. */
 .mz-card-thread .msg-actions { opacity: 1; visibility: hidden; }
 .mz-card-thread { overflow: clip !important; }
+.mz-card-thread .prismjs { overflow: hidden !important; } /* not clip, which has no shadow at the edge where more code is */
 .mz-card-thread svg.lucide { overflow: visible; }
 .mz-card-thread .animate-spin:not(.absolute) { position: relative; z-index: 1; } /* over the fade at the top, which would else be a layer of its own for lying on something that moves */
 .mz-card-thread > div { flex-shrink: 0; margin-bottom: auto; } /* a short chat starts at the top, a long one shows its end */
