@@ -2,6 +2,7 @@
 // the chat in its tab, in every theme and message style. It is still (paneChat.ts CardView): it follows nothing between two
 // draws, and the card (chatCards.ts) decides when to draw it again.
 import { startTransition, useMemo } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { RemotePictures } from "@/components/Renderers/Markdown";
@@ -31,7 +32,7 @@ export interface CardThreadProps {
 
 const NONE: Record<string, StreamingState> = {}, NO_ZONES: { zoneId: string }[] = [];
 /** Letters of an answer worth drawing for a card this big, in steps, so a card sized a little differently draws the same. */
-const lettersFor = (w: number, h: number) => { let n = 500; while (n < (w * h) / 90) n *= 2; return n; };
+const lettersFor = (w: number, h: number) => { let n = 500; while (n < (w * h) / 90) n = Math.ceil(n * 1.25); return n; };
 
 export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: CardThreadProps) {
   const zones = useApp((s) => s.chatZonesByChat[chatId]) ?? NO_ZONES;
@@ -60,8 +61,10 @@ export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: 
   );
 }
 
-/** A thread in `el`, drawn when asked. As a transition: a long answer is laid out in slices, between the board's frames. */
-export function threadIn(el: HTMLElement): { draw: (p: CardThreadProps) => void; drop: () => void } {
+/** A thread in `el`, drawn when asked. As a transition: a long answer is laid out in slices, between the board's frames. A few more words (`now`) are
+ * drawn at once, so the card, its head and what moves on the board change in one frame, not two. */
+export function threadIn(el: HTMLElement): { draw: (p: CardThreadProps, now?: boolean) => void; drop: () => void } {
   const root = createRoot(el);
-  return { draw: (p) => startTransition(() => root.render(<CardThread {...p} />)), drop: () => void setTimeout(() => root.unmount()) }; // not while React is drawing the board that lets it go
+  let drawn = false; // the first time is all of the chat's end: in slices
+  return { draw: (p, now) => (now && drawn ? flushSync : startTransition)(() => { drawn = true; root.render(<CardThread {...p} />); }), drop: () => void setTimeout(() => root.unmount()) }; // not while React is drawing the board that lets it go
 }

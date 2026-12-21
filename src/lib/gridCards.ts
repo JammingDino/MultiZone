@@ -30,11 +30,13 @@ export function chipWord(state: CardState, word: string): string {
     default: return word.replace(/^✓ /, "").split(" · ")[0]!;
   }
 }
+// Made once: making one costs more than all else in a card's head.
+const CLOCK = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" }), WEEKDAY = new Intl.DateTimeFormat([], { weekday: "short" }), DAY = new Intl.DateTimeFormat([], { day: "numeric", month: "short" });
 /** When a chat last moved on, as a card has it: the time today, the day this week, else the date. Never "2m ago": a card that
  * nothing changes is not drawn again, so that would go stale. */
 export function whenWord(at: number, now = new Date()): string {
   const d = new Date(at), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  return days <= 0 ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : days < 7 ? d.toLocaleDateString([], { weekday: "short" }) : d.toLocaleDateString([], { day: "numeric", month: "short" });
+  return (days <= 0 ? CLOCK : days < 7 ? WEEKDAY : DAY).format(d);
 }
 
 /** What a card knows of its chat, from the store: enough to say its state in a word. */
@@ -125,6 +127,39 @@ export function joinRows(read: Message[], live: Message[] | undefined): Message[
   if (!live?.length) return read;
   const have = new Set(live.map((m) => m.id)), only = read.filter((m) => !have.has(m.id));
   return only.length ? [...only, ...live].sort((a, b) => a.createdAt - b.createdAt) : live;
+}
+
+/** How long to leave it after `fails` failures in a row before asking again: 1 s, then twice as long each time, a minute at most. */
+export const retryIn = (fails: number) => Math.min(60_000, 1000 * 2 ** fails);
+/**
+ * Something read for each chat a card shows, kept for the `max` chats last asked for: read once, again when the chat has moved
+ * on, and after a failure when `retryIn` says. `told` hears when a chat's answer came, or it is worth asking for again.
+ */
+export class ChatReads<T> {
+  private m = new Map<string, { at: number; v: T | null; asked: boolean; fails: number; wait: number }>();
+  private max: number; private read: (chat: string, was: T | null) => Promise<T>; private told: (chat: string) => void;
+  constructor(max: number, read: (chat: string, was: T | null) => Promise<T>, told: (chat: string) => void) { this.max = max; this.read = read; this.told = told; }
+  /** What was last read for `chat`, null when nothing was yet; reads it (again) if that is from before `updatedAt`. */
+  get(chat: string, updatedAt: number): T | null {
+    const e = this.m.get(chat) ?? { at: -1, v: null, asked: false, fails: 0, wait: 0 };
+    this.m.delete(chat); this.m.set(chat, e); // the last asked for goes last
+    for (const old of this.m.keys()) { if (this.m.size <= this.max) break; this.m.delete(old); }
+    if (e.at < updatedAt && !e.asked && Date.now() >= e.wait) {
+      e.asked = true;
+      const again = () => { if (this.m.get(chat) === e) this.told(chat); }; // let go of meanwhile: nobody is told
+      this.read(chat, e.v).then((v) => { e.asked = false; e.v = v; e.at = updatedAt; e.fails = 0; again(); }, () => {
+        const ms = retryIn(e.fails++);
+        e.asked = false; e.wait = Date.now() + ms;
+        setTimeout(again, ms);
+      });
+    }
+    return e.v;
+  }
+  /** What was read for `chat`, however old; reads nothing. */
+  peek(chat: string): T | null { return this.m.get(chat)?.v ?? null; }
+  drop(chat: string) { this.m.delete(chat); }
+  /** Lets go of every chat `ok` turns down. */
+  keep(ok: (chat: string) => boolean) { for (const chat of [...this.m.keys()]) if (!ok(chat)) this.m.delete(chat); }
 }
 
 /** The cards that need you, nearest the middle of the view first: where "N need you" goes, in turn. */

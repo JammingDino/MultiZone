@@ -20,9 +20,11 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import type { View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
-import { AUTO_HEAD, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
+import { AUTO_HEAD, ChatReads, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, REVIEW_READ, reviewPlaces, reviewWord, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { paletteOf, wearTheme } from "@/lib/gridTheme";
 import { reuseRows } from "@/lib/byId";
+import { textOf } from "@/lib/grouping";
+import { appActivity, onAppActivity } from "@/lib/appActivity";
 import { drawChip, drawFace, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Face, type WidgetFace } from "./cardFace";
 import { threadIn } from "./CardThread";
 import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
@@ -115,6 +117,13 @@ const BEAT_MS = 125;
 const MAX_THREADS = 40;
 /** How often a second the writing chats close up are drawn, all of them together: past four at once they take turns, so eight cost what four do. */
 const THREAD_DRAWS = 16;
+/** How often a writing chat close up is drawn while it is just out of sight, so a pan finds it nearly up to date. */
+const UNSEEN_MS = 2000;
+/** The least time between two cards drawn at rest: a frame each, on any screen. Chats close up are spread out evenly, so what moves goes with them. */
+const DRAW_GAP_MS = 12, THREAD_GAP_MS = 1000 / THREAD_DRAWS;
+const RUN = [{ transform: "translateX(-100%)" }, { transform: "translateX(250%)" }], SPIN = [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }];
+/** How bright one of the three dots is at `p` turns: up and down in the first 60%, then dim. */
+const dotGlow = (p: number) => { const x = p - Math.floor(p); return x < 0.3 ? 0.35 + (0.65 * x) / 0.3 : x < 0.6 ? 1 - (0.65 * (x - 0.3)) / 0.3 : 0.35; };
 const SEEN_KEY = "multizone.grid.seen";
 let seen: Record<string, number> | null = null;
 const seenOf = (): Record<string, number> => { if (!seen) { try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") ?? {}; } catch { seen = {}; } } return seen!; };
@@ -128,36 +137,37 @@ export function markSeen(chat: string) {
   if (c) { seenOf()[chat] = c.updatedAt; saveSeen(); }
 }
 
-/** Each chat's end as cards show it, fetched once for every board that shows it and again when the chat moves on. */
-const tails = new Map<string, { at: number; tail: api.ChatTail | null; asked?: Promise<void> }>();
-const TAIL_CHARS = 4000;
-function tailFor(chat: string, updatedAt: number, then: () => void): api.ChatTail | null {
-  const t = tails.get(chat);
-  if (t && (t.at >= updatedAt || t.asked)) return t.tail;
-  const asked = api.getChatTail(chat, TAIL_CHARS).then((tail) => { tails.set(chat, { at: updatedAt, tail }); then(); }, () => { tails.set(chat, { at: updatedAt, tail: t?.tail ?? null }); });
-  tails.set(chat, { at: t?.at ?? -1, tail: t?.tail ?? null, asked });
-  return t?.tail ?? null;
-}
+/** The boards that show chat cards: told when something read for a chat came (or is worth asking for again). */
+const readWatch = new Set<(chat: string) => void>();
+const told = (chat: string) => readWatch.forEach((f) => f(chat));
 
-/** The newest messages of each chat a card shows close up, read once for every board and again when the chat moves on. */
-const newest = new Map<string, { at: number; read: Message[]; asked: boolean; live?: Message[]; out: Message[] }>();
-const newestWatch = new Set<(chat: string) => void>();
+/** Each chat's end as cards show it further out, read once for every board that shows it and again when the chat moves on. */
+const TAIL_CHARS = 4000;
+const tails = new ChatReads<api.ChatTail>(200, (chat) => api.getChatTail(chat, TAIL_CHARS), told);
+
+/** The newest messages of each chat a card shows close up, the same way: a few more chats than cards that hold them (MAX_THREADS). */
 const NEWEST = 60;
+const newest = new ChatReads<Message[]>(48, async (chat, was) => {
+  const some = await api.newestMessages(chat, NEWEST);
+  // One long turn can be more messages than that: then all of them, so its steps are counted from the first.
+  const l = some.length < NEWEST || some.some((m) => m.role === "user") ? some : await api.getMessages(chat), s = useApp.getState();
+  if (l.some((m) => m.toolCalls) && !s.turnChangesByChat[chat] && canRead(chat)) void s.loadCheckpoints(chat).catch(() => {}); // the files a turn changed are listed under it
+  return reuseRows(was ?? [], l);
+}, told);
+/** Those rows with what the window heard since, made again only when either changed. */
+const joined = new WeakMap<Message[], { live?: Message[]; out: Message[] }>();
 function rowsFor(chat: string, updatedAt: number): Message[] | null {
-  const e = newest.get(chat) ?? { at: -1, read: [], asked: false, out: [] }, live = useApp.getState().messagesByChat[chat];
-  newest.set(chat, e);
-  if (e.at < updatedAt && !e.asked) {
-    e.asked = true;
-    // One long turn can be more messages than that: then all of them, so its steps are counted from the first.
-    api.newestMessages(chat, NEWEST).then((l) => (l.length < NEWEST || l.some((m) => m.role === "user") ? l : api.getMessages(chat))).then((l) => {
-      e.read = reuseRows(e.read, l);
-      const s = useApp.getState();
-      if (l.some((m) => m.toolCalls) && !s.turnChangesByChat[chat]) void s.loadCheckpoints(chat).catch(() => {}); // the files a turn changed are listed under it
-    }, () => {}).finally(() => { e.at = updatedAt; e.asked = false; e.out = []; newestWatch.forEach((f) => f(chat)); });
-  }
-  if (!e.out.length || e.live !== live) { e.live = live; e.out = joinRows(e.read, live); }
-  return e.at < 0 ? null : e.out;
+  const read = newest.get(chat, updatedAt), live = useApp.getState().messagesByChat[chat];
+  if (!read) return null;
+  let j = joined.get(read);
+  if (!j || j.live !== live) joined.set(read, (j = { live, out: joinRows(read, live) }));
+  return j.out;
 }
+/** Nothing of a chat stays here once it is locked or deleted, whether or not a board is open. */
+const canRead = (chat: string) => { const { chats } = useApp.getState(); return chats.some((c) => c.id === chat) && !isLockedNow(chats, chat, useChatLocks.getState().unlocked); };
+const forget = () => { tails.keep(canRead); newest.keep(canRead); };
+useApp.subscribe((s, p) => { if (s.chats !== p.chats) forget(); });
+useChatLocks.subscribe(forget);
 
 /** How many changes each chat has staged for review (review mode), read once for every board and again when its turn ends. */
 const staged = new Map<string, { n: number; asked: boolean }>();
@@ -367,8 +377,8 @@ export class ChatCards {
     stagedWatch.add(onStaged);
     this.unsub.push(() => stagedWatch.delete(onStaged));
     const onRows = (chat: string) => { for (const c of this.cards.values()) if (c.it.chat === chat) { c.want = true; this.dirty.add(c); } this.kick(); };
-    newestWatch.add(onRows);
-    this.unsub.push(() => newestWatch.delete(onRows));
+    readWatch.add(onRows);
+    this.unsub.push(() => readWatch.delete(onRows));
     wearTheme(paletteOf(useApp.getState().theme));
     this.unsub.push(useApp.subscribe((s, p) => { if (s.theme !== p.theme) wearTheme(paletteOf(s.theme)); }));
     this.unsub.push(useApp.subscribe((s, p) => {
@@ -376,6 +386,7 @@ export class ChatCards {
       if (s.activeChatId !== p.activeChatId && s.activeChatId && this.has(s.activeChatId)) { markSeen(s.activeChatId); this.changed(); }
     }));
     this.unsub.push(useChatLocks.subscribe(() => this.changed()));
+    this.unsub.push(onAppActivity((a) => { if (!a.hidden) this.kick(); }));
     this.unsub.push(useApp.subscribe((s, p) => { if (this.widgets.size && (s.zones !== p.zones || s.projects !== p.projects)) { this.wDirty = true; this.kick(); } }));
   }
 
@@ -644,9 +655,9 @@ export class ChatCards {
       const chat = c.it.chat, row = chat ? byId.get(chat) : undefined, st = chat ? s.streamingByChat[chat] ?? null : null;
       if (c.wasWorking && !st && chat) {
         if (s.activeChatId !== chat && this.entered?.chat !== chat) fresh.add(chat); // it finished while you weren't in it
-        tails.delete(chat); // its end is read again, once the answer is saved
+        tails.drop(chat); // its end is read again, once the answer is saved
         if (s.appSettings.reviewQueue) restage(chat); // a turn in review mode may have left changes to look over
-        window.setTimeout(() => { tails.delete(chat); c.last = ""; c.want = true; this.dirty.add(c); this.kick(); }, 800);
+        window.setTimeout(() => { tails.drop(chat); c.last = ""; c.want = true; this.dirty.add(c); this.kick(); }, 800);
       }
       c.wasWorking = !!st;
       if (st) c.last = st.content;
@@ -671,7 +682,8 @@ export class ChatCards {
       if (c) this.headLive(l, row?.title || "Untitled chat", stateOf(l.chat, { exists: c.state !== "gone", locked: c.state === "locked", streaming: s.streamingByChat[l.chat] ?? null, approvals: yesOf(l.chat), questions: s.questionsByChat[l.chat]?.length ?? 0, unseen: c.state === "done" }).word, c.state);
     }
     this.syncReviews();
-    if (this.dirty.size) this.kick();
+    if (this.dirty.size && !this.raf && performance.now() - this.moved > SETTLE_MS) this.wake(Math.max(0, this.last + DRAW_GAP_MS - performance.now()));
+    else if (this.dirty.size) this.kick();
   }
 
   // ── Review cards (step 5) ──
@@ -779,10 +791,10 @@ export class ChatCards {
     return `${k}|${c.state}|${c.lv}|${row?.title ?? ""}|${row?.updatedAt ?? 0}|${row?.zoneId ?? ""}|${c.lv > 0 && st ? st.content.length + "/" + (st.runningTool ?? "") : ""}|${live}|${s.pendingApprovalByChat[chat]?.length ?? 0}/${staged.get(chat)?.n ?? 0}|${s.questionsByChat[chat]?.[0]?.id ?? ""}`;
   }
 
-  /** Puts the card's words in: its name and state, and as its width allows, what it is doing and the end of the chat. */
-  private draw(c: Card) {
+  /** Puts the card's words in (`now`: all of it in this frame, not in slices): its name and state, and as its width allows, what it is doing and the end of the chat. */
+  private draw(c: Card, now = false) {
     if (c.covered) { c.want = true; this.dirty.delete(c); return; } // its real chat lies over it: drawn when that goes
-    c.want = false; c.at = performance.now(); this.dirty.delete(c);
+    c.want = false; c.at = this.last = performance.now(); this.dirty.delete(c);
     const s = useApp.getState(), chat = c.it.chat, row = chat ? s.chats.find((x) => x.id === chat) : undefined, st = chat ? s.streamingByChat[chat] ?? null : null;
     c.drawn = this.sigOf(c, row, st);
     if (c.lv < 0) return;
@@ -792,8 +804,8 @@ export class ChatCards {
     const title = !chat ? "Private chat" : sub?.title || row?.title || (c.state === "gone" ? (away ? "A chat" : "Deleted chat") : "Untitled chat");
     const words = c.lv > 0 && !!row && (c.state === "working" || c.state === "needs" || c.state === "done" || c.state === "idle" || c.state === "failed");
     // Close up it is the chat itself; where that can't be (too many in sight), or further out, its last words.
-    const deep = words && c.lv === 2 && this.drawThread(c, row, st);
-    if (!words) this.dropThread(c); // locked, deleted, finished: nothing of it stays on the page
+    const deep = words && c.lv === 2 && this.drawThread(c, row, st, now);
+    if (!words) { this.dropThread(c); if (c.state === "locked" || c.state === "gone") c.last = ""; } // locked, deleted, finished: nothing of it stays on the page
     const lv = c.lv === 2 && words && !deep ? 1 : c.lv;
     c.el.dataset.lv = String(lv); c.el.dataset.deep = deep ? "1" : "";
     const what = c.state === "needs" ? this.asks(chat) : "";
@@ -805,7 +817,7 @@ export class ChatCards {
     c.el.setAttribute("aria-label", `${title}: ${word}${meta ? `, ${meta}` : ""}`);
     let last: HTMLElement[] = [];
     if (words && !deep) {
-      const tail = tailFor(chat, row.updatedAt, () => { c.want = true; this.dirty.add(c); this.kick(); });
+      const tail = tails.get(chat, row.updatedAt);
       const msgs = (tail?.messages ?? []).map((m) => ({ role: m.role, text: m.text })), now = st?.content ?? c.last;
       if (now) msgs.push({ role: "assistant", text: now });
       last = tailOf(msgs, charsFor(c.sw, c.sh - (sub ? 18 : 0) - (what || c.state === "working" ? 40 : 24))).map((b) => el("div", `mz-gc-${b.k}`, b.s));
@@ -822,7 +834,7 @@ export class ChatCards {
   }
 
   /** Close up: the end of the chat in its own message components. False when there is no room for one more (MAX_THREADS). */
-  private drawThread(c: Card, row: Chat, st: StreamingState | null): boolean {
+  private drawThread(c: Card, row: Chat, st: StreamingState | null, now: boolean): boolean {
     if (!c.thread) {
       const on = [...this.cards.values()].filter((x) => x.thread);
       if (on.length >= MAX_THREADS) {
@@ -837,8 +849,8 @@ export class ChatCards {
     }
     const rows = rowsFor(row.id, row.updatedAt);
     // Nothing read yet: its room stays empty for a moment rather than showing words that then change.
-    if (rows) c.thread.draw({ chatId: row.id, rows, streaming: st ?? undefined, lanes: useApp.getState().perspectiveStreamsByChat[row.id], w: c.sw, h: c.sh, at: Date.now() });
-    this.drew = true;
+    if (rows) c.thread.draw({ chatId: row.id, rows, streaming: st ?? undefined, lanes: useApp.getState().perspectiveStreamsByChat[row.id], w: c.sw, h: c.sh, at: Date.now() }, now);
+    this.drew = true; this.lastDeep = performance.now();
     return true;
   }
   private dropThread(c: Card) {
@@ -1457,21 +1469,69 @@ export class ChatCards {
     pictures.set(picKey(w.it), snapshot(l.body, l.body.clientWidth, l.body.clientHeight));
   }
 
-  private beats = 0;
+  private beats = 0; private beatAt = 0;
+  private calm = window.matchMedia("(prefers-reduced-motion: reduce)");
   /**
-   * What moves in the cards (dots, runs of light, spinners, the ring) is held still by the style sheet and moved on here, eight
-   * times a second, while the view is still: a CSS animation that runs costs every frame the screen draws, 240 a second on a
-   * fast one. It stops when nothing on the board moves.
+   * What moves in the cards (dots, runs of light, spinners, the ring) is moved on here, eight times a second, while the view is
+   * still: a CSS animation that runs costs every frame the screen draws, 240 a second on a fast one, and even a paused one is
+   * found and styled again at each step. So the common ones are moved by hand (turn), and where a card is drawn anyway they go
+   * with that frame. It stops when nothing on the board moves, and beats half as often behind another window.
    */
   private beat = () => {
-    if (document.hidden || performance.now() - this.moved <= SETTLE_MS) return;
-    // Never asks an animation for its state or time: each such question lays the page out again.
-    const now = performance.now(), all = this.host.getAnimations({ subtree: true }).filter((a) => "animationName" in a && ((a.effect as KeyframeEffect).target)?.closest(".mz-gc"));
-    if (!all.length) this.hush();
-    for (const a of all) { let t = this.born.get(a); if (t === undefined) this.born.set(a, (t = now)); a.currentTime = now - t; }
+    const now = performance.now(), a = appActivity();
+    if (a.hidden) { this.hush(); return; } // starts again with the next frame drawn
+    if (now - this.moved <= SETTLE_MS || now - this.beatAt < (a.focused ? 1 : 2) * BEAT_MS - 10) return;
+    this.step(now);
   };
+  private step(now: number) {
+    this.beatAt = now;
+    let any = false, rare = this.widgets.size > 0;
+    const V = this.V!, calm = this.calm.matches;
+    for (const c of this.cards.values()) {
+      if (c.lv < 0) continue;
+      if (c.state === "needs") rare = true;
+      const spins = c.el.getElementsByClassName("animate-spin");
+      if (c.state !== "working" && !spins.length) continue;
+      any = true;
+      if (calm || c.covered || !this.box(c.it, V).seen) continue;
+      if (c.state === "working") {
+        this.turn(c.run, RUN, 1600, now);
+        if (c.el.dataset.deep !== "1") { // close up the chat under it moves already
+          const dots = c.chip.getElementsByTagName("i");
+          for (let i = 0; i < dots.length; i++) { const o = dotGlow(now / 1200 - i / 8).toFixed(2); if (dots[i]!.style.opacity !== o) dots[i]!.style.opacity = o; }
+        }
+      }
+      for (const s of spins) this.turn(s, SPIN, 1000, now);
+    }
+    // The few that move seldom (a ring, a widget's bar) are CSS animations held still by the style sheet. Never asks one for its
+    // state or time: each such question lays the page out again.
+    if (rare) for (const a of this.host.getAnimations({ subtree: true })) {
+      if (!("animationName" in a) || !(a.effect as KeyframeEffect).target?.closest(".mz-gc")) continue;
+      any = true;
+      let t = this.born.get(a);
+      if (t === undefined) this.born.set(a, (t = now));
+      a.currentTime = now - t;
+    }
+    if (!any) this.hush();
+  }
+  /** Puts `e` where its motion `frames` has it at `now`: an animation that never plays, only told its time, so the browser moves the layer it already has. */
+  private turn(e: Element, frames: Keyframe[], ms: number, now: number) {
+    let a = this.turns.get(e);
+    if (!a) { this.turns.set(e, (a = e.animate(frames, { duration: ms, iterations: Infinity }))); a.pause(); }
+    a.currentTime = now % ms;
+  }
+  private turns = new WeakMap<Element, Animation>();
   private born = new WeakMap<Animation, number>();
   private hush() { window.clearInterval(this.beats); this.beats = 0; }
+
+  /**
+   * Looks again in `ms` with no frame asked for: at rest a card is drawn from a timer and shows in the one frame that follows.
+   * Asked for a frame first, each draw cost three (one to draw in, one that showed it, one that found nothing to do).
+   */
+  private wake(ms: number) {
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => { this.timer = 0; if (!this.raf && !this.asleep) this.frame(performance.now()); }, ms);
+  }
 
   private kick() {
     if (this.raf || this.asleep) return;
@@ -1481,7 +1541,7 @@ export class ChatCards {
 
   private frame = (t: number) => {
     this.raf = 0;
-    if (this.asleep || !this.V) return;
+    if (this.asleep || !this.V || appActivity().hidden) return; // nobody sees it: picked up when the window shows again
     const still = t - this.moved > SETTLE_MS;
     this.beats ||= window.setInterval(this.beat, BEAT_MS);
     if (this.drew) { this.drew = false; this.kick(); return; } // the chat handed to React a frame ago is laid out in this one: nothing else beside it
@@ -1523,24 +1583,28 @@ export class ChatCards {
       }
       for (const c of this.dirty) {
         if (c.lv < 0 || !c.L) { this.dirty.delete(c); continue; } // drawn when it is laid out
-        const due = c.at + (c.thread && c.wasWorking && c.lv === 2 ? everyThread : every);
-        if (due <= t) { this.draw(c); next = 0; break; }
-        next = Math.min(next, due);
+        const deep = c.thread && c.wasWorking && c.lv === 2;
+        const due = c.at + (!deep ? every : this.box(c.it, this.V).seen ? everyThread : Math.max(everyThread, UNSEEN_MS));
+        if (due <= t && !(deep && t < this.lastDeep + THREAD_GAP_MS - 1)) { this.draw(c, true); next = 0; break; }
+        next = Math.min(next, deep ? Math.max(due, this.lastDeep + THREAD_GAP_MS) : due);
       }
       // A chat close up that is working, with no new words (a tool runs): once a second, for the time it has taken.
       if (next > 0) for (const c of this.cards.values()) {
         if (!c.thread || !c.wasWorking || c.covered || c.lv !== 2 || !this.box(c.it, this.L!.S).seen) continue;
         const due = c.at + 1000;
-        if (due <= t) { this.draw(c); next = 0; break; }
+        if (due <= t) { this.draw(c, true); next = 0; break; }
         next = Math.min(next, due);
       }
-      if (next > 0 && next < Infinity) { this.timer = window.setTimeout(() => { this.timer = 0; this.kick(); }, next - t); return; }
+      if (next === 0) { this.drew = false; if (t - this.beatAt > BEAT_MS * 0.8) this.step(t); this.wake(DRAW_GAP_MS); return; }
+      if (next < Infinity) { this.wake(next - t); return; }
     }
     if (!still || this.todo.length || ((this.dirty.size || this.wDirty) && !this.timer)) this.kick();
     else if (this.wins.size && !this.camera) this.shootNext(); // the board is still: a window with no picture yet gets one
   };
   private wantRipe = false;
   private drew = false;
+  /** When a card was last drawn. */
+  private last = 0; private lastDeep = 0;
   private lastW = 0; private lastH = 0;
   private laid: View | null = null;
 
@@ -1719,7 +1783,8 @@ export function dressCard(it: BoardChat): BoardChat {
   const locked = !!row && isLockedNow(s.chats, it.chat, useChatLocks.getState().unlocked);
   const { word } = stateOf(it.chat, { exists: !!row, locked, streaming: st, approvals: s.pendingApprovalByChat[it.chat]?.length ?? 0, questions: s.questionsByChat[it.chat]?.length ?? 0, unseen: false });
   if (!row || locked) return { ...it, title: row ? row.title || "Untitled chat" : "Deleted chat", state: word };
-  const msgs = (tails.get(it.chat)?.tail?.messages ?? []).map((m) => ({ role: m.role, text: m.text }));
+  // Close up a card holds the chat's messages, further out only its last words: whichever was read.
+  const msgs = tails.peek(it.chat)?.messages?.map((m) => ({ role: m.role, text: m.text })) ?? (newest.peek(it.chat) ?? []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: textOf(m) }] : [])).filter((m) => m.text);
   if (st?.content) msgs.push({ role: "assistant", text: st.content });
   const words = tailOf(msgs, charsFor(it.w, it.h)).map((b) => (b.k === "you" ? `You: ${b.s}` : b.k === "li" ? `• ${b.s}` : b.s)).join("\n");
   return { ...it, title: row.title || "Untitled chat", state: word, words };
