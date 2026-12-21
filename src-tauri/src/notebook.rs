@@ -623,6 +623,11 @@ fn read_rec(path: &Path) -> Option<Vec<f32>> {
     Some(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32).collect())
 }
 
+/// Was the notebook deleted, or its board? A read that fails doesn't say so.
+async fn gone(db: &SqlitePool, id: &str) -> bool {
+    matches!(sqlx::query_scalar::<_, i64>("SELECT 1 FROM notebooks WHERE id = ?").bind(id).fetch_optional(db).await, Ok(None))
+}
+
 /// Write a recording on this computer down as it is made: it was only in memory until Stop, so a crash or a quit lost the
 /// whole meeting.
 fn keep_safe(app: &AppHandle, id: &str) {
@@ -632,6 +637,14 @@ fn keep_safe(app: &AppHandle, id: &str) {
         let (path, mut from) = (rec_path(&st.app_data_dir, &id), 0);
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            // Nobody can stop it any more, and it grows by 115 MB an hour.
+            if gone(&st.db, &id).await {
+                if let Some(h) = st.voice_sessions.lock().await.remove(&rec_key(&id)) {
+                    let _ = tokio::task::spawn_blocking(move || crate::audio::cancel_capture(h)).await;
+                }
+                let _ = std::fs::remove_file(&path);
+                break;
+            }
             let Some((samples, total)) = st.voice_sessions.lock().await.get(&rec_key(&id)).map(|h| h.tail(from)) else { break };
             match append_rec(&path, &samples) {
                 Ok(()) => from = total,
@@ -1911,6 +1924,20 @@ mod tests {
         for v in &mut a[RATE * 8..RATE * 8 + RATE / 5] { *v = 0.0; } // a pause at 8 s
         let c = live_cut(&a).unwrap();
         assert!((RATE * 8..RATE * 8 + RATE / 5).contains(&c), "cut at {c}");
+    }
+
+
+    #[tokio::test]
+    async fn a_recording_ends_with_its_notebook() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('b', 'B', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, created_at, updated_at) VALUES ('n', 'b', 'N', 0, 0)").execute(&db).await.unwrap();
+        assert!(!gone(&db, "n").await);
+        sqlx::query("DELETE FROM boards").execute(&db).await.unwrap();
+        assert!(gone(&db, "n").await, "its board was deleted");
+        db.close().await;
+        assert!(!gone(&db, "n").await, "not readable is not gone");
     }
 
     #[test]
