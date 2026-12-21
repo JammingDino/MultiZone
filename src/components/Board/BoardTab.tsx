@@ -828,13 +828,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     brought.current.clear();
     return true;
   };
-  /** Called as a save goes out; what it gives is called once it has landed: what was kept for it is not needed any more. */
-  const sending = () => {
+  /** Called as a save goes out; what it gives is called once it has landed: only what was drawn since it went is still kept. */
+  const sending = (items: BoardItem[], pages: BoardPage[]) => {
     const sent = new Map(brought.current);
     return () => {
       dropUnsaved(sent);
       for (const [k, v] of sent) if (brought.current.get(k) === v) brought.current.delete(k);
-      keepUnsaved(keepKey, null);
+      keepUnsaved(keepKey, deleted.current ? null : packUnsaved(items, pages, allItems(), pagesRef.current));
     };
   };
   /** Put back what tabs that are gone could not save, on to the board as it is now. */
@@ -873,10 +873,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const save = useCallback((): Promise<void> => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
-    if (!live.current && !agreed.current.rev) keepHere(); // the board is not read yet, which can take a while: until then this device has it
+    keepHere(); // before anything is sent: the page or the app can go while it is on its way, or before the board is even read
     const push = async () => { // one at a time, each from the revision the last one left
       if (live.current) { live.current.save(); return; }
-      const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending();
+      const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending(items, pages);
       try {
         const b = await put(wire, pages);
         agreed.current = { items, pages, rev: b.updatedAt, wire };
@@ -1082,6 +1082,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       });
     void load();
     loadRef.current = load;
+    // A reload or a closed window inside the moment before a save goes out: kept on this device as the page leaves.
+    const leaving = () => { wrapUpRef.current(); keepHere(); };
+    window.addEventListener("pagehide", leaving);
     const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
       if (id === boardId && gone) deleted.current = true; // nothing of it is kept any more
       if (id !== boardId || gone || source === SOURCE) return;
@@ -1090,6 +1093,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     });
     return () => {
       alive = false;
+      window.removeEventListener("pagehide", leaving);
       window.clearTimeout(again);
       closed.current = true;
       void un.then((f) => f());
@@ -1129,13 +1133,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; redraw(); return; }
     soon.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
-      put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
+      put: (items, pages, baseRev) => { const landed = sending(items, pages); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
       local: () => ({ items: allItems(), pages: pagesRef.current }),
       apply: show,
       idle,
       error: (e) => { keepHere(); setNote(plainError(e)); },
       offline: (on, kept) => {
         setOffline(on);
+        if (!on) keepHere(); // the host has it all, perhaps by a save whose answer never came
         keptRef.current = on ? kept ?? null : null;
         try { if (on && kept) localStorage.setItem(offKey, JSON.stringify(kept)); else localStorage.removeItem(offKey); } catch { /* too big (pictures) or private window: kept until the app closes */ }
       },
