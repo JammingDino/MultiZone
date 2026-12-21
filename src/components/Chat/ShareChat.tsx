@@ -87,7 +87,7 @@ export function ShareButton({ chatId }: { chatId: string }) {
       type="button"
       onClick={() => openShare(chatId)}
       data-share-button={chatId}
-      className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-[var(--color-surface-hover)] ${share?.active ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
+      className={`mz-hit flex items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-[var(--color-surface-hover)] ${share?.active ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
       title={share?.active ? `Shared: ${guests.map((g) => g.name).join(", ") || "nobody here yet"}` : "Share this chat with someone on your network"}
       aria-label={share?.active ? "Sharing: who's here" : "Share chat"}
     >

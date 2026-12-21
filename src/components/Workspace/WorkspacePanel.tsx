@@ -181,7 +181,7 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
         <button
           onClick={onClose}
           title="Hide the workspace panel"
-          className="ml-auto rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+          className="ml-auto rounded p-1 coarse:flex coarse:h-11 coarse:w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
           aria-label="Hide the workspace panel"
         >
           <PanelRightClose size={16} />
@@ -197,7 +197,7 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
             onClick={() => setTab(t.id)}
             aria-pressed={tab === t.id}
             title={t.title}
-            className={`relative flex h-9 flex-1 items-center justify-center gap-1.5 border-b-2 text-2xs ${
+            className={`relative flex h-9 coarse:h-11 flex-1 items-center justify-center gap-1.5 border-b-2 text-2xs ${
               tab === t.id
                 ? "border-[var(--color-accent)] font-medium text-[var(--color-text)]"
                 : "border-transparent text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
@@ -293,7 +293,7 @@ function PlanSection({ chatId }: { chatId: string }) {
     <>
       <div
         onClick={() => setChatPlanMode(chatId, !planMode).catch(reportError("Couldn't switch plan mode"))}
-        className="-mx-1 mb-2 flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-1 hover:bg-[var(--color-panel-hover)]"
+        className="-mx-1 mb-2 flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-1 coarse:min-h-11 hover:bg-[var(--color-panel-hover)]"
       >
         <span className="min-w-0">
           <span className="font-medium text-[var(--color-text)]">Plan mode</span>

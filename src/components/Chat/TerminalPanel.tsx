@@ -149,7 +149,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
             setCollapsed(false);
           }}
           title="Open a terminal; the agent can see and use it too"
-          className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+          className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 coarse:min-h-11 coarse:px-3 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
         >
           <Plus size={10} /> New
         </button>
