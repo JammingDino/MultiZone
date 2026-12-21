@@ -255,6 +255,8 @@ pub struct TurnOverride {
     /// An automation's handed-on turn: (this chat's cost before it, micros it may still spend today). The turn stops
     /// between steps once it has spent that (`triggers::over_budget`).
     pub cost_stop: Option<(i64, i64)>,
+    /// A Run once hands its answer to this chat: the turn asks before what has an effect (`triggers::restart::begin_turn`).
+    pub asks_first: bool,
 }
 
 impl TurnOverride {
@@ -1376,12 +1378,14 @@ pub async fn run_send_entry(
                 if text.trim().is_empty() {
                     return Ok(());
                 }
-                let id = crate::commands::pending::push(
+                let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
+                let id = crate::commands::pending::push_as(
                     chat_id,
                     None,
                     text.clone(),
                     hidden,
                     crate::commands::pending::Mode::Next,
+                    asks,
                 );
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
@@ -1434,7 +1438,7 @@ pub async fn run_send_entry(
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
         parts = crate::commands::pending::as_parts(&queued);
-        ov = TurnOverride::default();
+        ov = crate::commands::pending::turn_of(&queued);
     }
 }
 
@@ -1490,7 +1494,7 @@ async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, 
     crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
-    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride::default()).await {
+    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, crate::commands::pending::turn_of(&queued)).await {
         tracing::warn!("queued follow-up for {chat_id} failed: {e}");
     }
 }
@@ -1513,6 +1517,8 @@ async fn run_send(
     .fetch_optional(&ctx.db)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))?;
+    let shown = parts.iter().any(|p| !matches!(p, InputPart::HiddenText { .. } | InputPart::HiddenImage { .. }));
+    crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
 
     // Resolve the mode now (honouring any override) so we fail fast before
     // persisting. Smart/Simple both just need a usable default provider+model
@@ -4224,7 +4230,7 @@ async fn run_participant_turn_inner(
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
         policy.autonomous = crate::goals::is_goal_chat(&ctx.db, chat_id).await;
-        // A step of an automation you ran once by hand asks before it sends, writes or runs anything.
+        // What an automation you ran once by hand set going asks before it sends, writes or runs anything.
         let asks_first = crate::triggers::restart::asks_first(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the

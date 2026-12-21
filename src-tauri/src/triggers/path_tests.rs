@@ -208,24 +208,106 @@ async fn an_unfinished_automation_is_kept_switched_off_and_never_runs() {
     assert!(upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), steps: Some(own), ..Default::default() }).await.is_err(), "two of one id");
 }
 
+async fn chat(db: &SqlitePool, id: &str, parent: Option<&str>) {
+    sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(parent).execute(db).await.unwrap();
+}
+/// A run on step 1 in chat `id`, as `run_step` leaves it.
+async fn run_in(db: &SqlitePool, t: &str, id: &str, source: &str) -> String {
+    chat(db, id, None).await;
+    let run = fire_at(db, t, source).await;
+    claim(db, &run, false).await.unwrap();
+    if source == ONCE {
+        restart::ask_always(db, id).await.unwrap();
+    }
+    put_entry(db, &run, 0, &json!({ "type": "run", "status": "running", "chatId": id })).await.unwrap();
+    run
+}
+
+/// However the run stands: at work, failed (a usage limit, whose "Continue" comes later), tried again, or deleted.
 #[tokio::test]
-async fn only_a_run_once_asks_before_what_has_an_effect() {
+async fn what_a_run_once_set_going_asks_before_what_has_an_effect_whatever_becomes_of_the_run() {
     let db = db().await;
     let t = two_paths(&db, false).await;
-    for (chat, parent) in [("once", None), ("hand", None), ("helper", Some("once"))] {
-        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(chat).bind(parent).execute(&db).await.unwrap();
+    let run = run_in(&db, &t.id, "once", ONCE).await;
+    run_in(&db, &t.id, "hand", BY_HAND).await;
+    for (id, parent) in [("helper", "once"), ("deeper", "helper"), ("other", "hand")] {
+        chat(&db, id, Some(parent)).await;
     }
-    for (chat, source) in [("once", ONCE), ("hand", BY_HAND)] {
-        let run = fire_at(&db, &t.id, source).await;
-        claim(&db, &run, false).await.unwrap();
-        put_entry(&db, &run, 0, &json!({ "type": "run", "status": "running", "chatId": chat })).await.unwrap();
+    let all = |db: SqlitePool| async move {
+        for id in ["once", "helper", "deeper"] {
+            assert!(restart::asks_first(&db, id).await, "{id}");
+        }
+        assert!(!restart::asks_first(&db, "hand").await && !restart::asks_first(&db, "other").await);
+    };
+    all(db.clone()).await;
+    set(&db, &run, 0, "failed", "").await;
+    claim(&db, &run, false).await.unwrap();
+    assert_eq!(stands(&db, &run).await.0, "failed");
+    all(db.clone()).await;
+    begin_again(&db, &run).await.unwrap();
+    assert!(!run_row(&db, &run).await.unwrap().steps_log.contains("once"), "a fresh try has a chat of its own");
+    all(db.clone()).await;
+    assert_eq!(delete(&db, &t.id).await.unwrap().unwrap(), ["hand"], "the chats still at work, to be stopped");
+    assert_eq!(delete(&db, &t.id).await.unwrap(), None);
+    all(db.clone()).await;
+    // A message of yours doesn't change it: Run once made this chat.
+    restart::begin_turn(&db, "once", &TurnOverride::default(), true).await.unwrap();
+    all(db.clone()).await;
+    // Deleting a chat unlinks its helpers, which may still be at work.
+    sqlx::query("DELETE FROM chats WHERE id = 'once'").execute(&db).await.unwrap();
+    all(db.clone()).await;
+    db.close().await;
+    assert!(restart::asks_first(&db, "hand").await, "not known: ask");
+}
+
+/// A chat you had before asks while it works on the answer Run once handed it, and is yours again with your next message.
+#[tokio::test]
+async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
+    use crate::commands::pending::{self, Mode};
+    let db = db().await;
+    for (id, parent) in [("mine", None), ("before", Some("mine"))] {
+        chat(&db, id, parent).await;
     }
-    assert!(restart::asks_first(&db, "once").await && restart::asks_first(&db, "helper").await);
-    assert!(!restart::asks_first(&db, "hand").await && !restart::asks_first(&db, "other").await);
-    let handing = restart::Handing::to("hand");
-    assert!(restart::asks_first(&db, "hand").await, "a chat it hands an answer to asks too");
-    drop(handing);
-    assert!(!restart::asks_first(&db, "hand").await);
+    let (yours, once) = (TurnOverride::default(), TurnOverride { asks_first: true, unattended: true, ..Default::default() });
+    let asks = |id: &'static str| { let db = db.clone(); async move { restart::asks_first(&db, id).await } };
+    // It was busy: the answer waits its turn, over a restart too, and the chat's own turn goes on as it was.
+    let id = pending::push_as("mine", None, "handed".into(), vec![], Mode::Next, restart::turn_asks(&db, "mine", &once, true).await);
+    pending::persist(&db, "mine", &id).await;
+    assert!(!asks("mine").await);
+    pending::take_all("mine");
+    pending::restore(&db).await;
+    let held = pending::take_held("mine", &id).unwrap();
+    restart::begin_turn(&db, "mine", &pending::turn_of(&[held]), true).await.unwrap();
+    assert!(asks("mine").await);
+    assert!(!asks("before").await, "a sub-agent on something else goes on as it was");
+    // What it starts asks, and what it sends to one it had.
+    chat(&db, "made", Some("mine")).await;
+    let lead = TurnOverride { agent_driven: true, ..Default::default() };
+    restart::begin_turn(&db, "before", &lead, true).await.unwrap();
+    assert!(asks("made").await && asks("before").await);
+    // Going on after a usage limit, a plan's next step and a guest's message are not your message.
+    let guest = Some(crate::remote::share::GuestRef { id: "g".into(), name: "G".into(), icon: None });
+    for (ov, shown) in [(TurnOverride { continues: true, ..Default::default() }, true), (yours.clone(), false), (TurnOverride { guest, ..Default::default() }, true)] {
+        assert!(restart::turn_asks(&db, "mine", &ov, shown).await, "also while it waits");
+        restart::begin_turn(&db, "mine", &ov, shown).await.unwrap();
+        assert!(asks("mine").await);
+    }
+    restart::begin_turn(&db, "mine", &yours, true).await.unwrap();
+    assert!(!asks("mine").await && asks("made").await, "its helper is still on Run once's work");
+    restart::begin_turn(&db, "made", &lead, true).await.unwrap();
+    assert!(!asks("made").await, "and now on yours");
+}
+
+/// The database of an app that already had 440 when 430 and 460 came.
+#[tokio::test]
+async fn a_database_that_is_ahead_gets_what_it_lacks() {
+    let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    let m = &crate::db::MIGRATOR;
+    let ahead = sqlx::migrate::Migrator { migrations: m.migrations.iter().filter(|x| !matches!(x.version, 430 | 460)).cloned().collect::<Vec<_>>().into(), ..sqlx::migrate::Migrator::DEFAULT };
+    ahead.run(&db).await.unwrap();
+    m.run(&db).await.unwrap();
+    m.run(&db).await.unwrap();
+    two_paths(&db, false).await;
 }
 
 #[tokio::test]

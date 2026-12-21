@@ -11,7 +11,7 @@
 //! - A step picked up [`MAX_PICK_UPS`] times without finishing asks too: it may be what closes the app.
 
 use super::{changed, chat_cost_micros, flow, Row, RunRow};
-use crate::commands::messages::resume;
+use crate::commands::messages::{resume, TurnOverride};
 use crate::commands::{new_id, now_ts};
 use crate::error::AppResult;
 use crate::llm::types::{ContentPart, ToolCall};
@@ -274,44 +274,63 @@ pub async fn tell(app: &AppHandle, t: &Row, run_id: &str) {
     }
 }
 
-/// The chats a Run once is handing an answer to right now.
-static HANDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
-
-/// Held while a Run once's answer is worked on in the chat it was handed to: that chat asks first too.
-pub struct Handing(String);
-impl Handing {
-    pub fn to(chat: &str) -> Self {
-        HANDED.lock().unwrap_or_else(|e| e.into_inner()).push(chat.to_string());
-        Handing(chat.to_string())
-    }
-}
-impl Drop for Handing {
-    fn drop(&mut self) {
-        let mut all = HANDED.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(i) = all.iter().position(|c| *c == self.0) {
-            all.remove(i);
-        }
-    }
+/// A chat Run once makes (`super::ONCE`): from here on it asks first, for good. Its sub-agents and branches do too: the
+/// database hands the rule on (migration 460).
+pub async fn ask_always(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    mark(db, chat_id, true).await
 }
 
-/// Is this chat a step of a run you started once by hand (`super::ONCE`) that is still going, or a helper of one (which may
-/// outlast it), or a chat such a run is handing an answer to? Then whatever it would send, write or run asks first,
-/// whatever its zone lets it do.
+/// This chat asks first until its next message that isn't part of the same work ([`begin_turn`]).
+pub async fn ask_for_now(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    mark(db, chat_id, false).await
+}
+
+async fn mark(db: &SqlitePool, chat_id: &str, lasts: bool) -> AppResult<()> {
+    sqlx::query("INSERT INTO asks_first (chat_id, lasts) VALUES (?1, ?2) ON CONFLICT(chat_id) DO UPDATE SET lasts = MAX(lasts, excluded.lasts)").bind(chat_id).bind(lasts).execute(db).await?;
+    Ok(())
+}
+
+/// Whether a message about to go into this chat is Run once's work: its answer handed over (`ov.asks_first`), a leader that
+/// asks first itself, or what MultiZone sends to go on with work that did (after a usage limit; a turn with nothing in it
+/// you would see, as a plan's next step), or a guest writing meanwhile. Also asked for a message that has to wait, which keeps the answer.
+pub async fn turn_asks(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown: bool) -> bool {
+    if ov.asks_first {
+        return true;
+    }
+    if ov.agent_driven {
+        let parent = sqlx::query_scalar::<_, Option<String>>("SELECT parent_chat_id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await;
+        return match parent {
+            Ok(Some(Some(p))) => asks_first(db, &p).await,
+            _ => asks_first(db, chat_id).await, // its leader is gone, or not known: as it was
+        };
+    }
+    (ov.continues || !shown || ov.guest.is_some()) && asks_first(db, chat_id).await
+}
+
+/// A new message begins a turn: the chat asks first while it works on Run once's answer, and no longer once you (or a
+/// schedule of its own) write to it. A turn that is resumed or made again keeps what it had. An error here stops the turn.
+pub async fn begin_turn(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown: bool) -> AppResult<()> {
+    if turn_asks(db, chat_id, ov, shown).await {
+        return ask_for_now(db, chat_id).await;
+    }
+    sqlx::query("DELETE FROM asks_first WHERE chat_id = ?1 AND lasts = 0").bind(chat_id).execute(db).await?;
+    Ok(())
+}
+
+/// Must whatever this chat would send, write or run ask first, whatever its zone lets it do? So for the chats Run once made
+/// and those under them, and for a chat it handed an answer to while that is worked on. Kept in the database, not told from
+/// how the run stands: a run that failed, was deleted or is tried again leaves turns behind that go on.
 pub async fn asks_first(db: &SqlitePool, chat_id: &str) -> bool {
-    let handed = Value::from(HANDED.lock().unwrap_or_else(|e| e.into_inner()).clone()).to_string();
     sqlx::query_scalar::<_, i64>(
         "WITH RECURSIVE up(id, parent) AS (
             SELECT id, parent_chat_id FROM chats WHERE id = ?1
             UNION SELECT c.id, c.parent_chat_id FROM chats c JOIN up ON c.id = up.parent
-         ) SELECT EXISTS(SELECT 1 FROM trigger_runs r, up WHERE r.source = ?2 AND (r.status IN ('running', 'waiting') OR up.id != ?1) AND instr(r.steps_log, up.id) > 0)
-              OR EXISTS(SELECT 1 FROM json_each(?3) h JOIN up ON up.id = h.value)",
+         ) SELECT NOT EXISTS(SELECT 1 FROM up) OR EXISTS(SELECT 1 FROM asks_first a JOIN up ON up.id = a.chat_id WHERE a.lasts OR up.id = ?1)",
     )
     .bind(chat_id)
-    .bind(super::ONCE)
-    .bind(handed)
     .fetch_one(db)
     .await
-    .map_or(true, |n| n > 0) // not known: ask
+    .map_or(true, |n| n > 0) // not known, or a chat that is gone: ask
 }
 
 /// Is this chat a step of a run that carries on (or waits to)? The run takes care of it: the window's list of

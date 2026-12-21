@@ -505,11 +505,22 @@ pub async fn list(db: &SqlitePool) -> AppResult<Vec<Trigger>> {
     Ok(out)
 }
 
-pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<bool> {
+/// Delete an automation with its runs. Gives the chats of the runs it cut short, for the caller to stop; None: there is no such one.
+pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<Option<Vec<String>>> {
     let r = sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(id).execute(db).await?;
-    sqlx::query("DELETE FROM trigger_runs WHERE trigger_id = ?1").bind(id).execute(db).await?;
+    let runs: Vec<(String, String)> = sqlx::query_as("DELETE FROM trigger_runs WHERE trigger_id = ?1 RETURNING status, steps_log").bind(id).fetch_all(db).await?;
     let _ = crate::secret_store::delete(db, &password_key(id)).await;
-    Ok(r.rows_affected() > 0)
+    let mut chats = vec![];
+    for (_, log) in runs.iter().filter(|r| matches!(&r.0[..], "running" | "waiting")) {
+        for step in serde_json::from_str::<Vec<Value>>(log).unwrap_or_default() {
+            // An earlier try's too: a sub-agent of it may still be at work.
+            let tries = step["attempts"].as_array().into_iter().flatten().chain([&step]);
+            chats.extend(tries.filter_map(|a| a["chatId"].as_str().map(String::from)));
+        }
+    }
+    chats.sort();
+    chats.dedup();
+    Ok((r.rows_affected() > 0).then_some(chats))
 }
 
 pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<Trigger> {
@@ -1276,14 +1287,13 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, a
     for (chat, key) in targets {
         let (app, db, run_id, trigger, name, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), which.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {
-            let _asks = once.then(|| restart::Handing::to(&chat));
             let before = chat_cost_micros(&db, &chat).await;
             let parts = vec![
                 InputPart::HiddenText { text: crate::handover::step_material(&name, &which, &text) },
                 InputPart::Text { text: format!("\"{name}\" handed over {which}'s answer.") },
             ];
             let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), ..Default::default() };
+            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), asks_first: once, ..Default::default() };
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
                 tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
             }
@@ -1332,7 +1342,12 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
 async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, prompt: &str, event: &Value, step: usize, attempt: u32) -> AppResult<(String, String, Option<String>)> {
     let state = app.state::<AppState>();
     let zone_id = zone.clone();
+    // Deleted while this step waited for its next try: nothing more runs.
+    run_row(&state.db, &run.id).await?;
     let chat = crate::commands::chats::insert_chat(&state.db, zone, t.project_id.clone()).await?;
+    if run.source == ONCE {
+        restart::ask_always(&state.db, &chat.id).await?;
+    }
     // The row links to its chat while it runs, not only at the end.
     // So does the step, which is also how a run the app closed on is charged (`close_cut_off`).
     sqlx::query(

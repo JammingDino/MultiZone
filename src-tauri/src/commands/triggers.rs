@@ -26,8 +26,9 @@ pub async fn upsert_trigger(app: AppHandle, state: State<'_, AppState>, trigger:
 
 #[tauri::command]
 pub async fn delete_trigger(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
-    if !triggers::delete(&state.db, &id).await? {
-        return Err(AppError::NotFound(format!("trigger {id}")));
+    let chats = triggers::delete(&state.db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))?;
+    for chat in chats {
+        crate::commands::messages::cancel_chat(&app, &state.active_streams, &state.tool_approvals, &chat).await;
     }
     changed(&app).await;
     Ok(())
