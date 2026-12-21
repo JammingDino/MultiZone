@@ -88,6 +88,7 @@ export function UpdateSection() {
             <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-500" />
             <span className="text-[var(--color-text)]">
               Version {u.version} is installed. Restart to finish. Unsent messages and running turns are lost.
+              {u.error && <span className="block text-amber-500">Could not restart: {u.error}</span>}
             </span>
           </div>
         )}
