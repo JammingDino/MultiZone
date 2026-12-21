@@ -353,13 +353,13 @@ mod tests {
             symlink(d.join("multizone.db"), e("notes.md")).unwrap();
             symlink(e("notes.md"), e("again.md")).unwrap();
             symlink(&d, e("docs")).unwrap();
-            std::fs::hard_link(d.join("profiles/w1/settings-backup.json"), e("hard.json")).unwrap();
-            for f in ["notes.md", "again.md", "docs/multizone.db", "docs/multizone.db-shm", "docs/browser-profiles/run-1/Cookies", "hard.json"] {
+            // Not a hard link here: it would stop the sandbox for every test running at the same moment (see the test on second names).
+            for f in ["notes.md", "again.md", "docs/multizone.db", "docs/multizone.db-shm", "docs/browser-profiles/run-1/Cookies"] {
                 assert!(refuse(&e(f)).is_some(), "{f}");
             }
             assert!(refuse(&e("docs/plans/p.md")).is_none());
             let h = held();
-            assert!(h.has_file(&e("again.md")) && h.has_file(&e("hard.json")) && !h.has_file(&d.join("plans/p.md")));
+            assert!(h.has_file(&e("again.md")) && !h.has_file(&d.join("plans/p.md")));
             if d.join("MULTIZONE.DB").exists() {
                 assert!(refuse(&d.join("MULTIZONE.DB")).is_some() && refuse(&d.join("Profiles/W1/MultiZone.db-SHM")).is_some(), "a volume that ignores case");
             }
@@ -433,7 +433,9 @@ mod tests {
         for f in ["multizone.db", "profiles/w1/settings-backup.json"] {
             let other = root.path().join("hard.json");
             std::fs::hard_link(base.join(f), &other).unwrap();
-            assert_eq!(held_in(&places).linked, vec![base.join(f)], "{f}");
+            let h = held_in(&places);
+            assert!(h.has(&other) && h.has_file(&other), "{f}: by its second name too");
+            assert_eq!(h.linked, vec![base.join(f)], "{f}");
             assert!(linked_why(&base.join(f)).contains("second name"));
             std::fs::remove_file(&other).unwrap();
             assert!(held_in(&places).linked.is_empty(), "{f}");
