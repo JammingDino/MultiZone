@@ -19,9 +19,9 @@ export function SandboxPlaces() {
   };
   return (
     <div className="mt-3" data-testid="sandbox-places">
-      <div className="text-sm">Places with keys that commands may read</div>
+      <div className="text-sm">Places with keys that agents may open</div>
       <p className="text-xs text-[var(--color-text-muted)]">
-        Sandboxed commands can’t read ~/.ssh, ~/.aws, other tools’ sign-ins, keychains or browser profiles. Add one only if the work needs it: every sandboxed command can then read it.
+        Agents’ file tools ask you before they open ~/.ssh, ~/.aws, other tools’ sign-ins, keychains or browser profiles; sandboxed and unattended runs can’t. Add one only if the work needs it: every agent can then open it without asking, and sandboxed commands can read it.
       </p>
       <ul className="mt-1 space-y-1">
         {places.map((p) => (

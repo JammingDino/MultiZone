@@ -220,7 +220,7 @@ function summarize(item: PendingApproval): string {
   if (item.diff?.path) return item.diff.path;
   try {
     const args = JSON.parse(item.arguments);
-    const first = args?.command ?? args?.path ?? args?.url ?? args?.query;
+    const first = args?.submits ?? args?.command ?? args?.path ?? args?.url ?? args?.query;
     if (typeof first === "string") return first.slice(0, 80);
   } catch {}
   return "no preview";

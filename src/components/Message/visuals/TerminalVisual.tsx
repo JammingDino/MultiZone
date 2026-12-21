@@ -97,7 +97,7 @@ export function TerminalVisual({
                 Blocked by the sandbox
                 {typeof result.sandbox_blocked_path === "string" ? `: could not write to ${result.sandbox_blocked_path}` : ""}.
                 {typeof result.sandbox_allow_folder === "string"
-                  ? ` To allow it, allow ${result.sandbox_allow_folder} for this zone (POST /api/zones/:id/sandbox-allow), add it to this chat, or turn the sandbox off for this zone.`
+                  ? ` To allow it, add ${result.sandbox_allow_folder} to this zone (Zones, Behaviour, Folders sandboxed commands may write in), add it to this chat, or turn the sandbox off for this zone.`
                   : " To allow it, add the folder to this chat or turn the sandbox off for this zone."}
               </>
             )}

@@ -1642,8 +1642,8 @@ export interface AppSettings {
    */
   shellSandbox: "unattended" | "always" | "off";
   /**
-   * Places with saved keys and passwords a sandboxed command may read all the
-   * same (`~/.aws`, `~/.ssh/id_ed25519`). The rest of the built-in list
+   * Places with saved keys and passwords agents may open without asking, and
+   * sandboxed commands may read (`~/.aws`, `~/.ssh/id_ed25519`). The rest of the built-in list
    * (secret_places.rs) stays shut. An agent can't add to it, and it is never
    * exported or imported.
    */
