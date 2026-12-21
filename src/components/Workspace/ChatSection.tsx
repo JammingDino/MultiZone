@@ -99,7 +99,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
             ref={projectRef}
             onClick={() => setProjectOpen((v) => !v)}
             title="Set the project this chat belongs to"
-            className="flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] py-0.5 pl-0.5 pr-2 text-[var(--color-text)] hover:border-[var(--color-accent)]"
+            className="flex max-w-full items-center gap-1.5 rounded-full border border-[var(--color-border)] py-0.5 coarse:min-h-11 pl-0.5 pr-2 text-[var(--color-text)] hover:border-[var(--color-accent)]"
           >
             <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: project ? projectColor : "var(--color-border)" }}>
               <ProjectIcon size={10} color="white" />
@@ -217,7 +217,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
               <button
                 ref={tagRef}
                 onClick={() => setTagOpen((v) => !v)}
-                className="flex items-center gap-1 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                className="flex items-center gap-1 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 coarse:min-h-11 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 <TagIcon size={10} /> Add
               </button>
@@ -315,7 +315,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 ref={zoneRef}
                 onClick={() => setZoneOpen((v) => !v)}
                 title="Add a zone that answers alongside the primary one"
-                className="flex items-center gap-1 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                className="flex items-center gap-1 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 coarse:min-h-11 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 <SplitSquareHorizontal size={10} /> Add
               </button>
@@ -407,7 +407,7 @@ function Toggle({
       onClick={onClick}
       title={title}
       aria-pressed={on}
-      className={`flex items-center gap-1 rounded-full border px-2 py-0.5 transition ${
+      className={`flex items-center gap-1 rounded-full border px-2 py-0.5 coarse:min-h-11 transition ${
         on ? "border-transparent text-white" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
       }`}
       style={on ? { background: color } : undefined}
@@ -442,7 +442,7 @@ function ActionButton({ onClick, disabled, title, children }: { onClick: () => v
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2 py-1 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)] disabled:opacity-50"
+      className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)] disabled:opacity-50"
     >
       {children}
     </button>

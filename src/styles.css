@@ -1165,6 +1165,11 @@ html:not(.shadows) .trellis .trellis-menu {
   .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"]) { position: relative; width: 28px; height: 28px; }
   .trellis :is([data-trellis-part="tab-close"], [data-trellis-part="panel-menu"])::before { content: ""; position: absolute; inset: -8px; }
 }
+/* A control that must stay small beside its neighbours (a header row) takes a 44 px tall press by touch. */
+@media (pointer: coarse) {
+  .mz-hit { position: relative; }
+  .mz-hit::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; margin-top: -22px; }
+}
 /* A finger held on a sidebar chat: picked up, so a move now drags it into the panes (followDrag in Tiles.tsx). */
 [data-row-box][data-held] {
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
@@ -2002,6 +2007,10 @@ body,
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
+}
+/* A finger: Share's 44 px press area (.mz-hit) reaches past its 40 px box, so only the width is clipped. */
+@media (pointer: coarse) {
+  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) { overflow-x: clip; overflow-y: visible; }
 }
 /* Each pane's tab bar is a container, so its tabs and chat header follow the
    pane's width, not the window's. An overlay bar sizes to its tabs, so it is

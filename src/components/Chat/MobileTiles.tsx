@@ -79,7 +79,7 @@ export function MobileTiles({ renderTab, renderBar }: {
             no room for either; on a phone on its side, where height is what
             is short, at the end of the tab row. */}
         {bar && (
-          <div className="mz-phone-chatbar flex h-10 w-full items-center gap-1 overflow-x-auto border-t border-[var(--color-border)] px-2 min-[600px]:h-11 min-[600px]:w-auto min-[600px]:max-w-[50%] min-[600px]:border-t-0">
+          <div className="mz-phone-chatbar flex h-10 coarse:h-11 w-full items-center gap-1 overflow-x-auto border-t border-[var(--color-border)] px-2 min-[600px]:h-11 min-[600px]:w-auto min-[600px]:max-w-[50%] min-[600px]:border-t-0">
             {bar}
           </div>
         )}
