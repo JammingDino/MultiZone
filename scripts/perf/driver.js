@@ -190,7 +190,8 @@
     const p = (type, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, buttons }));
     const m = (type, buttons) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons }));
     p("pointerdown", 1); m("mousedown", 1); await sleep(80);
-    return () => { p("pointerup", 0); m("mouseup", 0); el.click(); };
+    // `detail` 1, as a mouse's click has: 0 would be the keyboard's, and open it a second time.
+    return () => { p("pointerup", 0); m("mouseup", 0); el.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, pointerType: "mouse", detail: 1 })); };
   };
   const boardShown = (title) => $$("[data-board-tab]").some((b) => shown(b) && b.getAttribute("aria-label")?.startsWith(`Board ${title}.`) && shown(b.querySelector("canvas")));
   const tabs = () => $$('[data-trellis-part="tab"]').filter((t) => t.getClientRects().length > 0);
