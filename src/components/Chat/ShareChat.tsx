@@ -302,6 +302,8 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
   );
 }
 
+const CAN_ASK = "When a guest asks, the agent goes by the messages they can see and the zone's prompt, not by your files, attachments, earlier tool results or project notes. When you ask, it goes by all of those, and guests see that answer too.";
+
 function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => void }) {
   const [share, setShare, reload] = useShare(key);
   const board = boardOf(key);
@@ -354,11 +356,12 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </p>
             )}
             <p className="text-xs text-[var(--color-text-muted)]">
-              Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While shared, the agent only searches the web and draws charts: no files, commands, browser, MCP servers, memories or settings. You pay for the model, up to a daily limit per guest.
+              Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While shared, the agent only searches the web and draws charts: no files, commands, browser, MCP servers, memories or settings. You pay for the model, up to one daily limit for all guests together.
             </p>
+            <p className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</p>
             <label className="flex items-center gap-2 text-xs">
-              Daily limit per guest, $
-              <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit per guest in dollars" />
+              Daily limit for all guests together, $
+              <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
             </label>
           </>
         ) : (
@@ -408,8 +411,8 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                       <span className={`h-2 w-2 rounded-full ${g.here ? "bg-[var(--color-success,#3a3)]" : "bg-[var(--color-border)]"}`} title={g.here ? "Here now" : "Away"} />
                       <PersonAvatar id={g.id} icon={g.icon} className="h-5 w-5 rounded" />
                       <span className="flex-1 truncate">{g.name}</span>
-                      <span className={g.capped ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"} title={g.unpriced ? "Some of this guest's use has no price (set one in Settings → Usage), so the limit can't count it" : undefined}>
-                        ${g.spentUsd.toFixed(2)} of ${g.capUsd.toFixed(2)} today{g.capped ? " · limit reached" : ""}{g.unpriced ? " · unpriced" : ""}
+                      <span className="text-[var(--color-text-muted)]" title={g.unpriced ? "Some of this guest's use has no price (set one in Settings → Usage), so the limit can't count it" : undefined}>
+                        ${g.spentUsd.toFixed(2)} today{g.unpriced ? " · unpriced" : ""}
                       </span>
                       {board && (
                         <button type="button" className="rounded p-0.5 hover:text-[var(--color-accent)]" disabled={busy} data-guest-access={g.canEdit === false ? "view" : "edit"}
@@ -429,12 +432,16 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               )}
             </div>
             <label className="flex items-center gap-2 text-xs">
-              Daily limit per guest, $
-              <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit per guest in dollars" />
+              Daily limit for all guests together, $
+              <input className={`${INPUT} w-24`} value={cap} onChange={(e) => setCap(e.target.value)} inputMode="decimal" aria-label="Daily limit for all guests together, in dollars" />
               <button type="button" className={SECONDARY} disabled={busy || !capOk || capUsd === share.capUsd} onClick={() => void run(() => api.updateChatShare(chatId, { capUsd }))}>
                 Save
               </button>
             </label>
+            <div className={`text-xs ${share.capped ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`} data-share-spent>
+              Guests have used ${(share.spentUsd ?? 0).toFixed(2)} of ${(share.capUsd ?? 0).toFixed(2)} today{share.capped ? ": limit reached" : ""}. This counts guests you removed.
+            </div>
+            <div className="text-xs text-[var(--color-text-muted)]" data-share-limits>{CAN_ASK}</div>
             <div className="text-xs text-[var(--color-text-muted)]">The agent here may use: {(share.guestTools ?? []).join(", ").replace(/_/g, " ") || "no tools"}.</div>
           </>
         )}

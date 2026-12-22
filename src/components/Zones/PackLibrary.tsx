@@ -192,7 +192,7 @@ function Tag({ children }: { children: React.ReactNode }) {
   return <span className="mr-1 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs text-[var(--color-text-muted)]">{children}</span>;
 }
 
-function Warn({ lines }: { lines: string[] }) {
+export function Warn({ lines }: { lines: string[] }) {
   return (
     <div className="flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2">
       <AlertTriangle size={13} className="mt-px shrink-0 text-amber-500" />

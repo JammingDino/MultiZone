@@ -593,7 +593,12 @@ async fn prepare(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<
     }
     let refs: Vec<&ItemDiff> = diffs.iter().collect();
     let sub = subpack(&new, &refs, &["added", "changed"]);
-    prev.runs_code = packs::preview_against(&sub, &packs::Taken::default()).runs_code;
+    let mut here = packs::Taken { settings: packs::app_settings(&db).await?, ..Default::default() };
+    for t in tracked.iter().filter(|t| t.kind == "zone") {
+        let row = sqlx::query_as("SELECT approvals, tool_config FROM zones WHERE id = ?1").bind(&t.local_id).fetch_optional(&db).await?;
+        here.zones_here.extend(row.map(|r| (t.pack_id.clone(), r)));
+    }
+    prev.runs_code = packs::preview_against(&sub, &here).runs_code;
     prev.items = diffs;
     Ok((rec, new, prev))
 }
@@ -653,7 +658,7 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
                 .bind(local_id)
                 .fetch_one(&db)
                 .await?;
-            let mut input = packs::zone_input(item, cur.name.clone(), map);
+            let mut input = packs::zone_input(item, cur.name.clone(), map, &packs::app_settings(&db).await?, Some(&(cur.approvals.clone(), cur.tool_config.clone())));
             input.id = Some(local_id.into());
             input.provider_id = cur.provider_id;
             input.model = cur.model;
@@ -696,6 +701,10 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
                 return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
             }
             super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await?;
+            // It starts or reaches something else now, so it is no longer the catalog entry it was.
+            if moved {
+                sqlx::query("UPDATE mcp_servers SET catalog_id = NULL WHERE id = ?1").bind(local_id).execute(&db).await?;
+            }
         }
         "savedRun" => {
             let (name, zone_id): (String, Option<String>) =
@@ -947,8 +956,13 @@ mod tests {
         mine["zones"][0]["toolConfig"] = json!(r#"{"shell_sandbox":"always","shell_sandbox_allow":["/Volumes/out"],"browser_profile":true}"#);
         assert_eq!(item_fp("zone", &a["zones"][0]), item_fp("zone", &mine["zones"][0]), "setting them isn't an edit of the pack's zone");
 
-        let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new()).tool_config.unwrap();
+        let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new(), &Value::Null, None).tool_config.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&from_pack).unwrap(), json!({"shell_sandbox": "always"}), "a pack can't widen the sandbox");
+        // An update holds the pack's zone against the one here; it needs the running app, so that it does is read from the source.
+        let src = include_str!("library_source.rs");
+        for held in ["Some(&(cur.approvals.clone(), cur.tool_config.clone()))", "here.zones_here.extend("] {
+            assert!(src.matches(held).count() > 1, "{held}");
+        }
 
         let kept = keep_machine_keys(r#"{"shell_sandbox_allow":["/Volumes/out"],"browser_profile":true,"old":1}"#, Some(r#"{"shell_sandbox":"off"}"#.into())).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"shell_sandbox": "off", "shell_sandbox_allow": ["/Volumes/out"], "browser_profile": true}));
@@ -956,7 +970,7 @@ mod tests {
 
         // The folders of this machine the file tools may reach: a pack can't bring any, and an update keeps the user's.
         mine["zones"][0]["toolConfig"] = json!(r#"{"file_system":{"allowed_roots":["/"],"x":1}}"#);
-        let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new()).tool_config.unwrap();
+        let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new(), &Value::Null, None).tool_config.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&from_pack).unwrap(), json!({"file_system": {"x": 1}}));
         let kept = keep_machine_keys(r#"{"file_system":{"allowed_roots":["/Volumes/in"]}}"#, Some("{}".into())).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"file_system": {"allowed_roots": ["/Volumes/in"]}}));

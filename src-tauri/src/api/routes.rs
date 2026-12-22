@@ -78,8 +78,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/zones/:id/sandbox-allow", "Allow a folder for this zone's sandboxed shell runs (bash, execute_code, terminal_*; wsl_exec on Windows) to write in: {path (absolute; not the home folder or wider), remove?: true to take it back} → {zoneId, allowed: [paths]}. Stored as toolConfig `shell_sandbox_allow`, so POST /api/zones with the zone's toolConfig can set the same list. From an agent a new folder needs the user's yes on a card, and is refused in a sandboxed or unattended run. A sandboxed result whose write was refused names the folder (`sandbox_allow_folder`)"),
     r("POST", "/api/zones/:id/probe", "Ask a down zone's provider now rather than at the next scheduled probe → {zoneId, back}"),
     r("POST", "/api/zones/:id/return", "Stop answering with a zone's fallback without asking its provider first; its next turn tries it again → {zoneId, wasDown}"),
-    r("GET", "/api/zone-library", "Zone library entries, curated and saved"),
-    r("POST", "/api/zone-library", "Create or update a library entry"),
+    r("GET", "/api/zone-library", "Zone library entries, curated and saved. One that came from a file or a link (no savedHere) is given as it would install: without the approval rules and shell_sandbox that are looser than the user's, and runsCode says what was left out and that it has tools that run commands or change files, as POST /api/packs/preview does"),
+    r("POST", "/api/zone-library", "Create or update a library entry. savedHere: true marks one saved from a zone on this computer, which keeps its rules; not through app_control → the entry as GET gives it"),
     r("DELETE", "/api/zone-library/:id", "Delete a library entry"),
 
     // Projects & tags
@@ -119,7 +119,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/schedules/:id", "Delete a scheduled run"),
     r("POST", "/api/schedules/:id/run", "Fire a scheduled run now"),
     r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar|github, zoneId, projectId, prompt, runName, config, steps, missing (what it still needs before it can be turned on or run; null: nothing), enabled, maxPerHour, retries, backoffSeconds, carryOn, catchUp, dailyCapUsd (null: no cap), spentTodayUsd, hookPath (webhooks: POST there, token included), hasPassword (imap, github), nextRunAt (schedule), lastFiredAt, lastError}"),
-    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step; empty with steps: no run of its own, the first step comes straight after what sets it off), runName? (a short name for that run), unfinished? (true: save it although something is still missing, switched off; `missing` in the answer says what), config (a key its kind does not read, like intervalMinute, is refused with 400 naming it and the closest valid one; one an automation already stores is kept, and listed in configWarnings), steps?, enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), carryOn? (a new automation: true when left out; an update left out keeps it; false: a run that a quit, crash or restart cuts off is failed; true: it goes on from its last finished step when MultiZone starts again, and waits and asks first where something with an effect was half done), catchUp? (a new folder, imap, gmail or github automation: 5 when left out, else 0: off; an update left out keeps it; n, at most 50: when MultiZone starts again it runs for the newest n of what came while it was closed, the rest is one skipped line in the history; what came within 20 seconds of a close or a crash always counts; for folder, imap, gmail, github and calendar new; a schedule whose time passed always runs once, and webhook calls are never caught up; a new automation's first look only notes what is already there), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL), updatedAt? (the one you read: refused with 409 \"stale: …\" when it was changed since)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes; or icsUrl: an https link or full file path of an .ics feed, no sign-in: always mode soon, a run starts minutesBefore each event, once per event or repeat; checked at least every minutesBefore; fields {{title}} {{start}} {{end}} {{location}} {{description}} {{minutesAway}} {{allDay}}}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, and 8 splits, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on. In `if`, step: 0 looks in what set it off. {type: split, if: {…}} asks its `if` and sends the run one of two ways. Any step may carry name (at most 80 characters), id (its lasting name: letters, numbers, - and _, its own; made for you once one step has one; run history, places and arrows on a board hold on to it) and, a run step, ask: a message; the run waits for the user's yes before that step. after: [{step, answer?: yes|no}] says what a step follows: earlier steps by number (0: what set it off), of a split with the answer it follows; left out, the step before it. Two steps after the same one run at the same time; a step after several waits until each of those paths is over and runs if at least one came through: a way the run didn't take is not waited for and gives nothing, and {{previous}} is the answers of the paths that came, one after the other. A step that fails or is turned down ends its own path; what follows it doesn't run, another path finishes. Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default. An agent's write names only these fields, and may lower a daily cap but never raise or remove one. Example: {\"name\":\"New scans\",\"kind\":\"folder\",\"zoneId\":\"<zone id>\",\"prompt\":\"Summarise {{name}}\",\"config\":{\"path\":\"/abs/folder\",\"globs\":[\"*.pdf\"]},\"dailyCapUsd\":2,\"steps\":[{\"type\":\"approval\",\"message\":\"Carry on?\"}]}"),
+    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step; empty with steps: no run of its own, the first step comes straight after what sets it off), runName? (a short name for that run), unfinished? (true: save it although something is still missing, switched off; `missing` in the answer says what), config (a key its kind does not read, like intervalMinute, is refused with 400 naming it and the closest valid one; one an automation already stores is kept, and listed in configWarnings), steps?, enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), carryOn? (a new automation: true when left out; an update left out keeps it; false: a run that a quit, crash or restart cuts off is failed; true: it goes on from its last finished step when MultiZone starts again, and waits and asks first where something with an effect was half done), catchUp? (a new folder, imap, gmail or github automation: 5 when left out, else 0: off; an update left out keeps it; n, at most 50: when MultiZone starts again it runs for the newest n of what came while it was closed, the rest is one skipped line in the history; what came within 20 seconds of a close or a crash always counts; for folder, imap, gmail, github and calendar new; a schedule whose time passed always runs once, and webhook calls are never caught up; a new automation's first look only notes what is already there), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL), updatedAt? (the one you read: refused with 409 \"stale: …\" when it was changed since)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes; or icsUrl: an https link or full file path of an .ics feed, no sign-in: always mode soon, a run starts minutesBefore each event, once per event or repeat; checked at least every minutesBefore; fields {{title}} {{start}} {{end}} {{location}} {{description}} {{minutesAway}} {{allDay}}}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, and 8 splits, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on. In `if`, step: 0 looks in what set it off. {type: split, if: {…}} asks its `if` and sends the run one of two ways. Any step may carry name (at most 80 characters), id (its lasting name: letters, numbers, - and _, its own; made for you once one step has one; run history, places and arrows on a board hold on to it) and, a run step, ask: a message; the run waits for the user's yes before that step. after: [{step, answer?: yes|no}] says what a step follows: earlier steps by number (0: what set it off), of a split with the answer it follows; left out, the step before it. Two steps after the same one run at the same time; a step after several waits until each of those paths is over and runs if at least one came through: a way the run didn't take is not waited for and gives nothing, and {{previous}} is the answers of the paths that came, one after the other. A step that fails or is turned down ends its own path; what follows it doesn't run, another path finishes. Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default. An agent's write names only these fields, and may lower a daily cap but never raise or remove one, nor open a webhook to the internet (config.public). Example: {\"name\":\"New scans\",\"kind\":\"folder\",\"zoneId\":\"<zone id>\",\"prompt\":\"Summarise {{name}}\",\"config\":{\"path\":\"/abs/folder\",\"globs\":[\"*.pdf\"]},\"dailyCapUsd\":2,\"steps\":[{\"type\":\"approval\",\"message\":\"Carry on?\"}]}"),
     r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password; the chats of a run that is going are stopped"),
     r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger. Turning one on is the user's: app_control may pause one, never turn one on"),
     r("POST", "/api/triggers/:id/board", "Show an automation on a board (The Grid, step 8): {board? (its id; \"new\" or none: a new board named after it), x?, y?, page? (1-based)}. Puts the board item {t: \"auto\", trigger, x, y, w, h, np?}: a frame of nodes read left to right (what sets it off, the first run, each step as its zone and prompt, splits, approvals), what follows what as wires. Only the trigger's id is stored, and once a node is moved its place in `np` ({node: [x, y]} inside the frame; nodes are on, s1 (the first run) and each step's id (s2, s3… where it has none)): the trigger stays what it does, so this board and the Automations list never disagree. The latest run shows on it: the working node teal with the line into it lit, done ones grey, a failed one amber with Retry (POST /api/trigger-runs/:id/retry); the last runs are dots. An arrow from a step node (`a` the frame's id, `ap` the node) into a chat card, connected, hands that step's latest answer to the chat's next message; while the automation is on, each run sends that step's answer into the chat as it finishes, inside the automation's daily cap. Guests, public links, live sharing, joined apps and the board's own chat get the frame as an empty {t: \"chat\", chat: \"\"} box. 201 {board, item, made (a new board)}; 404 for an automation or board that isn't there"),
@@ -139,15 +139,15 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/secrets/:name", "Forget a secret (and take it off every zone's list) → the names. Not for app_control"),
 
     // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
-    r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, icon, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
-    r("POST", "/api/chats/:id/share", "Share the chat ({capUsd? per guest per day (app_settings shareGuestDailyCapUsd, default 1), hours? the link works for (24)}); on a shared chat, changes it. While shared, every turn gets only the guest-safe tools (app_settings guestTools or a zone's toolConfig.guestTools, never beyond smart_search, web_search, get_current_datetime, render_chart, plot_function, draw_diagram) and no memories. A locked chat is refused → as GET"),
-    r("PATCH", "/api/chats/:id/share", "Change the share: {capUsd?, hours?, newCode? (true replaces the code: the old link stops working for anyone who hasn't joined), public? (true: a public link on the open internet through Tailscale Funnel, guest routes only; 400 with what to do when Tailscale isn't installed, signed in, or Funnel isn't allowed in the tailnet. false, stopping the share, or quitting turns it off)} (POST takes public too) → as GET"),
+    r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (a day, for all guests together), spentUsd and capped (today, removed guests too), guests: [{id, name, here, spentUsd, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, icon, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
+    r("POST", "/api/chats/:id/share", "Share the chat ({capUsd? a day for all guests together (app_settings shareGuestDailyCapUsd, default 1), hours? the link works for (24)}); on a shared chat, changes it. While shared, every turn gets only the guest-safe tools (app_settings guestTools or a zone's toolConfig.guestTools, never beyond smart_search, web_search, get_current_datetime, render_chart, plot_function, draw_diagram) and no memories. A locked chat is refused. app_control may not start a share → as GET"),
+    r("PATCH", "/api/chats/:id/share", "Change the share: {capUsd?, hours?, newCode? (true replaces the code: the old link stops working for anyone who hasn't joined), public? (true: a public link on the open internet through Tailscale Funnel, guest routes only; 400 with what to do when Tailscale isn't installed, signed in, or Funnel isn't allowed in the tailnet. false, stopping the share, or quitting turns it off)} (POST takes public too). app_control may only narrow a share: fewer hours, a lower cap, a new code, public false → as GET"),
     r("DELETE", "/api/chats/:id/share", "Stop sharing: every guest's token and the link stop working at once"),
     r("DELETE", "/api/chats/:id/share/guests/:guestId", "Remove a guest: their token stops working and the code changes, so their link is dead → as GET"),
     r("POST", "/api/chats/:id/share/presence", "The host is in the shared chat ({typing?: bool}), for the guests' who's-here line; a minute without it and the host shows as gone"),
-    r("PATCH", "/api/chats/:id/share/guests/:guestId", "{canEdit: false} makes a guest view-only (they can't draw on a shared board or ask the agent), true lets them again → as GET"),
+    r("PATCH", "/api/chats/:id/share/guests/:guestId", "{canEdit: false} makes a guest view-only (they can't draw on a shared board or ask the agent), true lets them again (not through app_control) → as GET"),
     r("GET", "/api/boards/:id/share", "The board's live share (phase 2): the share of its room chat, as GET /api/chats/:id/share plus chatId and boardId (path /guest/board#code; guests carry canEdit), or {active: false}"),
-    r("POST", "/api/boards/:id/share", "Share a board ({capUsd?, hours?, public?}): guests draw on it live with you and ask the agent in its room chat (made on the first share, guest-safe tools, the cap per guest). Every item gets a `u`, and saves carrying baseRev merge instead of overwriting → as GET"),
+    r("POST", "/api/boards/:id/share", "Share a board ({capUsd?, hours?, public?}): guests draw on it live with you and ask the agent in its room chat (made on the first share, guest-safe tools, one daily cap for all guests together). Every item gets a `u`, and saves carrying baseRev merge instead of overwriting. app_control may not start one, only narrow it, as PATCH /api/chats/:id/share → as GET"),
     r("DELETE", "/api/boards/:id/share", "Stop sharing the board: every guest is out and the link is dead"),
     r("POST", "/api/boards/:id/share/cursor", "The host's cursor on the shared board ({x, y in board units, pg? page id, sel? the u of each selected item}), shown to the guests"),
     r("GET", "/api/boards/:id/host-ask", "A joined board's host agent (phase 4): the host's room chat as this guest sees it, {busy, spentUsd, capUsd, capped, canEdit, messages} (the host's GET /api/guest/me and /api/guest/messages). Its answer streams as `host-ask` events {boardId, event (the host's stream event: assistant_start, token, tool_call_start, assistant_saved, done, cancelled, error)}, or {boardId, ready: true} when the stream reconnected (read this again). 400 for a board that is not joined"),
@@ -158,7 +158,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/guest/me", "Guest token only: {chat: {id, title}, me: {id, name, icon}, spentUsd, capUsd, capped, people, theme (the host's colours, mode, backdrop and glass; never their custom CSS or fonts)}"),
     r("PATCH", "/api/guest/me", "Guest token only: {name, icon? (a short word the pages know, src/lib/guestIcons.ts)} changes what I'm called from now on → {id, name, icon}. Messages already sent keep their name. 400 for an empty name, or Host, Agent or You"),
     r("GET", "/api/guest/messages", "Guest token only: the shared chat's user and assistant messages, their text (author, authorId, authorIcon: the guest's, null for the host) and, for an answer, steps: the names of the guest tools it used; attached files, hidden instructions and tool arguments stay with the host"),
-    r("POST", "/api/guest/messages", "Guest token only: say something in the shared chat ({text}); the agent answers in the room → 202. 402 past the guest's daily cap, 409 while the agent is answering, 400 for a /command"),
+    r("POST", "/api/guest/messages", "Guest token only: say something in the shared chat ({text}); the agent answers in the room → 202. 402 past the share's daily cap, 409 while the agent is answering, 429 past 20 a minute, 400 for a /command"),
     r("POST", "/api/guest/typing", "Guest token only: {typing: bool}"),
     r("POST", "/api/guest/key", "Guest token only: {key} the guest's own API key for the provider the chat runs on (GET /api/guest/me says which: keyFor {provider, host}, or keyWhy). Held in memory for the guest's session only, never stored or logged, sent only to that provider; their turns then skip the host's daily cap → {ownKey, keyFor}. 409 when the chat's provider can't take a key (not https)"),
     r("DELETE", "/api/guest/key", "Guest token only: forget the guest's own key; the host pays again, up to the cap"),
@@ -368,7 +368,7 @@ pub const ROUTES: &[RouteDef] = &[
     // Connectors — the catalog an MCP server is installed from (0.11.2)
     r("GET", "/api/connectors", "The connector catalog, with which entries are already installed"),
     r("POST", "/api/connectors/install", "Install a catalog entry as an MCP server"),
-    r("POST", "/api/connectors/import", "Import catalog entries from a URL or pasted JSON"),
+    r("POST", "/api/connectors/import", "Import catalog entries from a URL or pasted JSON ({url} or {json}). An entry with the id or name of a connector that ships with the app is refused with 400, and nothing is imported: give it another"),
     r("DELETE", "/api/connectors/:entryId", "Remove an imported catalog entry"),
 
     // Knowledge
@@ -518,15 +518,15 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/library/preview", "What installing a library pack would do, written nowhere: {packId} → the same preview as POST /api/packs/preview"),
     r("POST", "/api/library/install", "Install a library pack ({packId}) as POST /api/packs/install does, and remember its source and version → {installed, renamed, failures}. app_control may not install a pack whose zones carry approval rules"),
     r("POST", "/api/library/update/preview", "What updating an installed library pack changes ({packId}) → {name, fromVersion, toVersion, upToDate, items: [{kind, packId, name, status: added|removed|changed, lines (plain sentences: prompt changed, tools added or removed, MCP command or variables), edited (you changed it here too: you choose), deletedHere}], runsCode}"),
-    r("POST", "/api/library/update", "Update an installed library pack ({packId, choices?: {\"kind:packId\": \"theirs\"}}): unedited items take the new version, new items install, an item you edited keeps your version unless choices says \"theirs\", items the pack dropped stay → {version, updated, kept, added, removedFromPack, skipped, failures}. Your provider and model, MCP values you filled in, names and on/off are kept"),
+    r("POST", "/api/library/update", "Update an installed library pack ({packId, choices?: {\"kind:packId\": \"theirs\"}}): unedited items take the new version, new items install, an item you edited keeps your version unless choices says \"theirs\", items the pack dropped stay → {version, updated, kept, added, removedFromPack, skipped, failures}. Your provider and model, the zone's approval rules and sandbox (the pack can only add stricter ones), MCP values you filled in, names and on/off are kept"),
     r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs, automations and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, triggerIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
-    r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
+    r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program, skill scripts, zones with tools that run commands or change files, and the approval rules and sandbox settings of its zones that are looser than the user's: an install leaves those out) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
     r("POST", "/api/packs/link", "Open an install link as the OS does (docs/PACKS.md): {link: \"multizone://install?url=https://…/name.mzpack.json\"} fetches the pack (https only, 8 MB at most) and shows the usual install preview in the window; it installs nothing → {url, preview (as POST /api/packs/preview), pack}. 400 for a link that isn't an install link or an address that isn't https or a pack"),
     r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, automations paused, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. Its zones get no saved secrets: the user ticks them. app_control may not install a pack whose zones carry approval rules"),
     r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} lets the sidebar and the workspace grow with a very wide window, where by default (\"steady\") they stop growing at 1920 px of it (at 100%): GET /api/layout still gives their share of an ordinary one; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} lets the sidebar and the workspace grow with a very wide window, where by default (\"steady\") they stop growing at 1920 px of it (at 100%): GET /api/layout still gives their share of an ordinary one; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down, reviewQueue off, competeAutoPick on or planEntry looser, nor switch on apiEnabled, apiLan, apiServeUi or apiTailnetHttps or change apiBindAddress; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick); a key left out is at its default"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -1363,8 +1363,13 @@ pub async fn list_library(State(st): State<ApiState>) -> ApiResult<Response> {
 
 pub async fn upsert_library(
     State(st): State<ApiState>,
-    Json(entry): Json<commands::library::LibraryEntry>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(mut entry): Json<commands::library::LibraryEntry>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        // Only the user's own zones, saved by them, keep looser rules.
+        (entry.saved_here, entry.curated) = (false, false);
+    }
     Ok(Json(commands::library::upsert_library_entry(app_state(&st), entry).await?).into_response())
 }
 
@@ -1611,9 +1616,31 @@ pub async fn get_chat_share(State(st): State<ApiState>, Path(id): Path<String>) 
     Ok(Json(commands::share::get_chat_share(app_state(&st), id).await?).into_response())
 }
 
+/// An agent's write to a chat's or board's share: it may narrow a live one. Who gets to read the chat, for how long and
+/// from where is the user's to say.
+async fn agent_share_check(db: &sqlx::SqlitePool, id: &str, b: &Value) -> Result<(), ApiError> {
+    use crate::remote::share;
+    let refuse = |what: &str| Err(ApiError(crate::error::AppError::Invalid(format!(
+        "nothing was changed: {what} is the user's to do, as it lets others read it. Ask them to do it with the Share button; you may stop a share, shorten it or lower its cap"
+    ))));
+    let live = match share::active(db, id).await? {
+        Some(s) => Some(s),
+        None => share::active_board(db, id).await?,
+    };
+    let Some(live) = live else { return refuse("sharing a chat or a board") };
+    if b["public"] == true && !crate::remote::funnel::is_public(&live.chat_id) {
+        return refuse("putting a share on the public internet");
+    }
+    let until = |hours: i64| commands::now_ts() + hours.clamp(1, 24 * 30) * 3_600_000;
+    if b["hours"].as_i64().is_some_and(|h| until(h) > live.expires_at) {
+        return refuse("making a share's link work for longer");
+    }
+    Ok(share::agent_cap(db, id, num(b, "capUsd")).await?)
+}
+
 pub async fn start_chat_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
     if agent.is_some() {
-        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+        agent_share_check(&st.db, &id, &b).await?;
     }
     let hours = b.get("hours").and_then(Value::as_i64);
     Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
@@ -1621,7 +1648,7 @@ pub async fn start_chat_share(State(st): State<ApiState>, agent: Option<axum::Ex
 
 pub async fn update_chat_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
     if agent.is_some() {
-        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+        agent_share_check(&st.db, &id, &b).await?;
     }
     let hours = b.get("hours").and_then(Value::as_i64);
     let new_code = b.get("newCode").and_then(Value::as_bool);
@@ -1648,7 +1675,7 @@ pub async fn get_board_share(State(st): State<ApiState>, Path(id): Path<String>)
 
 pub async fn start_board_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
     if agent.is_some() {
-        crate::remote::share::agent_cap(&st.db, &id, num(&b, "capUsd")).await?;
+        agent_share_check(&st.db, &id, &b).await?;
     }
     let hours = b.get("hours").and_then(Value::as_i64);
     Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
@@ -1659,8 +1686,11 @@ pub async fn end_board_share(State(st): State<ApiState>, Path(id): Path<String>)
     Ok(NO_CONTENT)
 }
 
-pub async fn set_chat_guest_access(State(st): State<ApiState>, Path((id, guest)): Path<(String, String)>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn set_chat_guest_access(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path((id, guest)): Path<(String, String)>, Json(b): Json<Value>) -> ApiResult<Response> {
     let can_edit = b.get("canEdit").and_then(Value::as_bool).ok_or_else(|| ApiError(crate::error::AppError::Invalid("canEdit: true or false".into())))?;
+    if can_edit && agent.is_some() {
+        return Err(invalid("nothing was changed: letting a guest draw and ask is the user's to do, in the Share dialog; you may make a guest view-only".into()));
+    }
     Ok(Json(commands::share::set_chat_guest_access(st.app.clone(), app_state(&st), id, guest, can_edit).await?).into_response())
 }
 
@@ -4206,7 +4236,7 @@ pub async fn set_setting(
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
         // A whole row without a rule field would reset it to its default, which is the loosest.
         let mut incoming = whole.as_object().cloned().unwrap_or_default();
-        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox"]) {
+        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "planEntry", "apiBindAddress"]) {
             incoming.entry(k).or_insert(Value::Null);
         }
         agent_settings_check(&st, &incoming).await?;
@@ -4282,7 +4312,10 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     if let Some(what) = sandbox_loosened(incoming, &current) {
         return Err(sandbox_refused(what));
     }
-    tailnet_on_refused(incoming, &current)?;
+    if let Some(what) = yes_skipped(incoming, &current) {
+        return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to loosen, in Settings; app_control may only make it stricter"))));
+    }
+    reach_refused(incoming, &current)?;
     Ok(())
 }
 
@@ -4302,7 +4335,7 @@ fn sandbox_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) 
 }
 
 /// How many runs a zone's mode, else the app's, fences (see `sandbox::decide`).
-fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
+pub(crate) fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
     match zone.or(app) {
         Some("always") => 2,
         Some("off") => 0,
@@ -4355,14 +4388,37 @@ fn spending_loosened(incoming: &serde_json::Map<String, Value>, current: &Value)
     None
 }
 
-/// Putting the app on the tailnet is the user's call; switching it off is not risky.
-fn tailnet_on_refused(incoming: &serde_json::Map<String, Value>, current: &Value) -> Result<(), ApiError> {
-    if incoming.get("apiTailnetHttps") == Some(&Value::Bool(true)) && current.get("apiTailnetHttps") != Some(&Value::Bool(true)) {
+/// Putting the app on the network or the tailnet is the user's call; switching it off is not risky.
+fn reach_refused(incoming: &serde_json::Map<String, Value>, current: &Value) -> Result<(), ApiError> {
+    let on = |k: &str| incoming.get(k) == Some(&Value::Bool(true)) && current.get(k) != Some(&Value::Bool(true));
+    if on("apiTailnetHttps") {
         return Err(ApiError(crate::error::AppError::Invalid(
             "serving MultiZone to your Tailscale devices is the user's to switch on, in Settings → Phone & remote; app_control may only switch it off".into(),
         )));
     }
+    let address = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let moved = incoming.contains_key("apiBindAddress") && address(incoming.get("apiBindAddress")) != address(current.get("apiBindAddress"));
+    if on("apiEnabled") || on("apiLan") || on("apiServeUi") || moved {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "nothing was saved: switching the API on, putting it on the network and choosing its address are the user's to do, in Settings → API or Phone & remote; app_control may only switch it off".into(),
+        )));
+    }
     Ok(())
+}
+
+/// Which of the user's own yeses an agent's `app_settings` write would skip: holding edits for review, picking a
+/// competition's winner, starting plan mode.
+fn yes_skipped(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
+    use crate::plans::PlanEntry;
+    let is = |v: Option<&Value>| v == Some(&Value::Bool(true));
+    if incoming.contains_key("reviewQueue") && !is(incoming.get("reviewQueue")) && is(current.get("reviewQueue")) {
+        return Some("Holding edits for review");
+    }
+    if is(incoming.get("competeAutoPick")) && !is(current.get("competeAutoPick")) {
+        return Some("Picking a competition's winner");
+    }
+    let rank = |v: &Value| match PlanEntry::from_settings(v) { PlanEntry::Auto => 0, PlanEntry::Ask => 1, PlanEntry::Manual => 2 };
+    (incoming.contains_key("planEntry") && rank(&json!({ "planEntry": incoming["planEntry"] })) < rank(current)).then_some("Who starts plan mode")
 }
 
 /// Whether two stored approval blobs say the same thing (JSON text compared as JSON).
@@ -5246,10 +5302,34 @@ mod tests {
     #[test]
     fn an_agent_may_switch_tailnet_https_off_but_never_on() {
         let w = |v: bool| json!({ "apiTailnetHttps": v }).as_object().cloned().unwrap();
-        assert!(tailnet_on_refused(&w(true), &json!({ "apiTailnetHttps": false })).is_err());
-        assert!(tailnet_on_refused(&w(true), &json!({})).is_err());
-        assert!(tailnet_on_refused(&w(false), &json!({ "apiTailnetHttps": true })).is_ok());
-        assert!(tailnet_on_refused(&w(true), &json!({ "apiTailnetHttps": true })).is_ok());
+        assert!(reach_refused(&w(true), &json!({ "apiTailnetHttps": false })).is_err());
+        assert!(reach_refused(&w(true), &json!({})).is_err());
+        assert!(reach_refused(&w(false), &json!({ "apiTailnetHttps": true })).is_ok());
+        assert!(reach_refused(&w(true), &json!({ "apiTailnetHttps": true })).is_ok());
+    }
+
+    #[test]
+    fn an_agent_may_take_the_app_off_the_network_never_put_it_on() {
+        let ok = |new: Value, now: Value| reach_refused(new.as_object().unwrap(), &now).is_ok();
+        for k in ["apiLan", "apiEnabled", "apiServeUi"] {
+            assert!(!ok(json!({ k: true }), json!({})) && !ok(json!({ k: true }), json!({ k: false })), "{k}");
+            assert!(ok(json!({ k: true }), json!({ k: true })) && ok(json!({ k: false }), json!({ k: true })) && ok(json!({ k: null }), json!({ k: true })), "{k}");
+        }
+        assert!(!ok(json!({ "apiBindAddress": "192.0.2.1" }), json!({})) && !ok(json!({ "apiBindAddress": null }), json!({ "apiBindAddress": "192.0.2.1" })));
+        assert!(ok(json!({ "apiBindAddress": null }), json!({ "apiBindAddress": "" })) && ok(json!({ "fontSize": 15 }), json!({ "apiBindAddress": "192.0.2.1" })));
+    }
+
+    #[test]
+    fn an_agent_never_skips_the_users_own_yes() {
+        let skips = |new: Value, now: Value| yes_skipped(new.as_object().unwrap(), &now).is_some();
+        for (loose, now) in [(json!({ "reviewQueue": false }), json!({ "reviewQueue": true })), (json!({ "reviewQueue": null }), json!({ "reviewQueue": true })), (json!({ "competeAutoPick": true }), json!({})),
+            (json!({ "planEntry": "auto" }), json!({})), (json!({ "planEntry": "ask" }), json!({ "planEntry": "manual" })), (json!({ "planEntry": null }), json!({ "planEntry": "manual" }))] {
+            assert!(skips(loose.clone(), now), "{loose}");
+        }
+        for (fine, now) in [(json!({ "reviewQueue": true, "competeAutoPick": false, "planEntry": "manual" }), json!({ "competeAutoPick": true, "planEntry": "auto" })),
+            (json!({ "reviewQueue": null, "planEntry": null, "competeAutoPick": true }), json!({ "competeAutoPick": true })), (json!({ "fontSize": 15 }), json!({ "reviewQueue": true, "planEntry": "manual" }))] {
+            assert!(!skips(fine.clone(), now), "{fine}");
+        }
     }
 
     #[tokio::test]
@@ -5299,6 +5379,27 @@ mod tests {
         }
     }
 
+    /// An agent never lets more people read a chat or a board, nor for longer; narrowing a share is fine.
+    #[tokio::test]
+    async fn an_agent_may_narrow_a_share_never_start_or_widen_one() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('share-w1', 'C', 0, 0)").execute(&db).await.unwrap();
+        let ask = |b: Value| { let db = db.clone(); async move { agent_share_check(&db, "share-w1", &b).await.map_err(|e| e.0.to_string()) } };
+        let e = ask(json!({})).await.unwrap_err();
+        assert!(e.contains("sharing a chat or a board is the user's to do") && e.contains("Ask them"), "{e}");
+        crate::remote::share::start(&db, "share-w1", Some(2.0), Some(24)).await.unwrap();
+        for ok in [json!({}), json!({ "hours": 2 }), json!({ "capUsd": 1.0, "newCode": true }), json!({ "public": false })] {
+            assert!(ask(ok.clone()).await.is_ok(), "{ok}");
+        }
+        for (wider, why) in [(json!({ "public": true }), "public internet"), (json!({ "hours": 48 }), "for longer"), (json!({ "capUsd": 3.0 }), "$2 a day")] {
+            let e = ask(wider).await.unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        crate::remote::share::end(&db, "share-w1").await.unwrap();
+        assert!(ask(json!({ "hours": 1 })).await.is_err(), "stopped is stopped");
+    }
+
     /// The checks above are worth nothing uncalled, and these handlers need the running app: that each still makes its call is read from the source.
     #[test]
     fn every_route_an_agent_could_loosen_the_sandbox_by_asks_first() {
@@ -5306,8 +5407,10 @@ mod tests {
         for (handler, call) in [
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
             ("patch_setting", "agent_settings_check(&st, &patch).await?"), ("set_setting", "agent_settings_check(&st, &incoming).await?"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
-            ("create_goal", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"),
+            ("create_goal", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
+            ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
+            ("start_board_share", "agent_share_check(&st.db, &id, &b).await?"), ("set_chat_guest_access", "if can_edit && agent.is_some()"),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {
             let at = src.find(&format!("async fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));

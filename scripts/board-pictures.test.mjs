@@ -13,10 +13,10 @@ globalThis.Image = class {
 };
 const root = new URL("..", import.meta.url).pathname;
 const { outputFiles } = await build({
-  stdin: { contents: `export { picturesIn, setPictureSource, knownPicture, onImageLoaded } from "@/components/Board/paint"`, resolveDir: root, loader: "ts" },
+  stdin: { contents: `export { picturesIn, setPictureSource, knownPicture, onImageLoaded } from "@/components/Board/paint"; export { setPictureRules } from "@/lib/webPictures"`, resolveDir: root, loader: "ts" },
   bundle: true, write: false, format: "esm", alias: { "@": root + "src" }, external: ["mermaid", "function-plot"], logLevel: "silent",
 });
-const { picturesIn, setPictureSource, knownPicture, onImageLoaded } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+const { picturesIn, setPictureSource, knownPicture, onImageLoaded, setPictureRules } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
 const ref = (c) => "blob:" + c.repeat(64);
 const img = (src) => ({ t: "image", x: 0, y: 0, w: 1, h: 1, src });
@@ -52,4 +52,13 @@ test("one that cannot be fetched does not hold an export up", async () => {
   setPictureSource(() => Promise.reject(new Error("gone")));
   await picturesIn([img(ref("c"))]); // resolves
   assert.ok(true);
+});
+
+test("a guest's web picture is not fetched when the board is drawn or exported", async () => {
+  setPictureRules("show", []);
+  const before = made.length;
+  await picturesIn([{ ...img("https://guest.example/p.png"), ask: true }]);
+  assert.ok(made.slice(before).every((i) => i.src === undefined));
+  await picturesIn([img("https://host.example/p.png")]);
+  assert.equal(made.at(-1).src, "https://host.example/p.png", "the host's own is");
 });

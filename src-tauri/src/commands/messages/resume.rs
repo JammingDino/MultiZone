@@ -480,8 +480,13 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let (i, cancel) = claim(ctx, chat_id, &ov).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
+    // A guest's question goes on as the guest's turn (and never takes up the host's plan again).
+    let asked = match ov.guest {
+        Some(_) => Ok(ov.guest.clone()),
+        None => crate::remote::share::asked_again(&ctx.db, chat_id).await,
+    };
     // Continuing a run the user stopped continues the plan that Stop stopped.
-    if i.reason == "stopped" {
+    if i.reason == "stopped" && matches!(asked, Ok(None)) {
         crate::plans::resume_latest_stopped(&ctx.db, chat_id).await?;
     }
     crate::events::record(
@@ -496,8 +501,15 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
     .await;
     // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
     crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
-    let ov = TurnOverride { note: Some(note_for(&ctx.db, chat_id, &i).await), ..ov };
-    let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await;
+    let note = Some(note_for(&ctx.db, chat_id, &i).await);
+    let result = match asked {
+        Err(e) => Err(e),
+        Ok(guest) => {
+            let ov = TurnOverride { note, guest, ..ov };
+            let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
+            run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await
+        }
+    };
     // Before `end_turn` lets go of the chat, so a second Retry can't come between.
     give_back_if_not_started(&ctx.db, chat_id, &i.turn_id).await;
     super::end_turn(ctx, sink, chat_id, cancel.load(std::sync::atomic::Ordering::SeqCst)).await;

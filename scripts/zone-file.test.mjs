@@ -35,3 +35,11 @@ test("a zone file's approval rules are read as an object or a string, and junk i
   assert.equal(importedApprovals("not json"), null);
   assert.equal(importedApprovals([1]), null);
 });
+
+import { updatedToolConfig } from "../src/lib/zoneFile.ts";
+
+test("updating a zone from its preset keeps the zone's own sandbox and folders", () => {
+  const mine = JSON.stringify({ shell_sandbox: "always", file_system: { allowed_roots: ["/in"] }, research: "auto" });
+  assert.deepEqual(JSON.parse(updatedToolConfig(mine, '{"research":"always"}')), { shell_sandbox: "always", file_system: { allowed_roots: ["/in"] }, research: "always" });
+  assert.equal(updatedToolConfig("not json", "{}"), "{}");
+});
