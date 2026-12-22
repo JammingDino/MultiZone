@@ -185,6 +185,12 @@ pub struct TriggerInput {
 /// The most a trigger may catch up on at once.
 pub const MAX_CATCH_UP: i64 = 50;
 
+/// What a new automation that says nothing catches up on: the newest few, for the sources that can look back. One
+/// already stored keeps what it has. A new one's first look only notes what is there, so this floods nothing.
+fn new_catch_up(kind: &str) -> i64 {
+    if matches!(kind, "folder" | "imap" | "gmail" | "github") { 5 } else { 0 }
+}
+
 fn bad(m: impl Into<String>) -> AppError {
     AppError::Invalid(m.into())
 }
@@ -394,8 +400,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(input.retries.unwrap_or(0).clamp(0, chain::MAX_RETRIES))
     .bind(input.backoff_seconds.unwrap_or(30).clamp(1, 3600))
     .bind(input.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64))
-    .bind(input.carry_on.unwrap_or(old.as_ref().is_some_and(|o| o.carry_on)))
-    .bind(input.catch_up.unwrap_or(old.as_ref().map_or(0, |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
+    .bind(input.carry_on.unwrap_or_else(|| old.as_ref().map_or(true, |o| o.carry_on)))
+    .bind(input.catch_up.unwrap_or_else(|| old.as_ref().map_or_else(|| new_catch_up(&kind), |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
     .execute(db)
     .await?;
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
@@ -1911,8 +1917,14 @@ mod tests {
         assert_eq!((t.catch_up, t.carry_on), (MAX_CATCH_UP, true));
         let kept = upsert(&db, TriggerInput { id: Some(t.id.clone()), kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
         assert_eq!((kept.catch_up, kept.carry_on), (MAX_CATCH_UP, true), "left out keeps them");
+        // New ones have both on where the source can look back; one stored with them off stays off through an edit.
         let plain = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
-        assert_eq!((plain.catch_up, plain.carry_on), (0, false), "off unless asked for");
+        assert_eq!((plain.catch_up, plain.carry_on), (0, true));
+        let github = upsert(&db, TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "o/r" })), password: Some("x".into()), ..Default::default() }).await.unwrap();
+        assert_eq!((github.catch_up, github.carry_on), (5, true));
+        let folder = upsert(&db, TriggerInput { kind: "folder".into(), prompt: "p".into(), config: Some(json!({ "path": std::env::temp_dir() })), catch_up: Some(0), carry_on: Some(false), ..Default::default() }).await.unwrap();
+        let edited = upsert(&db, TriggerInput { id: Some(folder.id), kind: "folder".into(), prompt: "q".into(), config: Some(json!({ "path": std::env::temp_dir() })), ..Default::default() }).await.unwrap();
+        assert_eq!((edited.catch_up, edited.carry_on), (0, false));
         let now = now_ts();
         let row = |last: Value, n| { let db = db.clone(); let id = t.id.clone(); async move { Row { state: last.to_string(), catch_up: n, ..get_row(&db, &id).await.unwrap().unwrap() } } };
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 5).await, now), Some(5));
