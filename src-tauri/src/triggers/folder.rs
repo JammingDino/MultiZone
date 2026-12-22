@@ -9,7 +9,7 @@
 //!
 //! That list is also kept in `trigger_files`, with what each file looked like,
 //! and written in the same transaction as the run. At the next start the
-//! folder is compared with it ([`catch_up`]): what is new since counts once it
+//! folder is compared with it ([`compare`]): what is new since counts once it
 //! has stopped changing. The watch and that look share one list in memory, so
 //! a file both of them see counts once. What came while MultiZone was up
 //! always counts, also when it ended before the file had been quiet; what came
@@ -17,7 +17,9 @@
 //!
 //! The system can lose events (a folder moved in whole, an overflow, a disk
 //! that was away for a moment), so a live folder is compared with the list
-//! again every now and then too ([`keep_trying`]).
+//! again every now and then too ([`keep_trying`]). Nor does it say when a file
+//! is complete: a slow copy may be told of at its first byte only, so every file
+//! is waited for until it is quiet ([`settle`]).
 
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -28,7 +30,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -71,8 +73,9 @@ pub fn wanted(set: &GlobSet, root: &Path, path: &Path) -> bool {
     !hidden && (set.is_match(&name) || set.is_match(rel))
 }
 
-/// Every file the trigger is about, by its path.
-fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> Vec<PathBuf> {
+/// Every file the trigger is about, by its path. A folder in it that can't be read is passed over; not the folder itself.
+fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::read_dir(root)?;
     let mut out = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
     while let Some(d) = dirs.pop() {
@@ -88,7 +91,7 @@ fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> Vec<PathBuf> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 fn name_of(path: &Path) -> String {
@@ -103,6 +106,30 @@ fn nanos(t: std::io::Result<std::time::SystemTime>) -> u128 {
 fn look(path: &Path) -> Option<String> {
     let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     Some(format!("{}:{}", m.len(), nanos(m.modified())))
+}
+
+/// Does something have it open to write? A copy on Windows has its full size from the start, so its look says nothing.
+/// Elsewhere a copy grows, which the look shows.
+#[cfg(windows)]
+fn open_to_write(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Asked for so that others may read and delete, not write: refused (32, a sharing violation) while one may write.
+    std::fs::OpenOptions::new().read(true).share_mode(1 | 4).open(path).is_err_and(|e| e.raw_os_error() == Some(32))
+}
+
+#[cfg(not(windows))]
+fn open_to_write(_: &Path) -> bool {
+    false
+}
+
+/// Which folder is at a path now: the disk it is on and when it was made. A disk that goes may leave its empty folder.
+fn which(root: &Path) -> Option<(u64, u128)> {
+    let m = std::fs::metadata(root).ok()?;
+    #[cfg(unix)]
+    let disk = std::os::unix::fs::MetadataExt::dev(&m);
+    #[cfg(not(unix))]
+    let disk = 0;
+    Some((disk, nanos(m.created())))
 }
 
 /// When something last happened to a file or folder, in ms. A move counts: one moved in keeps its old time of change.
@@ -167,6 +194,9 @@ struct Taken {
     at: i64,
     /// When a folder it is in last changed, if later: one moved in whole says nothing about its files.
     around: i64,
+    /// When it was last written, and made if it is new, where that was shortly before `at`: a tag or a sync client moves
+    /// `at` alone.
+    before: Vec<i64>,
     created: bool,
     /// It was let go by before.
     missed: bool,
@@ -232,6 +262,34 @@ struct Watch {
     room: AtomicUsize,
     /// When to compare the folder with the list again.
     next_look: Mutex<Option<Instant>>,
+    /// How many looks in a row found nothing, since the system last said something.
+    calm: AtomicU32,
+    /// The files [`settle`] is waiting for.
+    settling: Mutex<HashSet<PathBuf>>,
+    /// The folder that was at `root` when this began ([`which`]).
+    folder: Option<(u64, u128)>,
+    /// The kept list is another folder's, which may come back; this one was empty.
+    held: bool,
+}
+
+/// How often a folder is looked at at most, and at least.
+const LOOKS: (Duration, Duration) = (Duration::from_secs(20), Duration::from_secs(300));
+/// After this long a file that never goes quiet is mentioned.
+const LONG: Duration = Duration::from_secs(600);
+
+/// A file that something happened to, waited for until it is quiet.
+struct Growing {
+    sig: String,
+    /// Since when it looks like that.
+    since: Instant,
+    began: Instant,
+    said: bool,
+}
+
+impl Growing {
+    fn new(sig: String) -> Self {
+        Growing { sig, since: Instant::now(), began: Instant::now(), said: false }
+    }
 }
 
 impl Watch {
@@ -242,8 +300,10 @@ impl Watch {
         let patterns: Vec<String> = serde_json::from_value(c["globs"].clone()).unwrap_or_else(|_| vec!["*".into()]);
         let events: Vec<String> = serde_json::from_value(c["events"].clone()).unwrap_or_default();
         let recursive = c["recursive"].as_bool().unwrap_or(false);
-        let born = nanos(std::fs::metadata(&root).and_then(|m| m.created()));
+        let folder = which(&root);
+        let born = folder.map_or(0, |f| f.1);
         Ok(Watch {
+            folder,
             scope: json!([root.to_string_lossy(), recursive, patterns, born.to_string()]).to_string(),
             set: globs(&patterns),
             on_create: events.is_empty() || events.iter().any(|e| e == "created"),
@@ -255,6 +315,9 @@ impl Watch {
             late: Default::default(),
             room: AtomicUsize::new(most.max(0) as usize),
             next_look: Default::default(),
+            calm: Default::default(),
+            settling: Default::default(),
+            held: false,
             root,
             recursive,
         })
@@ -264,30 +327,83 @@ impl Watch {
         self.known.lock().is_ok_and(|k| k.contains_key(path.to_string_lossy().as_ref()))
     }
 
+    /// Is it still the folder this watch began with?
+    fn there(&self) -> bool {
+        self.folder.is_some() && which(&self.root) == self.folder
+    }
+
+    /// The system said something: look again soon.
+    fn stir(&self) {
+        self.calm.store(0, Ordering::Relaxed);
+        if let Some(n) = self.next_look.lock().ok().as_mut().and_then(|n| n.as_mut()) {
+            *n = (*n).min(Instant::now() + LOOKS.0);
+        }
+    }
+
+    /// Take out of `waiting` the files that are quiet: they look as they did, and none is being written.
+    fn settled(&self, waiting: &mut HashMap<PathBuf, Growing>) -> Vec<PathBuf> {
+        let mut quiet = vec![];
+        waiting.retain(|p, g| {
+            // First: what happens to it from here on is told anew.
+            let _ = self.settling.lock().map(|mut s| s.remove(p));
+            match look(p) {
+                None => return false,
+                Some(now) if now != g.sig => (g.sig, g.since) = (now, Instant::now()),
+                // A log that was there and stays open is not a copy.
+                Some(_) if open_to_write(p) && (!self.knows(p) || g.since.elapsed() < LONG) => {}
+                Some(_) => {
+                    quiet.push(p.clone());
+                    return false;
+                }
+            }
+            let _ = self.settling.lock().map(|mut s| s.insert(p.clone()));
+            true
+        });
+        quiet
+    }
+
+    /// The history's lines for the files it would run for that have been written for long, one for each.
+    fn still_written(&self, waiting: &mut HashMap<PathBuf, Growing>) -> Vec<(super::Happened, String)> {
+        let long = waiting.iter_mut().filter(|(p, g)| !g.said && g.began.elapsed() >= LONG && if self.knows(p) { self.on_change } else { self.on_create });
+        long.map(|(p, g)| {
+            g.said = true;
+            let what = (format!("a file is still changing: {}", p.display()), json!({ "leftOut": 1, "names": [p.to_string_lossy()] }));
+            (what, format!("{} is still being written. It runs once it is quiet.", name_of(p)))
+        })
+        .collect()
+    }
+
     /// Note every file there as dealt with.
-    fn start_list(&self) -> Vec<Seen> {
+    fn start_list(&self) -> Result<Vec<Seen>, String> {
         let mut known = HashMap::new();
-        for p in list_files(&self.root, self.recursive, &self.set) {
+        for p in list_files(&self.root, self.recursive, &self.set).map_err(|e| format!("can't watch {}: {e}", self.root.display()))? {
             if let Some(sig) = look(&p) {
                 known.insert(p.to_string_lossy().into_owned(), Known { sig, missed: false });
             }
+        }
+        if !self.there() {
+            return Err(format!("can't watch {}: it went away", self.root.display()));
         }
         let seen = known.iter().map(|(p, k)| Seen { path: p.clone(), sig: Some(k.sig.clone()), missed: false }).collect();
         if let Ok(mut k) = self.known.lock() {
             *k = known;
         }
-        seen
+        Ok(seen)
     }
 
     /// The files that differ from the list, with how they look now, and those of it that are gone (taken off it).
     fn differs(&self) -> (HashMap<PathBuf, String>, Vec<Seen>) {
-        let files = list_files(&self.root, self.recursive, &self.set);
+        let Ok(files) = list_files(&self.root, self.recursive, &self.set) else { return Default::default() };
         let there: HashSet<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let now: Vec<(PathBuf, String)> = files.into_iter().filter_map(|p| look(&p).map(|sig| (p, sig))).collect();
         let Ok(mut known) = self.known.lock() else { return Default::default() };
         let gone: Vec<String> = known.keys().filter(|p| !there.contains(*p)).cloned().collect();
         // Only what is surely gone: a folder that can't be read for a moment loses nothing.
         let gone: Vec<String> = gone.into_iter().filter(|p| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).collect();
+        // Its disk went while this looked, and left an empty folder: nothing seen here is so.
+        if !self.there() {
+            return Default::default();
+        }
         for p in &gone {
             known.remove(p);
         }
@@ -310,7 +426,10 @@ impl Watch {
         let created = old.is_none() || missed;
         let at = touched(path);
         let around = path.ancestors().skip(1).take_while(|d| *d != self.root && d.starts_with(&self.root)).map(touched).fold(at, i64::max);
-        Some(Taken { path: path.to_path_buf(), sig, at, around, created, missed, fires: if created { self.on_create } else { self.on_change } })
+        let m = std::fs::metadata(path).ok()?;
+        // Not a time from long before: another run may have been going then, and a file dropped in now is no work of its.
+        let before = [Some(m.modified()), (created && !missed).then(|| m.created())].into_iter().flatten().map(|t| (nanos(t) / 1_000_000) as i64).filter(|t| (at - 600_000..at).contains(t)).collect();
+        Some(Taken { path: path.to_path_buf(), sig, at, around, before, created, missed, fires: if created { self.on_create } else { self.on_change } })
     }
 
     /// Nobody was watching when it came. Only for what the first look found: a file that comes now can have an old time.
@@ -319,15 +438,19 @@ impl Watch {
         late && self.gap.has(f.at, self.debounce)
     }
 
-    /// [`Self::differs`], and when to do it again: it may take a two-hundredth of the time, however large the folder.
+    /// [`Self::differs`], and when to do it again: it may take a two-hundredth of the time, however large the folder, and
+    /// goes to a look every five minutes while nothing changes, so that a disk can sleep.
     fn compared(&self, first: bool) -> (HashMap<PathBuf, String>, Vec<Seen>) {
         let began = Instant::now();
         let found = self.differs();
         if let (true, Ok(mut l)) = (first, self.late.lock()) {
             *l = Some(found.0.keys().cloned().collect());
         }
+        let nothing = found.0.is_empty() && found.1.is_empty();
+        let calm = if nothing { self.calm.load(Ordering::Relaxed) } else { 0 };
+        self.calm.store(calm + nothing as u32, Ordering::Relaxed);
         if let Ok(mut n) = self.next_look.lock() {
-            *n = Some(Instant::now() + began.elapsed() * 200);
+            *n = Some(Instant::now() + (began.elapsed() * 200).max((LOOKS.0 * 2u32.pow(calm.min(4))).min(LOOKS.1)));
         }
         found
     }
@@ -350,7 +473,7 @@ pub fn sync(app: &AppHandle) -> futures_util::future::BoxFuture<'_, ()> {
 /// told of, for the life of the app.
 pub async fn keep_trying(app: &AppHandle) {
     loop {
-        tokio::time::sleep(Duration::from_secs(20)).await;
+        tokio::time::sleep(LOOKS.0).await;
         bring_up(app, true).await;
         let due: Vec<_> = watchers().lock().map(|m| m.iter().filter(|(_, on)| on.watch.next_look.lock().is_ok_and(|mut n| n.take_if(|n| *n <= Instant::now()).is_some())).map(|(id, on)| (id.clone(), Arc::downgrade(&on.watch))).collect()).unwrap_or_default();
         for (id, w) in due {
@@ -371,10 +494,14 @@ fn note_away(id: &str, from: i64, now: i64) {
     }
 }
 
-fn back(id: &str) -> Option<Gap> {
-    let mut a = AWAY.lock().ok()?;
-    let i = a.iter().position(|(i, _)| i == id)?;
-    Some(a.swap_remove(i).1)
+fn away(id: &str) -> Option<Gap> {
+    AWAY.lock().ok()?.iter().find(|(i, _)| i == id).map(|(_, g)| *g)
+}
+
+fn back(id: &str) {
+    if let Ok(mut a) = AWAY.lock() {
+        a.retain(|(i, _)| i != id);
+    }
 }
 
 async fn bring_up(app: &AppHandle, retry: bool) {
@@ -392,12 +519,22 @@ async fn bring_up(app: &AppHandle, retry: bool) {
     let mut map = HashMap::new();
     for (id, config, most, last_error) in rows {
         let made_for = (config, most);
+        let now = crate::commands::now_ts();
         // One that is as it was goes on undisturbed, unless its folder went away.
-        if let Some(on) = old.remove(&id).filter(|on| on.made_for == made_for && on.watch.root.exists()) {
+        let was = old.remove(&id);
+        let there = was.as_ref().is_some_and(|on| on.watch.there());
+        if let Some(on) = was.filter(|on| {
+            if on.made_for == made_for && !on.watch.held && !there {
+                note_away(&id, now, now);
+            }
+            on.made_for == made_for && there
+        }) {
+            if on.watch.held {
+                note_away(&id, now, now); // the other folder is still away
+            }
             map.insert(id, on);
             continue;
         }
-        let now = crate::commands::now_ts();
         if !Path::new(serde_json::from_str::<Value>(&made_for.0).unwrap_or_default()["path"].as_str().unwrap_or("")).exists() {
             note_away(&id, if retry { now } else { Gap::closed().from }, now);
         }
@@ -405,6 +542,9 @@ async fn bring_up(app: &AppHandle, retry: bool) {
         let error = match start(app, &db, &id, made_for, gap).await {
             Ok(on) => {
                 tauri::async_runtime::spawn(compare(app.clone(), id.clone(), Arc::downgrade(&on.watch), true));
+                if !on.watch.held {
+                    back(&id);
+                }
                 map.insert(id.clone(), on);
                 last_error.clone().filter(|e| !e.starts_with("can't watch"))
             }
@@ -423,18 +563,26 @@ async fn bring_up(app: &AppHandle, retry: bool) {
 }
 
 async fn start(app: &AppHandle, db: &SqlitePool, id: &str, made_for: (String, i64), gap: Gap) -> Result<On, String> {
-    let mut w = Watch::new(&made_for.0, made_for.1)?;
-    w.gap = back(id).unwrap_or(gap);
-    let (w, seen) = match recall(db, id, &w).await? {
-        true => (w, None),
-        false => tokio::task::spawn_blocking(move || {
-            let seen = w.start_list();
-            (w, Some(seen))
+    let w = Watch::new(&made_for.0, made_for.1)?;
+    let kept = recall(db, id, &w).await?;
+    let (mut w, seen) = match kept {
+        Kept::Yes => (w, None),
+        _ => tokio::task::spawn_blocking(move || {
+            let seen = w.start_list()?;
+            Ok::<_, String>((w, Some(seen)))
         })
         .await
-        .map_err(|e| e.to_string())?,
+        .map_err(|e| e.to_string())??,
     };
-    if let Some(seen) = seen {
+    w.held = kept == Kept::OfAnother && seen.as_ref().is_some_and(Vec::is_empty);
+    if w.held {
+        // Nothing here, and a list of what was: its disk may be away, and what comes meanwhile is told of when it is back.
+        let now = crate::commands::now_ts();
+        note_away(id, if gap.to > 0 { gap.from } else { now }, now);
+    } else {
+        w.gap = away(id).unwrap_or(gap);
+    }
+    if let Some(seen) = seen.filter(|_| !w.held) {
         list_anew(db, id, &w.scope, seen).await.map_err(|e| e.to_string())?;
     }
     let watch = Arc::new(w);
@@ -445,9 +593,7 @@ async fn start(app: &AppHandle, db: &SqlitePool, id: &str, made_for: (String, i6
         let mut paths: Vec<PathBuf> = events.into_iter().filter(|e| e.kind != DebouncedEventKind::AnyContinuous).map(|e| e.path).collect();
         paths.sort();
         paths.dedup();
-        for path in paths {
-            came(&app, &id, &w, path);
-        }
+        came(&app, &id, &w, paths);
     })
     .map_err(|e| e.to_string())?;
     debouncer
@@ -457,15 +603,27 @@ async fn start(app: &AppHandle, db: &SqlitePool, id: &str, made_for: (String, i6
     Ok(On { made_for, watch, _debouncer: debouncer })
 }
 
-/// Read the kept list. False: there is none, or it was made for other settings.
-async fn recall(db: &SqlitePool, id: &str, w: &Watch) -> Result<bool, String> {
+/// Is there a kept list for this folder?
+#[derive(Debug, PartialEq)]
+enum Kept {
+    Yes,
+    /// For these settings, but another folder was at this path.
+    OfAnother,
+    No,
+}
+
+/// Read the kept list, if it is this folder's.
+async fn recall(db: &SqlitePool, id: &str, w: &Watch) -> Result<Kept, String> {
     let rows: Vec<(String, String, bool)> = sqlx::query_as("SELECT path, sig, missed FROM trigger_files WHERE trigger_id = ?1").bind(id).fetch_all(db).await.map_err(|e| e.to_string())?;
     let mut known: HashMap<String, Known> = rows.into_iter().map(|(p, sig, missed)| (p, Known { sig, missed })).collect();
-    let same = known.remove("").is_some_and(|k| k.sig == w.scope);
-    if same {
+    let Some(scope) = known.remove("").map(|k| k.sig) else { return Ok(Kept::No) };
+    if scope == w.scope {
         *w.known.lock().map_err(|e| e.to_string())? = known;
+        return Ok(Kept::Yes);
     }
-    Ok(same)
+    // Without the last of it, which folder.
+    let settings = |s: &str| serde_json::from_str::<Vec<Value>>(s).ok().and_then(|v| Some(v.split_last()?.1.to_vec()));
+    Ok(if !known.is_empty() && settings(&scope) == settings(&w.scope) { Kept::OfAnother } else { Kept::No })
 }
 
 async fn list_anew(db: &SqlitePool, id: &str, scope: &str, mut seen: Vec<Seen>) -> AppResult<()> {
@@ -476,43 +634,76 @@ async fn list_anew(db: &SqlitePool, id: &str, scope: &str, mut seen: Vec<Seen>) 
     Ok(tx.commit().await?)
 }
 
-/// The watch says something about a path.
-fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, path: PathBuf) {
-    if (!w.recursive && path.parent() != Some(w.root.as_path())) || !wanted(&w.set, &w.root, &path) {
+/// The watch says something about these paths.
+fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, mut paths: Vec<PathBuf>) {
+    w.stir();
+    paths.retain(|p| (w.recursive || p.parent() == Some(w.root.as_path())) && wanted(&w.set, &w.root, p));
+    if paths.is_empty() {
         return;
     }
     let (app, id, w) = (app.clone(), id.to_string(), w.clone());
     tauri::async_runtime::spawn(async move {
+        let files: HashMap<PathBuf, String> = paths.iter().filter_map(|p| look(p).map(|sig| (p.clone(), sig))).collect();
+        paths.retain(|p| !files.contains_key(p));
+        if !paths.is_empty() {
+            let _one = ONE.lock().await;
+            // Its list has a new keeper, which finds this by itself. Or its disk is away, and its files with it.
+            if !current(&id, &w) || !w.there() {
+                return;
+            }
+            let mut left = vec![];
+            for p in paths.iter().filter(|p| !p.exists()) {
+                let key = p.to_string_lossy().into_owned();
+                if w.known.lock().is_ok_and(|mut k| k.remove(&key).is_some()) {
+                    left.push(Seen { path: key, sig: None, missed: false });
+                }
+            }
+            if !left.is_empty() {
+                let _ = super::fire_all(&app, &id, vec![], vec![], super::Mark::Files(left), false).await;
+            }
+        }
+        settle(app, id, Arc::downgrade(&w), files).await;
+    });
+}
+
+/// Run for these files, each once it is quiet. One that never is, is said once.
+async fn settle(app: AppHandle, id: String, w: Weak<Watch>, files: HashMap<PathBuf, String>) {
+    let (mut waiting, quiet) = {
+        let Some(w) = w.upgrade() else { return };
+        let Ok(mut settling) = w.settling.lock() else { return };
+        // One that is waited for already is looked at again anyway.
+        let mine: HashMap<_, _> = files.into_iter().filter(|(p, _)| settling.insert(p.clone())).map(|(p, sig)| (p, Growing::new(sig))).collect();
+        (mine, w.debounce.max(Duration::from_secs(2)))
+    };
+    while !waiting.is_empty() {
+        tokio::time::sleep(quiet).await;
+        let Some(w) = w.upgrade() else { return };
         let _one = ONE.lock().await;
-        // Its list has a new keeper, which finds this file by itself.
+        // Its list has a new keeper, which finds these files by itself.
         if !current(&id, &w) {
             return;
         }
-        let (run, skip, seen) = if path.is_file() {
-            let db = app.state::<AppState>().db.clone();
-            sort_out(&db, &id, &w, vec![path]).await
-        } else {
-            let key = path.to_string_lossy().into_owned();
-            let left = !path.exists() && w.known.lock().is_ok_and(|mut k| k.remove(&key).is_some());
-            (vec![], vec![], if left { vec![Seen { path: key, sig: None, missed: false }] } else { vec![] })
-        };
-        if seen.is_empty() {
-            return;
+        let db = app.state::<AppState>().db.clone();
+        let (run, mut skip, seen) = sort_out(&db, &id, &w, w.settled(&mut waiting)).await;
+        skip.extend(w.still_written(&mut waiting));
+        if seen.is_empty() && skip.is_empty() {
+            continue;
         }
         if let Err(e) = super::fire_all(&app, &id, run, skip, super::Mark::Files(seen), false).await {
             tracing::warn!("folder trigger {id}: {e}");
         }
-    });
+    }
 }
 
-#[derive(Debug, PartialEq)]
+/// In order of what a wrong answer costs: a run that sets itself off goes on for ever.
+#[derive(Debug, PartialEq, PartialOrd)]
 enum Whose {
     /// Somebody put it there.
     Theirs,
-    /// A run of this trigger wrote it with a file tool.
-    Own,
     /// A run was in the middle of something that may have made it.
     Unsure,
+    /// A run of this trigger wrote it with a file tool.
+    Own,
 }
 
 /// Can what a call started go on after its answer? Then a file that comes later may still be its work.
@@ -528,24 +719,31 @@ fn outlives_its_answer(call: &crate::llm::types::FunctionCall) -> bool {
     }
 }
 
-/// The file a file tool was asked for: is it this one? None: its arguments can't be read.
+/// The files a file tool was asked for (an `edit` can name several): is it one of them? None: its arguments can't be read.
 fn is_for(call: &crate::llm::types::FunctionCall, path: &Path) -> Option<bool> {
     let args: Value = serde_json::from_str(&call.arguments).ok()?;
-    let asked = Path::new(args["path"].as_str()?);
-    if asked.file_name() != path.file_name() {
-        return Some(false);
+    let asked = crate::tools::filesystem::edit_groups(&args);
+    let is = |asked: &Path| {
+        // One that can't be placed (relative to a folder not known here, or gone since) is known by its name alone.
+        asked.file_name() == path.file_name() && (!asked.is_absolute() || asked.canonicalize().map_or(true, |a| path.canonicalize().map_or(true, |p| a == p)))
+    };
+    if asked.iter().any(|(p, _)| is(Path::new(p))) {
+        return Some(true);
     }
-    // One that can't be placed (relative to a folder not known here, or gone since) is known by its name alone.
-    Some(!asked.is_absolute() || asked.canonicalize().map_or(true, |a| path.canonicalize().map_or(true, |p| a == p)))
+    asked.iter().all(|(p, _)| !p.is_empty()).then_some(false)
 }
 
 /// Who a file is from, by what the trigger's runs (and their sub-agents) were doing when it came. Every call is in its
 /// chat before it begins, so this holds across a crash too.
 async fn whose(db: &SqlitePool, id: &str, f: &Taken) -> AppResult<Whose> {
-    match whose_at(db, id, f, f.at).await? {
-        Whose::Theirs if f.around > f.at => whose_at(db, id, f, f.around).await,
-        w => Ok(w),
+    let mut whose = Whose::Theirs;
+    for at in f.before.iter().copied().chain([f.at, f.around]) {
+        let then = whose_at(db, id, f, at).await?;
+        if then > whose {
+            whose = then;
+        }
     }
+    Ok(whose)
 }
 
 async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, at: i64) -> AppResult<Whose> {
@@ -569,7 +767,12 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, at: i64) -> AppResult<Wh
             if crate::plans::allowed_in_plan_mode(&c.name) {
                 continue;
             }
+            let over = |grace| answered.get(&(chat.as_str(), call.id.as_str())).is_some_and(|end| *end + grace < at);
             if matches!(c.name.as_str(), "write" | "edit" | "create_folder" | "delete_file") {
+                // A later save of the same file is somebody else's. A few seconds: another computer's clock on a network disk.
+                if over(5000) {
+                    continue;
+                }
                 match is_for(c, &f.path) {
                     Some(true) => return Ok(Whose::Own),
                     Some(false) => {}
@@ -577,8 +780,7 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, at: i64) -> AppResult<Wh
                 }
                 continue;
             }
-            let over = answered.get(&(chat.as_str(), call.id.as_str())).is_some_and(|end| *end < at);
-            if !over || outlives_its_answer(c) {
+            if !over(0) || outlives_its_answer(c) {
                 whose = Whose::Unsure;
             }
         }
@@ -590,11 +792,10 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, at: i64) -> AppResult<Wh
 /// what came before the watch: the newest few, the rest named in one line of the history. Later ones find what the
 /// watch was not told of.
 async fn compare(app: AppHandle, id: String, w: Weak<Watch>, first: bool) {
-    let (mut waiting, gone, settle) = {
+    let (new, gone) = {
         let Some(w) = w.upgrade() else { return };
-        let (settle, looked) = (w.debounce.max(Duration::from_secs(2)), w.clone());
-        let Ok((new, gone)) = tokio::task::spawn_blocking(move || looked.compared(first)).await else { return };
-        (new, gone, settle)
+        let Ok(found) = tokio::task::spawn_blocking(move || w.compared(first)).await else { return };
+        found
     };
     if !gone.is_empty() {
         if let Some(w) = w.upgrade() {
@@ -606,37 +807,7 @@ async fn compare(app: AppHandle, id: String, w: Weak<Watch>, first: bool) {
             }
         }
     }
-    let until = Instant::now() + Duration::from_secs(600);
-    // One still changing after ten minutes is left to the watch, which says so when it is quiet.
-    while !waiting.is_empty() && Instant::now() < until {
-        tokio::time::sleep(settle).await;
-        let Some(w) = w.upgrade() else { return };
-        let (mut still, mut moving) = (vec![], HashMap::new());
-        for (p, sig) in waiting {
-            match look(&p) {
-                Some(now) if now == sig => still.push(p),
-                Some(now) => drop(moving.insert(p, now)),
-                None => {}
-            }
-        }
-        // A later look finds them again.
-        waiting = if first { moving } else { HashMap::new() };
-        if still.is_empty() {
-            continue;
-        }
-        let _one = ONE.lock().await;
-        if !current(&id, &w) {
-            return;
-        }
-        let db = app.state::<AppState>().db.clone();
-        let (run, skip, seen) = sort_out(&db, &id, &w, still).await;
-        if seen.is_empty() {
-            continue;
-        }
-        if let Err(e) = super::fire_all(&app, &id, run, skip, super::Mark::Files(seen), false).await {
-            tracing::warn!("folder trigger {id}: catching up: {e}");
-        }
-    }
+    settle(app, id, w, new).await;
 }
 
 /// Which of these files to run for (newest first), what to say about the others, and the marks that all of them are
@@ -705,7 +876,7 @@ mod tests {
 
     /// Give a file a time of change long ago, as one in a folder that is moved in whole has. (Its own ctime can't be set.)
     fn taken(path: PathBuf, at: i64, around: i64) -> Taken {
-        Taken { sig: look(&path).unwrap_or_default(), path, at, around, created: true, missed: false, fires: true }
+        Taken { sig: look(&path).unwrap_or_default(), path, at, around, before: vec![], created: true, missed: false, fires: true }
     }
 
     async fn keep(db: &SqlitePool, seen: &[Seen]) {
@@ -726,8 +897,8 @@ mod tests {
         let row = crate::triggers::get_row(&db, &t.id).await.unwrap().unwrap();
         let w = Watch::new(&t.config.to_string(), row.catch_up).unwrap();
         assert_eq!(w.most, 5);
-        assert!(!recall(&db, &t.id, &w).await.unwrap(), "a new one has no list yet");
-        list_anew(&db, &t.id, &w.scope, w.start_list()).await.unwrap();
+        assert_eq!(recall(&db, &t.id, &w).await.unwrap(), Kept::No, "a new one has no list yet");
+        list_anew(&db, &t.id, &w.scope, w.start_list().unwrap()).await.unwrap();
         assert!(w.differs().0.is_empty());
     }
 
@@ -742,8 +913,8 @@ mod tests {
             put(n, "1");
         }
         let w = Watch::new(&config, 2).unwrap();
-        assert!(!recall(&db, "t", &w).await.unwrap());
-        list_anew(&db, "t", &w.scope, w.start_list()).await.unwrap();
+        assert_eq!(recall(&db, "t", &w).await.unwrap(), Kept::No);
+        list_anew(&db, "t", &w.scope, w.start_list().unwrap()).await.unwrap();
         assert!(w.differs().0.is_empty(), "what was there when it was made is not news");
 
         put("old.txt", "changed");
@@ -753,7 +924,7 @@ mod tests {
             put(n, "new");
         }
         let w = after_closing(&config, 2, 0);
-        assert!(recall(&db, "t", &w).await.unwrap());
+        assert_eq!(recall(&db, "t", &w).await.unwrap(), Kept::Yes);
         let (new, gone) = w.compared(true);
         assert_eq!(names(&new), ["n1.txt", "n2.txt", "n3.txt", "old.txt"]);
         assert_eq!(gone.len(), 1);
@@ -766,13 +937,13 @@ mod tests {
         keep(&db, &seen).await;
 
         let w = Watch::new(&config, 2).unwrap();
-        assert!(recall(&db, "t", &w).await.unwrap());
+        assert_eq!(recall(&db, "t", &w).await.unwrap(), Kept::Yes);
         assert!(w.differs().0.is_empty(), "and at the next start too");
         put("gone.txt", "1");
         assert!(w.take(&w.root.join("gone.txt")).unwrap().created, "dropped again after it was taken away");
 
         let other = Watch::new(&json!({ "path": dir.path(), "globs": ["*"] }).to_string(), 2).unwrap();
-        assert!(!recall(&db, "t", &other).await.unwrap(), "other settings start a list of their own");
+        assert_eq!(recall(&db, "t", &other).await.unwrap(), Kept::No, "other settings start a list of their own");
     }
 
     /// Without catching up, what landed just before the app ended still runs; what landed while it was closed is let go.
@@ -820,7 +991,7 @@ mod tests {
             let (db, f) = (db.clone(), taken(dir.path().join(n), at, at));
             async move { whose(&db, "t", &f).await.unwrap() }
         };
-        call("c", "write", json!({ "path": "/x/by-write.txt" }), -9, Some(-8)).await;
+        call("c", "write", json!({ "path": "/x/by-write.txt" }), -3, Some(-2)).await;
         assert_eq!((who("by-write.txt").await, who("by-hand.txt").await), (Whose::Own, Whose::Theirs));
         call("sub", "bash", json!({ "command": "make" }), -9, None).await;
         assert_eq!(who("mid-command.txt").await, Whose::Unsure, "a sub-agent's command was going");
@@ -848,7 +1019,7 @@ mod tests {
         assert!(w.take(&w.root.join("mid-command.txt")).unwrap().created);
 
         // One that was there and changed under a command is said too, and is no new file the next time.
-        w.start_list();
+        w.start_list().unwrap();
         std::fs::write(dir.path().join("by-hand.txt"), "changed").unwrap();
         let (run, skip, seen) = sort_out(&db, "t", &w, vec![w.root.join("by-hand.txt")]).await;
         assert_eq!((run.len(), skip.len(), seen[0].missed), (0, 1, false), "{skip:?}");
@@ -860,13 +1031,116 @@ mod tests {
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/by-hand.txt"), "x").unwrap();
         for args in [json!({ "path": dir.path().join("sub/by-hand.txt"), "content": "x" }), json!({ "path": "notes.md", "content": "see by-hand.txt" })] {
-            call("c", "write", args, -9, Some(-8)).await;
+            call("c", "write", args, -3, Some(-2)).await;
             assert_eq!(who("by-hand.txt").await, Whose::Theirs);
         }
         for path in [json!(dir.path().join("by-hand.txt")), json!("by-hand.txt")] {
-            call("c", "write", json!({ "path": path, "content": "" }), -9, Some(-8)).await;
+            call("c", "write", json!({ "path": path, "content": "" }), -3, Some(-2)).await;
             assert_eq!(who("by-hand.txt").await, Whose::Own);
         }
+        // One edit call that changes two files is each one's.
+        call("c", "edit", json!({ "path": "a.txt", "edits": [{ "old_text": "x", "new_text": "y" }, { "path": "by-hand.txt", "old_text": "x", "new_text": "y" }] }), -3, Some(-2)).await;
+        assert_eq!((who("by-hand.txt").await, who("behind.txt").await), (Whose::Own, Whose::Theirs));
+        // Saved again a while after the run wrote it, with the run still going: that is somebody else.
+        call("c", "write", json!({ "path": "by-hand.txt", "content": "" }), -20, Some(-19)).await;
+        assert_eq!(who("by-hand.txt").await, Whose::Theirs);
+    }
+
+    /// Written by a run's command, then tagged or taken up by a sync client once the command is over: only its time of
+    /// change moves.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_a_run_made_is_not_somebodys_for_being_tagged() {
+        use std::os::unix::fs::PermissionsExt;
+        let (db, dir) = (db().await, tempfile::tempdir().unwrap());
+        let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 0).unwrap();
+        let now = crate::commands::now_ts();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, steps_log) VALUES ('r', 't', ?1, 's', 'running', '[{\"chatId\":\"c\"}]')").bind(now - 60_000).execute(&db).await.unwrap();
+        let calls = json!([{ "id": "k", "type": "function", "function": { "name": "bash", "arguments": "{\"command\":\"make\"}" } }]);
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES ('m', 'c', 'assistant', '[]', ?1, ?2)").bind(calls.to_string()).bind(now - 9000).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m2', 'c', 'tool', '[]', 'k', ?1)").bind(now - 5000).execute(&db).await.unwrap();
+        let ago = |s| std::time::SystemTime::now() - Duration::from_secs(s);
+        for (n, written) in [("out.txt", 7), ("dropped.txt", 3), ("old.txt", 86_400)] {
+            let f = std::fs::File::create(dir.path().join(n)).unwrap();
+            f.set_modified(ago(written)).unwrap();
+            f.set_permissions(std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        let mut whose = vec![];
+        for n in ["out.txt", "dropped.txt", "old.txt"] {
+            whose.push(super::whose(&db, "t", &w.take(&w.root.join(n)).unwrap()).await.unwrap());
+        }
+        assert_eq!(whose, [Whose::Unsure, Whose::Theirs, Whose::Theirs]);
+    }
+
+    /// A copy that the system tells of at its first byte only: nothing is run for half of it.
+    #[test]
+    fn a_file_is_waited_for_until_it_is_quiet() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let w = Watch::new(&json!({ "path": dir.path(), "events": ["created"] }).to_string(), 0).unwrap();
+        let p = w.root.join("slow.txt");
+        let mut f = std::fs::File::create(&p).unwrap();
+        let mut waiting = HashMap::from([(p.clone(), Growing::new(look(&p).unwrap()))]);
+        for _ in 0..3 {
+            f.write_all(b"more").unwrap();
+            assert!(w.settled(&mut waiting).is_empty() && w.settling.lock().unwrap().contains(&p));
+        }
+        assert!(w.still_written(&mut waiting).is_empty());
+        waiting.get_mut(&p).unwrap().began -= LONG;
+        let said = w.still_written(&mut waiting);
+        assert_eq!(said[0].1, "slow.txt is still being written. It runs once it is quiet.");
+        assert!(said.len() == 1 && w.still_written(&mut waiting).is_empty(), "once");
+        drop(f);
+        assert_eq!(w.settled(&mut waiting), [p.clone()]);
+        assert!(waiting.is_empty() && w.settling.lock().unwrap().is_empty());
+
+        // On this automation a change to a file that was there is no news, however long it takes.
+        w.take(&p).unwrap();
+        let mut log = HashMap::from([(p.clone(), Growing { began: Instant::now() - LONG, ..Growing::new("other".into()) })]);
+        assert!(w.settled(&mut log).is_empty() && w.still_written(&mut log).is_empty());
+    }
+
+    /// A disk that is unmounted and leaves its empty folder: its files are not gone, and not new when it is back.
+    #[tokio::test]
+    async fn a_disk_that_leaves_its_folder_takes_nothing_with_it() {
+        let (db, dir) = (db().await, tempfile::tempdir().unwrap());
+        let (path, disk) = (dir.path().join("nas"), dir.path().join("elsewhere"));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("a.txt"), "x").unwrap();
+        let config = json!({ "path": path }).to_string();
+        let w = Watch::new(&config, 5).unwrap();
+        list_anew(&db, "t", &w.scope, w.start_list().unwrap()).await.unwrap();
+
+        std::fs::rename(&path, &disk).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::create_dir(&path).unwrap();
+        assert!(!w.there());
+        let (new, gone) = w.compared(false);
+        assert!(new.is_empty() && gone.is_empty(), "{} gone", gone.len());
+        let point = Watch::new(&config, 5).unwrap();
+        assert_eq!((recall(&db, "t", &point).await.unwrap(), point.start_list().unwrap().len()), (Kept::OfAnother, 0), "so its list is kept");
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&disk, &path).unwrap();
+        std::fs::write(path.join("b.txt"), "x").unwrap();
+        let w = Watch::new(&config, 5).unwrap();
+        assert_eq!(recall(&db, "t", &w).await.unwrap(), Kept::Yes);
+        assert_eq!(files(w.compared(true).0), [w.root.join("b.txt")]);
+    }
+
+    /// A folder where nothing happens is looked at less and less, until something does.
+    #[test]
+    fn a_calm_folder_is_left_in_peace() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 0).unwrap();
+        let wait = || w.next_look.lock().unwrap().unwrap().duration_since(Instant::now()).as_secs_f64().round() as u64;
+        let waits: Vec<u64> = (0..6).map(|_| { w.compared(false); wait() }).collect();
+        assert_eq!(waits, [20, 40, 80, 160, 300, 300]);
+        w.stir();
+        assert_eq!(wait(), 20);
+        w.compared(false);
+        assert_eq!(wait(), 20);
     }
 
     /// What a file's own time says about when it came, and when it says nothing.
@@ -913,9 +1187,11 @@ mod tests {
         let at = touched(&dir.path().join("away.txt"));
         note_away("disk", at - 60_000, at - 60_000);
         note_away("disk", at + 1, at + 1);
-        let gap = back("disk").unwrap();
+        let gap = away("disk").unwrap();
         assert_eq!((gap.from, gap.to), (at - 60_000, at + 1));
-        assert!(back("disk").is_none());
+        assert!(away("disk").is_some(), "kept until the watch is there again");
+        back("disk");
+        assert!(away("disk").is_none());
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(dir.path().join("after.txt"), "x").unwrap();
         let w = Watch { gap, ..Watch::new(&json!({ "path": dir.path() }).to_string(), 0).unwrap() };
@@ -923,6 +1199,22 @@ mod tests {
         assert!(run.len() == 1 && run[0].0.ends_with("after.txt"), "{run:?}");
         assert_eq!(skip[0].0 .0, "1 came while its folder was not there");
         assert!(skip[0].1.contains("doesn't catch up") && skip[0].1.contains("away.txt"), "{}", skip[0].1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cant_be_read_is_not_an_empty_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "x").unwrap();
+        let may = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 0).unwrap();
+        may(0o000);
+        let (list, found) = (w.start_list(), w.differs());
+        may(0o700);
+        assert!(list.err().is_some_and(|e| e.starts_with("can't watch")), "else every file in it is new once it can be read");
+        assert!(found.0.is_empty() && found.1.is_empty());
+        assert_eq!(w.start_list().unwrap().len(), 1);
     }
 
     /// `cargo test --release --lib -- --ignored --nocapture how_long_a_look_takes`
@@ -938,7 +1230,7 @@ mod tests {
             std::fs::write(d.join(format!("{i}.txt")), "x").unwrap();
         }
         let w = Watch::new(&json!({ "path": dir.path(), "recursive": true }).to_string(), 0).unwrap();
-        w.start_list();
+        w.start_list().unwrap();
         for _ in 0..3 {
             let t = Instant::now();
             assert!(w.differs().0.is_empty());
