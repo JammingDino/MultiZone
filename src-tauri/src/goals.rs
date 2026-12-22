@@ -1489,7 +1489,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let gdir = goal_dir(app, &goal).await?;
     // The tests are code the workers wrote: sandboxed as the goal's turns are.
     let ov = goal_turn(&goal);
-    let run = crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.unattended };
+    let run = crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.unattended, ..Default::default() };
     let fence = crate::sandbox::own_run(&db, goal.lead_chat_id.as_deref().unwrap_or(""), run).await;
     let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT, &fence).await?;
     let back = match outcome {
@@ -2259,10 +2259,10 @@ mod tests {
     fn goal_turns_are_autonomous_for_the_sandbox() {
         let on = goal_turn(&goal());
         assert!(on.autonomous && on.sandbox.is_none(), "the zone's or app's setting decides");
-        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous }));
+        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous, ..Default::default() }));
         let off = goal_turn(&Goal { sandboxed: false, ..goal() });
         assert_eq!(off.sandbox, Some(false), "a goal that turned it off beats \"always\"");
-        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true }));
+        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true, ..Default::default() }));
     }
 
     #[test]

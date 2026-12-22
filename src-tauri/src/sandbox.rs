@@ -48,6 +48,17 @@ pub struct Run {
     pub explicit: Option<bool>,
     /// Nobody is watching: a scheduled run, compete, or a sub-agent of one.
     pub unattended: bool,
+    /// Nobody is there to answer, though the sandbox settings don't count it as unattended: a sub-agent of an unattended run that
+    /// had the sandbox off. It is off for the sub-agent too, but a question would wait for no one.
+    pub alone: bool,
+}
+
+/// A chat's latest turn: was it sandboxed, was that by its own switch, was nobody at it.
+#[derive(Clone, Copy, Default)]
+struct Latest {
+    on: bool,
+    forced: bool,
+    alone: bool,
 }
 
 /// The run's switch, else the zone's mode, else the app's.
@@ -65,25 +76,26 @@ pub fn decide(zone_mode: Option<&str>, app_mode: Option<&str>, run: Run) -> bool
 /// Each chat's latest decision, so a sub-agent, a consult or a usage-limit
 /// continue follows the turn it belongs to. In memory: after a restart they
 /// fall back to the settings.
-fn last() -> &'static Mutex<HashMap<String, (bool, bool)>> {
-    static LAST: OnceLock<Mutex<HashMap<String, (bool, bool)>>> = OnceLock::new();
+fn last() -> &'static Mutex<HashMap<String, Latest>> {
+    static LAST: OnceLock<Mutex<HashMap<String, Latest>>> = OnceLock::new();
     LAST.get_or_init(Default::default)
 }
 
-/// `forced`: the run's own switch turned it on, whatever the settings say.
-pub fn record(chat_id: &str, on: bool, forced: bool) {
-    last().lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), (on, on && forced));
+/// The turn `run` brought was sandboxed or not.
+pub fn record(chat_id: &str, on: bool, run: Run) {
+    let latest = Latest { on, forced: on && run.explicit == Some(true), alone: run.unattended || run.alone };
+    last().lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), latest);
 }
 
 pub fn last_for(chat_id: &str) -> Option<bool> {
-    last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|(on, _)| *on)
+    last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|l| l.on)
 }
 
 /// What a turn started by this chat's latest one brings: unattended if that was sandboxed, and sandboxed whatever the
-/// settings say if that was so by its own switch.
+/// settings say if that was so by its own switch. Alone if that was.
 pub fn following(chat_id: &str) -> Run {
-    let (on, forced) = last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).copied().unwrap_or_default();
-    Run { explicit: forced.then_some(true), unattended: on }
+    let l = last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).copied().unwrap_or_default();
+    Run { explicit: l.forced.then_some(true), unattended: l.on, alone: l.alone }
 }
 
 /// What a sub-agent's turn takes from the chat that started it. A compete candidate or reviewer always counts as unattended.
@@ -461,8 +473,8 @@ mod tests {
         assert!(decide(Some("always"), Some("off"), watched));
         assert!(!decide(Some("off"), Some("always"), unattended));
         assert!(decide(None, Some("always"), watched));
-        assert!(!decide(Some("always"), None, Run { explicit: Some(false), unattended: true }));
-        assert!(decide(Some("off"), None, Run { explicit: Some(true), unattended: false }));
+        assert!(!decide(Some("always"), None, Run { explicit: Some(false), ..unattended }));
+        assert!(decide(Some("off"), None, Run { explicit: Some(true), ..Default::default() }));
     }
 
     #[test]
@@ -576,17 +588,26 @@ mod tests {
         }
         let off = |run: Run| decide(Some("off"), Some("off"), run);
         assert!(!off(inherited(&db, "fence-sub").await), "before any run");
-        record("fence-lead", true, true);
+        let forced = Run { explicit: Some(true), ..Default::default() };
+        record("fence-lead", true, forced);
         let sub = inherited(&db, "fence-sub").await;
         assert!(off(sub) && off(following("fence-lead")));
-        record("fence-sub", off(sub), sub.explicit == Some(true));
+        record("fence-sub", off(sub), sub);
         assert!(off(inherited(&db, "fence-sub2").await), "and its own");
         // By the settings, not a switch: unattended, as before.
-        record("fence-lead", true, false);
+        record("fence-lead", true, Run::default());
         let sub = inherited(&db, "fence-sub").await;
         assert!(sub.unattended && sub.explicit.is_none());
-        record("fence-lead", false, true);
+        record("fence-lead", false, forced);
         assert!(!off(inherited(&db, "fence-sub").await), "the last run counts");
+        // Nobody at the run, and its sandbox off: nobody is at its sub-agents either, however deep, and theirs is off as well.
+        record("fence-lead", false, Run { unattended: true, ..Default::default() });
+        let sub = inherited(&db, "fence-sub").await;
+        assert!(sub.alone && !decide(None, None, sub), "{sub:?}");
+        record("fence-sub", false, sub);
+        assert!(inherited(&db, "fence-sub2").await.alone);
+        record("fence-lead", false, Run::default());
+        assert!(!inherited(&db, "fence-sub").await.alone, "someone is there again");
     }
 
     /// A goal's or compete's tests are fenced as a turn of its chat would be.
@@ -596,7 +617,7 @@ mod tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"shell_sandbox\":\"off\",\"shell_sandbox_allow\":[\"/Volumes/out\"],\"sandbox_read_allow\":[\"~/.ssh\"]}', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 't', 'z', 0, 0), ('plain', 't', NULL, 0, 0)").execute(&db).await.unwrap();
-        let nobody = Run { explicit: None, unattended: true };
+        let nobody = Run { unattended: true, ..Default::default() };
         let own = own_run(&db, "c", nobody).await;
         assert!(!active(&own) && own[secret_places::ALLOW_KEY].is_null() && allowed_folders(&own) == ["/Volumes/out"], "the zone's own choice: {own}");
         assert!(active(&own_run(&db, "c", Run { explicit: Some(true), ..nobody }).await));

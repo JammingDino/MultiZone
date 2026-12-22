@@ -950,7 +950,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // The shell sandbox, decided per zone: a zone switch can change it.
     let app_mode = app_settings_str(db, "shellSandbox").await;
     let on = crate::sandbox::decide(zone_config.get("shell_sandbox").and_then(Value::as_str), app_mode.as_deref(), sandbox);
-    crate::sandbox::record(chat_id, on, sandbox.explicit == Some(true));
+    crate::sandbox::record(chat_id, on, sandbox);
     // The run's log says what was fenced.
     if on {
         tracing::info!("shell sandbox on for chat {chat_id}: wrapped {}", crate::sandbox::wrapped_tools().join(", "));
@@ -972,7 +972,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // Always written, so a zone's own config can't bring one.
     obj.insert(crate::secret_places::ALLOW_KEY.to_string(), read_allow);
     obj.insert(crate::key_guard::APPROVED_KEY.to_string(), Value::Null);
-    obj.insert(crate::key_guard::NOBODY_KEY.to_string(), Value::Bool(sandbox.unattended));
+    obj.insert(crate::key_guard::NOBODY_KEY.to_string(), Value::Bool(sandbox.unattended || sandbox.alone));
     // The longest `timeout` a bash call may ask for (0.23.3).
     if let Some(secs) = bash_cap {
         obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));
@@ -2387,7 +2387,7 @@ async fn run_agentic_loop(
         allow_zone_switch: !ov.is_active() && is_zone_mode,
         agent_driven: ov.agent_driven,
         unattended: ov.unattended,
-        sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous },
+        sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous, ..Default::default() },
         consult_note: ov.note.clone(),
         journal: ov.journal.clone(),
         replay: ov.replay,
@@ -2992,6 +2992,7 @@ async fn run_participant_turn_inner(
         Default::default()
     };
     sandbox.unattended |= from.unattended;
+    sandbox.alone |= from.alone;
     sandbox.explicit = sandbox.explicit.or(from.explicit);
     // The zone failed over on an earlier turn and its provider has not
     // answered a probe since (0.22, `fallback`): start on the fallback rather
@@ -4394,7 +4395,7 @@ async fn run_participant_turn_inner(
             };
             // A window on the screen of someone who isn't in this chat waits for their yes: the
             // request is the "needs you" it leaves (docs/BROWSER.md).
-            let nobody_here = unattended || agent_driven || sandbox.unattended || policy.autonomous;
+            let nobody_here = unattended || agent_driven || sandbox.unattended || sandbox.alone || policy.autonomous;
             let pops_up = tc.function.name == "browser_show" && crate::browser::asks_first(nobody_here, &zone_config);
             let decision = if pops_up && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
             // Places with saved keys, and folders that would widen what agents reach, are the user's yes whatever the
@@ -5683,13 +5684,15 @@ mod tests {
             crate::secret_places::ALLOW_KEY: ["~/.ssh"], crate::key_guard::APPROVED_KEY: ["/"], crate::key_guard::NOBODY_KEY: false, crate::sandbox::ACTIVE_KEY: false,
             "file_system": { "granted_roots": ["/etc/hosts"] },
         });
-        let run = crate::sandbox::Run { explicit: None, unattended: true };
+        let run = crate::sandbox::Run { unattended: true, ..Default::default() };
         inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
         assert!(cfg[crate::secret_places::ALLOW_KEY].is_null() && cfg[crate::key_guard::APPROVED_KEY].is_null() && cfg["file_system"].get("granted_roots").is_none(), "{cfg}");
         assert!(cfg[crate::key_guard::NOBODY_KEY] == true && cfg[crate::sandbox::ACTIVE_KEY] == true, "{cfg}");
         sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"sandboxReadAllow\":[\"~/.aws\"]}')").execute(&db).await.unwrap();
         inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
         assert_eq!(cfg[crate::secret_places::ALLOW_KEY], serde_json::json!(["~/.aws"]), "the user's own list");
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", crate::sandbox::Run { alone: true, ..Default::default() }).await;
+        assert!(crate::key_guard::alone(&cfg) && cfg[crate::sandbox::ACTIVE_KEY] == false, "a sub-agent of an unattended run with the sandbox off: {cfg}");
     }
 
     #[tokio::test]
