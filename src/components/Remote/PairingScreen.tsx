@@ -584,7 +584,9 @@ function EnterCode({
       setAsked(true);
     } catch (e: any) {
       setAsked(false);
-      onError(e?.message || String(e));
+      // "Not waiting for a device" (remote/pairing.rs) is what the paragraph below already says, with the steps.
+      const why = e?.message || String(e);
+      onError(/not waiting for a device/i.test(why) ? null : why);
     } finally {
       setAsking(false);
     }
