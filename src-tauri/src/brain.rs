@@ -1450,7 +1450,7 @@ mod tests {
         let text: String = sqlx::query_scalar("SELECT text FROM kb_chunks").fetch_one(&db).await.unwrap();
         assert_eq!(text, "You: Sort the zeolite jars.\nYou: Which jars are empty?\nAssistant: Three shelves first.");
         assert!(goal_prompts(&db).await.unwrap().is_empty());
-        sqlx::query("UPDATE kb_chunks SET text = ?1").bind(format!("You: {lead}")).execute(&db).await.unwrap();
+        sqlx::query("UPDATE kb_chunks_fts SET text = ?1").bind(format!("You: {lead}")).execute(&db).await.unwrap();
         assert_eq!(goal_prompts(&db).await.unwrap(), ["g"], "an index from before");
         assert_eq!(own_words(&sent("This message was sent by the goal \"T\"", "Judge them"), "Judge them".into()), "");
     }
