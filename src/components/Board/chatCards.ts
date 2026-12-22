@@ -35,6 +35,8 @@ import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace,
 import { threadIn } from "./CardThread";
 import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
 import { didOf } from "./flow/run";
+import { APPROVAL_ATTR } from "@/lib/approvalHere";
+import { leftOf } from "@/lib/approvalClock";
 import { STATUS_LABEL, cardOpen, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -538,6 +540,7 @@ export class ChatCards {
   }
 
   destroy() {
+    window.clearInterval(this.asking);
     this.unsub.forEach((u) => u());
     this.goalEls.clear();
     this.autoEls.clear();
@@ -1292,7 +1295,7 @@ export class ChatCards {
       if (!now || now.name !== a.name || now.arguments !== a.arguments) { w.drawn = ""; this.drawWidget(w); return; }
       if (performance.now() - w.asked > 400) useApp.getState().respondApproval(c.id, now.zoneId, yes).catch(reportError("Couldn't answer that"));
     };
-    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && whole(what) && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
+    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && whole(what) && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) }, key: a.zoneId ? `${c.id}::${a.zoneId}` : c.id } : {}) };
   }
 
   /** Puts in what a widget shows now; the same as last time changes nothing on the page. */
@@ -1398,6 +1401,7 @@ export class ChatCards {
     // A redraw keeps the keys where they were: on the same row or button, or the one now in its place.
     const at = [...w.list.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
     drawWidgetFace(w, w.lv, words, look);
+    if (words.asks?.some((a) => a.key)) { this.askTick(); this.asking ||= window.setInterval(this.askTick, 1000); }
     const done = face.facts?.[0], left = face.facts?.slice(1).filter((x) => x.n).map((x) => `${x.n} ${x.name.toLowerCase()}`).join(", "); // the week's goals
     drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title: kind === "spend" && w.sw < 130 ? "Spend" : title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: (all.length ? all[0]!.title : empty) || (done ? left : face.sub) || undefined }, w.sw, w.sh);
     if (at >= 0) { const now = [...w.list.querySelectorAll("button")]; now[Math.min(at, now.length - 1)]?.focus({ preventScroll: true }); }
@@ -1630,6 +1634,14 @@ export class ChatCards {
 
   private beats = 0; private beatAt = 0;
   private calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  private asking = 0;
+  /** How long each ask on a widget has left, said in place: it is not redrawn, so a press on it is never lost. */
+  private askTick = () => {
+    const all = [...this.widgets.values()].flatMap((w) => [...w.list.querySelectorAll<HTMLElement>(`[${APPROVAL_ATTR}]`)]);
+    if (!all.length) { window.clearInterval(this.asking); this.asking = 0; }
+    for (const e of all) { const t = e.querySelector(".mz-wg-from time"), left = leftOf(e.getAttribute(APPROVAL_ATTR)!); if (t && t.textContent !== left) t.textContent = left; }
+  };
+
   /**
    * What moves in the cards (dots, runs of light, spinners, the ring) is moved on here, eight times a second, while the view is
    * still: a CSS animation that runs costs every frame the screen draws, 240 a second on a fast one, and even a paused one is
