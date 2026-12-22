@@ -269,10 +269,15 @@ pub async fn queue_enabled(db: &SqlitePool) -> bool {
 }
 
 /// Normalised absolute key, matching the checkpoint store's so the same file
-/// named three ways is one row.
+/// named three ways is one row. By its real path: a link put in its place later is another file ([`moved`]).
 fn key(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('\\', "/");
+    let s = crate::own_data::real(path).to_string_lossy().replace('\\', "/");
     if cfg!(windows) { s.to_lowercase() } else { s }
+}
+
+/// The stored path leads somewhere else now: a folder on the way, or the file, has become a link since it was queued.
+fn moved(path: &str) -> bool {
+    Path::new(path).is_symlink() || key(Path::new(path)) != path
 }
 
 /// The staged content for a path in this chat, if any. This is what makes the
@@ -419,8 +424,9 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<StagedEdit>> 
 
     let mut out = Vec::with_capacity(rows.len());
     for (id, chat_id, zone_id, path, display_path, tool, created_at, disk_hash, content, change_id) in rows {
-        let current = std::fs::read_to_string(&path).ok();
-        let diverged = diverged(&disk_hash, &path);
+        let moved = moved(&path);
+        let current = if moved { None } else { std::fs::read_to_string(&path).ok() };
+        let diverged = moved || diverged(&disk_hash, &path);
         let diff = diffs::file_diff(&path, &display_path, current.as_deref(), &content);
         out.push(StagedEdit {
             id,
@@ -504,6 +510,15 @@ pub async fn apply_change(
     .bind(id)
     .fetch_all(db)
     .await?;
+    // "Apply anyway" is for a file someone edited, never for another file than the one that was looked at.
+    let (own, own_name): (String, String) = sqlx::query_as("SELECT path, display_path FROM staged_edits WHERE id = ?1").bind(id).fetch_one(db).await?;
+    if let Some(path) = std::iter::once(&own).chain(siblings.iter().map(|s| &s.1)).find(|p| moved(p)) {
+        let detail = format!("{path} leads to another file than when this change was queued (a link is in its place), so nothing was written. Discard the change and ask for it again.");
+        let rest = siblings.iter().filter(|s| s.0 != id).map(|s| (s.0.as_str(), &s.3));
+        return Ok(std::iter::once((id, &own_name)).chain(rest)
+            .map(|(sid, name)| ApplyOutcome { id: sid.into(), display_path: name.clone(), outcome: "failed".into(), detail: Some(detail.clone()) })
+            .collect());
+    }
     if !force {
         if let Some((_, path, _, _)) = siblings.iter().find(|(_, path, h, _)| diverged(h, path)) {
             let detail = format!(
@@ -880,6 +895,38 @@ mod tests {
         let outcome = apply(&db, &queued[0].id, None, true).await.unwrap();
         assert_eq!(outcome.outcome, "applied");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the agent's version\n");
+    }
+
+    /// A link put where the file or its folder was, once the change was queued: Apply wrote through it, dangling or not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_whose_file_became_a_link_is_not_applied_or_shown() {
+        for (tag, folder, there) in [("link_file", false, true), ("link_new", false, false), ("link_folder", true, true)] {
+            let (dir, db) = (workspace(tag), pool().await);
+            let (sub, kept) = (dir.join("sub"), dir.join("kept"));
+            for d in [&sub, &kept] {
+                std::fs::create_dir(d).unwrap();
+                if there { std::fs::write(d.join("a.txt"), "the user's\n").unwrap(); }
+            }
+            let args = json!({ "path": sub.join("a.txt"), "content": "the agent's\n" });
+            let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
+            stage(&db, "c", None, "write", &p).await.unwrap();
+            let id = list(&db, "c").await.unwrap()[0].id.clone();
+            std::fs::rename(&sub, dir.join("old")).unwrap();
+            if folder {
+                std::os::unix::fs::symlink(&kept, &sub).unwrap();
+            } else {
+                std::fs::create_dir(&sub).unwrap();
+                std::os::unix::fs::symlink(kept.join("a.txt"), sub.join("a.txt")).unwrap();
+            }
+            for force in [false, true] {
+                let out = apply(&db, &id, None, force).await.unwrap();
+                assert!(out.outcome == "failed" && out.detail.as_ref().unwrap().contains("leads to another file"), "{tag}: {out:?}");
+            }
+            assert_eq!(std::fs::read_to_string(kept.join("a.txt")).ok().as_deref(), there.then_some("the user's\n"), "{tag}");
+            let shown = list(&db, "c").await.unwrap();
+            assert!(shown[0].diverged && !format!("{:?}", shown[0].diff).contains("the user's"), "{tag}: {:?}", shown[0].diff);
+        }
     }
 
     /// An edit whose one file is named only on its blocks still names that
