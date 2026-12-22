@@ -321,7 +321,7 @@ pub fn save(app_data_dir: &Path, entries: &[ConnectorEntry], source: Option<&str
             entry.source = source.map(str::to_string);
         }
         let path = dir.join(format!("{}.json", entry.id));
-        std::fs::write(&path, serde_json::to_string_pretty(&entry)?)?;
+        crate::util::atomic::write(&path, serde_json::to_string_pretty(&entry)?.as_bytes())?;
     }
     Ok(())
 }

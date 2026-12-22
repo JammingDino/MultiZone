@@ -1060,7 +1060,7 @@ fn put_folder(root: &std::path::Path, id: &str, item: &Value, was: &Value) -> Ap
         }
         let path = dir.join(rel);
         std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
-        std::fs::write(path, text)?;
+        crate::util::atomic::write(&path, text.as_bytes())?;
     }
     Ok(())
 }

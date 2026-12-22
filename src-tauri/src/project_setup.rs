@@ -470,7 +470,7 @@ pub async fn add_url_source(
     // The page's own text usually opens with its title already.
     let content = content.strip_prefix(heading.as_str()).map(str::trim_start).unwrap_or(content);
     let body = format!("{heading}\n\nSource: {url}\nSaved: {}\n\n{content}\n", chrono::Local::now().format("%Y-%m-%d"));
-    std::fs::write(&dest, body).map_err(|e| AppError::Invalid(format!("couldn't write {}: {e}", dest.display())))?;
+    crate::util::atomic::write(&dest, body.as_bytes()).map_err(|e| AppError::Invalid(format!("couldn't write {}: {e}", dest.display())))?;
     let name = dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     index_sources(db, http, project_id, std::slice::from_ref(&name)).await?;
     Ok(name)

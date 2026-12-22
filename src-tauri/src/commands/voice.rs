@@ -650,13 +650,13 @@ async fn store_cloned_voice(state: &AppState, name: String, bytes: &[u8], file_n
 
     let _one_at_a_time = CLONED_VOICES.lock().await;
     let mut voices = read_cloned_voices(&state).await;
-    // Replace an existing same-named voice (and delete its old file).
-    if let Some(existing) = voices.iter().position(|v| v.name == name) {
-        let old = voices.remove(existing);
-        let _ = std::fs::remove_file(dir.join(&old.file));
-    }
+    // Replace an existing same-named voice, and delete its old file once the new one is in the list.
+    let old = voices.iter().position(|v| v.name == name).map(|at| voices.remove(at));
     voices.push(ClonedVoice { name: name.clone(), ref_text: ref_text.trim().to_string(), file });
     write_cloned_voices(&state, &voices).await?;
+    if let Some(old) = old {
+        let _ = std::fs::remove_file(dir.join(&old.file));
+    }
     Ok(ClonedSaved { name, note })
 }
 
@@ -678,8 +678,8 @@ pub async fn delete_cloned_voice(state: State<'_, AppState>, name: String) -> Ap
     let mut voices = read_cloned_voices(&state).await;
     if let Some(pos) = voices.iter().position(|v| v.name == name) {
         let removed = voices.remove(pos);
-        let _ = std::fs::remove_file(dir.join(&removed.file));
         write_cloned_voices(&state, &voices).await?;
+        let _ = std::fs::remove_file(dir.join(&removed.file));
         return Ok(());
     }
     Err(AppError::NotFound(format!("cloned voice {name}")))
