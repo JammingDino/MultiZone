@@ -109,13 +109,10 @@ fn snapshot(path: &Path) -> Snapshot {
         Err(e) => return Snapshot::Unstorable(format!("could not be read: {e}")),
     };
     if meta.is_dir() {
-        return Snapshot::Unstorable("a directory — its contents are not snapshotted".into());
+        return Snapshot::Unstorable("it is a folder, and undo copies are of single files".into());
     }
     if meta.len() > MAX_BLOB_BYTES {
-        return Snapshot::Unstorable(format!(
-            "{} bytes, over the {MAX_BLOB_BYTES} byte checkpoint limit",
-            meta.len()
-        ));
+        return Snapshot::Unstorable(format!("it is {} MB, and undo copies stop at {} MB", meta.len() >> 20, MAX_BLOB_BYTES >> 20));
     }
     let bytes = match crate::own_data::read(path) {
         Ok(b) => b,
@@ -176,6 +173,8 @@ fn hex(bytes: &[u8]) -> String {
 /// record. A path already covered by this turn's checkpoint is left alone: the
 /// pre-state is what the file looked like before the *turn*, not before the
 /// second edit of it.
+///
+/// Some: why one of them can't be put back, for the step's card.
 pub async fn capture(
     db: &SqlitePool,
     chat_id: &str,
@@ -184,23 +183,25 @@ pub async fn capture(
     name: &str,
     args: &Value,
     project_dir: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<Option<String>> {
     let paths = mutating_paths(name, args);
+    let mut lost = None;
     if paths.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let checkpoint_id = open_checkpoint(db, chat_id, turn_id, zone_id, name).await?;
 
     for display in paths {
         let key = norm_path(&display, project_dir);
-        let already: Option<(i64,)> = sqlx::query_as(
-            "SELECT 1 FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
+        let already: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT unstorable FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
         )
         .bind(&checkpoint_id)
         .bind(&key)
         .fetch_optional(db)
         .await?;
-        if already.is_some() {
+        if let Some(why) = already {
+            lost = lost.or(why);
             continue;
         }
 
@@ -224,8 +225,10 @@ pub async fn capture(
         .bind(&unstorable)
         .execute(db)
         .await?;
+        // A folder that is there already is left as it is.
+        lost = lost.or(unstorable.filter(|_| name != "create_folder"));
     }
-    Ok(())
+    Ok(lost)
 }
 
 /// Record what the paths look like now the tool has run.
@@ -1294,6 +1297,24 @@ mod tests {
         capture(&db, "chat1", "turn1", None, "write", &missing, None).await.unwrap();
         record_after(&db, "chat1", "turn1", None, "write", &missing, None).await.unwrap();
         assert!(find_checkpoint(&db, "chat1", "turn1", None).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_change_that_cannot_be_undone_says_why_each_time() {
+        let dir = workspace("a_change_that_cannot_be_undone_says_why_each_time");
+        let db = pool().await;
+        let (big, small) = (dir.join("big.bin"), dir.join("small.txt"));
+        std::fs::File::create(&big).unwrap().set_len(MAX_BLOB_BYTES + (1 << 20)).unwrap();
+        std::fs::write(&small, "a").unwrap();
+        let args = json!({ "path": big.to_string_lossy() });
+        for _ in 0..2 {
+            let why = capture(&db, "chat1", "turn1", None, "write", &args, None).await.unwrap();
+            assert_eq!(why.as_deref(), Some("it is 33 MB, and undo copies stop at 32 MB"));
+        }
+        let fine = json!({ "path": small.to_string_lossy() });
+        assert_eq!(capture(&db, "chat1", "turn1", None, "write", &fine, None).await.unwrap(), None);
+        let folder = json!({ "path": dir.to_string_lossy() });
+        assert_eq!(capture(&db, "chat1", "turn2", None, "create_folder", &folder, None).await.unwrap(), None, "it is there already");
     }
 
     /// One multi-file edit is one change: the turn's checkpoint holds every

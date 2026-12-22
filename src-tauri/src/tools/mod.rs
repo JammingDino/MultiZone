@@ -665,14 +665,11 @@ pub async fn dispatch(
     // of them. Best-effort in both directions: a checkpoint that cannot be
     // taken is logged and the tool still runs, because refusing to edit a file
     // because we could not back it up would be a worse failure than the one it
-    // guards against.
-    if let Err(e) = crate::checkpoints::capture(
-        db, chat_id, turn_id, caller_zone_id, name, &args, project_dir,
-    )
-    .await
-    {
+    // guards against. Its card says so.
+    let cant_undo = crate::checkpoints::capture(db, chat_id, turn_id, caller_zone_id, name, &args, project_dir).await.unwrap_or_else(|e| {
         tracing::warn!("checkpoint capture failed for {name}: {e}");
-    }
+        Some("its undo copy could not be saved".into())
+    });
     let out = match dispatch_inner(
         name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id,
     )
@@ -693,7 +690,21 @@ pub async fn dispatch(
     {
         tracing::warn!("checkpoint post-state failed for {name}: {e}");
     }
-    out
+    match cant_undo {
+        Some(why) => out.map(|o| say_cant_undo(o, &why)),
+        None => out,
+    }
+}
+
+/// `cantUndo` on the result of a call that changed something.
+fn say_cant_undo(out: String, why: &str) -> String {
+    match serde_json::from_str::<Value>(&out) {
+        Ok(Value::Object(mut o)) if !o.contains_key("error") => {
+            o.insert("cantUndo".into(), why.into());
+            Value::Object(o).to_string()
+        }
+        _ => out,
+    }
 }
 
 async fn dispatch_inner(
@@ -922,6 +933,12 @@ fn relative_error(out: String, project_dir: Option<&str>) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_change_that_cant_be_undone_says_so_only_where_it_was_made() {
+        assert_eq!(serde_json::from_str::<Value>(&say_cant_undo(r#"{"ok":true}"#.into(), "why")).unwrap(), serde_json::json!({ "ok": true, "cantUndo": "why" }));
+        assert_eq!(say_cant_undo(r#"{"error":"no such text"}"#.into(), "why"), r#"{"error":"no such text"}"#);
+    }
 
     /// Retiring a tool must not silently strip a capability from existing zones.
     ///
