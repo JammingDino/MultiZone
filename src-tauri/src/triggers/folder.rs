@@ -1425,6 +1425,7 @@ mod tests {
         assert!(w.take(&w.root.join("mid-command.txt"), NOW).unwrap().created);
 
         // One that was there and changed under a command is said too, and is no new file the next time.
+        let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 5).unwrap();
         w.start_list().unwrap();
         std::fs::write(dir.path().join("by-hand.txt"), "changed").unwrap();
         let (run, skip, seen) = sort_out(&db, "t", &w, vec![(w.root.join("by-hand.txt"), NOW)]).await;
