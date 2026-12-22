@@ -292,19 +292,19 @@ pub async fn read_workspace_file(path: String) -> AppResult<FileText> {
         .await
         .map_err(|e| AppError::Other(format!("{path}: {e}")))?;
     let (content, binary) = decode_text(&bytes);
-    let modified_ms = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64);
     Ok(FileText {
         name: p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
         path,
         size: meta.len(),
         content,
         binary,
-        modified_ms,
+        modified_ms: saved_at(&meta),
     })
+}
+
+fn saved_at(meta: &std::fs::Metadata) -> Option<u64> {
+    let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_millis() as u64)
 }
 
 /// `content` as the bytes of a file that held `was`: its encoding, byte-order mark and line ends (a text box only knows
@@ -342,7 +342,7 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     }
     // By name: digits in a path (an error code, to `lib/errors.ts`) had this read as a server's fault.
     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let now = read_workspace_file(path.clone()).await?.modified_ms;
+    let now = tokio::fs::metadata(p).await.ok().and_then(|m| saved_at(&m));
     if modified_ms.is_some() && now != modified_ms {
         return Err(AppError::Conflict(format!("{} was changed by something else after it was opened here. Nothing was saved.", name(p))));
     }
@@ -350,10 +350,14 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     let bytes = encode_as(&was, &content).ok_or_else(|| {
         AppError::Invalid(format!("{} is not in an encoding this editor can write (UTF-8 or UTF-16), so saving would damage it. Nothing was saved.", name(p)))
     })?;
+    let (content, binary) = decode_text(&bytes);
+    let size = bytes.len() as u64;
     crate::util::atomic::write_async(p.to_path_buf(), bytes)
         .await
         .map_err(|e| AppError::Other(format!("{path}: {e}")))?;
-    read_workspace_file(path).await
+    // Not read again: from here it is saved, and a file now over the viewer's limit can't be read by it.
+    let modified_ms = tokio::fs::metadata(p).await.ok().and_then(|m| saved_at(&m));
+    Ok(FileText { name: name(p), size, content, binary, modified_ms, path })
 }
 
 #[cfg(test)]
@@ -413,6 +417,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "two, by an agent");
         write_workspace_file(path, "mine".into(), None).await.unwrap(); // asked to anyway
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
+    }
+
+    /// The viewer shows files up to 4 MB, but a save may take one past that: it was written, then reported as failed.
+    #[tokio::test]
+    async fn a_file_that_grows_past_what_the_viewer_opens_is_saved() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("big.txt");
+        let path = p.to_string_lossy().into_owned();
+        std::fs::write(&p, "small").unwrap();
+        let mut opened = read_workspace_file(path.clone()).await.unwrap().modified_ms;
+        for extra in [1, 2] {
+            let text = "x".repeat(MAX_VIEW_BYTES as usize + extra);
+            opened = write_workspace_file(path.clone(), text.clone(), opened).await.unwrap().modified_ms;
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+        }
     }
 
     /// The case that sent this back to the drawing board: a UTF-16 `.ini` is
