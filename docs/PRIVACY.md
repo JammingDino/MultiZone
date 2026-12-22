@@ -27,7 +27,7 @@ On a computer, in the app's data folder:
 | Meeting recordings | `notebooks` |
 | Cookies and history of the browser the agent uses | `browser-profiles` |
 | Downloaded dictation models, and OCR models you add | `whisper`, `ocr_models` |
-| Zones you saved to your library, and a public list of model sizes | `zone_library`, `models-dev.json` |
+| Zones you saved to your library, and model sizes | `zone_library`, `models-dev.json`, `context-windows.json` |
 
 Also outside it:
 
@@ -66,10 +66,12 @@ such as Ollama and LM Studio, by trying their usual ports. It asks only this
 computer (127.0.0.1), and stops once a model is connected. The phone app does not
 look.
 
-**Opening a chat** asks that chat's provider for its list of models, to learn how
-much the model can hold. If that does not say, the app also downloads a public
-list from `models.dev`, at most once a day. Nothing from your chats is in either
-request. There is no switch for this; with no provider set up, neither happens.
+**Opening a chat** may ask that chat's provider for its list of models, to learn
+how much the model can hold: at most once a day, and the answer is kept. For a provider on the internet, if neither it nor the app's copy knows the
+size, the app downloads a public list from `models.dev`, at most once a week.
+It never does that for a provider on this computer or your local network.
+Nothing from your chats is in either request. There is no switch for this; with
+no provider set up, neither happens.
 
 **Fonts.** Inter comes with the app, so a fresh install asks nobody for fonts. If
 you pick another font, it is downloaded from Google Fonts when the app starts,
@@ -78,8 +80,14 @@ Appearance → Font → *Default (Inter)*.
 
 **Pictures in answers.** If an answer or a note links to a picture on the web,
 showing it loads it from that site, so the site learns your IP address and the
-address in the link. There is no switch for this in your own chats. People who
-join a chat or board you share do not load them.
+address in the link. A web page or mail a model read can ask it to put words from
+your chat into that address. **Change it:** Settings → Appearance → *Pictures
+from the web in answers*: *Ask first* shows a box with the site's name and
+fetches nothing until you press *Show*; *Never* fetches nothing. It covers
+diagrams, boards, HTML file previews and exports too. Pictures on this computer
+and in a chat's own files always show. A model cannot change this setting.
+Links are only opened when you press them. People who join a chat or board you
+share never load web pictures.
 
 ---
 

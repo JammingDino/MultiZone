@@ -155,6 +155,33 @@ export function AppearanceTab() {
       </section>
 
       <section>
+        <h3 className="mb-1 text-sm font-medium">Pictures from the web in answers</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Fetching a picture tells its site your address, and the picture's address can carry words from your chat to it. Pictures on this computer and in a chat's own files always show.
+        </p>
+        <OptionCards
+          value={appSettings.webPictures}
+          onChange={(webPictures) => setAppSettings({ webPictures })}
+          options={[
+            ["show", "Show", "Fetched as the answer appears"],
+            ["ask", "Ask first", "A box with the site's name"],
+            ["never", "Never", "Nothing is fetched"],
+          ]}
+        />
+        {appSettings.webPictures === "ask" && appSettings.webPictureSites.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[var(--color-text-muted)]">Always shown:</span>
+            {appSettings.webPictureSites.map((site) => (
+              <button key={site} type="button" aria-label={`Stop always showing ${site}`} className="flex min-h-7 items-center gap-1 rounded border border-[var(--color-border)] px-2 hover:bg-[var(--color-panel-hover)]"
+                onClick={() => setAppSettings({ webPictureSites: appSettings.webPictureSites.filter((s) => s !== site) })}>
+                {site}<X size={12} aria-hidden />
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section>
         <h3 className="mb-1 text-sm font-medium">Cards on boards</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Goals, lists, automations and windows on a board. Chat cards stay as they are.</p>
         <OptionCards

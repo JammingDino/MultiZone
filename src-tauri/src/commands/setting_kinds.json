@@ -345,6 +345,12 @@
  "videoOverrides": "object",
  "visionOverrides": "object",
  "voiceConversationEnabled": "boolean",
+ "webPictureSites": "array",
+ "webPictures": [
+  "show",
+  "ask",
+  "never"
+ ],
  "whatsNew": "boolean",
  "whatsNewSeenVersion": "string",
  "zoneAsk": [

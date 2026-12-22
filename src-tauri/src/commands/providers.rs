@@ -104,5 +104,6 @@ pub async fn fetch_models(
     // model name) can send pictures as pictures to a local VLM whose name hides it. Best effort.
     let seen: Vec<(String, bool)> = models.iter().filter_map(|m| Some((m.id.clone(), crate::ocr::vision_from_listing(&m.extra)?))).collect();
     let _ = crate::commands::settings::merge_bool_map(&state.db, "vision_detected", &seen).await;
+    crate::llm::context_window::listed(&state.app_data_dir, &row.base_url, &models);
     Ok(models.into_iter().map(|m| m.id).collect())
 }

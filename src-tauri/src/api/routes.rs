@@ -511,7 +511,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in (never for app_read); without it keys are left out and those values blanked, names kept"),
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
-    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
+    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals), the web-picture settings (webPictures: \"show\" default, \"ask\" or \"never\"; webPictureSites: hosts that always show) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
     r("GET", "/api/library/source", "The library source (docs/PACKS.md → Library): a GitHub repo URL holding index.json and packs → {url} (empty: only the built-in library shows). Change with PUT {url}; an address that isn't a GitHub repo or http(s) folder is refused with 400"),
     r("PUT", "/api/library/source", "Set the library source ({url}; empty clears it) → {url}"),
     r("GET", "/api/library/packs", "Browse the library source → {source, name, packs: [{id, name, description, version, installedVersion (null: not installed), updateAvailable}], error (why it couldn't be read)}"),
@@ -4206,7 +4206,7 @@ pub async fn set_setting(
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
         // A whole row without a rule field would reset it to its default, which is the loosest.
         let mut incoming = whole.as_object().cloned().unwrap_or_default();
-        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(["shellSandbox"]) {
+        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox"]) {
             incoming.entry(k).or_insert(Value::Null);
         }
         agent_settings_check(&st, &incoming).await?;
@@ -4245,6 +4245,13 @@ fn agent_idle_check(requested: Option<&Value>) -> Result<(), ApiError> {
 /// The `app_settings` fields that decide what an agent may do unasked.
 const RULE_KEYS: [&str; 3] = ["approvals", "autoApproveLevel", "protectGit"];
 
+/// Which sites answers may load pictures from: a page an agent read must not be able to talk it into opening this.
+const PICTURE_KEYS: [&str; 2] = ["webPictures", "webPictureSites"];
+
+fn pictures_changed(incoming: &serde_json::Map<String, Value>, current: &Value) -> bool {
+    PICTURE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k).unwrap_or(&Value::Null) != v))
+}
+
 /// The approval rules are the user's answer, as an approval prompt is: an
 /// agent may leave them as they are, never change them.
 fn agent_rules_refused(what: &str) -> ApiError {
@@ -4263,6 +4270,11 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     // An agent may switch Claude's check of MCP commands back to "Ask me", never on.
     if review_loosened(incoming, &current) {
         return Err(agent_rules_refused("Claude's checks of new MCP commands"));
+    }
+    if pictures_changed(incoming, &current) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "nothing was saved: pictures from the web in answers are the user's to change, in Settings → Appearance; app_control leaves them as they are".into(),
+        )));
     }
     if let Some(what) = spending_loosened(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
@@ -5218,6 +5230,17 @@ mod tests {
         }
         assert!(spending_loosened(json!({ "shareGuestDailyCapUsd": 1.5 }).as_object().unwrap(), &json!({})).is_some(), "above the default");
         assert!(spending_loosened(json!({ "modelPrices": null, "shareGuestDailyCapUsd": null, "planUsagePauseAt": null }).as_object().unwrap(), &json!({})).is_none());
+    }
+
+    #[test]
+    fn an_agent_may_not_change_what_pictures_load() {
+        use serde_json::json;
+        let w = |new: Value, now: Value| super::pictures_changed(new.as_object().unwrap(), &now);
+        assert!(w(json!({ "webPictures": "show" }), json!({ "webPictures": "ask" })));
+        assert!(w(json!({ "webPictureSites": ["evil.example"] }), json!({})));
+        assert!(w(json!({ "webPictures": null }), json!({ "webPictures": "never" })), "a reset");
+        assert!(!w(json!({ "webPictures": "ask" }), json!({ "webPictures": "ask" })));
+        assert!(!w(json!({ "webPictures": null, "theme": "dark" }), json!({})));
     }
 
     #[test]

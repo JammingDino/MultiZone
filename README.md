@@ -379,9 +379,9 @@ The app talks to other computers when you set it up to: a cloud model, web searc
 It also does a few things without being asked:
 
 - **The desktop app checks GitHub for an update** shortly after it starts. Turn it off in **Settings → Data**.
-- **Opening a chat** asks its provider for its model list, and sometimes downloads a public list of model sizes from models.dev.
+- **Opening a chat** may ask its provider for its model list (at most daily), and for a cloud provider sometimes downloads a public list of model sizes from models.dev (at most weekly).
 - **A font you picked** (anything but Inter, which comes with the app) is downloaded from Google Fonts.
-- **Pictures linked in an answer** are loaded from their sites.
+- **Pictures linked in an answer** are loaded from their sites. Settings → Appearance can make them ask first, or never load.
 
 **Provider API keys are stored in plain text** in the app's database, not encrypted and not in the system's keychain.
 
