@@ -197,9 +197,10 @@ export function AutomationsTab() {
 
       <section data-search="webhook|folder|mail|pull request|catch up|carry on|calendar">
         <h3 className="mb-1 text-sm font-medium">Automations</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Runs that start themselves: on a file, webhook, schedule, email, calendar event or GitHub issue. They use the zone's normal tools and approvals, with the shell sandbox on, and only while MultiZone is running.
+        <p className="text-xs text-[var(--color-text-muted)]">
+          Runs that start by themselves while MultiZone is open: on a file, webhook, schedule, email, calendar event or GitHub issue.
         </p>
+        <More className="mb-3">They use the zone's normal tools and approvals, with the shell sandbox on.</More>
         {!draft && (
           <div className="flex gap-2">
             <button data-new-automation="" onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
@@ -487,14 +488,12 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
   // A sign-in finishes in the browser; look again until it does.
   usePoll(load, 3000, !!status?.signingIn); // only while a sign-in is open: polling a Google that is simply not connected woke the page every 3 s
 
-  return (
-    <section data-search="oauth|compose|send|draft|read-only">
-      {!embedded && <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>}
-      <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
-      </p>
+  // Folded until wanted; open once a client is saved, where the one thing left is to connect.
+  const [unfolded, setUnfolded] = useState(!!client);
+  const setup = (
+    <>
       {!status?.connected && <>
-      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={embedded && !!status && !status.configured && !pasted}>
+      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={!!status && !status.configured && !pasted}>
         <summary className="cursor-pointer coarse:py-2">First, make a Google client (5 minutes, once)</summary>
         <ol className="ml-4 mt-2 list-decimal space-y-1.5 text-[var(--color-text-muted)]">
           <li><Out href="https://console.cloud.google.com/projectcreate">Create a Google project</Out>, with any name.</li>
@@ -505,14 +504,14 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
         </ol>
       </details>
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-xs text-[var(--color-text-muted)]">Your Google client (the JSON file, or its client ID)</span>
-        <label className="mz-focus-wrap cursor-pointer rounded text-xs text-[var(--color-accent)] hover:underline focus-within:underline coarse:py-2.5">
-          Choose file
+        <span className="text-xs text-[var(--color-text-muted)]">Your Google client</span>
+        <label className={`mz-focus-wrap cursor-pointer ${BTN}`}>
+          Choose the JSON file
           <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} />
         </label>
       </div>
       <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[3.75rem] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
-        onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
+        onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder="Or paste its text, or just the client ID" />
       </>}
       <label className="flex items-start gap-2 text-xs">
         <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
@@ -540,6 +539,21 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
           </button>
           {status?.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
         </div>
+      )}
+    </>
+  );
+
+  return (
+    <section data-search="oauth|compose|send|draft|read-only">
+      {!embedded && <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>}
+      <p className="mb-2 text-xs text-[var(--color-text-muted)]">
+        Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
+      </p>
+      {embedded || status?.connected ? setup : (
+        <details className="rounded border border-[var(--color-border)] px-3 py-2" open={unfolded} onToggle={(e) => { if (e.target === e.currentTarget) setUnfolded(e.currentTarget.open); }}>
+          <summary className="cursor-pointer text-xs coarse:py-2">{client ? "Your Google client, ready to connect" : "Set up Google"}</summary>
+          <div className="pt-3">{setup}</div>
+        </details>
       )}
     </section>
   );
