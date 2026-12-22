@@ -706,14 +706,14 @@ export function HomeScreen() {
       setPendingPaths([]);
       pasteOffers.clear();
       // The home screen is gone by the time this settles. A failed turn shows
-      // its reason in the new chat's error card; the text goes into that chat's
+      // its reason in the new chat's error card; the text and files go into that chat's
       // composer so it can be sent again, rather than vanishing with the page.
       const sentText = currentText;
       // Each `/skill` hands the model its instructions, unseen (0.20.1).
       parts.push(...(await skillParts(commandsIn(currentText, skillNames), chat.id)));
       api.sendMessage(chat.id, parts).catch((e) => {
         console.error("first message failed:", e);
-        if (sentText.trim()) setComposerDraft(sentText, "append", chat.id);
+        if (sentText.trim() || currentPending.length) setComposerDraft(sentText, "append", chat.id, currentPending);
       });
     } catch (e) {
       reportError("Couldn't start the chat")(e);
