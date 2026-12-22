@@ -57,8 +57,8 @@ function Photo({ notebookId, entryId, className }: { notebookId: string; entryId
 }
 
 const COMPUTER = () => (phoneStandalone() ? (activeConnection() ?? listConnections()[0] ?? null) : null);
-/** Whether it records now, in this page or anywhere. */
-const isRec = (n: Notebook, recs: ReturnType<typeof usePageRecs>) => n.status === "recording" || !!recs.get(n.id)?.rec;
+/** Whether it records now, in this page or anywhere. One stopped here whose save failed does not, though the computer has not heard so. */
+const isRec = (n: Notebook, recs: ReturnType<typeof usePageRecs>) => !!recs.get(n.id)?.rec || (n.status === "recording" && !recs.get(n.id)?.src);
 
 /** How long it has recorded, a tick at a time. */
 function Elapsed({ from }: { from: number | null }) {
@@ -309,7 +309,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
         {only && <span className="min-w-0 flex-1 truncate" title={nb.title}>{nb.title}</span>}
         {recording
           ? <span role="status" className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-danger,#e5484d)] px-2 py-0.5 text-white"><Circle size={8} fill="currentColor" className="animate-pulse" />Recording <Elapsed from={nb.recStartedAt} /></span>
-          : nb.status !== "new" && <span role="status" className="shrink-0 text-[var(--color-text-muted)]">{STATUS[nb.status]}{nb.progress ? `: ${nb.progress}` : ""}{busy(nb.status) ? "…" : ""}</span>}
+          : nb.status !== "new" && <span role="status" className="shrink-0 text-[var(--color-text-muted)]">{mine?.src ? "Not saved yet" : STATUS[nb.status]}{nb.progress ? `: ${nb.progress}` : ""}{busy(nb.status) ? "…" : ""}</span>}
       </div>
       {consent && (
         <div role="alertdialog" aria-label="Ask first" className="flex flex-col gap-1.5 rounded border border-[var(--color-border)] p-2">
