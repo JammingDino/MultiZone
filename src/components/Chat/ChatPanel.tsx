@@ -23,7 +23,7 @@ import { afterPaint } from "@/lib/afterPaint";
 import { MobileTiles } from "./MobileTiles";
 import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { part } from "@/lib/part";
-import { PaneChat } from "@/lib/paneChat";
+import { FromAnswer, PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
 import { PlanStrip } from "./PlanStrip";
 import { ResearchStrip } from "./ResearchStrip";
@@ -398,7 +398,7 @@ const ChatBar = memo(function ChatBar({ chatId }: { chatId: string }) {
 
 /** The real chat, inside a card on a board (The Grid, step 2): the same pane a tab shows, behind the same lock. */
 export function ChatInCard({ chatId }: { chatId: string }) {
-  return <LockGate chatId={chatId}><ChatPane chatId={chatId} /></LockGate>;
+  return <FromAnswer.Provider value><LockGate chatId={chatId}><ChatPane chatId={chatId} /></LockGate></FromAnswer.Provider>;
 }
 
 /**

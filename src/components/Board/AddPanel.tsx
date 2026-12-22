@@ -11,9 +11,10 @@ const iconBtn = "grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[var(-
 
 /**
  * Everything that can be put on a board, in one place, with a search.
- * `pop`: a grid of cards over the toolbar, opened by its Add button.
+ * `pop`: a short list over the toolbar, opened by its Add button.
  * `side`: a panel beside the board, whose cards drag onto it by mouse, pen or finger (a tap puts one in the middle of the view).
  * `sheet`: the same along the bottom, where the board has no room for a panel beside it (a phone).
+ * Beside the board each says what it is for; in the other two that is said along the bottom, of the one pointed at.
  * A card that needs a choice first (which chat, which goal) shows its list in the same panel.
  * `sizeOf`: how big a thing will be on screen, for the outline that is dragged; `focus`: opened by hand, so it takes the keys.
  */
@@ -22,16 +23,16 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
   onPick: (card: AddCard, row?: AddRow, at?: { x: number; y: number }) => void; onClose: () => void; onDock?: () => void;
   sizeOf?: (card: AddCard, row?: AddRow) => { w: number; h: number; zoom: number } | null;
 }) {
-  const [openKey, setOpenKey] = useState<string | null>(null), [q, setQ] = useState("");
+  const [openKey, setOpenKey] = useState<string | null>(null), [q, setQ] = useState(""), [about, setAbout] = useState("");
   const open = openKey ? groups.flatMap((g) => g.cards).find((c) => c.key === openKey && c.pick) : undefined;
   const ref = useRef<HTMLDivElement>(null), qRef = useRef<HTMLInputElement>(null);
-  const pop = mode === "pop";
+  const pop = mode === "pop", short = mode !== "side";
   // The search takes the keys, except by touch, where that would bring up a keyboard over half the panel.
   const toSearch = () => (matchMedia("(pointer: coarse)").matches ? ref.current : qRef.current)?.focus({ preventScroll: true });
   useEffect(() => { if (focus) toSearch(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps -- as it opens
   const found = useMemo(() => (open ? { groups: [], rows: findRows(open.pick!.rows, q).map((row) => ({ card: open, row })) } : findAdds(groups, q)), [groups, open, q]);
 
-  const enter = (key: string | null) => { setOpenKey(key); setQ(""); toSearch(); };
+  const enter = (key: string | null) => { setOpenKey(key); setQ(""); setAbout(""); toSearch(); };
   const pick = (c: AddCard, r?: AddRow) => (c.pick && !r ? enter(c.key) : onPick(c, r));
 
   // ── The keys: Esc a step back, then closed; arrows between the cards; Enter in the search takes the first one found ──
@@ -89,12 +90,13 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
   });
 
   const card = (c: AddCard) => (
-    <button key={c.key} type="button" {...press(c)}
-      className={`group flex min-w-0 rounded-xl text-left transition-colors hover:bg-[var(--color-panel-hover)] ${pop ? "flex-col gap-1.5 border border-[var(--color-border)] p-2.5 coarse:min-h-24" : `touch-pan-y items-center gap-2.5 px-2 py-1.5 coarse:min-h-12 ${c.pick ? "" : "cursor-grab"}`}`}>
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-panel-hover)] text-[var(--color-text)] group-hover:bg-[var(--color-bg)]"><c.Icon size={17} strokeWidth={1.75} /></span>
+    <button key={c.key} type="button" {...press(c)} {...(short && { "aria-description": c.blurb, onPointerEnter: () => setAbout(c.blurb), onFocus: () => setAbout(c.blurb) })}
+      className={`group flex min-w-0 items-center text-left transition-colors hover:bg-[var(--color-panel-hover)] ${short ? "gap-2 rounded-lg px-2 py-1.5 coarse:min-h-11" : "gap-2.5 rounded-xl px-2 py-1.5 coarse:min-h-12"} ${pop ? "" : `touch-pan-y ${c.pick ? "" : "cursor-grab"}`}`}>
+      {short ? <c.Icon size={16} strokeWidth={1.75} className="shrink-0 text-[var(--color-text-muted)] group-hover:text-[var(--color-text)]" />
+        : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-panel-hover)] text-[var(--color-text)] group-hover:bg-[var(--color-bg)]"><c.Icon size={17} strokeWidth={1.75} /></span>}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-medium text-[var(--color-text)]">{c.label}{c.pick ? "…" : ""}</span>
-        <span className={`block text-2xs coarse:text-xs leading-snug text-[var(--color-text-muted)] ${mode === "side" ? "truncate" : "line-clamp-2"}`}>{c.blurb}</span>
+        {!short && <span className="block truncate text-2xs coarse:text-xs leading-snug text-[var(--color-text-muted)]">{c.blurb}</span>}
       </span>
       {!pop && c.pick && <ChevronRight size={14} className="shrink-0 text-[var(--color-text-muted)]" />}
     </button>
@@ -129,7 +131,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
         {found.groups.map((g) => (
           <section key={g.title} className="mb-2 last:mb-0">
             <h3 className="px-1 pb-1 text-2xs coarse:text-xs font-medium text-[var(--color-text-muted)]">{g.title}</h3>
-            <div className={pop ? "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-1.5" : mode === "sheet" ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-1.5" : "flex flex-col gap-0.5"}>{g.cards.map(card)}</div>
+            <div className={pop ? "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-x-1.5" : mode === "sheet" ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-1.5" : "flex flex-col gap-0.5"}>{g.cards.map(card)}</div>
           </section>
         ))}
         {shown.length > 0 && (
@@ -142,7 +144,8 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
         {nothing && <p className="px-2 py-6 text-center text-[var(--color-text-muted)]">{q.trim() ? `Nothing called "${q.trim()}"` : open?.pick!.none}</p>}
         {open?.pick!.note && <p className="px-2 pt-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{open.pick!.note}</p>}
       </div>
-      {!pop && sizeOf && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]"><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></p>}
+      {pop && found.groups.length > 0 && <p aria-hidden className="h-7 shrink-0 truncate px-3 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{about}</p>}
+      {!pop && sizeOf && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{about || <><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></>}</p>}
       {drag && createPortal( // what is in the hand: its name, and over the board the outline of where it lands, at its size there
         <div ref={(el) => { if (el) follow.current(); }} className="pointer-events-none">
           {drag.size && <div className="fixed z-[90] overflow-hidden" style={drag.clip}><span ref={outline} style={{ width: drag.size.w, height: drag.size.h, visibility: "hidden" }} className="absolute left-0 top-0 rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" /></div>}

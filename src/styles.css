@@ -1690,6 +1690,11 @@ html.glass .mz-splash-tile {
 .mz-card-thread svg.lucide { overflow: visible; }
 .mz-card-thread .animate-spin:not(.absolute) { position: relative; z-index: 1; } /* over the fade at the top, which would else be a layer of its own for lying on something that moves */
 .mz-card-thread > div { flex-shrink: 0; margin-bottom: auto; } /* a short chat starts at the top, a long one shows its end */
+/* An answer too long for the card is read from its start, and fades where it goes on: what is past the card's height is cut, with the fade. */
+.mz-gc-thread { container-type: size; }
+.mz-card-thread { --room: 100cqh; } .mz-gc-host.mz-own-scale .mz-card-thread { --room: calc(100cqh * var(--mz-ui)); } /* what is made smaller there measures the card in its own, bigger, px */
+.mz-card-thread [data-answer] { position: relative; max-height: calc(var(--room) - 32px); overflow: clip; }
+.mz-card-thread [data-answer]::after { content: ""; position: absolute; inset: calc(var(--room) - 72px) 0 auto; height: 40px; background: linear-gradient(transparent, var(--color-bg)); }
 .mz-gc[data-deep="1"] > .mz-gc-head { height: 34px; padding: 0 8px 0 12px; background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
 .mz-gc[data-deep="1"] > :is(.mz-gc-say, .mz-gc-line, .mz-gc-body) { display: none; }
 .mz-gc[data-deep="1"] > .mz-gc-meta:not(:empty) { order: 1; padding: 4px 12px; color: var(--color-text-muted); border-top: 1px solid var(--color-border); }
