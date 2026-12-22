@@ -170,6 +170,8 @@ fn build_updater_plugin<R: tauri::Runtime>(
 /// The desktop entry point, called by `main`.
 #[cfg(desktop)]
 pub fn run() {
+    // From here on the app counts as up: a file or a call that comes while it is still starting is not one it missed.
+    triggers::started();
     let filter =
         || EnvFilter::from_default_env().add_directive("multizone=debug".parse().unwrap());
 

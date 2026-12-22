@@ -474,7 +474,7 @@ export const makeTheGrid = () => invoke<{ board: Board; made: boolean }>("make_t
 /** Shows automation `triggerId` on a board as a frame of its nodes: on `boardId`, else ("new" or null) a new board named after it. */
 export const addBoardAuto = (triggerId: string, boardId: string | null, at: { x?: number; y?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardAuto }>("add_board_auto", { triggerId, boardId, x: at.x ?? null, y: at.y ?? null, page: at.page ?? null });
-/** Retry a run that failed, from the step that failed. */
+/** Retry a run that failed, from the step that failed, or start one that was skipped. */
 export const retryTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("retry_trigger_run", { id });
 export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>

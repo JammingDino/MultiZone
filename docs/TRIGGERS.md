@@ -29,14 +29,15 @@
   - **Where they are**: `gmail_create_draft` is in the Gmail & Calendar group (`google`), the other two in a new group, **Comment on GitHub** (`github`). Both are held back as tools on demand until a run loads them. A guest in a shared chat never gets them.
   - Runs fired by email, Gmail, a webhook, the calendar or GitHub are told to call these tools rather than write the draft into their answer (the real-model check found drafts pasted into prose, where nothing could pick them out).
 - **Pause, resume, run now, edit, delete.** Run now fires with an empty event and is never capped.
-- **Guards.** At most N runs an hour per automation (default 20; firings past it are recorded as skipped). A folder automation doesn't start on changes while its own run is going (a new file that comes meanwhile is listed as skipped, since 0.23.9; save it again to run it), so a run that writes into its folder doesn't fire itself forever.
+- **Guards.** At most N runs an hour per automation (default 20; firings past it are recorded as skipped). A file a run writes into its own folder doesn't start it again, so it can't fire itself for ever. A file you drop in while it runs does (T163). Where MultiZone can't tell the two apart (the run was in the middle of a command) the file is listed as skipped, with **Run it** beside it.
+- **Run again.** In the run history a failed run has **Try again** (from the step that failed) and a skipped one has **Run it** (T163).
 - **If MultiZone closes** (16 Dec, w2): two settings per automation, both off unless you switch them on. See [below](#if-multizone-closes).
 - **Google.** In Automations → Google: paste your own OAuth client and press Connect; your browser opens Google's sign-in, and MultiZone is told the answer on a one-shot address on this computer (`127.0.0.1`, any port, two minutes). Read-only scopes only (`gmail.readonly`, `calendar.readonly`). Zones get three tools when you turn on **Gmail & Calendar** in their tools: `gmail_search`, `gmail_read_message` (both ask, as moderate), `calendar_list_events` (safe). Disconnect revokes the sign-in at Google and forgets it.
   - **Drafts are off until you opt in**: tick **Let zones put drafts in Gmail** under Google, then Disconnect and Connect again (the box says so while the grant doesn't match). That Connect also asks Google for `gmail.compose`. Google has no "drafts only" permission, so this one could send mail too; MultiZone has no tool that sends, and each draft asks you. Setting `googleDrafts` (off); `GET /api/google` answers `canDraft`.
 
 ## If MultiZone closes
 
-A quit, a crash, a restart of the computer: both settings are under "If MultiZone closes" in the automation's editor, off by default (then it is as before: a run that was cut off is marked failed, with what it had spent, and what came meanwhile is let go).
+A quit, a crash, a restart of the computer: both settings are under "If MultiZone closes" in the automation's editor, off by default (then it is as before: a run that was cut off is marked failed, with what it had spent, and what came meanwhile is let go; **Try again** in the history runs it from the step it was in). What landed while MultiZone was up is never let go, also when it closed or crashed a moment later (T163): it keeps the time it was last alive, to 20 seconds, and the list of files it has dealt with.
 
 ### Carry on a run that was cut off (`carryOn`)
 
@@ -60,17 +61,19 @@ The run goes on from its last finished step, in the same chat and the same try; 
 
 | Kind | While MultiZone is closed |
 |---|---|
-| Folder | Files that landed or changed, once they have stopped changing for the quiet time (at least 2 s). Each file once: MultiZone keeps a list of the files it has dealt with (name, size, time). Files there when the automation was made, resumed, or its folder or patterns changed are not news |
+| Folder | Files that landed or changed, once they have stopped changing for the quiet time (at least 2 s). Each file once. Files there when the automation was made, resumed, or its folder or patterns changed are not news |
 | IMAP, Gmail, GitHub, calendar "added" | What came since the last check. Without it, the usual check after a start still finds the recent ones (IMAP 20 a check; Gmail and GitHub pass over what is beyond 10 and 20) |
 | Schedule | No setting: a time that passed runs **once** when MultiZone starts again, however many were missed, and the history says how many. With Carry on it waits for a run that is being carried on |
 | Calendar "before an event" | Events that have started are passed over |
-| Webhook | Calls are lost: the caller gets no answer and has to try again |
+| Webhook | Calls are lost: the caller gets no answer and has to try again. A caller that sends an `Idempotency-Key` (or `webhook-id`) header can always try again safely: the same key within a day answers the run it started before, unless that failed |
 
-The newest ones run first, up to the number you set. The rest don't run; one line in the history says how many and names them. The cap on runs an hour holds. A file that the automation's own cut-off run was working with is listed, not run, so that it can't set itself off.
+The newest ones run first, up to the number you set. The rest don't run; one line in the history says how many and names them. The cap on runs an hour holds. A file that the automation's own cut-off run may have made is listed, not run, so that it can't set itself off.
+
+Around a sleep or a close (T163): one check of a mailbox, calendar or repository at a time, given up after five minutes, so that one the computer slept through can't find the same things as the next. The first failed check is tried again after a minute. More than 10 new Gmail messages or 20 GitHub items at once are taken over several checks. A Google Calendar event added while MultiZone was asking is told of once. A daily or weekly time that comes while the last run is still going is listed as skipped.
 
 ## Where things are kept
 
-- Tables `triggers`, `trigger_runs` (migration **105**), and since migration **330** `trigger_files`, what a folder automation that catches up has dealt with. A firing, and the mark that its event is dealt with, are one write, so a crash between them neither loses nor repeats it. A trigger's settings and its pollers' bookmarks (last IMAP UID, Gmail ids seen, calendar events already announced, the next scheduled time) are JSON columns.
+- Tables `triggers`, `trigger_runs` (migration **105**), and since migration **330** `trigger_files`, what a folder automation has dealt with. A firing, and the mark that its event is dealt with, are one write, so a crash between them neither loses nor repeats it. A trigger's settings and its pollers' bookmarks (last IMAP UID, Gmail ids seen, calendar events already announced, the next scheduled time) are JSON columns.
 - **Secrets** (an IMAP app password, the Google refresh token) go to the macOS login keychain, service "MultiZone" (a test profile adds its name). On Windows, Linux and the phone, or with `MULTIZONE_SECRETS=db`, they go to the `secrets` table in plain text, like provider keys today. The Google access token lives in memory only.
 - The Google OAuth client is the app setting `googleOAuthClient` (the downloaded JSON, or just the client ID). Google documents a desktop client's secret as not secret; PKCE carries the security.
 
@@ -87,6 +90,7 @@ Everything is in `GET /api/routes`. In short:
 | `POST /api/triggers/:id/enabled` | pause / resume (`{enabled}`) |
 | `POST /api/triggers/:id/fire` | run now (`{event?}`) |
 | `GET /api/trigger-runs` | history (`?triggerId=`, `?status=waiting`, `?limit=`) |
+| `POST /api/trigger-runs/:id/retry` | run a failed run again from the step that failed, or a skipped one from the start |
 | `POST /api/trigger-runs/:id/answer` | approve or stop (`{approve, note?}`); for a step with status `cut_off`, `approve: true` carries on without repeating the call, `again: true` with it runs that call again (where `canRepeat`) |
 | `POST /api/hooks/:id?token=` | the webhook itself (no bearer token; `X-Hook-Token` header works too) → 202 `{runId}` |
 | `GET /api/google`, `POST /api/google/connect`, `POST /api/google/disconnect` | status; start a sign-in (`{open: false}` returns `authUrl` without opening a browser); revoke |

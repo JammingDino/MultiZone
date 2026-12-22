@@ -639,8 +639,8 @@ impl Drop for Going {
     }
 }
 
-/// Is a run of this trigger going now? Its folder events don't fire it meanwhile.
-pub fn busy(trigger_id: &str) -> bool {
+/// Is a run of this trigger going now?
+fn busy(trigger_id: &str) -> bool {
     in_flight().lock().map(|f| f.contains_key(trigger_id)).unwrap_or(false)
 }
 
@@ -1305,12 +1305,12 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
 }
 
 /// Retry: a run that failed goes on again from the step that failed (a fresh try of it), as the user's Retry on an
-/// automation's board frame does. Inside today's spend cap; 409 for a run that didn't fail.
+/// automation's board frame does; one that was skipped runs. Inside today's spend cap; 409 for any other.
 pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
     let db = app.state::<AppState>().db.clone();
     let run = run_row(&db, run_id).await?;
-    if run.status != "failed" {
-        return Err(AppError::Conflict(format!("Only a run that failed is retried (this one is {}).", run.status)));
+    if !matches!(run.status.as_str(), "failed" | "skipped") || run.event.contains("\"leftOut\":") {
+        return Err(AppError::Conflict(format!("Only a run that failed, or one that was skipped, can be run again (this one is {}).", if run.status == "skipped" { "a list" } else { &run.status })));
     }
     let t = get_row(&db, &run.trigger_id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {}", run.trigger_id)))?;
     if cap_reached(&db, &t).await {
@@ -1319,7 +1319,7 @@ pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
     let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
     let at = log.iter().position(|e| e["status"] == "failed").unwrap_or(log.len());
     log.truncate(at);
-    let claimed = sqlx::query("UPDATE trigger_runs SET status = 'running', step = ?1, steps_log = ?2, error = NULL, finished_at = NULL, resumes = 0, in_call = NULL WHERE id = ?3 AND status = 'failed'")
+    let claimed = sqlx::query("UPDATE trigger_runs SET status = 'running', step = ?1, steps_log = ?2, error = NULL, finished_at = NULL, resumes = 0, in_call = NULL WHERE id = ?3 AND status IN ('failed', 'skipped')")
         .bind(at as i64)
         .bind(Value::Array(log).to_string())
         .bind(run_id)
@@ -1337,14 +1337,34 @@ pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
 // ─── The clock and the pollers ──────────────────────────────────────────────
 
 /// When this app started. What is due from before then was missed while it was closed.
-fn started() -> i64 {
+pub(crate) fn started() -> i64 {
     static AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *AT.get_or_init(now_ts)
 }
 
-/// The runs the last close cut off (one that waits on the user was not). `before` is when this app started.
+/// Until when the app was up before this start: when its clock last ticked, however it ended.
+static WAS_UP: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+/// Did this come while the app was closed? What comes within one tick of the last sign of life counts as while it was up.
+fn was_closed(at: i64) -> bool {
+    closed_between(WAS_UP.get().copied().unwrap_or(0), started(), at)
+}
+
+fn closed_between(up: i64, started: i64, at: i64) -> bool {
+    at > up + ALIVE_EVERY.as_millis() as i64 && at < started
+}
+
+const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The file whose time says when the app was last up.
+fn alive_file(app: &AppHandle) -> std::path::PathBuf {
+    app.state::<AppState>().app_data_dir.join("last-up")
+}
+
+/// The runs the last close cut off (one that waits on the user was not). `before` is when this app started; one that
+/// began later than now is from before the clock was put back.
 async fn cut_off(db: &SqlitePool, before: i64) -> AppResult<Vec<RunRow>> {
-    Ok(sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status = 'running' AND fired_at < ?1 ORDER BY fired_at")).bind(before).fetch_all(db).await?)
+    Ok(sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status = 'running' AND (fired_at < ?1 OR fired_at > ?2) ORDER BY fired_at")).bind(before).bind(now_ts() + 60_000).fetch_all(db).await?)
 }
 
 /// A cut-off run that doesn't carry on won't finish: say so, and count what the step it was on had spent.
@@ -1366,6 +1386,16 @@ async fn close_cut_off(db: &SqlitePool, run: &RunRow) -> AppResult<()> {
 /// Start watching folders and polling. One task for the life of the app.
 pub fn start(app: AppHandle) {
     let before = started();
+    if let Some(up) = std::fs::metadata(alive_file(&app)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+        let _ = WAS_UP.set(up.as_millis() as i64);
+    }
+    let alive = alive_file(&app);
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let _ = std::fs::File::options().create(true).append(true).open(&alive).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            tokio::time::sleep(ALIVE_EVERY).await;
+        }
+    });
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         let runs = cut_off(&db, before).await.unwrap_or_else(|e| {
@@ -1373,7 +1403,7 @@ pub fn start(app: AppHandle) {
             vec![]
         });
         // Looked at before any run goes on: what they write from here on is theirs.
-        folder::sync_at_start(&app).await;
+        folder::sync(&app).await;
         let folders = app.clone();
         tauri::async_runtime::spawn(async move { folder::keep_trying(&folders).await });
         for run in runs {

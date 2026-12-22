@@ -2,17 +2,20 @@
 //!
 //! The debouncer only says "this path changed", so created vs changed is told
 //! from a list of the files that were there: a path not on it is new. A run's
-//! own writes into its folder would fire it again, so events that arrive while
-//! a run of the same trigger is going don't fire it. A new file the file tools
-//! didn't write is recorded as skipped, so one dropped in mid-run isn't lost
-//! without a word. shortcut: one a run's shell command wrote is listed too.
+//! own writes into its folder must not fire it again, so a file that comes
+//! while a run of the same trigger is going is judged by what that run was
+//! doing at the time ([`whose`]). Where that can't tell, it is recorded as
+//! skipped, to be run by hand: a file dropped in isn't lost without a word.
 //!
-//! With `catch_up` that list is also kept in `trigger_files`, with what each
-//! file looked like, and written in the same transaction as the run. At the
-//! next start the folder is compared with it ([`catch_up`]): what is new since
-//! counts once it has stopped changing. The watch and that look share one list
-//! in memory, so a file both of them see counts once.
+//! That list is also kept in `trigger_files`, with what each file looked like,
+//! and written in the same transaction as the run. At the next start the
+//! folder is compared with it ([`catch_up`]): what is new since counts once it
+//! has stopped changing. The watch and that look share one list in memory, so
+//! a file both of them see counts once. What came while MultiZone was up
+//! always counts, also when it ended before the file had been quiet; what came
+//! while it was closed counts with the trigger's `catch_up`, that many at most.
 
+use crate::error::AppResult;
 use crate::state::AppState;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use notify::{RecommendedWatcher, RecursiveMode};
@@ -98,7 +101,7 @@ fn look(path: &Path) -> Option<(String, i64)> {
     #[cfg(unix)]
     let here = {
         use std::os::unix::fs::MetadataExt;
-        m.ctime() * 1000
+        m.ctime() * 1000 + m.ctime_nsec() / 1_000_000
     };
     #[cfg(not(unix))]
     let here = (nanos(m.created()) / 1_000_000) as i64;
@@ -114,7 +117,7 @@ pub struct Seen {
     missed: bool,
 }
 
-pub async fn save(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, id: &str, seen: &[Seen]) -> crate::error::AppResult<()> {
+pub async fn save(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, id: &str, seen: &[Seen]) -> AppResult<()> {
     let gone: Vec<&str> = seen.iter().filter(|s| s.sig.is_none()).map(|s| s.path.as_str()).collect();
     let rows: Vec<Value> = seen.iter().filter(|s| s.sig.is_some()).map(|s| json!([s.path, s.sig, s.missed])).collect();
     if !gone.is_empty() {
@@ -155,10 +158,11 @@ impl Taken {
         Seen { path: self.path.to_string_lossy().into_owned(), sig: Some(self.sig.clone()), missed }
     }
 
-    fn happened(&self, root: &Path, closed: bool) -> super::Happened {
+    /// `gap`: said after it when it came while nothing was watching.
+    fn happened(&self, root: &Path, gap: &str) -> super::Happened {
         let what = if self.created { "created" } else { "changed" };
         let event = json!({ "path": self.path.to_string_lossy(), "name": name_of(&self.path), "folder": root.to_string_lossy(), "change": what });
-        (format!("a file was {what}{}: {}", if closed { " while MultiZone was closed" } else { "" }, self.path.display()), event)
+        (format!("a file was {what}{gap}: {}", self.path.display()), event)
     }
 }
 
@@ -170,12 +174,11 @@ struct Watch {
     on_create: bool,
     on_change: bool,
     debounce: Duration,
-    /// How many files it catches up on. 0: not at all, and nothing is kept.
+    /// How many of the files that came while MultiZone was closed it catches up on.
     most: usize,
     /// The settings and the folder the kept list is true for. Another folder under the same path (a drive that is
     /// not there yet) starts a list of its own, instead of taking every file for new.
     scope: String,
-    started: Instant,
     known: Mutex<HashMap<String, Known>>,
 }
 
@@ -195,7 +198,6 @@ impl Watch {
             on_change: events.is_empty() || events.iter().any(|e| e == "changed"),
             debounce: Duration::from_millis(c["debounceMs"].as_u64().unwrap_or(2000)),
             most: most.max(0) as usize,
-            started: Instant::now(),
             known: Default::default(),
             root,
             recursive,
@@ -210,9 +212,7 @@ impl Watch {
     fn start_list(&self) -> Vec<Seen> {
         let mut known = HashMap::new();
         for p in list_files(&self.root, self.recursive, &self.set) {
-            // How it looks matters only to a list that is kept.
-            let sig = if self.most > 0 { look(&p).map(|l| l.0) } else { Some(String::new()) };
-            if let Some(sig) = sig {
+            if let Some((sig, _)) = look(&p) {
                 known.insert(p.to_string_lossy().into_owned(), Known { sig, missed: false });
             }
         }
@@ -244,7 +244,7 @@ impl Watch {
         let (sig, at) = look(path)?;
         let mut known = self.known.lock().ok()?;
         let old = known.insert(path.to_string_lossy().into_owned(), Known { sig: sig.clone(), missed: false });
-        if self.most > 0 && old.as_ref().is_some_and(|o| o.sig == sig) {
+        if old.as_ref().is_some_and(|o| o.sig == sig) {
             let missed = old.is_some_and(|o| o.missed);
             known.insert(path.to_string_lossy().into_owned(), Known { sig, missed });
             return None;
@@ -262,28 +262,22 @@ impl Watch {
     }
 }
 
-const BUSY: &str = "Skipped: the file came while this automation was already running, which never sets itself off. Save the file again to run it.";
-const OWN: &str = "Skipped: this automation's own run was working with this file when MultiZone closed. Save the file again to run it.";
+const UNSURE: &str = "Skipped: it came while this automation was running a command, so MultiZone can't tell whether that made it. Run it if the file is yours.";
 
 /// Rebuild the watches from the triggers table, after any change to triggers. Boxed: a run it starts may come back here.
 pub fn sync(app: &AppHandle) -> futures_util::future::BoxFuture<'_, ()> {
-    Box::pin(bring_up(app, false, false))
-}
-
-/// The watches when the app starts: what came while it was closed counts.
-pub async fn sync_at_start(app: &AppHandle) {
-    bring_up(app, true, false).await;
+    Box::pin(bring_up(app, false))
 }
 
 /// Try again the folders that could not be watched (a drive that was not there yet), for the life of the app.
 pub async fn keep_trying(app: &AppHandle) {
     loop {
         tokio::time::sleep(Duration::from_secs(20)).await;
-        bring_up(app, true, true).await;
+        bring_up(app, true).await;
     }
 }
 
-async fn bring_up(app: &AppHandle, closed: bool, retry: bool) {
+async fn bring_up(app: &AppHandle, retry: bool) {
     let db = app.state::<AppState>().db.clone();
     let _one = ONE.lock().await;
     let rows: Vec<(String, String, i64, Option<String>)> = match sqlx::query_as("SELECT id, config, catch_up, last_error FROM triggers WHERE enabled = 1 AND kind = 'folder'").fetch_all(&db).await {
@@ -293,7 +287,7 @@ async fn bring_up(app: &AppHandle, closed: bool, retry: bool) {
     let mut old = watchers().lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default();
     if !retry {
         // What lands while a trigger is paused was not missed: its list is made afresh when it resumes.
-        let _ = sqlx::query("DELETE FROM trigger_files WHERE trigger_id IN (SELECT id FROM triggers WHERE enabled = 0 OR catch_up = 0)").execute(&db).await;
+        let _ = sqlx::query("DELETE FROM trigger_files WHERE trigger_id IN (SELECT id FROM triggers WHERE enabled = 0)").execute(&db).await;
     }
     let mut map = HashMap::new();
     for (id, config, most, last_error) in rows {
@@ -305,9 +299,7 @@ async fn bring_up(app: &AppHandle, closed: bool, retry: bool) {
         }
         let error = match start(app, &db, &id, made_for).await {
             Ok(on) => {
-                if on.watch.most > 0 {
-                    tauri::async_runtime::spawn(catch_up(app.clone(), id.clone(), Arc::downgrade(&on.watch), closed));
-                }
+                tauri::async_runtime::spawn(catch_up(app.clone(), id.clone(), Arc::downgrade(&on.watch), if retry { &away } else { &closed }));
                 map.insert(id.clone(), on);
                 last_error.clone().filter(|e| !e.starts_with("can't watch"))
             }
@@ -327,7 +319,7 @@ async fn bring_up(app: &AppHandle, closed: bool, retry: bool) {
 
 async fn start(app: &AppHandle, db: &SqlitePool, id: &str, made_for: (String, i64)) -> Result<On, String> {
     let w = Watch::new(&made_for.0, made_for.1)?;
-    let (w, seen) = match w.most > 0 && recall(db, id, &w).await? {
+    let (w, seen) = match recall(db, id, &w).await? {
         true => (w, None),
         false => tokio::task::spawn_blocking(move || {
             let seen = w.start_list();
@@ -336,7 +328,7 @@ async fn start(app: &AppHandle, db: &SqlitePool, id: &str, made_for: (String, i6
         .await
         .map_err(|e| e.to_string())?,
     };
-    if let Some(seen) = seen.filter(|_| w.most > 0) {
+    if let Some(seen) = seen {
         list_anew(db, id, &w.scope, seen).await.map_err(|e| e.to_string())?;
     }
     let watch = Arc::new(w);
@@ -371,7 +363,7 @@ async fn recall(db: &SqlitePool, id: &str, w: &Watch) -> Result<bool, String> {
     Ok(same)
 }
 
-async fn list_anew(db: &SqlitePool, id: &str, scope: &str, mut seen: Vec<Seen>) -> crate::error::AppResult<()> {
+async fn list_anew(db: &SqlitePool, id: &str, scope: &str, mut seen: Vec<Seen>) -> AppResult<()> {
     seen.push(Seen { path: String::new(), sig: Some(scope.to_string()), missed: false });
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("DELETE FROM trigger_files WHERE trigger_id = ?1").bind(id).execute(&mut *tx).await?;
@@ -384,82 +376,104 @@ fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, path: PathBuf) {
     if (!w.recursive && path.parent() != Some(w.root.as_path())) || !wanted(&w.set, &w.root, &path) {
         return;
     }
-    let key = path.to_string_lossy().into_owned();
-    let mut what = None;
-    let seen = if !path.is_file() {
-        let left = w.most > 0 && !path.exists() && w.known.lock().is_ok_and(|mut k| k.remove(&key).is_some());
-        if !left {
-            return;
-        }
-        Seen { path: key, sig: None, missed: false }
-    } else {
-        let Some(f) = w.take(&path) else { return };
-        let busy = super::busy(id);
-        let own = || !crate::tools::filesystem::writers_since(&path, w.started).is_empty();
-        let missed = busy && f.fires && f.created && (f.missed || !own());
-        if missed {
-            w.let_by(&path);
-        }
-        // One let by is said once.
-        if f.fires && (!busy || (missed && !f.missed)) {
-            what = Some((f.happened(&w.root, false), busy));
-        }
-        f.seen(missed)
-    };
-    if what.is_none() && w.most == 0 {
-        return;
-    }
     let (app, id, w) = (app.clone(), id.to_string(), w.clone());
     tauri::async_runtime::spawn(async move {
         let _one = ONE.lock().await;
         // Its list has a new keeper, which finds this file by itself.
-        if w.most > 0 && !current(&id, &w) {
+        if !current(&id, &w) {
             return;
         }
-        let db = app.state::<AppState>().db.clone();
-        let mark = if w.most > 0 { super::Mark::Files(vec![seen]) } else { super::Mark::None };
-        let (run, skip) = match what {
-            Some((h, true)) => (vec![], vec![(h, BUSY.to_string())]),
-            Some((h, false)) if !just_wrote(&db, &id, &path, w.debounce).await => (vec![h], vec![]),
-            _ => (vec![], vec![]),
+        let (run, skip, seen) = if path.is_file() {
+            let db = app.state::<AppState>().db.clone();
+            sort_out(&db, &id, &w, vec![path], &mut 0, &closed).await
+        } else {
+            let key = path.to_string_lossy().into_owned();
+            let left = !path.exists() && w.known.lock().is_ok_and(|mut k| k.remove(&key).is_some());
+            (vec![], vec![], if left { vec![Seen { path: key, sig: None, missed: false }] } else { vec![] })
         };
-        if let Err(e) = super::fire_all(&app, &id, run, skip, mark, false).await {
+        if seen.is_empty() {
+            return;
+        }
+        if let Err(e) = super::fire_all(&app, &id, run, skip, super::Mark::Files(seen), false).await {
             tracing::warn!("folder trigger {id}: {e}");
         }
     });
 }
 
-/// Did a run of this trigger write the file just before it ended? Word of it comes a debounce later.
-async fn just_wrote(db: &SqlitePool, id: &str, path: &Path, debounce: Duration) -> bool {
-    let Some(since) = Instant::now().checked_sub(debounce + Duration::from_secs(5)) else { return false };
-    for chat in crate::tools::filesystem::writers_since(path, since) {
-        let ours: Option<i64> = sqlx::query_scalar("SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND instr(steps_log, ?2) > 0 LIMIT 1").bind(id).bind(&chat).fetch_optional(db).await.ok().flatten();
-        if ours.is_some() {
-            return true;
-        }
-    }
-    false
+#[derive(Debug, PartialEq)]
+enum Whose {
+    /// Somebody put it there.
+    Theirs,
+    /// A run of this trigger wrote it with a file tool.
+    Own,
+    /// A run was in the middle of something that may have made it.
+    Unsure,
 }
 
-/// Was a run of this trigger going (or only just over) when the file last changed, and did it name the file in a call?
-async fn worked_on(db: &SqlitePool, id: &str, f: &Taken, debounce: Duration) -> bool {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM messages m WHERE m.tool_calls IS NOT NULL AND instr(m.tool_calls, ?1) > 0 AND m.chat_id IN (
-            SELECT c.id FROM trigger_runs r JOIN chats c ON instr(r.steps_log, c.id) > 0 OR instr(r.steps_log, c.parent_chat_id) > 0
-             WHERE r.trigger_id = ?2 AND r.fired_at <= ?3 AND COALESCE(r.finished_at, ?3) >= ?3 - ?4))",
+/// Can what a call started go on after its answer? Then a file that comes later may still be its work.
+fn outlives_its_answer(call: &crate::llm::types::FunctionCall) -> bool {
+    match call.name.as_str() {
+        "bash" => {
+            let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+            let c = ["&&", ">&", "&>"].iter().fold(args["command"].as_str().unwrap_or("&").to_string(), |c, amp| c.replace(amp, " "));
+            c.contains('&') || c.contains("nohup") || c.contains("setsid")
+        }
+        "execute_code" => false,
+        _ => true,
+    }
+}
+
+/// Who a file is from, by what the trigger's runs (and their sub-agents) were doing when it came. Every call is in its
+/// chat before it begins, so this holds across a crash too.
+async fn whose(db: &SqlitePool, id: &str, f: &Taken) -> AppResult<Whose> {
+    let rows: Vec<(String, Option<String>, Option<String>, i64)> = sqlx::query_as(
+        "WITH RECURSIVE going(log) AS (
+            SELECT steps_log FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at <= ?2 AND COALESCE(finished_at, ?2) >= ?2
+               AND NOT (status = 'waiting' AND COALESCE(json_extract(steps_log, '$[#-1].at'), ?2) < ?2)),
+         c(id) AS (SELECT chats.id FROM chats, going WHERE instr(going.log, chats.id) > 0 UNION SELECT k.id FROM chats k JOIN c ON k.parent_chat_id = c.id)
+         SELECT m.chat_id, m.tool_calls, m.tool_call_id, m.created_at FROM messages m WHERE m.chat_id IN (SELECT id FROM c) AND (m.tool_calls IS NOT NULL OR m.tool_call_id IS NOT NULL)",
     )
-    .bind(name_of(&f.path))
     .bind(id)
     .bind(f.at)
-    .bind(debounce.as_millis() as i64 + 5000)
-    .fetch_one(db)
-    .await
-    .unwrap_or(false)
+    .fetch_all(db)
+    .await?;
+    let answered: HashMap<(&str, &str), i64> = rows.iter().filter_map(|(chat, _, call, at)| Some(((chat.as_str(), call.as_deref()?), *at))).collect();
+    let (name, mut whose) = (name_of(&f.path), Whose::Theirs);
+    for (chat, calls, ..) in rows.iter().filter(|r| r.3 <= f.at) {
+        for call in calls.as_deref().and_then(|c| serde_json::from_str::<Vec<crate::llm::types::ToolCall>>(c).ok()).unwrap_or_default() {
+            let c = &call.function;
+            if crate::plans::allowed_in_plan_mode(&c.name) {
+                continue;
+            }
+            if matches!(c.name.as_str(), "write" | "edit" | "create_folder" | "delete_file") {
+                if c.arguments.contains(&name) {
+                    return Ok(Whose::Own);
+                }
+                continue;
+            }
+            let over = answered.get(&(chat.as_str(), call.id.as_str())).is_some_and(|end| *end < f.at);
+            if !over || outlives_its_answer(c) {
+                whose = Whose::Unsure;
+            }
+        }
+    }
+    Ok(whose)
+}
+
+/// Why nothing was watching at that time, if so.
+type Gap = dyn Fn(i64) -> Option<&'static str> + Sync;
+
+fn closed(at: i64) -> Option<&'static str> {
+    super::was_closed(at).then_some(" while MultiZone was closed")
+}
+
+fn away(_: i64) -> Option<&'static str> {
+    Some(" while its folder was not there")
 }
 
 /// Compare the folder with the kept list, and run for what is new once it has stopped changing: the newest few, the
 /// rest named in one line of the history.
-async fn catch_up(app: AppHandle, id: String, w: Weak<Watch>, closed: bool) {
+async fn catch_up(app: AppHandle, id: String, w: Weak<Watch>, gap: &'static Gap) {
     let (mut waiting, gone, settle, mut room) = {
         let Some(w) = w.upgrade() else { return };
         let (settle, room, most) = (w.debounce.max(Duration::from_secs(2)), w.most, w.clone());
@@ -496,33 +510,33 @@ async fn catch_up(app: AppHandle, id: String, w: Weak<Watch>, closed: bool) {
             return;
         }
         let db = app.state::<AppState>().db.clone();
-        let (run, skip, seen) = sort_out(&db, &id, &w, still, &mut room, closed, !closed && super::busy(&id)).await;
+        let (run, skip, seen) = sort_out(&db, &id, &w, still, &mut room, gap).await;
         if let Err(e) = super::fire_all(&app, &id, run, skip, super::Mark::Files(seen), false).await {
             tracing::warn!("folder trigger {id}: catching up: {e}");
         }
     }
 }
 
-/// Which of these files to run for (newest first, as long as there is room), what to say about the others, and the
-/// marks that all of them are dealt with.
-async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<PathBuf>, room: &mut usize, closed: bool, busy: bool) -> (Vec<super::Happened>, Vec<(super::Happened, String)>, Vec<Seen>) {
+/// Which of these files to run for (newest first), what to say about the others, and the marks that all of them are
+/// dealt with. Of those that came while nothing was watching it runs for as many as there is `room` for.
+async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<PathBuf>, room: &mut usize, gap: &Gap) -> (Vec<super::Happened>, Vec<(super::Happened, String)>, Vec<Seen>) {
     let mut taken: Vec<Taken> = files.iter().filter_map(|p| w.take(p)).collect();
     taken.sort_by_key(|f| std::cmp::Reverse(f.at));
     let (mut run, mut skip, mut names, mut seen) = (vec![], vec![], vec![], vec![]);
     for f in taken {
-        let mut missed = false;
-        if f.fires && !(busy && !f.created) {
-            let what = f.happened(&w.root, closed);
-            if busy {
-                missed = true;
-                skip.push((what, BUSY.to_string()));
-            } else if run.len() >= *room {
-                names.push(f.path.display().to_string());
-            } else if worked_on(db, id, &f, w.debounce).await {
-                missed = true;
-                skip.push((what, OWN.to_string()));
-            } else {
+        // Not known: said, rather than let go.
+        let whose = if f.fires { whose(db, id, &f).await.unwrap_or(Whose::Unsure) } else { Whose::Own };
+        let missed = whose == Whose::Unsure && f.created;
+        let gap = gap(f.at);
+        let what = f.happened(&w.root, gap.unwrap_or(""));
+        if missed && !f.missed {
+            skip.push((what, UNSURE.to_string()));
+        } else if whose == Whose::Theirs {
+            if gap.is_none() || *room > 0 {
+                *room -= gap.is_some() as usize;
                 run.push(what);
+            } else if w.most > 0 {
+                names.push(f.path.display().to_string());
             }
         }
         if missed {
@@ -530,7 +544,6 @@ async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<PathBuf>, roo
         }
         seen.push(f.seen(missed));
     }
-    *room -= run.len();
     if !names.is_empty() {
         skip.push(super::left_out(names, w.most));
     }
@@ -556,6 +569,10 @@ mod tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         sqlx::query("INSERT INTO triggers (id, name, kind, prompt, config, created_at, updated_at) VALUES ('t', 'T', 'folder', 'p', '{}', 1, 1)").execute(&db).await.unwrap();
         db
+    }
+
+    fn shut(_: i64) -> Option<&'static str> {
+        Some(" while MultiZone was closed")
     }
 
     async fn keep(db: &SqlitePool, seen: &[Seen]) {
@@ -592,7 +609,7 @@ mod tests {
         assert_eq!(gone.len(), 1);
         keep(&db, &gone).await;
         let mut room = 2;
-        let (run, skip, seen) = sort_out(&db, "t", &w, new.into_keys().collect(), &mut room, true, false).await;
+        let (run, skip, seen) = sort_out(&db, "t", &w, new.into_keys().collect(), &mut room, &shut).await;
         assert_eq!((run.len(), skip.len(), seen.len(), room), (2, 1, 4, 0));
         assert!(run[0].0.contains("while MultiZone was closed"), "{}", run[0].0);
         assert!(skip[0].0 .0.starts_with("2 more came"), "{skip:?}");
@@ -609,23 +626,70 @@ mod tests {
         assert!(!recall(&db, "t", &other).await.unwrap(), "other settings start a list of their own");
     }
 
-    /// A run that was writing into its own folder when the app closed must not set itself off, or it might for ever.
+    /// Without catching up, what landed just before the app ended still runs; what landed while it was closed is let go.
     #[tokio::test]
-    async fn a_cut_off_runs_own_file_is_listed_not_run() {
+    async fn what_came_while_up_is_not_lost_with_the_app() {
+        let (db, dir) = (db().await, tempfile::tempdir().unwrap());
+        let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 0).unwrap();
+        std::fs::write(w.root.join("up.txt"), "x").unwrap();
+        let up = look(&w.root.join("up.txt")).unwrap().1;
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(w.root.join("shut.txt"), "x").unwrap();
+        let gap = move |at: i64| if at > up { shut(at) } else { None };
+        let (run, skip, seen) = sort_out(&db, "t", &w, w.differs().0.into_keys().collect(), &mut 0, &gap).await;
+        assert_eq!((run.len(), skip.len(), seen.len()), (1, 0, 2));
+        assert!(run[0].0.ends_with("up.txt") && !run[0].0.contains("closed"), "{}", run[0].0);
+        assert!(w.differs().0.is_empty(), "both are dealt with");
+    }
+
+    /// Who made a file that comes while a run is going: the run's own must not set it off again, or it might for ever,
+    /// and one dropped in must not be lost.
+    #[tokio::test]
+    async fn a_file_that_comes_mid_run_is_judged_by_what_the_run_was_doing() {
         let (db, dir) = (db().await, tempfile::tempdir().unwrap());
         let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 5).unwrap();
-        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES ('m', 'c', 'assistant', '[]', '[{\"arguments\":\"echo > out.txt\"}]', 1)").execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, steps_log) VALUES ('r', 't', 1, 's', 'running', '[{\"chatId\":\"c\"}]')").execute(&db).await.unwrap();
-        for n in ["out.txt", "users.txt"] {
+        for n in ["by-write.txt", "by-hand.txt", "mid-command.txt", "behind.txt"] {
             std::fs::write(dir.path().join(n), "x").unwrap();
         }
-        let files = w.differs().0.into_keys().collect();
-        let (run, skip, _) = sort_out(&db, "t", &w, files, &mut 5, true, false).await;
-        assert_eq!((run.len(), skip.len()), (1, 1));
-        assert!(run[0].0.ends_with("users.txt") && skip[0].0 .0.ends_with("out.txt") && skip[0].1 == OWN);
-        assert!(w.take(&w.root.join("out.txt")).is_none(), "not new until it is saved again");
-        std::fs::write(dir.path().join("out.txt"), "saved again").unwrap();
-        assert!(w.take(&w.root.join("out.txt")).unwrap().created);
+        let now = crate::commands::now_ts();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('sub', 't', 'c', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, steps_log) VALUES ('r', 't', ?1, 's', 'running', '[{\"chatId\":\"c\"}]')").bind(now - 60_000).execute(&db).await.unwrap();
+        // One call in the run's chat or its sub-agent's, from `from` to `to` (none: still going) seconds from now.
+        let call = |chat: &'static str, name: &'static str, args: Value, from: i64, to: Option<i64>| {
+            let db = db.clone();
+            async move {
+                sqlx::query("DELETE FROM messages").execute(&db).await.unwrap();
+                let calls = json!([{ "id": "k", "type": "function", "function": { "name": name, "arguments": args.to_string() } }]);
+                sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES ('m', ?1, 'assistant', '[]', ?2, ?3)").bind(chat).bind(calls.to_string()).bind(now + from * 1000).execute(&db).await.unwrap();
+                if let Some(to) = to {
+                    sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m2', ?1, 'tool', '[]', 'k', ?2)").bind(chat).bind(now + to * 1000).execute(&db).await.unwrap();
+                }
+            }
+        };
+        let who = |n: &'static str| {
+            let (db, f) = (db.clone(), look(&dir.path().join(n)).map(|(sig, at)| Taken { path: dir.path().join(n), sig, at, created: true, missed: false, fires: true }).unwrap());
+            async move { whose(&db, "t", &f).await.unwrap() }
+        };
+        call("c", "write", json!({ "path": "/x/by-write.txt" }), -9, Some(-8)).await;
+        assert_eq!((who("by-write.txt").await, who("by-hand.txt").await), (Whose::Own, Whose::Theirs));
+        call("sub", "bash", json!({ "command": "make" }), -9, None).await;
+        assert_eq!(who("mid-command.txt").await, Whose::Unsure, "a sub-agent's command was going");
+        call("c", "bash", json!({ "command": "make 2>&1 && ls" }), -9, Some(-5)).await;
+        assert_eq!(who("by-hand.txt").await, Whose::Theirs, "it was over");
+        call("c", "bash", json!({ "command": "sleep 9 && make &" }), -9, Some(-5)).await;
+        assert_eq!(who("behind.txt").await, Whose::Unsure, "one left going behind it");
+        call("c", "read", json!({ "path": "/x/by-hand.txt" }), -9, None).await;
+        assert_eq!(who("by-hand.txt").await, Whose::Theirs, "reading makes nothing");
+        sqlx::query("UPDATE trigger_runs SET finished_at = fired_at + 1").execute(&db).await.unwrap();
+        call("c", "bash", json!({ "command": "make" }), -9, None).await;
+        assert_eq!(who("by-hand.txt").await, Whose::Theirs, "the run was over");
+
+        sqlx::query("UPDATE trigger_runs SET finished_at = NULL").execute(&db).await.unwrap();
+        let (run, skip, _) = sort_out(&db, "t", &w, vec![w.root.join("mid-command.txt")], &mut 5, &shut).await;
+        assert_eq!((run.len(), skip.len(), &skip[0].1[..]), (0, 1, UNSURE));
+        assert!(w.take(&w.root.join("mid-command.txt")).is_none(), "not new until it is saved again");
+        std::fs::write(dir.path().join("mid-command.txt"), "saved again").unwrap();
+        assert!(w.take(&w.root.join("mid-command.txt")).unwrap().created);
     }
 }
