@@ -1756,9 +1756,9 @@ pub(crate) fn started() -> i64 {
 static WAS_UP: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
 
 /// From when to when the app was closed before this start. What comes within one tick of the last sign of life counts
-/// as while it was up.
+/// as while it was up. From 0: not known when.
 fn closed() -> (i64, i64) {
-    (WAS_UP.get().copied().unwrap_or(0) + ALIVE_EVERY.as_millis() as i64, started())
+    (WAS_UP.get().map_or(0, |up| up + ALIVE_EVERY.as_millis() as i64), started())
 }
 
 const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);

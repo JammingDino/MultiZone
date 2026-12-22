@@ -376,6 +376,15 @@ impl Watch {
         self.debounce.as_millis() as i64 * 2 + 1000
     }
 
+    /// Since when what a look finds now may have come. The first one after a gap: in the gap, not before, or a run that
+    /// ended just before the app did would leave all of it in doubt. 0: not known.
+    fn found_since(&self) -> i64 {
+        if self.gap.to > 0 && self.late.lock().is_ok_and(|l| l.is_none()) {
+            return self.gap.from;
+        }
+        self.looked.load(Ordering::Relaxed) - self.lag()
+    }
+
     /// Is it still the folder this watch began with?
     fn there(&self) -> bool {
         self.folder.is_some() && which(&self.root) == self.folder
@@ -416,7 +425,7 @@ impl Watch {
     fn wait_for(&self, files: HashMap<PathBuf, String>, from: i64) -> HashMap<PathBuf, Growing> {
         let (Ok(mut settling), Ok(waited)) = (self.settling.lock(), self.waited.lock()) else { return Default::default() };
         let new = files.into_iter().filter(|(p, _)| settling.insert(p.clone()));
-        new.map(|(p, sig)| { let from = waited.get(&p).map_or(from, |t| from.min(*t)); (p, Growing::new(from, sig)) }).collect()
+        new.map(|(p, sig)| { let from = waited.get(&p).copied().unwrap_or(from); (p, Growing::new(from, sig)) }).collect()
     }
 
     /// The rows that make them count at the next start as what came while MultiZone was up. Not one from while it was closed.
@@ -492,7 +501,7 @@ impl Watch {
         let m = std::fs::metadata(path).ok()?;
         // Not a time from long before: another run may have been going then, and a file dropped in now is no work of its.
         let before = [Some(m.modified()), (created && !missed).then(|| m.created())].into_iter().flatten().map(|t| (nanos(t) / 1_000_000) as i64).filter(|t| (at - 600_000..at).contains(t)).collect();
-        Some(Taken { path: path.to_path_buf(), sig, at, around, before, heard: (!self.own_disk).then_some(heard), created, missed, fires: if created { self.on_create } else { self.on_change } })
+        Some(Taken { path: path.to_path_buf(), sig, at, around, before, heard: (!self.own_disk && heard.0 > 0).then_some(heard), created, missed, fires: if created { self.on_create } else { self.on_change } })
     }
 
     fn was_waited_for(&self, path: &Path) -> bool {
@@ -669,8 +678,8 @@ async fn start(app: &AppHandle, db: &SqlitePool, id: &str, made_for: (String, i6
     } else {
         w.gap = away(id).unwrap_or(gap);
     }
-    // Its first look finds what no watch said, back to the last look before.
-    w.looked = AtomicI64::new((if w.gap.to > 0 { w.gap.from } else { crate::commands::now_ts() }) - LOOKS.1.as_millis() as i64);
+    // Without a gap its first look finds what the watch before it didn't say, back to that one's last look.
+    w.looked = AtomicI64::new(crate::commands::now_ts() - LOOKS.1.as_millis() as i64);
     match seen {
         Some(mut seen) if !w.held => {
             seen.extend(w.waited.lock().map_err(|e| e.to_string())?.iter().map(|(p, from)| waits(p, Some(*from))));
@@ -841,7 +850,7 @@ fn outlives_its_answer(call: &crate::llm::types::FunctionCall) -> bool {
         "bash" => {
             let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
             let c = ["&&", ">&", "&>"].iter().fold(args["command"].as_str().unwrap_or("&").to_string(), |c, amp| c.replace(amp, " "));
-            c.contains('&') || c.to_lowercase().split(|ch: char| !(ch.is_alphanumeric() || "-_.".contains(ch))).any(|word| LEAVES_GOING.contains(&word.trim_end_matches(".exe")))
+            c.contains('&') || c.to_lowercase().split(|ch: char| !(ch.is_alphanumeric() || "-_.".contains(ch))).any(|word| word.ends_with(".start") || LEAVES_GOING.contains(&word.trim_end_matches(".exe")))
         }
         // A program that `execute_code` starts is nobody's to stop, on any system.
         _ => true,
@@ -930,7 +939,7 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, from: i64, to: i64) -> A
 async fn compare(app: AppHandle, id: String, w: Weak<Watch>) {
     let ((new, gone), from) = {
         let Some(w) = w.upgrade() else { return };
-        let from = w.looked.load(Ordering::Relaxed) - w.lag();
+        let from = w.found_since();
         let Ok(found) = tokio::task::spawn_blocking(move || w.compared()).await else { return };
         (found, from)
     };
@@ -1403,12 +1412,39 @@ mod tests {
         }
     }
 
+    /// A command that ended shortly before the app did says nothing about the many files that came on another disk after that.
+    #[tokio::test]
+    async fn a_command_before_a_close_leaves_what_came_after_it_in_no_doubt() {
+        let db = db().await;
+        let from = crate::commands::now_ts() - 5000;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, status, steps_log) VALUES ('r', 't', ?1, ?2, 's', 'done', '[{\"chatId\":\"c\"}]')").bind(from - 60_000).bind(from - 1000).execute(&db).await.unwrap();
+        let calls = json!([{ "id": "k", "type": "function", "function": { "name": "bash", "arguments": "{\"command\":\"make\"}" } }]);
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES ('m', 'c', 'assistant', '[]', ?1, ?2)").bind(calls.to_string()).bind(from - 9000).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m2', 'c', 'tool', '[]', 'k', ?1)").bind(from - 3000).execute(&db).await.unwrap();
+        assert_eq!(super::super::closed().0, 0, "no sign of when the app was last up");
+        for since in [from, 0] {
+            for (most, runs, lines) in [(5, 5, 1), (0, 0, 0)] {
+                let dir = tempfile::tempdir().unwrap();
+                for i in 0..40 {
+                    std::fs::write(dir.path().join(format!("{i}.txt")), "x").unwrap();
+                }
+                let w = Watch { own_disk: false, ..after_closing(&json!({ "path": dir.path() }).to_string(), most, since) };
+                let since = w.found_since();
+                let mut waiting = w.wait_for(w.compared().0, since);
+                let (run, skip, seen) = sort_out(&db, "t", &w, w.settled(&mut waiting)).await;
+                assert_eq!((run.len(), skip.len(), seen.len()), (runs, lines, 40), "catching up on {most}, closed since {since}");
+                assert!(w.found_since() > from - 5000, "later looks go on from this one");
+            }
+        }
+    }
+
     #[test]
     fn what_can_go_on_behind_its_answer() {
         let call = |name: &str, args: Value| outlives_its_answer(&crate::llm::types::FunctionCall { name: name.into(), arguments: args.to_string() });
         let bash = |c: &str| call("bash", json!({ "command": c }));
         for c in ["make &", "nohup make", "Start-Process notepad", "START-JOB { make }", "start /b make.exe", "cmd /c start /B make", "saps make", "sajb {make}", "Invoke-Command -AsJob {make}",
-            "[Diagnostics.Process]::Start('make')", "Start-ThreadJob{make}", "wmic.exe process call create make", "schtasks /run /tn x", "/usr/bin/setsid make", "ls\nstart make"] {
+            "[Diagnostics.Process]::Start('make')", "$p.Start()", "Start-ThreadJob{make}", "wmic.exe process call create make", "schtasks /run /tn x", "/usr/bin/setsid make", "ls\nstart make"] {
             assert!(bash(c), "{c}");
         }
         for c in ["make 2>&1 && ls", "sh start.sh", "python startup.py", "cat restart-notes.txt", "Get-Process | Out-File p.txt"] {
