@@ -158,14 +158,16 @@ export function plainly(text: string): string {
   return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0E\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E0FFF}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
 }
 
+/** Fields where nothing is something: a write with none empties the file. Elsewhere null is how some models leave a field out. */
+const EMPTIES = ["content", "new_text"];
+
 /** Every field but the ones already `shown`, whole, a line each, the short ones first so a long body doesn't push them out of sight. Text of several lines goes indented under its field's name, so that no line
  *  of it can pass for another field. */
 export function fieldLines(args: Record<string, unknown>, shown: readonly string[] = []): string {
   return Object.entries(args)
-    .filter(([k, v]) => !shown.includes(k) && v !== undefined)
+    .filter(([k, v]) => !shown.includes(k) && v !== undefined && (v !== null || EMPTIES.includes(k)))
     .map(([k, v]) => {
-      // Said, not left out: a write with nothing in it empties the file.
-      if (v === null || v === "") return `${k}: ${v === null ? "(none)" : "(empty)"}`;
+      if (v === null || v === "") return `${k}: (empty)`;
       const text = plainly(typeof v === "string" ? v : JSON.stringify(v));
       return /[\r\n]/.test(text) ? `${k}:\n${text.replace(/^/gm, "  ")}` : `${k}: ${text}`;
     })

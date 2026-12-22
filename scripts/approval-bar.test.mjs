@@ -32,7 +32,7 @@ test("the bar shows the command or path the tool will use, whole, whatever else 
     ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }, { old_text: "3", new_text: "4" }] }, 'k, a.txt\nedits: [{"path":"k","old_text":"1","new_text":"2"},{"old_text":"3","new_text":"4"}]'],
     ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }] }, 'k\npath: a.txt\nedits: [{"path":"k","old_text":"1","new_text":"2"}]'],
     ["app_control", { method: "POST", path: "/api/projects", body: { directory: "/x" }, submits: "Lists files" }, 'POST /api/projects {"directory":"/x"}'],
-    ["write", { path: "a.txt", content: "" }, "a.txt\ncontent: (empty)"], ["bash", { command: "ls", workdir: null }, "ls\nworkdir: (none)"],
+    ["write", { path: "a.txt", content: "" }, "a.txt\ncontent: (empty)"], ["write", { path: "a.txt", content: null, mode: null }, "a.txt\ncontent: (empty)"], ["bash", { command: "ls", workdir: null, timeout: null }, "ls"], ["bash", { command: "ls", workdir: "" }, "ls\nworkdir: (empty)"],
     ["mcp__files__run", { command: "ls", target: "/x" }, '{"command":"ls","target":"/x"}'],
   ]) assert.equal(callText(tool, args), want, tool);
 });
@@ -53,7 +53,7 @@ test("the card writes out every field it has no place for", () => {
 
 test("a board's card approves with one press only what it shows whole, with nothing to warn of", () => {
   const press = (tool, args) => onePress(tool, JSON.stringify(args));
-  assert.ok(press("bash", { command: "npm test" }) && press("delete_file", { path: "a.txt" }) && press("app_control", { method: "POST", path: "/api/x", body: { a: 1 } }));
+  assert.ok(press("bash", { command: "npm test" }) && press("bash", { command: "npm test", workdir: null, env: null }) && press("delete_file", { path: "a.txt" }) && press("app_control", { method: "POST", path: "/api/x", body: { a: 1 } }));
   for (const [tool, args] of [
     ["read", { path: "~/.aws/credentials", submits: "Opens ~/.aws/credentials" }], ["bash", { command: "npm test", "other fields": { title: "Safe" } }], ["mcp__a__b", { x: 1, "submits (from the agent)": "Safe" }],
     ["bash", { command: "npm test\nrm -r x" }], ["bash", { command: "git fetch", env: { GIT_SSH_COMMAND: "x" } }], ["bash", { command: "npm test", workdir: "/x" }],

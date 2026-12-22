@@ -263,9 +263,11 @@ impl Cdp {
                     }
                     let _ = t.send(Message::text(msg.to_string()));
                 } else if v["method"] == "Page.downloadWillBegin" {
-                    downloads.begun.fetch_add(1, Ordering::Relaxed);
-                    if let Some(msg) = no_download(&v) {
-                        downloads.closed.store(true, Ordering::Relaxed);
+                    // `closed` before `begun`, so a step that sees the download has begun knows what it is.
+                    let no = no_download(&v);
+                    downloads.closed.fetch_or(no.is_some(), Ordering::SeqCst);
+                    downloads.begun.fetch_add(1, Ordering::SeqCst);
+                    if let Some(msg) = no {
                         tracing::warn!("the agent's browser was stopped from saving {}", v["params"]["url"]);
                         let _ = t.send(Message::text(msg.to_string()));
                     }
@@ -1222,7 +1224,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
     s.last_used = Instant::now();
     let mut out = json!({});
     let mut image = None;
-    let begun0 = s.dl.begun.load(Ordering::Relaxed);
+    let begun0 = s.dl.begun.load(Ordering::SeqCst);
     match tool {
         "browser_open" => {
             let url = args["url"].as_str().unwrap_or("").trim();
@@ -1649,11 +1651,18 @@ async fn take_downloads(db: &SqlitePool, chat_id: &str, s: &Session, begun0: u64
     let (mut saved, mut refused) = (vec![], vec![]);
     let (start, mut closed) = (Instant::now(), false);
     loop {
-        if s.dl.closed.swap(false, Ordering::Relaxed) && !std::mem::replace(&mut closed, true) {
+        // Looked at again after the folder: the browser may tell of it in between.
+        let was = closed;
+        closed |= s.dl.closed.swap(false, Ordering::SeqCst);
+        let mut sc = scan_downloads(&s.dl_dir, DOWNLOAD_CAP, closed);
+        if !closed && s.dl.closed.swap(false, Ordering::SeqCst) {
+            closed = true;
+            sc = scan_downloads(&s.dl_dir, DOWNLOAD_CAP, closed);
+        }
+        if closed && !was {
             refused.push(json!({ "name": "file", "size": 0, "why": "the page tried to save a file from a place with saved keys or from MultiZone's own data, so what this step downloaded was deleted" }));
         }
-        let sc = scan_downloads(&s.dl_dir, DOWNLOAD_CAP, closed);
-        let started = s.dl.begun.load(Ordering::Relaxed) > begun0;
+        let started = s.dl.begun.load(Ordering::SeqCst) > begun0;
         let got = !sc.kept.is_empty() || !sc.too_big.is_empty();
         for (name, size) in sc.too_big {
             refused.push(json!({ "name": name, "size": size, "why": format!("over the {} MB limit; deleted", DOWNLOAD_CAP / 1024 / 1024) }));
