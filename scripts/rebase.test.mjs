@@ -1,0 +1,52 @@
+// A form left open never writes old values over a newer change, nor drops what was typed (T164).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { keepInStep, rebase } from "../src/lib/rebase.ts";
+
+const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
+
+test("fields not touched in the form take what is stored now", () => {
+  const now = { ...was, enabled: false, prompt: "File it by year" };
+  assert.deepEqual(rebase(was, { ...was }, now), now);
+  assert.deepEqual(rebase(was, { ...was, name: "My scans" }, now), { ...now, name: "My scans" });
+});
+
+test("what was typed stays, inside the config too, and where both changed the same field", () => {
+  const mine = { ...was, config: { ...was.config, path: "/typed" }, password: "typed" };
+  const now = { ...was, config: { globs: ["*.pdf", "*.png"], path: "/theirs", recursive: true } };
+  assert.deepEqual(rebase(was, mine, now), { ...was, password: "typed", config: { path: "/typed", globs: ["*.pdf", "*.png"], recursive: true } });
+});
+
+test("a field emptied in the form stays empty", () => {
+  assert.equal(rebase({ zoneId: "z", n: 1 }, { zoneId: null, n: 1 }, { zoneId: "z", n: 2 }).zoneId, null);
+});
+
+test("an editor that saves itself takes in a change made elsewhere, and keeps what is typed", async () => {
+  const s = keepInStep(), db = { id: "z", name: "Coder", prompt: "Old", updatedAt: 1 };
+  let form = { name: "Coder", prompt: "Old" };
+  const write = async (p) => { Object.assign(db, p, { updatedAt: db.updatedAt + 1 }); return { ...db }; };
+  const read = () => { const f = s.arrived({ ...db }, () => form); if (f) form = { name: f.name, prompt: f.prompt }; return !!f; };
+  assert.equal(read(), true, "opened");
+  await s.save("z", form, () => assert.fail("nothing to save"));
+  form = { ...form, name: "Coder 2" };
+  await s.save("z", form, write);
+  assert.equal(read(), false, "its own save is not news");
+  Object.assign(db, { prompt: "New", updatedAt: 9 }); // an agent
+  form = { ...form, name: "Coder 3" }; // typed, not saved yet
+  assert.equal(read(), true);
+  assert.deepEqual(form, { name: "Coder 3", prompt: "New" });
+  await s.save("z", form, write);
+  assert.deepEqual([db.name, db.prompt], ["Coder 3", "New"]);
+});
+
+test("a save that failed is tried again, one under way does not hide going back, and another item's last edit goes", async () => {
+  const s = keepInStep(), sent = [];
+  s.arrived({ id: "a", updatedAt: 1, name: "A" }, () => ({ name: "A" }));
+  await assert.rejects(s.save("a", { name: "B" }, async () => { throw new Error("offline"); }));
+  const ok = async (p) => { sent.push(p.name); return { id: "a", updatedAt: 2 + sent.length }; };
+  const first = s.save("a", { name: "B" }, ok), back = s.save("a", { name: "A" }, ok);
+  await Promise.all([first, back]);
+  s.arrived({ id: "b", updatedAt: 1, name: "Bee" }, () => ({ name: "A" }));
+  await s.save("a", { name: "A!" }, ok);
+  assert.deepEqual(sent, ["B", "A", "A!"]);
+});

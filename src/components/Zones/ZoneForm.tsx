@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
+import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -513,11 +514,16 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     setRawOpen(false);
   }, [zone?.id]);
 
-  // Reset form when switching zones (keyed on zone id, not object reference).
+  // Reset form when switching zones (keyed on zone id, not object reference), and take in a change to this one made
+  // elsewhere (an agent, another window), under what is typed here and not saved yet.
+  const [step] = useState(() => keepInStep<ReturnType<typeof buildPayload>>());
+  const shown = useRef<string | undefined>(undefined);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
+    const news = step.arrived(zone, buildPayload);
+    if (zone && !news) return;
     // A new zone not made yet comes back as it was left.
-    const from = zone ?? unmade;
+    const from = news ?? unmade;
     if (from) {
       setName(from.name);
       setProviderId(from.providerId);
@@ -572,8 +578,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
       setIcon(null);
       setAccentColor(null);
     }
-    setOpenGroups({});
-  }, [zone?.id, providers]);
+    if (!zone || shown.current !== zone.id) setOpenGroups({});
+    shown.current = zone?.id;
+  }, [zone?.id, zone?.updatedAt, providers]);
 
   useEffect(() => {
     if (!providerId) return;
@@ -679,7 +686,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
     setSaving(true);
     try {
-      await api.upsertZone(buildPayload());
+      await step.save(zone.id, buildPayload(), api.upsertZone);
       await refreshZones();
       setSaveError(null);
     } catch (e) {

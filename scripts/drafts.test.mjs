@@ -7,7 +7,10 @@ globalThis.localStorage = {
   getItem: (k) => disk.get(k) ?? null, setItem: (k, v) => void disk.set(k, v), removeItem: (k) => void disk.delete(k),
   key: (i) => [...disk.keys()][i] ?? null, get length() { return disk.size; },
 };
-const { draftOf, keepDraft, pruneDrafts } = await import("../src/lib/drafts.ts");
+let heard;
+globalThis.addEventListener = (_, f) => { heard = f; };
+globalThis.removeEventListener = () => { heard = undefined; };
+const { draftOf, keepDraft, pruneDrafts, watchDraft } = await import("../src/lib/drafts.ts");
 const later = () => new Promise((r) => setTimeout(r, 450));
 
 test("a draft is on disk a moment after the last key, and gone the moment it is sent", async () => {
@@ -23,20 +26,63 @@ test("a draft is on disk a moment after the last key, and gone the moment it is 
   assert.equal(disk.has("ui.draft.a"), false, "a save still waiting does not bring back what was sent");
 });
 
+test("another window's typing or sending is read from the disk, not from what this window remembers", async () => {
+  keepDraft("two", "mine");
+  assert.equal(draftOf("two"), "mine", "a box put back at once has the last keys");
+  await later();
+  disk.set("ui.draft.two", JSON.stringify("mine, and more"));
+  assert.equal(draftOf("two"), "mine, and more");
+  disk.delete("ui.draft.two"); // sent there
+  assert.equal(draftOf("two"), "");
+});
+
+test("the same words open in two windows follow each other", () => {
+  let box = "hello";
+  const off = watchDraft("c", (was, now) => { if (box === was) box = now; });
+  heard({ key: "ui.draft.other", oldValue: '"hello"', newValue: null });
+  assert.equal(box, "hello");
+  heard({ key: "ui.draft.c", oldValue: '"hello"', newValue: '"hello you"' });
+  assert.equal(box, "hello you");
+  heard({ key: "ui.draft.c", oldValue: '"hello you"', newValue: null });
+  assert.equal(box, "", "sent there: gone here");
+  box = "words of its own";
+  heard({ key: "ui.draft.c", oldValue: '"x"', newValue: '"xy"' });
+  assert.equal(box, "words of its own");
+  off();
+  assert.equal(heard, undefined);
+});
+
+test("with the storage full, the words stay in this window", async () => {
+  const { setItem } = localStorage;
+  localStorage.setItem = () => { throw new Error("full"); };
+  keepDraft("full", "words");
+  await later();
+  localStorage.setItem = setItem;
+  assert.equal(draftOf("full"), "words");
+  keepDraft("full", "");
+  assert.equal(draftOf("full"), "");
+});
+
 test("a deleted or locked chat keeps no draft; the new-chat screen's stays", async () => {
   for (const id of ["gone", "here", "home"]) keepDraft(id, "words");
   await later();
   keepDraft("gone2", "words"); // still waiting
-  pruneDrafts((id) => id === "here");
+  pruneDrafts((id) => id.startsWith("gone"));
   await later();
   assert.deepEqual([...disk.keys()].sort(), ["ui.draft.here", "ui.draft.home"]);
+});
+
+test("switching computers keeps what was typed in the other one's chats", () => {
+  // The list of chats is the open computer's: one that is not in it was never deleted, only one that was in it before.
+  assert.match(readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8"), /pruneDrafts\(\(id\) => deleted\.has\(id\) \|\| !!lockRoot\(chats, id\)\)/);
 });
 
 test("an editor in Settings with a Save button keeps what was typed when Settings closes", () => {
   const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
   assert.equal(src("Settings/SettingsModal.tsx").match(/\{KEPT\(<SettingsBody/g)?.length, 2); // the dialog and the tab
-  for (const [f, draft] of [["AutomationsTab", "TriggerInput"], ["SchedulesTab", "ScheduleInput"], ["SavedRunsTab", "RunInput"], ["SkillsTab", "SkillSeed"]])
-    assert.match(src(`Settings/tabs/${f}.tsx`), new RegExp(`useKept<${draft} \\| null>`), f);
-  assert.match(src("Settings/tabs/MemoryTab.tsx"), /useKept\("memory\.text"/);
+  for (const [f, draft] of [["AutomationsTab", "TriggerInput"], ["SchedulesTab", "ScheduleInput"], ["SavedRunsTab", "RunInput"]])
+    assert.match(src(`Settings/tabs/${f}.tsx`), new RegExp(`useEditForm<${draft}>`), f);
+  assert.match(src("Settings/tabs/SkillsTab.tsx"), /useKept<SkillSeed \| null>/);
+  assert.match(src("Settings/tabs/MemoryTab.tsx"), /useEditForm<.*>\("memory"\)/);
   assert.match(src("Zones/ZoneForm.tsx"), /useKept<.*>\("zone\.new"/);
 });
