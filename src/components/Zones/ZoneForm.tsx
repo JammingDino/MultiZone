@@ -859,7 +859,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             {/* Only what this model supports, read from the provider where it says (0.24); none, no picker. */}
             {reasoningOptions && (
               <label
-                className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[13px] focus-within:border-[var(--color-accent)] sm:w-56"
+                className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[0.8125rem] focus-within:border-[var(--color-accent)] sm:w-56"
                 title={thinkingProfile ? `${thinkingProfile.family}: ${thinkingProfile.note}` : undefined}
               >
                 <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Reasoning</span>
@@ -887,7 +887,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             anchorRef={modelBtnRef}
             matchAnchorWidth
             zIndex={80}
-            className="w-[340px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
+            className="w-[21.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
           >
             <Field label="Provider">
               <select value={providerId ?? ""} onChange={(e) => setProviderId(e.target.value || null)} className="input">

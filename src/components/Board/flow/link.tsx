@@ -1,6 +1,7 @@
 // Drawing a line from a step's output, by mouse, pen, finger or keys; and the keys the board's flow and the phone's list share.
 import { useEffect, useRef } from "react";
 import { Ban, Link2 } from "lucide-react";
+import { cardScale } from "@/store/app";
 import { into, landing, nameOf, order, outOf, portsOf, spotAfter, spotOf, stepOf, type Port, type Spot } from "./model";
 import { useF, useFlow, type FlowApi } from "./store";
 
@@ -73,7 +74,7 @@ function draw(F: FlowApi) {
   const p = portEl(F, l.from, l.port), t = l.to && l.keys ? nodeEl(F, l.to) : null; if (!p) return;
   const [x1, y1] = mid(p), r = t?.getBoundingClientRect(), x2 = r ? r.left + Math.min(r.width / 2, 60) : hand.x, y2 = r ? r.top + 8 : hand.y, k = Math.max(24, Math.hypot(x2 - x1, y2 - y1) / 3);
   wire.setAttribute("d", !F.board ? `M${x1} ${y1}C${x1} ${y1 + k} ${x2} ${y2 > y1 ? y2 - k : y2} ${x2} ${y2}` : `M${x1} ${y1}C${x1 + k} ${y1} ${x2 > x1 ? x2 - k : x2} ${y2} ${x2} ${y2}`);
-  if (tag) { const w = tag.offsetWidth; tag.style.transform = `translate(${Math.round(Math.max(8, Math.min(innerWidth - w - 8, x2 - w / 2)))}px,${Math.round(Math.max(8, y2 - 52))}px)`; }
+  if (tag) { const k = cardScale(), w = tag.offsetWidth * k; tag.style.transform = `translate(${Math.round(Math.max(8, Math.min(innerWidth - w - 8, x2 - w / 2)))}px,${Math.round(Math.max(8, y2 - 52 * k))}px)${k > 1 ? ` scale(${k})` : ""}`; }
 }
 export function LinkLayer() {
   const F = useF(), link = useFlow((s) => s.link), f = useFlow((s) => s.flow), drop = useFlow((s) => s.drop), adding = useFlow((s) => !!s.adding);

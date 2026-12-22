@@ -265,7 +265,7 @@ export function ResearchSection({ chatId }: { chatId: string }) {
                 {statusOf(r, orphan)}
               </span>
             </button>
-            <div className="mt-0.5 flex items-center gap-2 pl-[18px] text-2xs text-[var(--color-text-muted)]">
+            <div className="mt-0.5 flex items-center gap-2 pl-[1.125rem] text-2xs text-[var(--color-text-muted)]">
               {live(r) && r.parts?.length ? (
                 <span>team of {r.parts.length}</span>
               ) : (
@@ -278,7 +278,7 @@ export function ResearchSection({ chatId }: { chatId: string }) {
               <span className="ml-auto" />
               <StopButton run={r} orphan={orphan} />
             </div>
-            {isOpen && <div className="pl-[18px]"><RunDetail run={r} /></div>}
+            {isOpen && <div className="pl-[1.125rem]"><RunDetail run={r} /></div>}
           </li>
         );
       })}

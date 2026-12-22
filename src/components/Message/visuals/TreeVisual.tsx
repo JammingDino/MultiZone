@@ -84,7 +84,7 @@ function Frame({
         </span>
         <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
-      <div className="max-h-[320px] overflow-auto py-1">{children}</div>
+      <div className="max-h-[20rem] overflow-auto py-1">{children}</div>
       {(truncated || note) && (
         <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {truncated ? "Truncated — more matched than are listed here. " : ""}

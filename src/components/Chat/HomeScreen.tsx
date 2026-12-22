@@ -781,7 +781,7 @@ export function HomeScreen() {
           </div>
         </div>
       )}
-      <div data-mz-column className="w-full max-w-3xl @[87rem]:max-w-[980px]">
+      <div data-mz-column className="w-full max-w-3xl @[87rem]:max-w-[61.25rem]">
         {/* The greeting fades and the composer rises under it, so arriving here —
             on launch, or on coming back from a conversation — is a movement rather
             than a cut. Both are pure decoration and both are dropped under
@@ -791,7 +791,7 @@ export function HomeScreen() {
             everything it pointed at — the composer, the zone chip — is directly
             below it and labelled. */}
         <div className="mz-fade-in mb-6 px-1 @[87rem]:mb-8">
-          <h1 className="text-[27px] font-semibold leading-tight tracking-tight text-[var(--color-text)] narrow:text-2xl @[87rem]:text-[32px]">
+          <h1 className="text-[1.6875rem] font-semibold leading-tight tracking-tight text-[var(--color-text)] narrow:text-2xl @[87rem]:text-[2rem]">
             {startKind === "goal" ? "What should it get done?" : greeting}
           </h1>
         </div>
@@ -869,7 +869,7 @@ export function HomeScreen() {
             rows={2}
             autoFocus
             placeholder={PLACEHOLDER[startKind]}
-            className={`relative block max-h-[40vh] min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none ${tokens.textClass}`}
+            className={`relative block max-h-[40vh] min-h-[3.25rem] w-full resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none ${tokens.textClass}`}
             style={{ scrollbarGutter: "stable" }}
           />
           </div>
@@ -960,7 +960,7 @@ export function HomeScreen() {
                   side="top"
                   align="start"
                   zIndex={30}
-                  className="max-h-72 min-w-[260px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+                  className="max-h-72 min-w-[16.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
                 >
                   <div role="menu" aria-label="Mode">
                       <button
@@ -1160,7 +1160,7 @@ export function HomeScreen() {
                     </>
                   ) : selectedProject ? (
                     <span
-                      className="flex h-[15px] w-[15px] items-center justify-center rounded"
+                      className="flex h-[0.9375rem] w-[0.9375rem] items-center justify-center rounded"
                       style={{ background: selectedProject.accentColor ?? "var(--color-accent)" }}
                     >
                       <SelectedProjectIcon size={10} color="white" />
@@ -1176,7 +1176,7 @@ export function HomeScreen() {
                   side="top"
                   align="center"
                   zIndex={30}
-                  className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+                  className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
                 >
                   <div>
                       <button
@@ -1278,7 +1278,7 @@ export function HomeScreen() {
                   side="top"
                   align="end"
                   zIndex={30}
-                  className="min-w-[160px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+                  className="min-w-[10rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
                 >
                   <div>
                       {tags.map((t) => {
@@ -1413,7 +1413,7 @@ function PerspectivePicker({
         side="top"
         align="center"
         zIndex={30}
-        className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+        className="max-h-72 min-w-[15rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
             <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
@@ -1495,7 +1495,7 @@ function LeaderPicker({
         side="top"
         align="center"
         zIndex={30}
-        className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+        className="max-h-72 min-w-[15rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
             <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
@@ -1580,7 +1580,7 @@ function SubagentPicker({
         side="top"
         align="center"
         zIndex={30}
-        className="max-h-72 min-w-[240px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+        className="max-h-72 min-w-[15rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div>
             <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
@@ -1643,7 +1643,7 @@ function RecentFolders({ onPick }: { onPick: (path: string) => void }) {
         <button key={f} type="button" title={`Give this chat ${f}`} onClick={() => onPick(f)}
           className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-text)]">
           <Folder size={11} className="shrink-0" />
-          <span className="max-w-[160px] truncate">{baseName(f)}</span>
+          <span className="max-w-[10rem] truncate">{baseName(f)}</span>
         </button>
       ))}
     </div>
