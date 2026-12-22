@@ -7,6 +7,7 @@ import { plainError } from "@/lib/errors";
 import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { phoneNow } from "@/lib/mobileLayout";
+import { onPress } from "@/lib/onPress";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
 import { SIDEBAR_ROW } from "./ChatList";
 import { openBoardMenu, whatGoes } from "./BoardOptions";
@@ -105,11 +106,11 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
         return (
           <div key={b.id} data-row-box=""
             className={`${SIDEBAR_ROW} select-none ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}
-            onClick={() => {
+            {...onPress(() => {
               if (editingId === b.id) return;
               openBoard(b.id);
               if (phoneNow()) useApp.getState().setSidebarOpen(false);
-            }}
+            })}
             onContextMenu={(e) => { if (editingId !== b.id) openBoardMenu(e, b.id, () => setEditingId(b.id)); }}>
             <div role={editingId === b.id ? undefined : "button"} tabIndex={-1} data-row="" aria-current={on || undefined}
               onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); setEditingId(b.id); } }}

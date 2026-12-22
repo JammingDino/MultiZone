@@ -14,6 +14,7 @@ import { BoardList, importWorkings, newBoard, newNotebook } from "./BoardList";
 import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
+import { onPress } from "@/lib/onPress";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { setUi, usePersistentSet } from "@/lib/uiState";
 import { resolveBaseModel } from "@/lib/baseZone";
@@ -272,7 +273,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           other — the rail's two buttons in the same order. */}
       <div className="@container grid shrink-0 grid-cols-[1fr_1fr_auto_auto] gap-1.5 p-2 pb-2">
         <button
-          onClick={() => onNewChat()}
+          {...onPress(() => void onNewChat())}
           disabled={!canNewChat}
           className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           title={!canNewChat ? "Set a default model or create a zone first" : "New chat"}
@@ -500,7 +501,7 @@ function ProjectFolderHeader({
     // so "New chat in this project" sits beside it, not in it (5 Dec).
     <div
       data-row-box=""
-      onClick={onToggle}
+      {...onPress(onToggle)}
       onContextMenu={onContextMenu}
       className={`${SIDEBAR_ROW} font-medium text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]`}
     >
@@ -586,7 +587,7 @@ function RailButton({
 }) {
   return (
     <button
-      onClick={onClick}
+      {...onPress(onClick)}
       disabled={disabled}
       title={label}
       className={`flex h-8 coarse:h-10 shrink-0 items-center gap-2 rounded-md text-sm disabled:cursor-not-allowed disabled:opacity-50 ${CHROME_QUIET} ${
