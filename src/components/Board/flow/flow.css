@@ -153,17 +153,16 @@ html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split
 .fe-link[data-no] .fe-tag { border-color: var(--mz-failed); }
 [data-linking] .fe-plus { visibility: hidden; }
 
-/* Further out: a step's words keep their size on screen (as the Grid's cards do), so fewer of them fit, then only its name. */
+/* Further out: a step's words keep their size on screen (as the Grid's cards do), so fewer of them fit; further still, the frame's summary (cardFace.ts drawFar). */
 .fe-node:not([data-open]) .fe-card > :not(.fe-run), .fe-port span { zoom: var(--big); }
-.fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) :is(.fe-what, .fe-badges, .fe-err, .fe-acts, .mz-gc-line) { display: none; }
-.fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-card { padding: 6px 9px !important; }
+.fe-node[data-lv="1"]:not([data-open]) :is(.fe-what, .fe-badges, .fe-err, .fe-acts, .mz-gc-line) { display: none; }
+.fe-node[data-lv="1"]:not([data-open]) .fe-card { padding: 6px 9px !important; }
 .fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .fe-card { padding-right: calc(18px + 26px * var(--big)) !important; }
 .fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .mz-gc-chip { display: none; } /* the way it went is lit */
-.fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-head { flex: 1; min-width: 0; height: auto; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; align-items: center; gap: 5px; }
-.fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12.5px; line-height: 1.2; }
-.fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-tile .mz-gc-chip-w, .fe-layer[data-lv="0"] .fe-plus, .fe-node[data-lv="0"]:not([data-open]) :is(.mz-gc-chip, .fe-ico, .fe-port span) { display: none; }
-.fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-tile .mz-gc-chip { padding: 0 4px; }
-.fe-layer[data-lv="0"] .fe-l { stroke-width: calc(1.5px * var(--iz)) !important; }
+.fe-node[data-lv="1"]:not([data-open]) .fe-head { flex: 1; min-width: 0; height: auto; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; align-items: center; gap: 5px; }
+.fe-node[data-lv="1"]:not([data-open]) .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12.5px; line-height: 1.2; }
+.fe-node[data-lv="1"]:not([data-open]) .fe-tile .mz-gc-chip-w { display: none; }
+.fe-node[data-lv="1"]:not([data-open]) .fe-tile .mz-gc-chip { padding: 0 4px; }
 
 /* ── Open: changed where it sits ── */
 .fe-body { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; cursor: default; }
@@ -284,9 +283,6 @@ html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split
 .fe-layer :is(.fe-node, .fe-plus) { pointer-events: auto; touch-action: none; }
 .fe-node[data-open] :is(.fe-said, .fe-source, .fe-review) { touch-action: pan-y; }
 .fe-node[data-open] .fe-card { cursor: default; }
-/* Too far out for words: the steps, their colours and the lines between them. */
-.fe-node[data-lv="far"]:not([data-open]) .fe-card > *, .fe-layer[data-lv="far"] :is(.fe-plus, .fe-port) { display: none; }
-.fe-layer[data-lv="far"] .fe-l { stroke-width: calc(1.25px * var(--iz)) !important; }
 /* A narrow frame on screen: what is used most stays. */
 @container (max-width: 700px) { .fe-sets { display: none; } }
 @container (max-width: 560px) { .fe-bar .fe-tool[title^="Add"] { font-size: 0; gap: 0; } .fe-flowname { max-width: 14ch; } }
@@ -382,7 +378,7 @@ html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .f
 [data-cards="colour"] .fe-lines g[data-k="done"] .fe-l { stroke: var(--color-accent); stroke-width: 3px; }
 [data-cards="colour"] .fe { --color-text-muted: color-mix(in srgb, var(--color-text) 80%, var(--color-panel)); } /* quiet words on coloured paper */
 [data-cards="colour"] .mz-auto[data-grown] { background: color-mix(in srgb, var(--color-accent) 11%, var(--color-bg)); }
-[data-cards="colour"] .mz-auto > .mz-goal-head:not([data-lv="0"]) { --on: var(--color-text); background: color-mix(in srgb, var(--color-accent) 20%, var(--color-panel)); } /* further out: the same band */
+[data-cards="colour"] .mz-auto > .mz-goal-head { --on: var(--color-text); background: color-mix(in srgb, var(--color-accent) 20%, var(--color-panel)); } /* further out: the same band */
 [data-cards="colour"] .fe-bar { --band: color-mix(in srgb, var(--color-accent) 20%, var(--color-panel)); background: var(--band); box-shadow: 0 0 0 3px var(--band); border-radius: 8px; border-color: transparent; }
 [data-cards="colour"] .fe [role="switch"][aria-checked="false"] { background: color-mix(in srgb, var(--color-text) 36%, transparent); }
 /* The Steps view's rows, the same four ways */

@@ -104,7 +104,7 @@ function Canvas({ host }: { host: FlowHost }) {
 
   // After a zoom the steps are laid out for the new size two a frame, as the Grid's cards are.
   useLayoutEffect(() => {
-    const l = root.current!, lv = z < 0.2 ? "far" : z < 0.36 ? "0" : z < 0.8 ? "1" : "2", big = String(Math.max(1, 1 / z));
+    const l = root.current!, lv = z < 0.8 ? "1" : "2", big = String(Math.max(1, 1 / z));
     const todo = [...l.querySelectorAll<HTMLElement>("[data-node]")].filter((e) => e.dataset.lv !== lv || e.style.getPropertyValue("--big") !== big); let raf = 0;
     const next = () => { for (const e of todo.splice(-2)) { e.dataset.lv = lv; e.style.setProperty("--big", big); } if (todo.length) raf = requestAnimationFrame(next); else { l.dataset.lv = lv; l.style.setProperty("--iz", String(1 / z)); } };
     next(); return () => cancelAnimationFrame(raf);

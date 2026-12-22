@@ -529,6 +529,15 @@ export function fitView(items: BoardItem[], w: number, h: number, margin = 40, c
   return { z, x: (w - (b[2] - b[0]) * z) / 2 - b[0] * z, y: (h - (b[3] - b[1]) * z) / 2 - b[1] * z };
 }
 
+/** How far the bars and panels over a board reach in from its edges, in px. */
+export interface Clear { l: number; t: number; r: number; b: number }
+/** The view that shows all of `items` in what the bars leave free of a `w` by `h` board. */
+export function fitClear(items: BoardItem[], w: number, h: number, c: Clear, margin = 24, cap = 1): View {
+  if (w - c.l - c.r <= margin * 2 + 60 || h - c.t - c.b <= margin * 2 + 60) return fitView(items, w, h, Math.min(margin, 24), cap); // nothing left between them
+  const v = fitView(items, w - c.l - c.r, h - c.t - c.b, margin, cap);
+  return { ...v, x: v.x + c.l, y: v.y + c.t };
+}
+
 const one = (s: string) => s.replace(/\n/g, " / ");
 
 /** What the words and shapes on a board say, as lines: for a chat that gets the picture too. Strokes are only counted. */

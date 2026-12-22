@@ -1581,7 +1581,6 @@ html.glass .mz-splash-tile {
 .mz-gc-chip-i, .mz-gc-dots { display: inline-flex; align-items: center; flex-shrink: 0; }
 .mz-gc-chip-dot { width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
 .mz-gc-when { margin-left: auto; flex-shrink: 0; font-size: 10.5px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.mz-gc[data-slim="1"] .mz-gc-when { display: none; } /* narrow: the state in full before the time */
 .mz-gc-line { flex-shrink: 0; margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--gc-word); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .mz-gc-line:empty { display: none; }
 /* What says a card is alive: a run of light along the foot of a working one, its chip's dots, and a ring that breathes a few
@@ -1649,31 +1648,11 @@ html.glass .mz-splash-tile {
 .mz-gc-btn:disabled { opacity: .5; }
 .mz-gc-btn:focus-visible, .mz-gc-open:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 @media (pointer: coarse) { .mz-gc-btn { min-height: 44px; padding: 6px 14px; } .mz-gc-open { width: 44px; height: 44px; margin: -10px -10px -10px -4px; } }
-/* Small on screen: its name, in two lines where there is room, and its state; then a line of what it is doing. */
-.mz-gc[data-lv="0"] { padding: 4px 7px; justify-content: center; }
-.mz-gc-chat[data-lv="0"] > :not(.mz-gc-head, .mz-gc-say, .mz-gc-run), .mz-gc[data-lv="0"] :is(.mz-gc-open, .mz-gc-dot, .mz-gc-when) { display: none; }
-.mz-gc[data-lv="0"] .mz-gc-head { min-height: 0; }
-.mz-gc[data-lv="0"] .mz-gc-say { margin-top: 3px; }
-.mz-gc[data-lv="0"] .mz-gc-chip { height: 15px; padding: 0 5px 0 4px; gap: 3px; font-size: 10px; }
-.mz-gc[data-lv="0"] .mz-gc-title { font-size: 11.5px; line-height: 1.2; }
-.mz-gc-chat[data-lv="0"][data-room="2"] .mz-gc-title, .mz-gc-chat[data-lv="1"] .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.mz-gc-chat[data-lv="1"] .mz-gc-head { align-items: flex-start; }
-/* Wide but low (a finished sub-agent's card further out): its name and state in one line, not cut in two. */
-.mz-gc-chat[data-lv="1"]:not([data-room="2"]) { flex-direction: row; align-items: center; gap: 6px; padding: 0 8px; }
-.mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-head { flex: 1; min-width: 0; align-items: center; }
-.mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-title { display: block; white-space: nowrap; }
-.mz-gc-chat[data-lv="1"]:not([data-room="2"]) .mz-gc-say { margin: 0; }
-.mz-gc-chat[data-lv="1"]:not([data-room="2"]) :is(.mz-gc-dot, .mz-gc-when, .mz-gc-open, .mz-gc-line, .mz-gc-meta, .mz-gc-body, .mz-gc-ask) { display: none; }
-.mz-gc-chat[data-lv="1"] .mz-gc-dot { margin-top: 5px; }
-.mz-gc-chat[data-lv="0"][data-room="0"] { padding: 0; align-items: center; }
-.mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-head { display: none; }
-/* Too narrow for its word: the mark stands alone and the word stays for a screen reader, never half of it. */
-.mz-gc-chat:is([data-room="0"], [data-tight="1"]) .mz-gc-chip-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.mz-gc-chat[data-tight="1"] .mz-gc-chip { padding: 0 4px; }
-.mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-say { margin: 0; }
-.mz-gc-chat[data-lv="0"][data-room="0"] .mz-gc-chip { padding: 0 4px; }
-.mz-gc[data-lv="1"] .mz-gc-body { position: relative; gap: 2px; font-size: 12px; }
-.mz-gc[data-lv="1"] .mz-gc-body::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 16px; background: linear-gradient(var(--gc-fill) 25%, transparent); } /* a line cut by the top fades out */
+/* Smaller: its name in up to two lines, its state, and whole lines of its last words: what does not fit goes to a column out of sight. */
+.mz-gc-chat[data-lv="0"] > :not(.mz-far, .mz-gc-run) { display: none; }
+.mz-gc-chat[data-lv="1"] .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.mz-gc-chat[data-lv="1"] .mz-gc-head { align-items: flex-start; } .mz-gc-chat[data-lv="1"] .mz-gc-dot { margin-top: 5px; }
+.mz-gc[data-lv="1"] .mz-gc-body { display: block; columns: 1; column-fill: auto; font-size: 12px; } .mz-gc[data-lv="1"] .mz-gc-body > * { margin-bottom: 2px; }
 .mz-gc[data-lv="1"] :is(.mz-gc-code:not(:last-child), .mz-gc-you) { display: none; }
 .mz-gc[data-lv="1"] .mz-gc-code { max-height: 5.6em; font-size: 11px; }
 .mz-gc-count {
@@ -1693,7 +1672,7 @@ html.glass .mz-splash-tile {
    goes into them on a tap. Its ink (drawn again above, faint) shows the chat is what you are using. */
 /* A goal's card: whose it is, its tries and spend. A finished sub-agent is a small grey card: its name and a tick. */
 .mz-gc-meta { font-size: 11.5px; color: var(--gc-word); opacity: .78; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.mz-gc-meta:empty, .mz-gc[data-lv="0"] .mz-gc-meta { display: none; }
+.mz-gc-meta:empty { display: none; }
 /* Step 7: widgets, and the other cards that are not chats, in the look picked in Appearance (html[data-cards], ThemePrefs.gridCards):
    Chat, like a chat card; Glance, one big thing and no outline; Ledger, thin lines and columns; Colour, filled with the theme's
    colour. Grounds and words come from lib/gridTheme.ts lookCss (--gl-…), readable on each other in every theme. Sizes are on
@@ -1772,14 +1751,46 @@ html.glass .mz-splash-tile {
 .mz-wg-pick { flex: 1 1 0; padding: 0 4px; text-overflow: ellipsis; }
 .mz-wg-pick option { color: initial; background: initial; }
 .mz-wg-q:focus, .mz-wg-pick:focus-visible, .mz-wg-chip:focus-visible { border-color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent); }
-/* Smaller, then far out: its name, in two lines where there is room. */
+/* Smaller. Far out: the summary (.mz-far). */
 .mz-wg[data-lv="1"] .mz-wg-big { font-size: 22px; } .mz-wg[data-lv="1"] .mz-wg-split { display: none; }
-.mz-wg[data-lv="0"] { justify-content: center; }
-.mz-wg[data-lv="0"] .mz-wg-list { display: none; }
-.mz-wg[data-lv="0"] > .mz-gc-head { gap: 4px; height: 100%; padding: 4px 8px; border: 0; } .mz-wg[data-lv="0"] .mz-wg-count { flex: 0 0 auto; }
-.mz-wg[data-lv="0"] .mz-gc-title { font-size: 12px; min-width: min-content; }
-.mz-wg[data-lv="0"] .mz-gc-title, .mz-wn[data-lv="0"] .mz-gc-title { white-space: normal; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; }
-.mz-wg[data-lv="0"] .mz-wg-icon, .mz-wg[data-lv="0"]:not([data-kind="needs"]) .mz-wg-count { display: none; }
+
+/* Far out: what each thing on the board says once it is too small to read as it is (cardFace.ts drawFar), one page for every
+   kind. Its sizes come with it (gridCards.ts farPlan), for its room on screen: --ft its name, --fb its number, --fs the rest. */
+.mz-far {
+  --on: var(--gl-text); --mute: var(--gl-mute); --ground: var(--gl-card);
+  position: absolute; inset: 0; z-index: 1; box-sizing: border-box; overflow: hidden; border-radius: inherit; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: space-between; gap: var(--fgap); padding: var(--fpad) max(var(--fpad), 7px);
+  background: var(--ground); color: var(--on); font: var(--fs)/1.4 var(--font-family, "Inter", system-ui, sans-serif); text-align: left;
+}
+.mz-gc-run, .mz-gc-chat::after { z-index: 2; }
+:is([data-cards="chat"] *, .mz-gc-chat) > .mz-far { --on: var(--gc-text); --mute: color-mix(in srgb, var(--gc-text) 80%, var(--gc-fill)); --ground: var(--gc-fill); }
+.mz-far-top, .mz-far-foot { display: flex; flex-direction: column; gap: var(--fgap); min-width: 0; } .mz-far-foot:empty { display: none; }
+.mz-far[data-lines="0"] { justify-content: center; }
+.mz-far-top > .mz-gc-chip { align-self: flex-start; box-sizing: border-box; max-width: 100%; height: 1.5em; padding: 0 .55em 0 .45em; font-size: var(--fs); }
+.mz-far[data-word="beside"] .mz-far-top, .mz-far[data-word="mark"] .mz-far-top { flex-direction: row; align-items: flex-start; justify-content: space-between; } .mz-far[data-word="mark"][data-lines="0"] .mz-far-top { justify-content: center; } .mz-far[data-word="beside"] .mz-gc-chip { flex-shrink: 0; }
+:is(.mz-far-row, .mz-far[data-word="mark"] .mz-far-top) > .mz-gc-chip { flex-shrink: 0; width: 1.35em; height: 1.35em; padding: 0; justify-content: center; border-radius: 99px; font-size: inherit; }
+:is(.mz-far-row, .mz-far[data-word="mark"] .mz-far-top) > .mz-gc-chip .mz-gc-chip-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.mz-far-i { display: inline-flex; flex-shrink: 0; color: var(--gc-word); } .mz-far-i svg { width: 1.05em; height: 1.05em; }
+.mz-far-dot { display: inline-block; width: .55em; height: .55em; border-radius: 99px; margin-right: .45em; vertical-align: .1em; }
+.mz-far-name { min-width: 0; font-size: var(--ft); line-height: 1.22; font-weight: 650; letter-spacing: -.012em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
+.mz-far[data-lines="2"] .mz-far-name { -webkit-line-clamp: 2; overflow-wrap: break-word; } .mz-far-name > .mz-far-i { vertical-align: -.16em; margin-right: .35em; }
+.mz-far-big { font-size: var(--fb); line-height: 1.05; font-weight: 650; letter-spacing: -.03em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mz-far-big small { font-size: max(12px, .45em); font-weight: 500; letter-spacing: 0; color: var(--mute); }
+.mz-far[data-first="1"] .mz-far-name { font-weight: 550; color: var(--mute); }
+.mz-far .mz-wg-steps { margin: 0; } .mz-far :is(.mz-far-now, .mz-far-sub) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-far-sub { color: var(--mute); }
+.mz-far .mz-goal-look { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs); line-height: 1.5; }
+.mz-far-rows { display: grid; grid-auto-flow: column; column-gap: 1.2em; min-width: 0; }
+.mz-far-row { display: flex; align-items: center; gap: .5em; min-width: 0; height: 1.7em; } .mz-far-row > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.mz-far-row:is([data-tone="idle"], .more) { color: var(--mute); }
+.mz-auto[data-far] .mz-auto-body { visibility: hidden; transition: visibility 0s .16s; }
+[data-cards="glance"] .mz-far:has(> .mz-far-foot > .mz-far-big) > .mz-far-foot { order: -1; }
+[data-cards="glance"] .mz-far .mz-wg-steps i { height: 9px; }
+[data-cards="ledger"] .mz-far .mz-gc-chip { border-radius: 3px; } [data-cards="ledger"] .mz-far-name { font-weight: 600; } [data-cards="ledger"] .mz-far-row { border-top: 1px solid var(--rule); } [data-cards="ledger"] .mz-far:not([data-first="1"]) .mz-far-top { border-bottom: 1px solid var(--rule); padding-bottom: var(--fgap); } [data-cards="ledger"] .mz-far:not([data-first="1"]):has(> .mz-far-foot:empty) .mz-far-top { border: 0; padding: 0; }
+[data-cards="colour"] .mz-far-i { color: var(--color-accent-ink); }
+[data-cards="colour"] .mz-goal > .mz-far { padding-top: 0; } [data-cards="colour"] .mz-goal > .mz-far > .mz-far-top { --on: var(--gl-on-solid); margin: 0 calc(var(--fpad) * -1); padding: var(--fpad); background: var(--gl-solid); color: var(--on); }
+[data-cards="colour"] .mz-goal > .mz-far > .mz-far-top :is(.mz-far-i, .mz-gc-chip) { color: inherit; background: none; } [data-cards="colour"] .mz-goal > .mz-far > .mz-far-top .mz-gc-chip { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
+[data-cards="colour"] .mz-wg:is([data-kind="spend"], [data-tone="needs"]) .mz-far { --on: var(--gl-on-solid); --mute: var(--on); --ground: var(--gl-solid); } [data-cards="colour"] .mz-wg[data-tone="needs"] .mz-far { --on: var(--gl-on-needs); --ground: var(--gl-needs); } [data-cards="colour"] .mz-wg:is([data-kind="spend"], [data-tone="needs"]) .mz-far-i { color: inherit; }
 
 /* Glance */
 [data-cards="glance"] :is(.mz-wg, .mz-wn, .mz-rc, .mz-gc-live[data-tab]) { border: 0; box-shadow: var(--gc-lift), inset 0 0 0 1px color-mix(in srgb, var(--color-text) 5%, transparent); }
@@ -1804,8 +1815,6 @@ html.glass .mz-splash-tile {
 [data-cards="glance"] .mz-wg-steps { gap: 0; border-radius: 99px; overflow: hidden; margin: 14px 0 8px; } [data-cards="glance"] .mz-wg-steps i { height: 12px; border-radius: 0; }
 [data-cards="glance"] .mz-wg[data-lv="2"] .mz-wg-facts { display: flex; justify-content: space-between; gap: 10px; margin: 4px 0; } [data-cards="glance"] .mz-wg[data-lv="2"] .mz-wg-facts > div { width: auto; flex-direction: column-reverse; align-items: flex-start; height: auto; font-size: 12px; color: var(--mute); white-space: nowrap; }
 [data-cards="glance"] .mz-wg[data-lv="2"] .mz-wg-facts b { font-size: 34px; line-height: 1.1; font-weight: 650; letter-spacing: -.03em; } [data-cards="glance"] .mz-wg-facts b:not([data-tone]) { color: var(--on); }
-[data-cards="glance"] .mz-wg[data-lv="0"] > .mz-gc-head { flex-direction: column-reverse; justify-content: center; gap: 2px; padding: 4px 8px; } [data-cards="glance"] .mz-wg[data-lv="0"] .mz-wg-count { display: block; flex: 0 0 auto; font-size: min(24px, 24cqw); } [data-cards="glance"] .mz-wg[data-lv="0"] .mz-wg-count:empty { display: none; }
-[data-cards="glance"] .mz-wg[data-lv="0"] .mz-gc-title { flex: 0 0 auto; max-width: 100%; min-width: 0; text-align: center; line-height: 1.3; -webkit-line-clamp: 1; } [data-cards="glance"] .mz-wg[data-lv="0"][data-kind="goals-week"] .mz-gc-title { -webkit-line-clamp: 2; }
 
 /* Ledger */
 [data-cards="ledger"] :is(.mz-wg, .mz-wn, .mz-rc, .mz-gc-live[data-tab]) { border: 1px solid var(--rule); box-shadow: none; } [data-cards="ledger"] :is(.mz-wg, .mz-rc)[data-tone="needs"] { border-color: var(--gc-edge); }
@@ -1842,7 +1851,7 @@ html.glass .mz-splash-tile {
 
 /* A finger */
 @media (pointer: coarse) {
-  .mz-wg > .mz-gc-head { height: 44px; } [data-cards] .mz-wg > .mz-gc-head { height: 44px; } [data-cards="glance"] .mz-wg > .mz-gc-head { height: 62px; padding: 10px 10px 8px 18px; } [data-cards] .mz-wg[data-lv="0"] > .mz-gc-head { height: 100%; }
+  .mz-wg > .mz-gc-head { height: 44px; } [data-cards] .mz-wg > .mz-gc-head { height: 44px; } [data-cards="glance"] .mz-wg > .mz-gc-head { height: 62px; padding: 10px 10px 8px 18px; }
   .mz-gc-funnel, .mz-wg > .mz-gc-head > .mz-gc-open { width: 44px; height: 44px; margin-right: -8px !important; }
   .mz-wg-filter { padding-top: 4px; } .mz-wg-chip, .mz-wg-q, .mz-wg-pick, [data-cards="ledger"] .mz-wg-chip { height: 44px; } .mz-wg-chip { min-width: 44px; padding: 0 12px; } [data-cards="ledger"] .mz-wg-picks { height: 52px; } [data-cards="ledger"] .mz-wg-states { height: 48px; } [data-cards="ledger"] .mz-wg-chip { height: 47px; }
   [data-cards] .mz-wg .mz-gc-btn { min-height: 44px; }
@@ -1868,10 +1877,6 @@ html.glass .mz-splash-tile {
 .mz-wn[data-small] > .mz-gc-head { height: 22px !important; min-height: 0; padding: 0 8px; }
 .mz-wn[data-small] .mz-gc-title { font-size: 11px; }
 .mz-wn[data-small] :is(.mz-wn-sub, .mz-gc-open) { display: none; }
-.mz-wn[data-lv="0"] > .mz-gc-head { height: 100% !important; border-bottom: 0; padding: 0 8px; justify-content: center; }
-.mz-wn[data-lv="0"] :is(.mz-wn-sub, .mz-gc-open, .mz-wg-icon) { display: none; }
-.mz-wn[data-lv="0"] .mz-gc-title { flex: 0 1 auto; font-size: 12px; }
-.mz-wn[data-lv="0"] .mz-wn-pic { display: none; }
 @media (pointer: coarse) { .mz-wn > .mz-gc-head, [data-cards] :is(.mz-wn > .mz-gc-head, .mz-gc-live[data-tab] > .mz-gc-live-head) { height: 44px; } }
 /* Drawn once out of sight for its first picture: laid out (for its scroll places), never seen. */
 .mz-gc-live[data-shown][data-snap="1"] { visibility: hidden; content-visibility: visible; pointer-events: none; }
@@ -1888,7 +1893,7 @@ html.glass .mz-splash-tile {
 .mz-goal {
   --goal-ink: var(--paper-ink, var(--color-text)); /* --goal-lit, --goal-amber: the theme's working and needs colours (lib/gridTheme.ts) */
   --on: var(--goal-ink); --mute: color-mix(in srgb, var(--goal-ink) 74%, transparent); --rule: color-mix(in srgb, var(--goal-ink) 17%, transparent); --edge: var(--gc-edge); --k: 1; /* --k: how far in the view is, for the line and its end */
-  position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; contain: size layout style; /* not paint: the far-out title sits above the box */ will-change: transform;
+  position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; contain: size layout style; will-change: transform;
   font-family: var(--font-family, "Inter", system-ui, sans-serif); color: var(--goal-ink);
 }
 /* Its edge, over the ground the canvas paints (paint.ts paintGoal). */
@@ -1915,15 +1920,13 @@ html.glass .mz-splash-tile {
   position: absolute; left: 0; right: 0; top: 0; box-sizing: border-box; display: flex; align-items: center; gap: .6em;
   padding: 0 8px 0 1em; white-space: nowrap; overflow: hidden; border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0;
 }
-[data-cards="chat"] .mz-goal-head:not([data-lv="0"]) { --on: var(--gc-text); --mute: color-mix(in srgb, var(--gc-text) 80%, var(--gc-fill)); color: var(--on); background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
-[data-cards="ledger"] .mz-goal-head:not([data-lv="0"]) { border-bottom: 1px solid var(--rule); }
-[data-cards="colour"] .mz-goal-head:not([data-lv="0"]) { --on: var(--gl-on-solid); --mute: var(--gl-on-solid); color: var(--on); background: var(--gl-solid); }
+[data-cards="chat"] .mz-goal-head { --on: var(--gc-text); --mute: color-mix(in srgb, var(--gc-text) 80%, var(--gc-fill)); color: var(--on); background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
+[data-cards="ledger"] .mz-goal-head { border-bottom: 1px solid var(--rule); }
+[data-cards="colour"] .mz-goal-head { --on: var(--gl-on-solid); --mute: var(--gl-on-solid); color: var(--on); background: var(--gl-solid); }
 [data-cards="glance"] .mz-goal-head { padding: 0 12px 0 .95em; }
-/* Far out the band is too thin to read: the title sits on top of the frame instead, like a frame's label. */
-.mz-goal-head[data-lv="0"] { height: auto !important; transform: translateY(-100%); padding: 0 0 4px; border-radius: 0; }
-.mz-goal-head:is([data-lv="0"], [data-lv="1"]) :is(.mz-goal-chip, .mz-goal-meta, .mz-goal-facts, .mz-goal-open) { display: none; } .mz-goal-head[data-lv="0"] .mz-goal-far { display: none; }
+.mz-goal-head[data-lv="1"] :is(.mz-goal-chip, .mz-goal-meta, .mz-goal-facts, .mz-goal-open) { display: none; }
 .mz-goal-flag { display: inline-flex; color: var(--goal-lit); flex-shrink: 0; } .mz-goal[data-tone="needs"] .mz-goal-flag { color: var(--goal-amber); }
-[data-cards="glance"] .mz-goal-head:not([data-lv="0"]) .mz-goal-flag { display: none; } [data-cards="ledger"] .mz-goal:not([data-tone="needs"]) .mz-goal-flag { color: var(--mute); } [data-cards="colour"] .mz-goal-head:not([data-lv="0"]) .mz-goal-flag { color: inherit; }
+[data-cards="glance"] .mz-goal-head .mz-goal-flag { display: none; } [data-cards="ledger"] .mz-goal:not([data-tone="needs"]) .mz-goal-flag { color: var(--mute); } [data-cards="colour"] .mz-goal-head .mz-goal-flag { color: inherit; }
 .mz-goal-title { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; font-weight: 600; letter-spacing: -0.01em; } [data-cards="glance"] .mz-goal-title { font-weight: 650; letter-spacing: -.015em; }
 .mz-goal-chip { flex-shrink: 0; margin-left: auto; font-size: 11px; } .mz-goal-chip + .mz-goal-meta { flex-shrink: 1; }
 /* At any zoom; by touch a tap on the frame opens its list. */
@@ -2020,9 +2023,8 @@ html.glass .mz-splash-tile {
 .mz-gc-start-row { display: flex; justify-content: flex-end; gap: 6px; }
 .mz-gc-start-hint { margin-top: -2px; font-size: 11.5px; color: var(--color-text-muted); }
 .mz-gc-start-with { font-size: 12px; color: var(--color-accent); overflow-wrap: anywhere; } /* Ask: what goes with the first message */
-/* A phone: the board's chats in a list of their own, under a corner that does not cover undo and redo. */
-.mz-gc-corner { top: auto; bottom: calc(var(--cell, 28px) * 2 + 40px + 56px); left: 10px; right: auto; transform: none; height: 44px; padding: 0 16px; font-size: 14px; } /* over the hop bar, clear of the zoom pad on the right */
-@media (min-width: 641px) { .mz-gc-corner { bottom: calc(var(--cell, 28px) * 2 + 40px); } } /* a narrow pane on a computer has no hop bar */
+/* The board's things in a list of their own: over the phone's bar, or, in a narrow pane on a computer, over a corner that opens it. */
+.mz-gc-corner { top: auto; bottom: calc(var(--cell, 28px) * 2 + 40px); left: 10px; right: auto; transform: none; height: 44px; padding: 0 16px; font-size: 14px; }
 .mz-gc-list {
   position: absolute; z-index: 30; right: 8px; left: 8px; bottom: calc(var(--cell, 28px) * 2 + 40px + 108px); max-height: 55%; overflow-y: auto;
   padding: 6px; border-radius: 14px; background: var(--color-panel); box-shadow: var(--ink-lift);
@@ -2035,6 +2037,28 @@ html.glass .mz-splash-tile {
 .mz-gc-row[data-state="working"] .mz-gc-dot { background: var(--mz-working, var(--color-accent)); }
 .mz-gc-row-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-gc-row-word { flex-shrink: 0; font-size: 12px; color: var(--color-text-muted); }
+
+/* A bar's More: what it has no room for, by name (BoardMore.tsx). */
+.mz-more { position: absolute; left: 0; top: calc(100% + 8px); z-index: 40; width: max-content; min-width: 210px; max-height: 60vh; overflow-y: auto; padding: 6px; border-radius: 14px; }
+.mz-more[data-up] { top: auto; bottom: calc(100% + 8px); }
+.mz-board-bar .mz-more button { display: flex; justify-content: flex-start; gap: 10px; width: 100%; height: 34px; padding: 0 10px; border-radius: 9px; font-size: 13px; color: var(--color-text); }
+.mz-more button > svg { color: var(--color-text-muted); } .mz-more button > kbd { margin-left: auto; padding-left: 20px; font: 12px var(--font-family, system-ui, sans-serif); color: var(--color-text-muted); }
+.mz-more button[aria-checked="true"], .mz-more button[aria-checked="true"] > svg { color: var(--color-accent-ink); }
+.mz-more button:is(:hover, :focus-visible) { background: var(--color-panel-hover); outline: none; }
+/* A phone's one bar, and the sheet behind its More. */
+.mz-ph { display: flex; align-items: center; gap: 2px; width: 100%; max-width: 480px; height: 56px; padding: 0 6px; border-radius: 99px; }
+.mz-ph > button, .mz-ph-hop > button { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; height: 44px; border-radius: 99px; font-size: 13.5px; font-weight: 600; color: var(--color-text); }
+.mz-ph button:active { background: var(--color-panel-hover); } .mz-ph > button:disabled { opacity: .4; } .mz-ph > button[aria-expanded="true"] { background: var(--color-panel-hover); }
+.mz-ph-hop { flex: 1; min-width: 0; display: flex; align-items: center; } .mz-ph-hop > button { min-width: 40px; }
+.mz-ph .mz-ph-name { flex: 1; min-width: 0; flex-direction: column; gap: 0; line-height: 1.25; border-radius: 12px; }
+.mz-ph-name b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .mz-ph-name i { display: inline-flex; align-items: center; gap: 2px; font-style: normal; font-weight: 500; font-size: 12px; white-space: nowrap; color: var(--color-text-muted); } .mz-ph-name i[data-needs] { color: var(--mz-needs-word, #f0b45a); font-weight: 600; }
+.mz-ph .mz-ph-wide { flex: 1; } .mz-ph .mz-ph-done { padding: 0 14px 0 10px; color: var(--color-on-accent); background: var(--color-accent-fill); } .mz-ph .mz-ph-add { background: var(--color-panel-hover); }
+.mz-ph-sheet { position: absolute; z-index: 35; left: 8px; right: 8px; bottom: 8px; max-width: 480px; margin: 0 auto; max-height: calc(100% - 60px); overflow-y: auto; overscroll-behavior: contain; padding: 10px; border-radius: 22px; display: flex; flex-direction: column; gap: 10px; }
+.mz-ph-zoom { display: flex; gap: 6px; } .mz-ph-zoom button { flex: 1; min-width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 12px; background: var(--color-panel-hover); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; } .mz-ph-zoom button:last-child { flex: 0 0 44px; background: none; color: var(--color-text-muted); }
+.mz-ph-pages { display: flex; justify-content: center; }
+.mz-ph-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 4px; padding-top: 10px; border-top: 1px solid var(--color-border); }
+.mz-ph-grid button { min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 6px 4px; border-radius: 12px; font-size: 12.5px; line-height: 1.2; text-align: center; color: var(--color-text); }
+.mz-ph-grid button > svg { color: var(--color-text-muted); } .mz-ph-grid button[aria-pressed="true"], .mz-ph-grid button[aria-pressed="true"] > svg { color: var(--color-accent-ink); } .mz-ph-grid button:active { background: var(--color-panel-hover); } .mz-ph-grid button:disabled { opacity: .4; }
 
 /* Every bar on a board (top, zoom, pages, presenting) is a row of one cell:
    the same height, icon and middle line, with a mouse or a finger. BoardTab
@@ -2841,20 +2865,11 @@ html.light [data-board-tab] {
 }
 
 /* A phone: the hop bar (the board one thing at a time), and the screens over the board (a goal's list, an approval). */
-.mz-pb { position: absolute; z-index: 20; left: 10px; right: 84px; bottom: calc(var(--cell, 28px) * 2 + 40px); height: 48px; display: flex; align-items: center; gap: 2px; padding: 0 4px; border-radius: 99px; background: var(--color-panel); box-shadow: var(--ink-lift); }
-.mz-pb button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; height: 44px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--color-text); }
-.mz-pb button:active { background: var(--color-panel-hover); }
-.mz-pb .mz-pb-all { padding: 0 12px 0 10px; color: var(--color-accent); }
-.mz-pb-name { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
-.mz-pb-name b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
-.mz-pb-name i { font-style: normal; font-size: 12px; color: var(--color-text-muted); }
 /* On a phone the small second lines of Grid cards, widgets and lists read at 12 px, not 11.5 or 10.5. */
 @media (pointer: coarse) {
   :is(.mz-gc-meta, .mz-goal-ww, .mz-gc-list-h, .mz-gc-start-hint) { font-size: 12px; }
   /* A card's name and state, a goal's or automation's band, however far out. */
-  :is(.mz-gc-chip, .mz-gc-when, .mz-gc-line, .mz-goal-n), .mz-gc[data-lv="0"] :is(.mz-gc-title, .mz-gc-chip) { font-size: 12px; }
-  .mz-gc[data-lv="0"] .mz-gc-chip { height: 17px; }
-  .mz-gc[data-lv="0"] .mz-gc-say { margin-top: 2px; }
+  :is(.mz-gc-chip, .mz-gc-when, .mz-gc-line, .mz-goal-n) { font-size: 12px; }
   :is(.mz-goal-chip, .mz-goal-look) { font-size: 12px; } .mz-goal-look { pointer-events: none; }
   .mz-wg-askt { position: relative; } .mz-wg-askt::after { content: ""; position: absolute; inset: -5px 0; } /* a finger's reach, past what shows */
 }

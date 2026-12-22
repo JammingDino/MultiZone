@@ -1,5 +1,5 @@
 import type { BoardChat, BoardItem, BoardWidget, Message, UsageDay, WidgetFilter } from "./types";
-import { bounds, type View } from "./board.ts";
+import { bounds, type Clear, type View } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
@@ -8,9 +8,48 @@ import { bounds, type View } from "./board.ts";
 export type CardState = "needs" | "working" | "done" | "idle" | "gone" | "locked" | "private" | "finished" | "failed";
 
 export const CARD_RADIUS = 12;
-/** What a card shows by its size on screen (never by the zoom number): name and state; then what it is doing and its last
+/** What a card shows by its size on screen (never by the zoom number): its summary (farPlan); then its name, state, what it is doing and its last
  * words; then the chat itself, drawn as in its tab, once there is room to read it. */
-export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (screenW < 120 ? 0 : screenW < 280 || screenH < 150 ? 1 : 2);
+export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (screenW < 200 || screenH < 120 ? 0 : screenW < 280 || screenH < 150 ? 1 : 2);
+/** A goal's or automation's frame shows its summary (farPlan) while one of its cards, `cardW` wide on the board, is too narrow on screen for its name (one narrow on the board too, till it is as big as it gets). */
+export const FAR_CARD = 116;
+export const isFar = (cardW: number, z: number) => Math.max(cardW, 150) * z < FAR_CARD;
+/** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, with what it is of; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
+export interface FarHas { title: string; big?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; now?: boolean; sub?: boolean; rows?: number }
+export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark. */ word: "" | "under" | "beside" | "mark"; big: boolean; need: boolean; bar: boolean; now: boolean; sub: boolean; rows: number; cols: number }
+/**
+ * What a goal, automation, widget or window says from far out, and how big, in `w` by `h` px on screen: a page of its own, laid out
+ * for that room, never a shrunken copy. Its name first (a widget's number), then how it is and what needs you, then the rest as far
+ * as whole lines of it fit; no words under 12 px.
+ */
+export function farPlan(w: number, h: number, has: FarHas): FarPlan {
+  const clamp = (a: number, v: number, z: number) => Math.max(a, Math.min(z, v));
+  const pad = clamp(3, Math.min(w, h) * 0.075, 20), iw = Math.max(1, w - 2 * Math.max(pad, 7)), ih = h - 2 * pad, gap = clamp(2, ih * 0.035, 10);
+  const s = clamp(12, Math.min(iw / 20, ih / 11), 16), t = clamp(12, Math.min(iw / 9.5, ih / (has.first ? 6 : has.rows ? 5.6 : 4.6)), 26), line = t * 1.22;
+  let b = has.big ? clamp(13, Math.min(iw / (Math.max(2, has.big) * 0.64), ih * (has.first ? 0.62 : 0.3)), has.first ? 84 : 58) : 0;
+  if (has.first && ih - line - gap >= 13) b = Math.min(b, (ih - line - gap) / 1.05); // the number never pushes its own name out
+  let left = ih + gap; // each line brings the gap before it, the first has none
+  const take = (want: unknown, tall: number) => { const ok = !!want && left >= tall + gap; if (ok) left -= tall + gap; return ok; };
+  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, need: false, bar: false, now: false, sub: false, rows: 0, cols: 1 };
+  if (w < 56 || h < 26) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
+  if (has.first) plan.big = take(has.big, b * 1.05);
+  if (!take(true, line) && plan.big) plan.lines = 0;
+  const chip = has.word ? has.word * s * 0.56 + 30 : 0;
+  if (chip) plan.word = take(chip <= iw, s * 1.5) ? "under" : chip + 5 * t <= iw ? "beside" : "mark";
+  plan.need = take(has.need, s * 1.75);
+  if (!has.first) plan.big = take(has.big, b * 1.05);
+  if (plan.lines && has.title.length * t * 0.56 + (plan.word === "mark" ? 20 : 0) > iw && left >= line) { plan.lines = 2; left -= line; }
+  plan.bar = take(has.bar && plan.big, 7);
+  if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
+    const tall = Math.floor((left - gap) / (s * 1.7)), wide = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
+    if (tall > 0 && (!has.now || tall * wide >= has.rows)) { // where they would be cut, what it is at now says more
+      plan.cols = clamp(1, Math.max(Math.ceil(has.rows / tall), Math.min(3, Math.floor(iw / 180))), wide); plan.rows = Math.min(tall, Math.ceil(has.rows / plan.cols)); left -= plan.rows * s * 1.7 + gap;
+    }
+  }
+  if (!plan.rows) plan.now = take(has.now, s * 1.4);
+  plan.sub = take(has.sub, s * 1.4);
+  return plan;
+}
 /** However far out, a card that needs you stays this tall on screen, and this wide. */
 export const NEEDS_MIN: [number, number] = [96, 40];
 /** How big on screen, at zoom `z`, waiting card `it` is drawn: that much at least, but only as far as halfway to the other waiting
@@ -203,36 +242,36 @@ export const READ_MIN: [number, number] = [300, 220];
 export const LIVE_DEFAULT = 4;
 
 /**
- * Where the view goes so card `c` can be used: as it is, if it is in sight and already big enough to read; else zoomed in
- * (never out) until it is, and centred, with room round it. `null`: no need to move.
+ * Where the view goes so card `c` can be used: as it is, if all of it is in sight, clear of the bars (`clear`), and already big
+ * enough to read; else zoomed in until it is, and centred between the bars with room round it. `null`: no need to move.
  */
-export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, pad = 48): { x: number; y: number; z: number } | null {
+export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, clear: Clear = { l: 0, t: 0, r: 0, b: 0 }, pad = 48): { x: number; y: number; z: number } | null {
   const sx = v.x + c.x * v.z, sy = v.y + c.y * v.z, sw = c.w * v.z, sh = c.h * v.z;
-  const big = sw >= READ_MIN[0] && sh >= READ_MIN[1], inSight = sx >= 0 && sy >= 0 && sx + sw <= W && sy + sh <= H;
+  const big = sw >= READ_MIN[0] && sh >= READ_MIN[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
   if (big && inSight) return null;
-  const fit = Math.min((W - 2 * pad) / c.w, (H - 2 * pad) / c.h);
-  const z = big ? Math.min(v.z, fit) : Math.max(Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1)), v.z);
-  return { x: W / 2 - (c.x + c.w / 2) * z, y: H / 2 - (c.y + c.h / 2) * z, z };
+  const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
+  const z = big ? Math.min(v.z, fit) : Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1, v.z));
+  return { x: L + w / 2 - (c.x + c.w / 2) * z, y: T + h / 2 - (c.y + c.h / 2) * z, z };
 }
 
 /** Under this zoom a card's words are too small to read (an ordinary card, 440 wide, then shows only its name: levelOf). */
 export const READ_ZOOM = 0.65;
 /**
- * Where the view goes when `b` was just added, on a board W by H whose bars cover `top` and `bottom` of it. `null`: it stays.
+ * Where the view goes when `b` was just added, on a board W by H whose bars and panels cover `clear` of it. `null`: it stays.
  * Things land at their own size on the board, as a card's words are laid out for it, and it is the view that comes to them:
- * too far out to read, or too close to see all of it, to 100% or what fits; what can't be read whole, from its start.
+ * too far out to read, or too close to see all of it, to 100% or to where the whole of it fits.
  * Just out of sight, it slides over at the same zoom, unless the place was chosen (`chosen`).
  */
-export function landingView(b: Box, W: number, H: number, v: View, top: number, bottom: number, chosen: boolean): View | null {
-  const M = 12, room = H - top - bottom, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
+export function landingView(b: Box, W: number, H: number, v: View, { l, t: top, r, b: bottom }: Clear, chosen: boolean): View | null {
+  const M = 12, room = H - top - bottom, across = W - l - r, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
   const sx = v.x + b.x * v.z, sy = v.y + b.y * v.z, sw = b.w * v.z, sh = b.h * v.z;
-  if (v.z >= READ_ZOOM && sw <= W && sh <= room) {
-    const x = slide(sx, sw, 0, W), y = slide(sy, sh, top, H - bottom);
+  if (v.z >= READ_ZOOM && sw <= across && sh <= room) {
+    const x = slide(sx, sw, l, W - r), y = slide(sy, sh, top, H - bottom);
     return chosen || (x === sx && y === sy) ? null : { x: v.x + x - sx, y: v.y + y - sy, z: v.z };
   }
-  const wide = (W - 2 * M) / b.w, tall = (room - 2 * M) / b.h, fits = Math.min(wide, tall), z = Math.min(1, fits >= READ_ZOOM ? fits : Math.max(READ_ZOOM, wide));
+  const z = Math.min(1, (across - 2 * M) / b.w, (room - 2 * M) / b.h);
   const at = (size: number, lo: number, span: number) => lo + Math.max(M, (span - size) / 2);
-  return { x: at(b.w * z, 0, W) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
+  return { x: at(b.w * z, l, across) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
 }
 
 /**
