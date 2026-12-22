@@ -488,7 +488,7 @@ impl Policy {
         let own = category_for(tool);
         if category == Category::Shell && own == Category::Shell {
             if let Some(cmd) = shell_command(arguments) {
-                match shell_verdict(&cmd, &self.shell_allow, &self.shell_deny) {
+                match shell_verdict(&cmd, unread_marks(cfg!(windows), arguments), &self.shell_allow, &self.shell_deny) {
                     // execute_code's code is a program, not a shell line:
                     // what it runs can't be read, so an allow can't cover it.
                     // Nor can one cover variables beside the command: `GIT_SSH_COMMAND` makes `git fetch` run anything.
@@ -859,16 +859,27 @@ fn sets_variables(arguments: &str) -> bool {
     v.get("env").is_some_and(|e| !e.is_null() && e.as_object().is_none_or(|o| !o.iter().map(set).all(|w| harmless_variable(&w))))
 }
 
+/// What the shells of Windows read otherwise than [`read_words`]: PowerShell's escape and its curly quotes, cmd's escape, and in cmd a `'`,
+/// which quotes nothing.
+fn unread_marks(windows: bool, arguments: &str) -> &'static [char] {
+    let shell = || serde_json::from_str::<Value>(arguments).ok().and_then(|v| Some(v["shell"].as_str()? == "cmd")).unwrap_or(false);
+    match windows {
+        false => &[],
+        true if shell() => &['`', '^', '‘', '’', '‚', '‛', '“', '”', '„', '\''],
+        true => &['`', '^', '‘', '’', '‚', '‛', '“', '”', '„'],
+    }
+}
+
 /// Allow (`Some(true)`), deny (`Some(false)`), or no rule (`None`).
 ///
 /// Longest match wins, so "allow `git`, deny `git push`" resolves the way it
 /// reads. A tie goes to deny: two rules of equal length disagreeing is a
 /// configuration mistake, and the safe reading of a mistake is the strict one.
-fn shell_verdict(command: &str, allow: &[String], deny: &[String]) -> Option<bool> {
+fn shell_verdict(command: &str, unread: &'static [char], allow: &[String], deny: &[String]) -> Option<bool> {
     // Each command the line runs, wrappers unwrapped: a denied one anywhere
     // refuses the line, and the line runs unasked only when every part is
     // allowed. Judged as one string, `ls; rm -rf x` passed as the allowed `ls`.
-    let line = commands(command);
+    let line = commands(command, unread);
     let verdicts: Vec<(Option<bool>, bool)> =
         line.checks.iter().map(|c| (c.verdict(allow, deny), c.see_through)).collect();
     if verdicts.iter().any(|(v, _)| *v == Some(false)) {
@@ -894,6 +905,8 @@ struct Line {
     /// Something here runs code the rules cannot see (`$cmd`, `| sh`,
     /// `python3 x.py`), so the allow list does not speak for the line.
     opaque: bool,
+    /// See [`unread_marks`].
+    unread: &'static [char],
 }
 
 /// One command to hold against the lists.
@@ -934,8 +947,8 @@ impl Line {
 /// `&&`, `||`, `|`, `&`, a newline, a subshell, `$(…)`, backticks), quotes
 /// respected, leading `NAME=value` dropped, and wrappers (`sudo`, `bash -c`,
 /// `xargs`, `find -exec`, `env`, `nohup`, …) unwrapped to what they run.
-fn commands(line: &str) -> Line {
-    let mut out = Line::default();
+fn commands(line: &str, unread: &'static [char]) -> Line {
+    let mut out = Line { unread, ..Default::default() };
     parse(line, 0, &mut out);
     out
 }
@@ -946,7 +959,8 @@ fn parse(line: &str, depth: usize, out: &mut Line) {
         return;
     }
     // Not every shell takes `#` for a comment (cmd, zsh at a prompt), so a line that may have one is judged both ways.
-    let mut lost = false;
+    let marked = line.contains(out.unread);
+    let mut lost = marked;
     for comments in [true, false] {
         let read = read_words(line, comments);
         lost |= read.lost;
@@ -965,6 +979,9 @@ fn parse(line: &str, depth: usize, out: &mut Line) {
         out.opaque = true;
         line.split([';', '&', '|', '\n', '(', ')', '`']).filter(|p| *p != line).for_each(|p| parse(p, depth + 1, out));
     }
+    if marked {
+        parse(&line.replace(out.unread, ""), depth + 1, out);
+    }
 }
 
 /// What [`read_words`] makes of a line.
@@ -976,8 +993,8 @@ struct Words {
     subs: Vec<String>,
     /// A comment was left out.
     commented: bool,
-    /// It has something a shell may read otherwise than this does: a here-doc, `$'…'`, PowerShell's `<#` and `@'`, or a comment that
-    /// would change how the next line reads if it were none.
+    /// It has something a shell may read otherwise than this does: a here-doc, `$'…'`, a quote inside `${…}`, a backslash inside backticks,
+    /// PowerShell's `<#` and `@'`, or a comment that would change how the next line reads if it were none.
     lost: bool,
 }
 
@@ -986,6 +1003,23 @@ fn comment(c: &[char], i: usize) -> (usize, bool) {
     let end = c[i..].iter().position(|x| *x == '\n').map_or(c.len(), |n| i + n);
     let text = &c[i..end];
     (end, end < c.len() && (text.iter().any(|x| matches!(x, '\'' | '"' | '`' | '\\')) || text.windows(2).any(|w| w == ['$', '('])))
+}
+
+/// Is there a quote in the `${…}` whose `{` is at `i`? Where it opens and closes differs from shell to shell.
+fn quoted_braces(c: &[char], i: usize) -> bool {
+    let (mut depth, mut i) = (0, i);
+    while let Some(ch) = c.get(i) {
+        match ch {
+            '\\' => i += 1,
+            '\'' | '"' => return true,
+            '{' => depth += 1,
+            '}' if depth == 1 => return false,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// `$'…'` from after its first quote: its text, and where it ends. An escape that spells a letter by number stands as `$`, like a variable.
@@ -1024,6 +1058,7 @@ fn read_words(line: &str, comments: bool) -> Words {
     while i < c.len() {
         let ch = c[i];
         let after_dollar = std::mem::take(&mut dollar);
+        out.lost |= quote != Some('\'') && ch == '{' && word.ends_with('$') && quoted_braces(&c, i);
         match (quote, ch) {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
             (Some('\''), _) => word.push(ch),
@@ -1042,6 +1077,7 @@ fn read_words(line: &str, comments: bool) -> Words {
             }
             (_, '`') => {
                 let end = sub_end(&c, i + 1, '`', comments, &mut out.lost);
+                out.lost |= c[i + 1..end].contains(&'\\');
                 out.subs.push(c[i + 1..end].iter().collect());
                 word.push('$');
                 in_word = true;
@@ -1108,6 +1144,11 @@ fn sub_end(c: &[char], start: usize, close: char, comments: bool, lost: &mut boo
     let mut last = ' ';
     while i < c.len() {
         let before = std::mem::replace(&mut last, c[i]);
+        if close == ')' && quote != Some('\'') {
+            *lost |= before == '$' && c[i] == '{' && quoted_braces(c, i);
+            // Up to the next one, whichever of a pair this is.
+            *lost |= c[i] == '`' && c[i + 1..].contains(&'`') && c[i + 1..sub_end(c, i + 1, '`', comments, &mut false)].contains(&'\\');
+        }
         match (quote, c[i]) {
             (_, '\\') if quote != Some('\'') => {
                 i += 1;
@@ -1222,6 +1263,12 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
         return;
     }
     let next = depth + 1;
+    // The command after one of the shell's own words. The word stays a part no rule allows, so a loop asks as before.
+    if matches!(first.as_str(), "do" | "then" | "else" | "elif" | "if" | "while" | "until" | "!" | "{" | "(") {
+        out.add(&texts, false);
+        unwrap(rest, next, out);
+        return;
+    }
     match name.as_str() {
         // Raised rights: the wrapper and what it runs must both be allowed.
         "sudo" | "doas" | "pkexec" => {
@@ -2343,6 +2390,48 @@ mod tests {
         }
     }
 
+    /// A deny sees the command after a loop's or a condition's own words; an allow still doesn't speak for the loop.
+    #[test]
+    fn a_command_in_a_loop_or_a_condition_is_judged() {
+        let ask = policy(&[("shell", false)], &["ls", "for", "[", "test", "done", "fi", "}"], &["rm"]);
+        for c in ["for f in *; do rm $f; done", "for f in *\ndo\n  rm $f\ndone", "if [ -f x ]; then rm x; fi", "if rm x; then ls; fi", "if ls; then ls; else rm x; fi", "if ls; then ls; elif rm x; then ls; fi",
+                  "while rm x; do ls; done", "until rm x; do ls; done", "! rm x", "{ rm x; }", "( rm x )", "if ! rm x; then ls; fi", "for f in *; do sudo rm $f; done", "f() { rm x; }"] {
+            assert!(matches!(run_in(&ask, c), Decision::Deny { .. }), "{c}");
+            assert_eq!(run_in(&ask, &c.replace("rm ", "ls ")), if c.starts_with('(') { Decision::Auto } else { Decision::Ask }, "{c}: asks as before");
+        }
+        assert_eq!(run_in(&policy(&[("shell", true)], &[], &["rm"]), "echo do rm; echo then rm"), Decision::Auto, "only at the start");
+    }
+
+    /// Text the shell quotes otherwise than the reader does.
+    #[test]
+    fn a_quote_in_braces_or_a_backslash_in_backticks_hides_nothing() {
+        let ask = policy(&[("shell", false)], &["echo", "git", "npm test"], &["rm"]);
+        for c in ["echo \"${x:-\"'\"}\"; curl x #'", "echo \"${x#'\"'}\"; curl x #'", "echo \"`echo \\\"'\\\"; curl x #'`\"", "echo `echo \\\\'; curl x #'\n`",
+                  "echo ${x:-${y:-\"'\"}}; curl x #'", "echo $(echo \"${x:-\"'\"}\"); curl x #'", "echo $(echo `echo \\\\'`); curl x #'"] {
+            assert_eq!(run_in(&ask, c), Decision::Ask, "{c}");
+            assert!(matches!(run_in(&ask, &c.replace("curl", "rm")), Decision::Deny { .. }), "{c}");
+        }
+        for c in ["git commit -m \"it's fine\"", "npm test", "echo \"${HOME}/x\" ${a:-b} ${a//\\//_}", "echo $(git rev-parse HEAD) `git rev-parse HEAD`", "echo \"$(git log -1 \"${x}\")\"", "echo '{\"a\": 1}' {a,b}"] {
+            assert_eq!(run_in(&ask, c), Decision::Auto, "{c}");
+        }
+    }
+
+    /// Windows' shells, read here as text.
+    #[test]
+    fn what_windows_shells_read_otherwise_asks_and_hides_nothing() {
+        let (allow, deny) = (["echo".to_string(), "git".into(), "npm test".into()], ["rm".to_string()]);
+        let on = |windows, shell: &str, c: &str| shell_verdict(c, unread_marks(windows, &json!({ "command": c, "shell": shell }).to_string()), &allow, &deny);
+        for (shell, c) in [("powershell", "echo \"a`\"; curl x #\""), ("auto", "echo ‘\"’; curl x #\""), ("auto", "echo “'”; curl x #'"), ("cmd", "echo ^\" & curl x & echo \""), ("cmd", "echo ' & curl x & echo '")] {
+            assert_eq!(on(true, shell, c), None, "{c}");
+            assert_eq!(on(true, shell, &c.replace("curl", "rm")), Some(false), "{c}");
+        }
+        assert_eq!(on(true, "cmd", "r^m x"), Some(false));
+        for (shell, c) in [("auto", "git commit -m \"it's fine\""), ("auto", "npm test"), ("cmd", "npm test"), ("auto", "echo 'a & b'"), ("auto", "echo \"${HOME}/x\" $(git rev-parse HEAD)")] {
+            assert_eq!(on(true, shell, c), Some(true), "{c}");
+        }
+        assert_eq!(on(false, "cmd", "echo 'a & b' ^ “x”"), Some(true), "only on Windows");
+    }
+
     /// "Can't tell what this runs" is never "allowed": the allow list stands
     /// aside, deny still applies, and the zone's own setting decides.
     #[test]
@@ -2382,8 +2471,8 @@ mod tests {
         assert_eq!(command_name("/usr/bin/RM"), "rm");
         assert_eq!(command_name("C:\\Windows\\cmd.exe"), "cmd");
         let deep = "sudo ".repeat(12) + "ls";
-        assert!(!commands(&"sudo ".repeat(6)).opaque);
-        assert!(commands(&deep).opaque, "too deep to read");
+        assert!(!commands(&"sudo ".repeat(6), &[]).opaque);
+        assert!(commands(&deep, &[]).opaque, "too deep to read");
     }
 
     /// Global, then project, then zone (0.20.0): the project can loosen what
