@@ -11,7 +11,7 @@ import type { Citation } from "@/lib/citations";
 import { citationPlugin } from "@/lib/remarkCitations";
 import { ownMacros, rehypeKatexLenient } from "@/lib/markdownMath";
 import { normalizeMath } from "@/lib/normalizeMath";
-import { plainWords, splitMarkdownBlocks } from "@/lib/markdownBlocks";
+import { codeOf, plainWords, splitMarkdownBlocks } from "@/lib/markdownBlocks";
 import { textOf } from "@/lib/grouping";
 import type { Message } from "@/lib/types";
 import { openPath, revealPath } from "@/lib/tauri";
@@ -50,7 +50,7 @@ const MD_COMPONENTS: Components = {
     return (
       <CodeBlock
         language={match[1]}
-        code={String(children).replace(/\n$/, "")}
+        code={codeOf(children)}
       />
     );
   },
