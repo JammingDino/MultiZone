@@ -1133,6 +1133,12 @@ export interface ThemePrefs {
    * command tokens and the `/` menu follow it.
    */
   messageStyle?: "bubble" | "editorial";
+  /**
+   * How a board's cards that are not chats look (0.23.11): `chat` (the default)
+   * gives them the chat card's frame and header, `glance` one big thing each,
+   * `ledger` thin lines and columns, `colour` a fill of the theme's colour.
+   */
+  gridCards?: import("@/lib/gridTheme").GridLook;
 }
 
 /**

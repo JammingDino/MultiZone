@@ -144,6 +144,57 @@ test("a zoom hands the graphics card no more than it can draw meanwhile, however
   assert.ok(fast.took < 150 && slow.took < 150, `sharp after ${fast.took} and ${slow.took} ms`);
 });
 
+test("the pace of a zoom follows the graphics card: asked of it, and not guessed from late frames", async () => {
+  // A card that takes `each` ms for a part of a tile, does them in turn, and says so of the marks put behind them.
+  let each = 0, free = 0, gone = false, quiet = null;
+  const card = { SIGNALED: 1, SYNC_STATUS: 2, fenceSync: () => ({ at: free }), getSyncParameter: (m) => (gone ? null : clock >= m.at ? 1 : 0), deleteSync() {}, flush() {}, isContextLost: () => gone };
+  const plain = document.createElement, wait = window.setTimeout;
+  let contexts = 0;
+  document.createElement = () => { const c = plain(), g = c.getContext; c.getContext = (k) => (k === "webgl2" ? (contexts++, gone = false, card) : g()); return c; };
+  window.setTimeout = (f) => { quiet = f; return 0; };
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Chrome/131.0" }, configurable: true });
+  const { BoardTiles: Tiles } = await import("../src/components/Board/tiles.ts?card"); // its own pace, not the other tests'
+  const main = { width: 1600, height: 1000 }, ctx = context(main);
+  let asked = false, given = 0, parts = 6;
+  const src = { paint() {}, paintAdded() {}, inParts: () => { let k = 0; return () => { free = Math.max(free, clock) + each; given++; return ++k === parts; }; } };
+  const t = new Tiles(src, () => (asked = true));
+  /** Zoom to `z` with frames `ms` apart: how far behind the card came, and how long until it is sharp. */
+  const zoom = (z, ms) => {
+    let behind = 0, n = 0;
+    do { asked = false; clock += ms; t.draw(ctx, { ...V, z }, 1, 1600, 1000, null); behind = Math.max(behind, free - clock); n++; } while (asked && n < 3000);
+    for (let i = 0; i < 400 && quiet; i++) { const f = quiet; quiet = null; clock += 12; f(); } // what is painted in the quiet after it
+    clock = Math.max(clock, free) + 500;
+    return { behind, took: n * ms };
+  };
+  const swing = (ms, n = 6) => { let l; for (let i = 0; i < n; i++) l = zoom(i % 2 ? 1 : 1.2, ms); return l; };
+  zoom(1, 4.17);
+  assert.equal(contexts, 1, "one context, made in the quiet after the first picture");
+  for (const ms of [4.17, 8.33, 16.7, 33.3]) {
+    each = 0.4; const fast = swing(ms);
+    assert.ok(fast.behind < Math.max(12, 2 * ms) && fast.took < 200, `a fast card, ${ms} ms a frame: ${JSON.stringify(fast)}`);
+    each = 3; swing(ms, 2); const slow = zoom(1.2, ms); zoom(1, ms); // a card eight times slower: learnt in a zoom or two
+    assert.ok(slow.behind < 60 && slow.took < 1100, `a slow card, ${ms} ms a frame: ${JSON.stringify(slow)}`);
+    each = 0.4; const again = swing(ms);
+    assert.ok(again.took <= fast.took * 1.2, `fast again, ${ms} ms a frame: ${again.took} after ${fast.took} ms`);
+  }
+  // A long script, a hidden tab: the card was through long before it was asked.
+  const before = swing(4.17).took;
+  for (let i = 0; i < 20; i++) { t.draw(ctx, { ...V, z: 1.2 }, 1, 1600, 1000, null); clock += i % 2 ? 60 : 5000; }
+  for (let i = 0; i < 20; i++) { t.draw(ctx, { ...V, z: 1 }, 1, 1600, 1000, null); clock += i % 2 ? 60 : 5000; }
+  assert.ok(zoom(1.2, 4.17).took <= before * 1.2, "no slower after frames that came late for another reason");
+  each = 40; parts = 40; // far too slow, and a great deal to paint: it still ends
+  zoom(1, 4.17);
+  const worst = zoom(1.2, 4.17);
+  assert.ok(worst.took < 2000, `sharp after ${worst.took} ms`); // 480 parts: at the pace of a slow card, over 2.5 s
+  each = 0.4; parts = 6; gone = true; // the card is reset: it is asked anew, from the start
+  swing(4.17);
+  assert.equal(contexts, 2);
+  assert.ok(zoom(1.2, 4.17).took <= before * 1.2);
+  t.free();
+  document.createElement = plain; window.setTimeout = wait;
+  assert.ok(given > 0);
+});
+
 test("tiles emptied by a reset of the graphics card are painted again", () => {
   const s = set();
   s.settle(V);
@@ -178,4 +229,17 @@ test("a tile not on show is painted a part at a time, shown only once whole, and
   assert.ok(most < 30, `${most} parts in one frame`);
   assert.ok(main.laid.every(([c]) => drawn.get(c).part === 5) && main.laid.every((l) => Math.abs(l[3] - 512) <= 1), "ends sharp");
   t.free();
+});
+
+test("what a view wanted in the quiet is given up when the board moves on", () => {
+  const w = globalThis.window, timers = new Map(); let id = 0;
+  globalThis.window = { setTimeout: (f) => (timers.set(++id, f), id), clearTimeout: (n) => timers.delete(n) };
+  try {
+    const s = set(), far = { x: 13, y: -40, z: 0.1 };
+    s.settle(far);
+    assert.equal(timers.size, 1, "the tiles round the view wait for a quiet moment");
+    for (const z of [1, 2, 3]) { s.asked.n = 0; s.frame({ ...V, z }); assert.ok(s.asked.n, "still to be made sharp"); assert.equal(timers.size, 0); }
+    s.settle({ ...V, z: 3 });
+    assert.equal(timers.size, 1, "and for the view it came to, once that is whole");
+  } finally { globalThis.window = w; }
 });
