@@ -2,18 +2,19 @@
 // What MultiZone uses while it is open, state by state and process by process (docs/RESOURCE_USAGE.md, "State by state"): processor time,
 // instructions, wake-ups, energy and footprint of the Rust app, the page and the process that draws, and what still runs a minute in the page.
 //
-//   node scripts/perf/resources.mjs <app-binary> [--chromium] [--dist <folder>] [--only "home;long chat"] [--secs 60] [--settle 12]
-//                                   [--lock ~/.local/share/multizone/heavy.lock] [--queries] [--sites] [--out f.json] [--shots <folder>]
+//   node scripts/perf/resources.mjs <app-binary> [--chromium | --unlimited] [--dist <folder>] [--only "home;long chat"] [--secs 60] [--settle 12]
+//                                   [--lock ~/.local/share/multizone/heavy.lock] [--queries] [--sites] [--out f.json] [--shots <folder>] [--prof 10]
 //
 // Runs the binary on a profile of its own ("resperf", seeded once: 300 chats, 10 boards, 3 goals, 6 automations; never the user's), API on
 // 8799, the mock provider on 8796. The app's own window (WebKit on macOS) is measured; --chromium shows the page in Chromium, the engine
 // WebView2 is, at 60 Hz instead (--dist: a built page in place of the binary's own, so one binary can time two pages).
+// --unlimited: Chromium with no refresh limit, to count the frames a 240 Hz screen would show; its processor numbers mean nothing.
 // --lock is held for each state, not for the whole run. --queries counts the app's database statements (its log is then written, so
 // the other numbers of that run are too high). Percentages are of one core.
 // "Instructions" is the number to compare on a busy machine: processor time stretches with the clock and the core, they hardly do.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { BOARDS } from "./board.mjs";
@@ -21,10 +22,11 @@ import { browser, SCREENS } from "./chromium.mjs";
 import { mixedAnswer, userTurn } from "../seed-content.mjs";
 
 const argv = process.argv.slice(2), opt = (n, d) => { const i = argv.indexOf("--" + n); return i < 0 ? d : argv[i + 1]; };
-const BIN = argv[0], CHROMIUM = argv.includes("--chromium"), DIST = opt("dist"), ONLY = opt("only")?.split(";"), SECS = +opt("secs", 60), SETTLE = +opt("settle", 12), LOCK = opt("lock"), QUERIES = argv.includes("--queries"), SITES = argv.includes("--sites"), SHOTS = opt("shots");
+const UNLIMITED = argv.includes("--unlimited"), BIN = argv[0], CHROMIUM = UNLIMITED || argv.includes("--chromium"), DIST = opt("dist"), ONLY = opt("only")?.split(";"), SECS = +opt("secs", 60), SETTLE = +opt("settle", 12), LOCK = opt("lock"), QUERIES = argv.includes("--queries"), SITES = argv.includes("--sites"), SHOTS = opt("shots"), PROF_S = +opt("prof", 0);
 if (!BIN || !existsSync(BIN)) throw new Error("usage: resources.mjs <app-binary> [options]");
-const PROF = "resperf", DB = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROF, "multizone.db"), W = join(tmpdir(), "perf-resources"), PORT = 8799, MOCK = 8796, TOKEN = "resperf";
-mkdirSync(join(W, "work"), { recursive: true }); writeFileSync(join(W, "fake-tailscale"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+// A home folder of its own too: the app's checks look through every profile on the computer, and one that tests a lot has a hundred.
+const PROF = "resperf", W = join(tmpdir(), "perf-resources"), HOME = join(W, "home"), DB = join(HOME, "Library/Application Support/com.multizone.desktop/profiles", PROF, "multizone.db"), PORT = 8799, MOCK = 8796, TOKEN = "resperf";
+for (const d of ["work", "home"]) mkdirSync(join(W, d), { recursive: true }); writeFileSync(join(W, "fake-tailscale"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 // The app opens its page in "the browser" by this: only the address is kept, no browser of the user's opens.
 writeFileSync(join(W, "browser.sh"), `#!/bin/sh\necho "$1" > "${join(W, "login-url")}"\n`, { mode: 0o755 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,7 +43,7 @@ const COUNT = `(() => { if (window.top !== window || window.__res) return; const
   ${CHROMIUM ? "" : `real(() => { void get("mzperf://localhost/" + encodeURIComponent(JSON.stringify(window.__resNow()))).catch(() => {}); }, 5000);`} })();`;
 writeFileSync(join(W, "count.js"), COUNT);
 
-const ENV = { ...process.env, MULTIZONE_PROFILE: PROF, BROWSER: join(W, "browser.sh"), MULTIZONE_SECRETS: "db", MULTIZONE_TAILSCALE: join(W, "fake-tailscale"), MULTIZONE_FIND_PORTS: "", TMPDIR: W + "/", ...(CHROMIUM ? {} : { MULTIZONE_PERF_SCRIPT: join(W, "count.js") }), ...(QUERIES ? { RUST_LOG: "sqlx=debug" } : {}) };
+const ENV = { ...process.env, HOME, MULTIZONE_PROFILE: PROF, BROWSER: join(W, "browser.sh"), MULTIZONE_SECRETS: "db", MULTIZONE_TAILSCALE: join(W, "fake-tailscale"), MULTIZONE_FIND_PORTS: "", TMPDIR: W + "/", ...(CHROMIUM ? {} : { MULTIZONE_PERF_SCRIPT: join(W, "count.js") }), ...(QUERIES ? { RUST_LOG: "sqlx=debug" } : {}) };
 const api = async (path, method = "GET", body) => {
   const r = await fetch(`http://127.0.0.1:${PORT}/api${path}`, { method, headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
   if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
@@ -69,7 +71,7 @@ settings();
 if (sql("select count(*) from chats where id like 'rp-%'") === "0") {
   const q = (s) => `'${String(s).replaceAll("'", "''")}'`, out = ["PRAGMA trusted_schema=ON;", "BEGIN;"], T = Date.now() - 400 * 3600e3;
   out.push(`INSERT INTO providers(id,name,base_url,default_model,created_at) VALUES('rp-mock','Mock (resources)','http://127.0.0.1:${MOCK}/v1','mock-stream',${T});`,
-    `INSERT INTO zones(id,name,provider_id,model,created_at,updated_at) VALUES('rp-zone','Everyday','rp-mock','mock-stream',${T},${T});`);
+    `INSERT INTO zones(id,name,provider_id,model,tools_enabled,created_at,updated_at) VALUES('rp-zone','Everyday','rp-mock','mock-stream','["date_time","ask_user","memory","skills","plan","context_usage","read","write","shell","web_fetch"]',${T},${T});`);
   for (let c = 1; c <= 300; c++) {
     const n = c === 1 ? 600 : 20, rows = [], at = T + c * 3600e3;
     out.push(`INSERT INTO chats(id,title,zone_id,created_at,updated_at) VALUES('rp-${c}',${q(c === 1 ? "Long chat" : `Chat ${c}`)},'rp-zone',${at},${at});`);
@@ -112,7 +114,7 @@ if (CHROMIUM) {
   await upTo(() => existsSync(join(W, "login-url")) && readFileSync(join(W, "login-url"), "utf8").trim());
   const url = readFileSync(join(W, "login-url"), "utf8").trim(), at = /[?#&]api=([^&]+)/.exec(url)?.[1] ?? url.split("/#")[0], code = /mzlogin=([^&]+)/.exec(url)[1];
   const { token } = await (await fetch(`${at}/api/local/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json();
-  b = await browser({ ...SCREENS.laptop, cpu: 1, capped: true });
+  b = await browser({ ...SCREENS.laptop, cpu: 1, capped: !UNLIMITED });
   await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: at, token }))})}catch{};${COUNT}` });
   if (DIST) {
     const types = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", png: "image/png", json: "application/json", mjs: "text/javascript" };
@@ -143,7 +145,7 @@ const hush = async () => {
   for (const r of await api("/trigger-runs").catch(() => [])) if (r.chatId && r.status === "running") talking.add(r.chatId);
   for (const id of talking) await api(`/chats/${id}/cancel`, "POST").catch(() => {});
   if (talking.size) await sleep(1500);
-  for (const id of talking) { const m = await api(`/chats/${id}/messages`).catch(() => []), from = id.startsWith("rp-") ? m.find((x) => !x.id.startsWith("rp-")) : null; if (from) await api(`/chats/${id}/messages/from`, "DELETE", { messageId: from.id }).catch(() => {}); }
+  for (const id of talking) { const m = await api(`/chats/${id}/messages`).catch(() => []), from = m.find((x) => !x.id.startsWith("rp-")); if (from) await api(`/chats/${id}/messages/from`, "DELETE", { messageId: from.id }).catch(() => {}); }
   talking.clear();
 };
 let side; // the chat two models answer
@@ -184,16 +186,26 @@ for (const [name, setup, where] of STATES) {
     await sleep(SECS * 1000);
     const u1 = usage(all), s = (performance.now() - t0) / 1000, c1 = await counted(), l1 = size(), min = (k) => Math.round(((c1[k] - c0[k]) * 60000) / Math.max(1, c1.at - c0.at));
     const of = (l) => { const d = (i) => l.reduce((n, p) => n + (u1[p]?.[i] ?? 0) - (u0[p]?.[i] ?? 0), 0); return { cpu: +((100 * d(0)) / 1e9 / s).toFixed(2), wakes: +(d(1) / s).toFixed(1), minstr: +(d(2) / 1e6 / s).toFixed(1), mW: +(d(3) / 1e6 / s).toFixed(1), mb: Math.round(l.reduce((n, p) => n + (u1[p]?.[4] ?? 0), 0) / 1048576) }; };
-    const row = { name, rust: of(who.rust), page: of(who.page), gpu: of(who.gpu), timers: min("timers"), frames: min("frames"), calls: min("calls"), seen: c1.seen, moving: c1.moving, nodes: c1.nodes };
+    let fps; // frames that showed something new, from a trace of their own; with no limit, how many refreshes of a 240 Hz screen would have
+    if (b) { const stop = await b.trace(false, ["disabled-by-default-devtools.timeline.frame", "devtools.timeline.frame"]); await sleep(5000); const at = (await stop()).filter((e) => e.name === "DrawFrame").map((e) => e.ts); fps = +((UNLIMITED ? new Set(at.map((t) => Math.floor(t / (1e6 / 240)))).size : at.length) / 5).toFixed(1); }
+    const row = { name, rust: of(who.rust), page: of(who.page), gpu: of(who.gpu), timers: min("timers"), fps, frames: min("frames"), calls: min("calls"), seen: c1.seen, moving: c1.moving, nodes: c1.nodes };
     const top = (k) => Object.entries(c1[k]).map(([at, n]) => [n - (c0[k][at] ?? 0), at]).filter(([n]) => n > 0).sort((x, y) => y[0] - x[0]).slice(0, 8);
     row.asked = top("asked"); if (SITES) row.sites = top("sites");
     if (QUERIES) { const seen = new Map(); for (const l of readFileSync(LOG).subarray(l0, l1).toString().split("\n")) { const m = /summary="((?:[^"\\]|\\.)*)"/.exec(l); if (m) seen.set(m[1], (seen.get(m[1]) ?? 0) + 1); } row.queries = Math.round(([...seen.values()].reduce((n, x) => n + x, 0) * 60) / s); row.asks = [...seen].sort((x, y) => y[1] - x[1]).slice(0, 8); }
     rows.push(row);
     const cell = (p) => `${p.cpu.toFixed(1).padStart(5)}% ${String(p.wakes).padStart(5)}w ${String(p.minstr).padStart(6)}Mi ${String(p.mW).padStart(6)}mW ${String(p.mb).padStart(4)}MB`;
-    console.log(`${name.padEnd(29)} rust ${cell(row.rust)} | page ${cell(row.page)} | drawing ${cell(row.gpu)} | a minute: ${row.timers} timers, ${row.frames} frames, ${row.calls} calls${QUERIES ? `, ${row.queries} queries` : ""}  ${row.seen}${row.moving.length ? "  moving: " + row.moving.join(", ") : ""}`);
+    console.log(`${name.padEnd(29)} rust ${cell(row.rust)} | page ${cell(row.page)} | drawing ${cell(row.gpu)} |${b ? ` ${fps} frames/s |` : ""} a minute: ${row.timers} timers, ${row.frames} frames, ${row.calls} calls${QUERIES ? `, ${row.queries} queries` : ""}  ${row.seen}${row.moving.length ? "  moving: " + row.moving.join(", ") : ""}`);
     for (const [n, at] of row.asked) if (n > 1) console.log(`      call  ${String(n).padStart(5)} ${at}`);
     for (const [n, at] of row.sites ?? []) console.log(`      timer ${String(n).padStart(5)} ${at}`);
     for (const [at, n] of row.asks ?? []) console.log(`      query ${String(n).padStart(5)} ${at}`);
+    if (PROF_S && b) { // where the page's own time goes: self time by function, and what of it is under the app's own (Chromium; name them with an unminified --dist)
+      await b.cdp("Profiler.enable"); await b.cdp("Profiler.start"); await sleep(PROF_S * 1000); const { profile } = await b.cdp("Profiler.stop"), at = new Map(profile.nodes.map((n) => [n.id, { ...n, self: 0 }])), self = new Map(), under = new Map();
+      profile.samples.forEach((id, i) => (at.get(id).self += profile.timeDeltas[i] / 1000));
+      const name = (n) => `${n.callFrame.functionName || "(anonymous)"} ${n.callFrame.url.split("/").pop()}:${n.callFrame.lineNumber + 1}`, add = (m, k, v) => m.set(k, (m.get(k) ?? 0) + v);
+      const walk = (n, seen) => { const k = name(n), fresh = !seen.has(k), inside = fresh ? new Set(seen).add(k) : seen; let all = n.self; for (const c of n.children ?? []) all += walk(at.get(c), inside); add(self, k, n.self); if (fresh) add(under, k, all); return all; };
+      walk(at.get(profile.nodes[0].id), new Set());
+      for (const [what, m] of [["self", self], ["total", under]]) for (const [k, v] of [...m].sort((x, y) => y[1] - x[1]).slice(0, 45)) console.log(`      ${what} ${(v / PROF_S).toFixed(1).padStart(7)} ms/s ${k}`);
+    }
     if (SHOTS && b) writeFileSync(join(SHOTS, name.replace(/\W+/g, "-") + ".png"), await b.shot());
   } finally { free(); }
   if (cover) { await b.root("Target.closeTarget", { targetId: cover }); await b.cdp("Emulation.setFocusEmulationEnabled", { enabled: true }); } else if (where === "hidden") await api("/window", "PATCH", { visible: true });
