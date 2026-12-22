@@ -91,6 +91,14 @@ pub fn extract(cfg: &Value, items: &[Value], last: Option<i64>, most: usize) -> 
     (out, newest)
 }
 
+/// An answer that is no list (a proxy's page, a broken reply) says nothing about what is there.
+fn listed(body: Value) -> AppResult<Vec<Value>> {
+    match body {
+        Value::Array(items) => Ok(items),
+        _ => Err(AppError::Other("GitHub's answer can't be read: it is not a list.".into())),
+    }
+}
+
 /// Ask GitHub and say what is new. State keys: `ghPrimed`, `ghLast`.
 pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Value, most: usize) -> AppResult<(Vec<(String, Value)>, Value)> {
     let repo = cfg["repo"].as_str().unwrap_or("");
@@ -114,7 +122,7 @@ pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Valu
         let msg = body["message"].as_str().unwrap_or("");
         return Err(AppError::Other(format!("GitHub said {status} for {repo}{}{msg}", if msg.is_empty() { "" } else { ": " })));
     }
-    let items = body.as_array().cloned().unwrap_or_default();
+    let items = listed(body)?;
     let last = (state["ghPrimed"].as_bool() == Some(true)).then(|| state["ghLast"].as_i64().unwrap_or(0));
     let (events, newest) = extract(cfg, &items, last, most);
     Ok((events, json!({ "ghPrimed": true, "ghLast": newest })))
@@ -249,6 +257,12 @@ mod tests {
         for bad in [json!({ "repo": "nope" }), json!({ "repo": "o/r", "event": "star" }), json!({ "repo": "o/r", "event": "label" }), json!({ "repo": "o/r", "event": "comment" })] {
             assert!(check(&mut bad.as_object().unwrap().clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_answer_that_is_no_list_is_an_error() {
+        assert_eq!(listed(json!([{ "id": 1 }])).unwrap().len(), 1);
+        assert!(listed(json!({ "message": "moved" })).is_err() && listed(Value::Null).is_err());
     }
 
     #[tokio::test]
