@@ -68,6 +68,7 @@ export function DeleteProjectDialog({
           {chatCount === 0
             ? "This project has no chats."
             : `This project has ${chatLabel}. Choose what to do with ${them}.`}
+          {" Its instructions, sources and settings go; the files in its folder and its boards stay."}
           {` Any study sets in it are deleted ${chatCount > 0 ? "either way" : "with it"}: their cards, notes and your answers.`}
         </p>
         <div className="flex flex-col gap-2">
@@ -106,6 +107,9 @@ export function DeleteProjectDialog({
     </Modal>
   );
 }
+
+/** What deleting a zone does to what used it. */
+export const ZONE_GOES = "Chats that used it stay, on no zone. Scheduled runs go on with the default zone, and automations that use it need another. This can't be undone.";
 
 type Ask = { name: string; detail?: string; action?: string };
 

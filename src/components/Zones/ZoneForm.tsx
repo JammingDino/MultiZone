@@ -3,7 +3,7 @@ import { useKept } from "@/lib/kept";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
-import { ConfirmDelete } from "@/components/common/ConfirmDelete";
+import { ConfirmDelete, ZONE_GOES } from "@/components/common/ConfirmDelete";
 import { RefreshCw, Trash2, BookOpen, Cable, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
@@ -1585,7 +1585,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
           </span>
         ))}
         {askDelete && zone && (
-          <ConfirmDelete name={zone.name} onConfirm={() => { setAskDelete(false); void handleDelete(); }} onCancel={() => setAskDelete(false)} />
+          <ConfirmDelete name={zone.name} detail={ZONE_GOES} onConfirm={() => { setAskDelete(false); void handleDelete(); }} onCancel={() => setAskDelete(false)} />
         )}
         {zone && (
           <button

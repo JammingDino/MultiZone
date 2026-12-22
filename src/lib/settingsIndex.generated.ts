@@ -1184,6 +1184,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Scheduled runs",
     "description": "Prompts sent at set times. They run only while MultiZone is open.",
     "keywords": [
+      "The chats it made stay. This can't be undone.",
       "(the tray counts)",
       "New scheduled run",
       "Name",
@@ -1579,6 +1580,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Skills",
     "description": "Instructions a zone with the Skills tool loads when the description matches.",
     "keywords": [
+      "Zones and chats that use it lose it. This can't be undone.",
       "New skill",
       "Import.md",
       "1 skill written by a zone is waiting for your review",

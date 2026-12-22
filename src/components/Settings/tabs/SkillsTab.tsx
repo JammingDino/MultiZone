@@ -74,6 +74,7 @@ export function SkillsTab() {
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
+          detail="Zones and chats that use it lose it. This can't be undone."
           onConfirm={() => { const s = askDelete; setAskDelete(null); void remove(s).catch(reportError("Couldn't delete the skill")); }}
           onCancel={() => setAskDelete(null)}
         />
