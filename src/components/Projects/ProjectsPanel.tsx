@@ -667,7 +667,7 @@ function KnowledgeSection({ project }: { project: Project }) {
       setDocs(ds);
       return st.indexing;
     } catch (e) {
-      reportError("Couldn't load the knowledge base")(e);
+      reportError("Couldn't load what the project knows")(e);
     }
   }
 
@@ -760,7 +760,7 @@ function KnowledgeSection({ project }: { project: Project }) {
       {/* Embedding provider + model */}
       <div className="mb-2 grid grid-cols-2 gap-2">
         <label className="block">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Embedding provider</div>
+          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Reads them with</div>
           <select
             value={providerId ?? ""}
             onChange={(e) => setProviderId(e.target.value || null)}
@@ -804,7 +804,7 @@ function KnowledgeSection({ project }: { project: Project }) {
             disabled={savingCfg}
             className={`rounded px-2.5 py-1 text-xs ${PRIMARY_ACTION}`}
           >
-            {savingCfg ? "Applying…" : "Apply & rebuild"}
+            {savingCfg ? "Applying…" : "Apply and read again"}
           </button>
         )}
         <button
@@ -991,7 +991,7 @@ function TagsTab({
           <TagForm tag={isNew ? null : selected} onSaved={onSaveTag} onDeleted={onDeleteTag} />
         ) : (
           <div className="flex flex-1 items-center justify-center text-sm text-[var(--color-text-muted)]">
-            Select a tag to edit, or create a new one.
+            Pick a tag to change, or make a new one.
           </div>
         )
       }

@@ -170,10 +170,10 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
             onClick={() => run("all", undefined, diverged.length === 0 ? undefined : false)}
             disabled={busy !== null || restorable.length === 0}
             className={`ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
-            title="Put back every file this turn changed"
+            title="Put back every file this answer changed"
           >
             {busy === "all" ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
-            Revert turn
+            Undo these changes
           </button>
         )}
       </div>
@@ -300,7 +300,7 @@ function FileRow({
           onClick={() => void toggleDiff()}
           disabled={!turnId}
           className="truncate text-left font-mono coarse:min-h-11 hover:underline disabled:no-underline"
-          title={turnId ? `${file.path} — show the diff` : file.path}
+          title={turnId ? `${file.path} : show what changed` : file.path}
         >
           {file.displayPath || basename(file.path)}
         </button>
@@ -315,7 +315,7 @@ function FileRow({
         {checkpoint?.diverged && (
           <span
             className="flex shrink-0 items-center gap-1 text-amber-500"
-            title="Edited since the assistant wrote it. Reverting would discard that edit."
+            title="Edited since the assistant wrote it. Undoing would lose that edit."
           >
             <TriangleAlert size={12} />
             edited since
@@ -343,7 +343,7 @@ function FileRow({
                 onClick={onArm}
                 className="rounded border border-transparent px-1.5 py-0.5 coarse:min-h-11 text-amber-500 transition hover:border-amber-500"
               >
-                Revert anyway…
+                Undo anyway…
               </button>
             ) : (
               <button
@@ -356,7 +356,7 @@ function FileRow({
                 ) : (
                   <Undo2 size={12} />
                 )}
-                {forced ? "Confirm revert" : "Revert"}
+                {forced ? "Yes, undo" : "Revert"}
               </button>
             )
           )}
@@ -366,7 +366,7 @@ function FileRow({
         <div className="px-3 pb-2">
           {diff ? (
             // The file was edited after this turn: the diff runs to how it is now, so its counts can differ from the row's.
-            <DiffView diff={diff} label={checkpoint?.diverged ? "showing the file as it is now, including later turns" : undefined} />
+            <DiffView diff={diff} label={checkpoint?.diverged ? "showing the file as it is now, with later changes" : undefined} />
           ) : diffError ? (
             <p className="text-[var(--color-danger-ink)]">{diffError}</p>
           ) : (

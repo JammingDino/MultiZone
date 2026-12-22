@@ -174,8 +174,8 @@ export function ChatSection({ chatId }: { chatId: string }) {
                   onClick={() => void toggleKnowledge(chatId, !chat.knowledgeEnabled)}
                   title={
                     chat.knowledgeEnabled
-                      ? "Knowledge ON — the assistant can search this project's indexed documents."
-                      : "Knowledge OFF — click to let the assistant search this project's documents."
+                      ? "On: this chat can search the project's files."
+                      : "Off. Click to let this chat search the project's files."
                   }
                 />
               )}
@@ -203,7 +203,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
             >
               <button
                 onClick={() => void toggleChatTagContext(chatId, ct.tagId, !ct.contextEnabled)}
-                title={ct.contextEnabled ? "Context ON — click to disable" : "Context OFF — click to enable"}
+                title={ct.contextEnabled ? "On: its note goes to the model. Click to turn off" : "Off. Click to send its note to the model"}
                 className="flex items-center gap-1"
               >
                 <span className="h-2 w-2 rounded-full" style={{ background: ct.contextEnabled ? "white" : (ct.color ?? "var(--color-text-muted)") }} />
@@ -246,7 +246,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
             </>
           ) : allTags.length === 0 ? (
             <span className="text-2xs italic text-[var(--color-text-muted)]">
-              no tags yet — create them in Manage Projects
+              No tags yet. Make them in Projects.
             </span>
           ) : null}
         </div>
@@ -255,10 +255,10 @@ export function ChatSection({ chatId }: { chatId: string }) {
             <button
               onClick={() => setShowInjected((v) => !v)}
               className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-              title="Show the context added to the system prompt"
+              title="Show the notes the model gets"
             >
               <Eye size={10} />
-              {showInjected ? "Hide" : "Show"} what these add to the prompt ({injected.length})
+              {showInjected ? "Hide" : "Show"} what these tell the model ({injected.length})
             </button>
             {showInjected && (
               <div className="mt-1.5 flex flex-col gap-1.5">
@@ -441,7 +441,7 @@ function ZoneChip({ zone, fallback, onOpen, onRemove }: { zone: Zone | undefined
   const color = zone?.accentColor ?? "var(--color-accent)";
   return (
     <div className="group flex items-center gap-1 rounded-full border border-[var(--color-border)] py-0.5 pl-0.5 pr-1">
-      <button onClick={onOpen} title={`${zone?.name ?? fallback} — open zone details`} className="flex items-center gap-1.5 text-[var(--color-text)]">
+      <button onClick={onOpen} title={`${zone?.name ?? fallback}: open this zone`} className="flex items-center gap-1.5 text-[var(--color-text)]">
         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: color }}>
           <Icon size={10} color="white" />
         </span>

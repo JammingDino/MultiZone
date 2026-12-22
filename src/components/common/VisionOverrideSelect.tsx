@@ -3,9 +3,9 @@ import { isVisionCapable } from "@/lib/vision";
 import { isMediaCapable } from "@/lib/media";
 
 const MEDIA_INPUT = {
-  image: { key: "visionOverrides", label: "Images", off: "No converts images to text (OCR) first" },
-  audio: { key: "audioOverrides", label: "Audio", off: "No sends a transcript" },
-  video: { key: "videoOverrides", label: "Video", off: "No refuses video" },
+  image: { key: "visionOverrides", label: "Images", off: "No sends the text in them instead" },
+  audio: { key: "audioOverrides", label: "Audio", off: "No sends what is said, as text" },
+  video: { key: "videoOverrides", label: "Video", off: "No doesn't send it" },
 } as const;
 
 /**

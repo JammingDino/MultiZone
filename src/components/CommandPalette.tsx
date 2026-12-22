@@ -208,11 +208,11 @@ function Palette() {
         const b = boardOf(focusedGroup(s.tabLayout).active);
         return b ? [{ id: "act:share-board", label: "Share this board…", detail: "Draw on it live with someone on your network or Tailscale, with everyone's cursors", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(`board:${b}`)) }] : [];
       })(),
-      ...(s.activeChatId ? [{ id: "act:find", label: "Find in this chat", detail: "Every turn, also ones scrolled out of view (Ctrl+F)", group: "Actions" as const, icon: <Search size={14} />, run: go(() => openFind(s.activeChatId!)) }] : []),
+      ...(s.activeChatId ? [{ id: "act:find", label: "Find in this chat", detail: "The whole conversation, also what is scrolled out of view (Ctrl+F)", group: "Actions" as const, icon: <Search size={14} />, run: go(() => openFind(s.activeChatId!)) }] : []),
       ...(s.activeChatId ? [{ id: "act:share", label: "Share this chat…", detail: "Invite someone on your network or Tailscale; they see it live and can ask the agent", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(s.activeChatId)) }] : []),
-      { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
-      { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
-      { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },
+      { id: "act:zones", label: "Zone library", detail: "Zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
+      { id: "act:projects", label: "Projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
+      { id: "act:sidebar", label: "Show or hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },
       { id: "act:help", label: "Help", detail: "Short guides to the main features", group: "Actions", icon: <Keyboard size={14} />, run: go(() => s.openHelp()) },
       ...HELP_TOPICS.map((t) => ({ id: `help:${t.id}`, label: `Help: ${t.title}`, group: "Actions" as const, icon: <Keyboard size={14} />, run: go(() => s.openHelp(t.id)) })),
       { id: "act:keys", label: "Keyboard shortcuts", group: "Actions", icon: <Keyboard size={14} />, run: go(s.openShortcutsHelp) },

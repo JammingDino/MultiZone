@@ -119,8 +119,8 @@ function UnsentCard({ chatId }: { chatId: string }) {
 
 /** A provider error nothing recognised: say what failed rather than "something". */
 const TURN_FAILED = {
-  headline: "The response failed",
-  hint: "The provider returned an error instead of a reply.",
+  headline: "No answer came back",
+  hint: "The provider sent an error instead. Try again; if it happens again, try another model.",
   action: "retry" as const,
 };
 
@@ -229,9 +229,9 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
       <div className="flex items-start gap-3">
         <Tile tone="amber"><Hourglass size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">Usage limit reached — continues at {whenLocal(at)}</div>
+          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">Usage limit reached. Carries on at {whenLocal(at)}</div>
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
-            At the reset a continue message is sent so the model carries on
+            MultiZone then asks the model to carry on
             {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
           </div>
           <div className="mt-3 flex gap-2">

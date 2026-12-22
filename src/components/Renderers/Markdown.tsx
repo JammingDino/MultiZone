@@ -240,7 +240,7 @@ export function Markdown({
     const path = el?.dataset.revealPath;
     if (!path) return;
     e.preventDefault();
-    revealPath(path).catch(reportError("Couldn't show it in Explorer"));
+    revealPath(path).catch(reportError("Couldn't show it in its folder"));
   }
 
   return (

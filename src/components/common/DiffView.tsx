@@ -98,7 +98,7 @@ function HunkView({
                 ? "border-[var(--color-accent)] bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"
                 : "border-[var(--color-border)]"
             }`}
-            title={taken ? "This hunk will be applied" : "This hunk will be left out"}
+            title={taken ? "This change will be made" : "This change will be left out"}
           >
             {taken && <Check size={10} />}
           </button>

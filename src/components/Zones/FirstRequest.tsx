@@ -115,7 +115,7 @@ export function FirstRequestViewer({ target, onClose }: { target: Target; onClos
 
             <div className="flex items-center gap-2">
               <button type="button" onClick={copy} className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)]">
-                {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy request JSON"}
+                {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy the request (JSON)"}
               </button>
               <button type="button" onClick={() => setShowJson((v) => !v)} className="flex items-center gap-1.5 px-2 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
                 <FileJson size={12} /> {showJson ? "Hide JSON" : "Show JSON"}

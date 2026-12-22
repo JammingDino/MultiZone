@@ -273,7 +273,7 @@ test("anything that is not a pairing link is refused", () => {
 test("an error reads the way a Tauri command's would", () => {
   assert.equal(errorMessage({ error: "no chat abc" }, 404), "no chat abc");
   assert.match(errorMessage(undefined, 401), /no longer paired/);
-  assert.equal(errorMessage(undefined, 500), "The desktop answered 500.");
+  assert.equal(errorMessage(undefined, 500), "Your computer answered 500.");
 });
 
 // ─── unwrapValue ─────────────────────────────────────────────────────────────

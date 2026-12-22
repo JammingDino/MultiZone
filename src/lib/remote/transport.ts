@@ -538,17 +538,17 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
 
   const guiOnly = GUI_ONLY[command];
   if (guiOnly && localBrowser) {
-    throw new Error(`"${command}" is only available in the app window (open it from the tray icon) — ${guiOnly}.`);
+    throw new Error(`That only works in the app window: open it from the tray icon (${command}: ${guiOnly}).`);
   }
   if (guiOnly) {
     // A better answer than a 404: the reason is already written down, and it is
     // always "this needs the machine the app is running on".
-    throw new Error(`"${command}" only works on the computer itself — ${guiOnly}.`);
+    throw new Error(`That only works on the computer itself (${command}: ${guiOnly}).`);
   }
 
   const binding = ROUTE_MAP[command];
   if (!binding) {
-    throw new Error(`"${command}" has no route, so it cannot be used from here.`);
+    throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   }
   const { method, url, body } = buildRequest(binding, command, args, session.baseUrl);
 
@@ -614,7 +614,7 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
     return tauriInvoke<T>(raw, new Uint8Array(await json.arrayBuffer())); // read off the page's thread
   }
   const binding = ROUTE_MAP[command];
-  if (!binding) throw new Error(`"${command}" has no route, so it cannot be used from here.`);
+  if (!binding) throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   const { method, url } = buildRequest(binding, command, path, session.baseUrl);
   const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" }, body: json });
   const parsed = await readBody(res);

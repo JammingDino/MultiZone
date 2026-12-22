@@ -9,7 +9,7 @@ export function WorkspaceToggle() {
   return (
     <button
       onClick={() => setOpen(!open)}
-      title={open ? "Hide the workspace panel" : "Show the workspace panel — plan, terminals, files, context"}
+      title={open ? "Hide the workspace panel" : "Show the workspace panel: plan, terminals, files, context"}
       aria-pressed={open}
       className={`flex items-center gap-1 rounded px-1.5 py-1 text-xs ${open ? CHROME_ACTIVE : CHROME_QUIET}`}
     >

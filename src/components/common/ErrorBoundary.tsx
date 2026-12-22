@@ -44,7 +44,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
       <div className="m-auto flex max-w-md flex-col items-center gap-3 p-6 text-center">
         <AlertTriangle size={20} className="text-amber-500" />
         <div className="text-sm font-medium">
-          {this.props.label ? `${this.props.label} failed to open` : "Something failed to render"}
+          {this.props.label ? `${this.props.label} didn't open` : "Something here couldn't be shown"}
         </div>
         <p className="text-xs text-[var(--color-text-muted)]">
           This is a bug in MultiZone, not something you did. Try again; if it keeps happening, report the details.
