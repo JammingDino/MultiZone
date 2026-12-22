@@ -581,7 +581,7 @@ export function AttachmentPreview({
       attachment.media?.kind === "video" ? (
         <video src={attachment.payload as string} controls className="max-h-[70vh] max-w-[75vw] rounded" />
       ) : (
-        <audio src={attachment.payload as string} controls className="w-[min(480px,75vw)]" />
+        <audio src={attachment.payload as string} controls className="w-[min(30rem,75vw)]" />
       );
   } else if (attachment.fileType === "board" && attachment.board) {
     body = <BoardPreviewBody board={attachment.board.ref} image={attachment.payload as string} onClose={onClose} />;

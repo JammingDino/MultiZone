@@ -165,7 +165,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
   if (!sidebarOpen && !docked) {
     return (
-      <aside className={asideClass} style={{ width: 48 }}>
+      <aside className={asideClass} style={{ width: "3rem" }}>
         <div className="flex h-12 w-full shrink-0 items-center border-b border-[var(--color-border)] pl-[0.5625rem]">
           <button onClick={() => setSidebarOpen(true)} title="Expand sidebar" className={`rounded-md p-1.5 ${CHROME_QUIET}`}>
             <PanelLeftOpen size={16} />

@@ -98,13 +98,10 @@ export function samePanes(a: TabLayout, b: TabLayout): boolean {
 
 /**
  * How much of its share a side column (the sidebar, the workspace sections) keeps in a window this wide (T179). Its
- * share is what it takes of a window up to 120 rem; past that it stays as wide as in a 100 rem one, a laptop's, and the
- * chats and boards have the rest: an empty Files pane was 1000 px of a 4K screen.
+ * share is what it takes of a window up to 120 rem; past that it grows no wider, and the chats and boards have the rest: an
+ * empty Files pane was 1000 px of a 4K screen.
  */
-export const sideFactor = (windowPx: number, rootPx: number): number => {
-  const rem = windowPx / (rootPx || 16);
-  return rem > 120 ? 100 / rem : 1;
-};
+export const sideFactor = (windowPx: number, rootPx: number): number => Math.min(1, (120 * (rootPx || 16)) / windowPx);
 
 /** The layout with its side columns' shares times `by`: `sideFactor` to draw it, one over that to keep what was drawn. */
 export function scaleSides(l: TabLayout, by: number): TabLayout {

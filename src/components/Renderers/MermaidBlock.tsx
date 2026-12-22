@@ -520,7 +520,7 @@ function MermaidViewport({ svg }: { svg: string }) {
       setZoom(z);
       // The transform scales about the centre, so the top-left moved out by (z-1)/2 of each side.
       setPan({ x: ((z - 1) * c.offsetWidth) / 2, y: ((z - 1) * c.offsetHeight) / 2 });
-      setInlineHeight(Math.min(600, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
+      setInlineHeight(Math.min(37.5 * useApp.getState().uiPx, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
       return;
     }
     if (!v || !c) return;
