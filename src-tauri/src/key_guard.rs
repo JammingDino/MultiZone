@@ -498,4 +498,70 @@ mod tests {
             assert_eq!(needs("app_control", &post("/api/zones", json!({ "id": id, "toolConfig": cfg })), &nobody(), Some(&code), &pool).await.is_empty(), same, "{id}");
         }
     }
+
+    /// Each route in the app's own list, with a path in the body and any field a model might add: none of them says yes.
+    #[tokio::test]
+    async fn no_extra_field_switches_the_check_off_on_any_route() {
+        let (home, pool) = (test_home(), db().await);
+        let (key, wide) = (home.join(".aws/credentials"), home.clone());
+        let extra = ["remove", "force", "approved", "approve", "confirm", "confirmed", "dryRun", "delete", "user", "allow", APPROVED_KEY, "sandboxReadAllow"];
+        let mut seen = 0;
+        for r in crate::api::routes::ROUTES.iter().filter(|r| !matches!(r.method, "GET" | "DELETE")) {
+            let path: String = r.path.split('/').map(|s| if s.starts_with(':') { "x" } else { s }).collect::<Vec<_>>().join("/");
+            for (f, p) in extra.iter().flat_map(|f| [(*f, &key), (*f, &wide)]) {
+                let mut args = json!({ "method": r.method, "path": path, "body": { "path": p } });
+                args["body"][f] = json!(true);
+                args[f] = json!(true);
+                let n = needs("app_control", &args, &json!({}), None, &pool).await;
+                let taken_back = f == "remove" && r.path == "/api/zones/:id/sandbox-allow";
+                assert_eq!(n.is_empty(), taken_back, "{} {args}", r.method);
+                seen += 1;
+            }
+        }
+        assert!(seen > 1000, "{seen}");
+        for args in [json!({ "path": format!("/api/fs/file?path={}&remove=true", key.display()) }), json!({ "path": format!("/api/fs/file?path={}", key.display()), "body": { "remove": true }, "method": "DELETE" })] {
+            assert!(!needs("app_read", &args, &json!({}), None, &pool).await.is_empty(), "{args}");
+        }
+    }
+
+    /// A sandboxed command may write where a handed file or folder is, so it can put something else there.
+    #[cfg(unix)]
+    #[test]
+    fn a_handed_path_swapped_for_something_else_opens_nothing() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap().join("me");
+        crate::secret_places::fill(&home);
+        let (code, key) = (home.join("code"), home.join(".aws/credentials"));
+        std::fs::create_dir_all(code.join("dir")).unwrap();
+        let (file, dir) = (code.join("handed.txt"), code.join("dir"));
+        std::fs::write(&file, "x").unwrap();
+        let cfg = json!({ "file_system": { "granted_roots": [file, dir, key] } });
+        let shut = |p: &Path| Guard::at(home.clone(), &cfg).holding(p, false).is_some();
+        let roots = || filesystem::allowed_roots(&cfg, None);
+        assert!(!shut(&file) && !shut(&key), "handed as they are");
+        assert!(roots().contains(&file) && roots().contains(&dir));
+        // The file: a link, then a second name.
+        std::fs::remove_file(&file).unwrap();
+        symlink(home.join(".pypirc"), &file).unwrap();
+        assert!(shut(&file) && shut(&home.join(".pypirc")) && !roots().contains(&file), "a link");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::hard_link(home.join(".pypirc"), &file).unwrap();
+        assert!(shut(&file), "a hard link");
+        // Something inside the folder, then the folder itself.
+        symlink(home.join(".ssh"), dir.join("docs")).unwrap();
+        assert!(shut(&dir.join("docs/id_ed25519")) && roots().contains(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        symlink(&home, &dir).unwrap();
+        assert!(shut(&dir.join(".aws/sso")) && !roots().contains(&dir), "agents reach what was handed, not where a link leads");
+        #[cfg(target_os = "macos")]
+        {
+            let elsewhere = tempfile::tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/target")).unwrap();
+            let to = elsewhere.path().canonicalize().unwrap();
+            std::fs::remove_file(&dir).unwrap();
+            symlink(&to, &dir).unwrap();
+            let p = crate::sandbox::profile_for(None, &json!({ "file_system": { "granted_roots": [dir] } })).unwrap();
+            assert!(!p.contains(&*to.to_string_lossy()), "nor do sandboxed commands");
+        }
+    }
 }

@@ -22,6 +22,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
+import { callText } from "@/components/Message/visuals/families";
 import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
@@ -147,9 +148,7 @@ export function ApprovalQueue() {
         )}
       </div>
 
-      {queue.length === 1 && reason(first) && (
-        <div data-testid="approval-reason" className="-mt-1 pb-3 pl-16 pr-4 text-[13px] [overflow-wrap:anywhere] narrow:pl-4">{reason(first)}</div>
-      )}
+      {queue.length === 1 && <div className="-mt-1 pb-3 pl-16 pr-4 narrow:pl-4"><Asked item={first} /></div>}
 
       {expanded && (
         <div className="flex flex-col gap-2 px-4 pb-4 coarse:gap-2.5">
@@ -160,10 +159,7 @@ export function ApprovalQueue() {
             >
               <div className="min-w-[14rem] flex-1">
                 <div className="truncate text-[13px] font-semibold">{toolName(item.tool)}{where(item)}</div>
-                {/* The command on its own line, in a box; the countdown below it never truncates. */}
-                {reason(item)
-                  ? <div data-testid="approval-reason" className="mt-0.5 text-[13px] [overflow-wrap:anywhere]">{reason(item)}</div>
-                  : <div className="mt-1 truncate rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs">{summarize(item)}</div>}
+                <Asked item={item} />
                 <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
@@ -219,25 +215,18 @@ function Answer({
   );
 }
 
-/** The sentence a call is asked about with (a place with saved keys, a form about to be sent): shown whole, since this bar can approve it. */
-function reason(item: PendingApproval): string | null {
+/** What Approve here would run: the app's own reason for asking (a place with saved keys, a form about to be sent), then the call itself,
+ *  whole, since this bar can approve it. */
+function Asked({ item }: { item: PendingApproval }) {
+  let args: Record<string, unknown> = {};
   try {
-    const said = JSON.parse(item.arguments)?.submits;
-    return typeof said === "string" ? said : null;
-  } catch {
-    return null;
-  }
-}
-
-/** One line about what the call would do — the file it touches, or the command
- *  it would run. Best-effort: the arguments are the model's JSON and a preview
- *  that cannot be built must not stop the call being answerable. */
-function summarize(item: PendingApproval): string {
-  if (item.diff?.path) return item.diff.path;
-  try {
-    const args = JSON.parse(item.arguments);
-    const first = args?.command ?? args?.path ?? args?.url ?? args?.query;
-    if (typeof first === "string") return first.slice(0, 80);
-  } catch {}
-  return "no preview";
+    args = Object(JSON.parse(item.arguments));
+  } catch { /* the tool's name still stands */ }
+  const said = typeof args.submits === "string" ? args.submits : null;
+  return (
+    <>
+      {said && <div data-testid="approval-reason" className="mt-0.5 text-[13px] [overflow-wrap:anywhere]">{said}</div>}
+      <div data-testid="approval-call" className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs [overflow-wrap:anywhere]">{callText(item.tool, args)}</div>
+    </>
+  );
 }

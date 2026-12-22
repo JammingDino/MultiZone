@@ -87,13 +87,13 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
     }
 
     case "match": {
-      const q = str("query") || str("pattern") || str("text");
+      const q = [str("query") || str("pattern") || str("text"), str("path")].filter(Boolean).join("  in ");
       return <Frame icon={Search} title={label(name)} subtitle={q || undefined} />;
     }
 
     case "web":
     case "page": {
-      const q = str("query") || str("url");
+      const q = [str("url"), str("query")].filter(Boolean).join("  ");
       return <Frame icon={Globe} title={label(name)} subtitle={q || undefined} />;
     }
 
@@ -160,8 +160,9 @@ function Frame({
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="text-xs font-medium">{title}</span>
+        {/* Whole, never cut: it is the path or address being approved. */}
         {subtitle && (
-          <span className="min-w-0 flex-1 truncate text-right font-mono text-2xs text-[var(--color-text-muted)]">
+          <span className="min-w-0 flex-1 text-right font-mono [overflow-wrap:anywhere] text-2xs text-[var(--color-text-muted)]">
             {subtitle}
           </span>
         )}

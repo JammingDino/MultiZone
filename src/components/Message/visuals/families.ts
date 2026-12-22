@@ -152,3 +152,18 @@ export function canonicalToolName(name: string): string {
       return name;
   }
 }
+
+/** What a call waiting for a yes would do, whole: its command, the path it touches, else everything it was sent. Read by the tool's
+ *  family, so a field the tool doesn't take can't stand in for the one it does. */
+export function callText(tool: string, args: Record<string, unknown>): string {
+  const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+  const family = familyOf(tool);
+  const said =
+    family === "terminal" ? str(tool === "execute_code" ? "code" : "command") || str("input")
+    : family === "file" || family === "diff" || family === "tree" ? (str("from") && str("to") ? `${str("from")} → ${str("to")}` : str("path"))
+    : family === "http" && str("url") ? `${(str("method") || "GET").toUpperCase()} ${str("url")}`
+    : tool === "app_control" ? `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {})}`
+    : "";
+  const { submits: _said, ...rest } = args;
+  return said || JSON.stringify(rest);
+}

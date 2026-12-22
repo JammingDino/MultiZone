@@ -1889,6 +1889,39 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_key_opens_in_no_page_and_no_upload_by_any_name() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap().join("me");
+        crate::secret_places::fill(&home);
+        std::fs::create_dir_all(home.join("work")).unwrap();
+        std::fs::write(home.join("work/cv.txt"), "ok").unwrap();
+        std::fs::hard_link(home.join(".pypirc"), home.join("work/hard.txt")).unwrap();
+        let mut keys: Vec<PathBuf> = [".netrc", ".git-credentials", ".aws/credentials", "work/hard.txt", ".ssh/config"].iter().map(|f| home.join(f)).collect();
+        std::fs::write(home.join(".git-credentials"), "s").unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let m = std::fs::metadata(home.join(".netrc")).unwrap();
+            keys.extend([PathBuf::from(format!("/System/Volumes/Data{}", home.join(".aws/credentials").display())), format!("/.vol/{}/{}", m.dev(), m.ino()).into()]);
+        }
+        for k in &keys {
+            assert!(sensitive(&crate::own_data::real(k), Some(&home), None).is_some(), "{}", k.display());
+            // An attachment row that leads to one is no way round it.
+            let row = [("cv.txt".to_string(), k.display().to_string())];
+            assert!(upload_path_in("cv.txt", &row, None, Some(&home), None).is_err(), "upload {}", k.display());
+        }
+        assert!(sensitive(&home.join("work/cv.txt"), Some(&home), None).is_none());
+        // A page, however its address is spelled.
+        let key = crate::secret_places::test_home().join(".aws/credentials").display().to_string();
+        for u in [format!("file://{key}"), format!("FILE://{key}"), format!("view-source:file://{key}"), format!("View-Source:view-source:file://{key}"), format!("file://localhost{key}"), format!("file://any.host{key}"), format!("file:{key}"), format!("file:///{key}"), format!("file://{}#x", key.replace("aws", "%61ws"))] {
+            assert!(closed_page(&u).is_some(), "{u}");
+        }
+        let fine = crate::secret_places::test_home().join(".zshrc");
+        assert!(closed_page(&format!("file://{}", fine.display())).is_none() && closed_page("https://a.b/c").is_none() && closed_page("about:blank").is_none());
+    }
+
     #[test]
     fn downloads_over_the_cap_are_deleted_and_partial_ones_wait() {
         let d = tempfile::tempdir().unwrap();
