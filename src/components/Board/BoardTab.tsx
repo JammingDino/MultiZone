@@ -3525,7 +3525,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       return;
     }
     const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto | BoardWidget => (it.t === "goal" || it.t === "auto" || it.t === "widget") && within(it, x, y, 0) && !!cards.current?.summed(it)), cv = canvasRef.current;
-    if (far && cv) { dblAt.current = performance.now(); sel.current = []; setSelN(0); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, openZoom()), 110); return; } // a summary: up to the thing itself, all of it
+    if (far && cv) { dblAt.current = performance.now(); if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(far)); sel.current = []; setSelN(0); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, openZoom()), 110); return; } // a summary: up to the thing itself, all of it
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
     dblAt.current = performance.now();
