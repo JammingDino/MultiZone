@@ -157,6 +157,16 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         return Some("a change waiting for review goes in only with the user's yes; tell them it is waiting");
     }
     let last = p.rsplit('/').next().unwrap_or("");
+    // A plan and a competition's winner wait for the same yes. Turning a plan down, or stopping one, is not risky.
+    if p.starts_with("/api/plans/") && !matches!(last, "reject" | "stop") && !method.eq_ignore_ascii_case("GET") {
+        return Some("a plan is the user's to approve, change or carry on with, on its card; tell them it is waiting");
+    }
+    if p.starts_with("/api/chats/") && matches!(last, "plan-mode" | "plan-entry") {
+        return Some("plan mode, and who may start it in a chat, are the user's switches in that chat; `enter_plan_mode` is how you ask for it in yours");
+    }
+    if p.starts_with("/api/compete/") && last == "pick" {
+        return Some("the winner is the user's yes: use `compete_pick`, which asks them, or tell them to press Use this one on the candidate");
+    }
     // Firing a schedule runs its turn now; Teach next sends one (its `send` is in the body, unseen here).
     let fires_schedule = last == "run" && p.starts_with("/api/schedules/");
     match last {
@@ -379,6 +389,13 @@ mod tests {
         for (m, p) in [("POST", "/api/staged-edits/e1/apply"), ("DELETE", "/api/staged-edits/e1"), ("POST", "/api/chats/abc/staged-edits/apply"), ("DELETE", "/api/chats/abc/staged-edits")] {
             assert!(refusal(m, p).unwrap().contains("review"), "{m} {p}");
         }
+        for p in ["plans/p1/approve", "plans/p1/approve?x=1#y", "plans/p1/continue", "plans/p1/steps", "plans/p1/steps/s1/skip", "plans/p1/discard", "chats/abc/plan-mode", "chats/abc/plan-entry", "compete/r1/pick"] {
+            assert!(refusal("POST", &format!("/api/{p}")).is_some(), "{p}");
+        }
+        for p in ["plans/p1/reject", "plans/p1/stop", "compete/r1/stop"] {
+            assert!(refusal("POST", &format!("/api/{p}")).is_none(), "{p}: turning down and stopping are fine");
+        }
+        assert!(refusal("GET", "/api/plans/p1").is_none() && refusal("GET", "/api/chats/abc/plans/pending").is_none());
         assert!(refusal("GET", "/api/chats/abc/staged-edits").is_none() && refusal("GET", "/api/boards/b1/reviews").is_none(), "reading what waits is fine");
         // A message the user is holding back is not the model's to send (12).
         assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
