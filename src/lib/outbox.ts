@@ -1,45 +1,95 @@
+/** A message held for its chat. `clientId` names it, here and on the computer, however often it is sent. */
+export type Held = { at: number; opts?: { clientId?: string } };
+export const heldId = (m: Held) => m.opts?.clientId ?? String(m.at);
+
 /**
- * Messages a phone could not hand to its computer (0.21). One per chat is
- * enough: the composer is disabled-looking while one waits. `flush` takes the
- * item out BEFORE sending, so a second flush (the `online` event and the
- * visibility event firing together, or Retry tapped meanwhile) finds nothing
- * and cannot send it twice; a failed send puts it back, unless it was dropped or
- * replaced meanwhile. `onChange` also gets the chat it is about and what that one
- * holds, on its way too: what a reload would lose.
+ * Messages a phone could not hand to its computer (0.21), per chat in the order
+ * they were written. Each goes on its own, under its own id, so one the computer
+ * already has is never stored again as part of another. One is let go of only
+ * once it was sent, or dropped here or in another tab. `onChange` gets the chat
+ * it is about, what that one holds, and the ids it let go of.
  */
-export function createOutbox<T>(send: (chatId: string, item: T) => Promise<void>, onChange: (items: Record<string, T>, chatId: string, held: T | undefined) => void, join: (old: T, item: T) => T = (_, item) => item, kept: Record<string, T> = {}) {
-  const items: Record<string, T> = { ...kept };
-  const away: Record<string, T> = {};
-  const held = (id: string) => (id in away ? (id in items ? join(away[id], items[id]) : away[id]) : items[id]);
-  const emit = (id: string) => onChange({ ...items }, id, held(id));
+export function createOutbox<T extends Held>(send: (chatId: string, item: T) => Promise<void>, onChange: (all: Record<string, T[]>, chatId: string, held: T[], gone: string[]) => void, kept: Record<string, T[]> = {}) {
+  let lists: Record<string, T[]> = { ...kept };
+  const sending = new Set<string>();
+  const set = (chatId: string, held: T[], gone: string[] = []) => {
+    lists = { ...lists, [chatId]: held };
+    if (!held.length) delete lists[chatId];
+    onChange(lists, chatId, held, gone);
+  };
+  const of = (chatId: string) => lists[chatId] ?? [];
+  const without = (chatId: string, gone: string[]) => of(chatId).filter((m) => !gone.includes(heldId(m)));
   return {
-    // A second hold joins the first (when `join` is given), also while the first is out being sent.
-    hold(chatId: string, item: T) { const old = items[chatId]; items[chatId] = old !== undefined ? join(old, item) : item; emit(chatId); },
-    /** Sent or dropped (null), or added to, somewhere else: that is how it stands. */
-    take(chatId: string, item: T | null) { delete away[chatId]; if (item) items[chatId] = item; else delete items[chatId]; emit(chatId); },
-    drop(chatId: string) { this.take(chatId, null); },
-    /** Say all of them again: whether they may be kept has changed. */
-    again() { for (const id of new Set([...Object.keys(items), ...Object.keys(away)])) emit(id); },
-    async flush(chatId: string): Promise<boolean> {
-      const item = items[chatId];
-      if (item === undefined) return false;
-      delete items[chatId];
-      away[chatId] = item;
-      emit(chatId);
-      try {
-        await send(chatId, item);
-        if (away[chatId] === item) delete away[chatId];
-        emit(chatId);
-        return true;
-      } catch (e) {
-        if (away[chatId] === item) {
-          // Something may have been held while this was in flight: keep both, this one first.
-          items[chatId] = held(chatId)!;
-          delete away[chatId];
-        }
-        emit(chatId);
-        throw e;
-      }
+    hold(chatId: string, item: T) { set(chatId, [...of(chatId), item]); },
+    /** Another tab holds `theirs`, and has sent or dropped `gone`. */
+    take(chatId: string, theirs: T[], gone: string[]) {
+      const mine = without(chatId, gone), more = theirs.filter((t) => !mine.some((m) => heldId(m) === heldId(t)));
+      if (more.length || mine.length < of(chatId).length) set(chatId, [...mine, ...more].sort((a, b) => a.at - b.at), gone);
     },
+    drop(chatId: string) { set(chatId, [], of(chatId).map(heldId)); },
+    /** Say all of them again: whether they may be kept has changed. */
+    again() { for (const [id, held] of Object.entries(lists)) set(id, held); },
+    /** Send a chat's messages one after another. False when there is none, or they are on their way already. */
+    async flush(chatId: string): Promise<boolean> {
+      if (sending.has(chatId) || !of(chatId).length) return false;
+      sending.add(chatId);
+      try {
+        for (let item; (item = of(chatId)[0]); ) {
+          await send(chatId, item);
+          const gone = [heldId(item)];
+          set(chatId, without(chatId, gone), gone);
+        }
+        return true;
+      } finally { sending.delete(chatId); }
+    },
+  };
+}
+
+/**
+ * When held messages are tried. `due` names the chats in order; a try that fails is, by `verdict`, worth another one
+ * "later" (each wait twice the last), stopped by the link being "down" (`fresh` when it is back), or refused ("no").
+ */
+export function createSender(due: () => string[], flush: (chatId: string) => Promise<boolean>, verdict: (e: unknown) => "later" | "down" | "no", first = 5000, most = 240_000) {
+  const waits = new Map<string, { wait: number; until: number }>();
+  let busy = false, anew = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const plan = () => {
+    clearTimeout(timer);
+    const next = Math.min(...[...waits.values()].map((w) => w.until));
+    if (Number.isFinite(next)) timer = setTimeout(() => void run(), Math.max(0, next - Date.now()));
+  };
+  const later = (id: string) => { const wait = Math.min((waits.get(id)?.wait ?? first / 2) * 2, most); waits.set(id, { wait, until: Date.now() + wait }); plan(); };
+  /** One chat's, now. */
+  const one = async (id: string) => {
+    try {
+      const sent = await flush(id);
+      if (sent) waits.delete(id);
+      return sent;
+    } catch (e) {
+      const is = verdict(e);
+      if (is === "later") later(id);
+      else waits.set(id, { wait: first / 2, until: Infinity });
+      throw e;
+    }
+  };
+  async function run() {
+    if (busy) return;
+    busy = true;
+    try {
+      const ids = due();
+      for (const id of waits.keys()) if (!ids.includes(id)) waits.delete(id);
+      for (const id of ids) {
+        if ((waits.get(id)?.until ?? 0) > Date.now()) continue;
+        try { await one(id); } catch (e) { if (verdict(e) === "down") break; }
+      }
+    } finally { busy = false; plan(); }
+    if (anew) { anew = false; await run(); }
+  }
+  return {
+    one, run,
+    /** Just held: try in a moment, whatever this chat waited before. */
+    soon(id: string) { waits.delete(id); later(id); },
+    /** The link is back: nothing has to wait any more. */
+    fresh() { waits.clear(); anew = busy; return run(); },
   };
 }

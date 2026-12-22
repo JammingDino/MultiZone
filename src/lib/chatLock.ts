@@ -29,10 +29,21 @@ export function lockRoot(chats: readonly LockFields[], id: string): string | nul
   return null;
 }
 
-/** May this chat's words be kept on the device? Not under a lock, and not before the list of chats says there is none. */
-export function keepable(chats: readonly LockFields[], id: string): "open" | "locked" | "unknown" {
-  if (lockRoot(chats, id)) return "locked";
-  return byIdCache.get(chats)!.has(id) ? "open" : "unknown";
+/** The chats under a lock, by id, for when their list can't be read (a reload with no connection). */
+const LOCKED = "ui.locked";
+const lockedBefore = (): string[] => { try { return JSON.parse(localStorage.getItem(LOCKED) ?? "[]"); } catch { return []; } };
+
+/** Note which chats of this list are locked; one that isn't in it (another computer's) stays as it was. */
+export function rememberLocked(chats: readonly LockFields[]) {
+  const here = new Set(chats.map((c) => c.id));
+  const all = [...lockedBefore().filter((id) => !here.has(id)), ...chats.filter((c) => lockRoot(chats, c.id)).map((c) => c.id)];
+  try { if (all.length) localStorage.setItem(LOCKED, JSON.stringify(all)); else localStorage.removeItem(LOCKED); } catch { /* storage is full or off */ }
+}
+
+/** May this chat's words be kept on the device? Not under a lock. */
+export function keepable(chats: readonly LockFields[], id: string): boolean {
+  if (lockRoot(chats, id)) return false;
+  return byIdCache.get(chats)!.has(id) || !lockedBefore().includes(id);
 }
 
 interface ChatLocks {

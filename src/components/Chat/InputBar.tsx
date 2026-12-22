@@ -88,7 +88,7 @@ interface InputBarProps {
 export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const [text, setText] = useState(() => draftOf(chatId));
   // Not for a chat under a lock: what is typed there is not left readable (`pruneDrafts` drops one locked later).
-  const mayKeep = useApp((s) => keepable(s.chats, chatId) === "open");
+  const mayKeep = useApp((s) => keepable(s.chats, chatId));
   useEffect(() => { if (mayKeep || !text) keepDraft(chatId, text); }, [text, mayKeep]);
   useEffect(() => watchDraft(chatId, (was, now) => setText((cur) => (cur === was ? now : cur))), [chatId]);
   // A tall editor for reading a long prompt back before it goes (0.18.1).
@@ -524,8 +524,9 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       // putting it back in the box would send it twice. Retry on the card resumes.
       if (down?.kind === "model") return;
       setText((cur) => (cur.trim() ? cur : savedText));
-      if (keepable(useApp.getState().chats, chatId) === "open") returnDraft(chatId, savedText); // the box may be gone by now
+      if (keepable(useApp.getState().chats, chatId)) returnDraft(chatId, savedText); // the box may be gone by now
       tray.setPending((cur) => (cur.length ? cur : savedPending));
+      if (/too large to send/.test(String(e))) reportError("Couldn't send your message")(e); // it never reached the chat, so no card says it
     }
   }
 
