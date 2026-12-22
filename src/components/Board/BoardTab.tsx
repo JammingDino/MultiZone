@@ -127,9 +127,9 @@ const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any 
 const SAVE_MS = 40; // a change is saved this soon, however fast the next follows; a board slow to save waits 20 times as long as its saves take
 const SAVE_MAX = 500; // and never longer, nor put off longer while the pen is down: what a kill of the app can take is this and the save under way
 const HOP_TOP = 120, HOP_BOTTOM = 200; // a phone: what the bars cover at the top and bottom of the board, so a place fits in between
-/** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 /** The zoom a board opens at: as big as the rest of the app, so 150% on a 4K screen, where 100% is a small note a long way off. */
 const openZoom = () => Math.max(1, useApp.getState().uiPx / 16);
+/** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const LASER_LIFE = 900; // the laser's trail fades over this, as the original's
@@ -489,7 +489,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     viewSaved.current = window.setTimeout(() => { // keep each page's view for the next visit
       if (presenting.current || replay.current !== null || !viewRestored.current) return; // not before the kept ones are read
       views.current[cur.current] = view.current;
-      try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, views.current[i]]] : []))))); } catch { /* private window */ }
+      try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, { ...views.current[i], ui: openZoom() }]] : []))))); } catch { /* private window */ }
     }, 600);
     const carry = strokes.carry;
     let shown = carry?.from ?? strokes.current;
@@ -1056,8 +1056,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
           viewRestored.current = true;
           hadView = false;
           try {
-            const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
-            pagesRef.current.forEach((pg, i) => { if (ok(kept[pg.id])) views.current[i] = kept[pg.id]; });
+            const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View & { ui?: number }>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
+            pagesRef.current.forEach((pg, i) => { const v = kept[pg.id]; if (!ok(v)) return; const k = v.ui! > 0 ? openZoom() / v.ui! : 1; views.current[i] = { x: v.x * k, y: v.y * k, z: v.z * k }; }); // left on a screen where the app is another size: the same part of the page, in proportion
             if (used) hadView = true;
             else if (views.current[cur.current]) { view.current = views.current[cur.current]; hadView = true; }
           } catch { /* nothing kept, or private window */ }
