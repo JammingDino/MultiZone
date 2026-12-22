@@ -20,6 +20,7 @@ import {
 import { canReadDropPaths, splitDrop } from "@/lib/dropPaths";
 import {
   AddFolderButton,
+  FilesNeedZone,
   PathOffers,
   PendingPaths,
   addPending,
@@ -1136,8 +1137,8 @@ export function HomeScreen() {
                     uses for the same thing — this is the one control that named
                     its own empty state ("No project"), which is the least
                     interesting thing the composer could be saying. A chosen
-                    project shows its own icon and colour, exactly as it does in
-                    the header. */}
+                    project shows its own icon, colour and name: the first chat
+                    of a new project has nothing else to say where it goes. */}
                 <button
                   ref={projectMenuBtnRef}
                   onClick={() => setProjectMenuOpen((v) => !v)}
@@ -1153,7 +1154,7 @@ export function HomeScreen() {
                       ? newProjectKind === "study" ? "New study project" : "New project"
                       : selectedProject ? `Project: ${selectedProject.name}` : "No project"
                   }
-                  className={`flex items-center gap-1 rounded-full ${newProjectKind ? "px-2 py-1" : "p-1.5"} ${
+                  className={`flex items-center gap-1 rounded-full ${newProjectKind || selectedProject ? "px-2 py-1" : "p-1.5"} ${
                     projectMenuOpen || newProjectKind ? CHROME_ACTIVE : CHROME_QUIET
                   }`}
                 >
@@ -1166,12 +1167,15 @@ export function HomeScreen() {
                       {drawIcon && <PenTool size={11} className="opacity-70" />}
                     </>
                   ) : selectedProject ? (
-                    <span
-                      className="flex h-[0.9375rem] w-[0.9375rem] items-center justify-center rounded"
-                      style={{ background: selectedProject.accentColor ?? "var(--color-accent)" }}
-                    >
-                      <SelectedProjectIcon size={10} color="white" />
-                    </span>
+                    <>
+                      <span
+                        className="flex h-[0.9375rem] w-[0.9375rem] shrink-0 items-center justify-center rounded"
+                        style={{ background: selectedProject.accentColor ?? "var(--color-accent)" }}
+                      >
+                        <SelectedProjectIcon size={10} color="white" />
+                      </span>
+                      <span className="max-w-32 truncate text-xs">{selectedProject.name}</span>
+                    </>
                   ) : (
                     <Folder size={15} />
                   )}
@@ -1332,6 +1336,9 @@ export function HomeScreen() {
               <SettingsIcon size={11} /> Open settings
             </button>
           </div>
+        )}
+        {mode.type === "quick" && chatLike && !sideOn && !quickSelectedButUnavailable && (selectedProject?.directory || pendingPaths.length > 0) && (
+          <FilesNeedZone quick={baseZone} onUse={(id) => setMode({ type: "zone", id })} />
         )}
         {smartWithNoZones && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
