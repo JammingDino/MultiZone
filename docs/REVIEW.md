@@ -73,6 +73,7 @@ Nothing here changes until you say.
 | Q34 | A model with no known price counts as $0 toward the guests' limit. Count a cautious guess instead ($3 in, $15 out per million tokens, marked as estimated)? A model on your computer or home network stays at $0 | Yes |
 | Q35 | Lock away your saved model keys: encrypted, with the one key that opens them in Windows' or the Mac's own key storage (T174). On a Mac, macOS asks once after each update, and automations that need a key wait until you allow it. Going back to an older version works for 7 days | Yes |
 | Q36 | Run the app's tests on GitHub's Windows computers before each release? That uploads the unreleased code to the public project | Yes |
+| Q37 | Trim old automation history? Today every run and its chat is kept for good, and an automation that runs every minute adds several MB a day. Keep the newest 500 runs of each automation and delete older ones with their chats, except chats you pinned, renamed or wrote in. A setting lets you choose another number or keep all. It deletes chats, so without a yes everything stays | Yes |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
