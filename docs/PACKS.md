@@ -23,7 +23,8 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 ## Install one
 
 - **Settings → Data → Packs → Install a pack…**, or drop the file on the zone library (Add zones → file or link).
-- A preview lists every item, what it is, the name it installs under, env names to fill in, and a warning box for anything that runs code here: an MCP server that starts a program, a folder skill's scripts.
+- A preview lists every item, what it is, the name it installs under, env names to fill in, and a warning box for anything that runs code here: an MCP server that starts a program, a folder skill's scripts, a zone with tools that run commands or change files.
+- **A pack can't loosen your rules.** A zone's approval rules and its shell sandbox come along where they are stricter. What would let more run without asking, or outside the sandbox, is left out, and the warning box says so ("Zone "Coder" wanted to run commands without asking. That was left out: you can switch it on in the zone"). The same for your own packs, brought back in. An allowed folder is also a limit (outside it an edit asks), so without it every edit in that zone asks.
 - Nothing blocks on a prompt (your decision of 12 Dec): **Install** installs it all. Skills arrive switched on; MCP servers are on and connect. **Automations arrive paused**, a webhook closed to the internet: choose your own folder, address or token in Settings → Automations, then switch it on. Everything else it was set to (steps, caps, retries, what it does if MultiZone closes) comes along.
 - **Name clashes**: a name you already have gets " (2)", " (3)", … (a skill `name-2`, since it is typed as `/name`). Every install mints new ids, so nothing you have is overwritten and installing twice gives two copies.
 
@@ -55,8 +56,8 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 - Set the address in **Settings → Data → Packs → Library**, or in the zone library under **From your library**. Default: empty (the built-in curated library shows either way). Over the API: `PUT /api/library/source {url}`.
 - Its packs list in the zone library beside the curated zones. **Install** shows the same preview as any pack, then installs; nothing blocks on a prompt.
 - Where each pack came from, its version and what it installed are remembered (table `library_installs`, migration 160).
-- When the repo has a newer version the card says **Update available**. The update screen lists what changed per item: prompt changed (before and after), tools added or removed, an MCP server's command or address, variables to fill in, a skill's files. Added and removed items are named; a part that runs code (an MCP server that starts a program, a skill script) is called out.
-- **Update** takes the new version of everything you did not change. An item you also edited here asks which to keep (**Keep mine**, the default, or **Take the new one**). New items install; items the pack dropped stay where they are; one you deleted stays deleted. Your zone's provider and model, MCP values you filled in, names and on/off are never overwritten. Boards and automations are not updated in place (the old one stays).
+- When the repo has a newer version the card says **Update available**. The update screen lists what changed per item: prompt changed (before and after), tools added or removed, an MCP server's command or address, variables to fill in, a skill's files. Added and removed items are named; a part that runs code (an MCP server that starts a program, a skill script, a zone's shell or file tools) is called out, and so is a rule that was left out.
+- **Update** takes the new version of everything you did not change. An item you also edited here asks which to keep (**Keep mine**, the default, or **Take the new one**). New items install; items the pack dropped stay where they are; one you deleted stays deleted. Your zone's provider and model, its approval rules and sandbox, MCP values you filled in, names and on/off are never overwritten; a new version can only add stricter rules. Boards and automations are not updated in place (the old one stays).
 
 ### Over the API
 

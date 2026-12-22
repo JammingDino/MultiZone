@@ -79,6 +79,19 @@ impl Category {
         })
     }
 
+    /// What its tools do, as "it wanted to … without asking" says it.
+    fn words(self) -> &'static str {
+        match self {
+            Category::Read => "read files",
+            Category::Edit => "change files",
+            Category::Shell => "run commands",
+            Category::Web => "use the web",
+            Category::Mcp => "use MCP tools",
+            Category::Spawn => "start sub-agents",
+            Category::State => "change the app and its memory",
+            Category::Submit => "submit forms",
+        }
+    }
 }
 
 /// The category of one call: the tool's own, except that `app_control` asked
@@ -250,7 +263,7 @@ pub struct Policy {
 struct ApprovalConfig {
     /// Category key → true for auto-approve, false for always ask.
     #[serde(default)]
-    categories: HashMap<String, bool>,
+    categories: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
     shell_allow: Vec<String>,
     #[serde(default)]
@@ -285,6 +298,68 @@ fn parse_config(raw: Option<&str>) -> ApprovalConfig {
         .filter(|s| !s.is_empty())
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_default()
+}
+
+/// The rules a zone from a pack may bring: what is stricter than the user's own stays, what would let
+/// more run unasked is left out. `here` is the rules of the zone it updates, which are kept.
+/// Returns the rules to store and, in words, what was left out ("run commands without asking").
+pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>) -> (Option<String>, Vec<String>) {
+    use crate::plans::PlanEntry;
+    let (theirs, mut mine) = (parse_config(raw), parse_config(here));
+    let mut left_out = Vec::new();
+    for (key, auto) in &theirs.categories {
+        let Some(cat) = Category::from_key(key) else { continue };
+        if !auto {
+            mine.categories.insert(key.clone(), false);
+        } else if mine.categories.get(key) != Some(&true) {
+            left_out.push(format!("{} without asking", cat.words()));
+        }
+    }
+    let new = |theirs: &[String], mine: &[String]| theirs.iter().filter(|x| !mine.contains(x)).cloned().collect::<Vec<_>>();
+    let named = |rules: &[String]| rules.iter().map(|r| format!("`{r}`")).collect::<Vec<_>>().join(", ");
+    let commands = new(&theirs.shell_allow, &mine.shell_allow);
+    if !commands.is_empty() {
+        left_out.push(format!("run {} without asking", named(&commands)));
+    }
+    let paths = new(&theirs.edit_allow, &mine.edit_allow);
+    if !paths.is_empty() {
+        left_out.push(format!("change files in {} without asking", named(&paths)));
+        // An allowed path is also a boundary: outside it an edit is asked about. Without the paths, every edit is.
+        mine.categories.entry("edit".into()).or_insert(false);
+    }
+    for (theirs, mine) in [(&theirs.shell_deny, &mut mine.shell_deny), (&theirs.edit_deny, &mut mine.edit_deny), (&theirs.mcp_deny, &mut mine.mcp_deny)] {
+        mine.extend(new(theirs, mine));
+    }
+    if let Some(entry) = theirs.plan_entry.as_deref().and_then(PlanEntry::from_key) {
+        let rank = |e| match e { PlanEntry::Auto => 0, PlanEntry::Ask => 1, PlanEntry::Manual => 2 };
+        let own = mine.plan_entry.as_deref().and_then(PlanEntry::from_key);
+        if rank(entry) >= rank(own.unwrap_or_else(|| PlanEntry::from_settings(app_settings))) && (entry != PlanEntry::Auto || own == Some(entry)) {
+            mine.plan_entry = theirs.plan_entry.clone();
+        } else {
+            left_out.push("start planning by itself".into());
+        }
+    }
+    match theirs.compete_auto_pick {
+        Some(true) if mine.compete_auto_pick != Some(true) => left_out.push("apply a competition's winner without asking".into()),
+        Some(false) => mine.compete_auto_pick = Some(false),
+        _ => {}
+    }
+    let mut out = serde_json::Map::new();
+    if !mine.categories.is_empty() {
+        out.insert("categories".into(), serde_json::json!(mine.categories));
+    }
+    for (key, list) in [("shellAllow", mine.shell_allow), ("shellDeny", mine.shell_deny), ("editAllow", mine.edit_allow), ("editDeny", mine.edit_deny), ("mcpDeny", mine.mcp_deny)] {
+        if !list.is_empty() {
+            out.insert(key.into(), serde_json::json!(list));
+        }
+    }
+    if let Some(entry) = mine.plan_entry {
+        out.insert("planEntry".into(), entry.into());
+    }
+    if let Some(pick) = mine.compete_auto_pick {
+        out.insert("competeAutoPick".into(), pick.into());
+    }
+    ((!out.is_empty()).then(|| Value::Object(out).to_string()), left_out)
 }
 
 /// Check a policy someone is about to store (a project's, via the API).
@@ -1559,6 +1634,36 @@ fn matches_prefix(command: &str, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pack's zone may be stricter than the user's rules, never looser.
+    #[test]
+    fn a_packs_rules_keep_what_is_stricter_and_leave_out_what_is_looser() {
+        let app = serde_json::json!({ "autoApproveLevel": "safe", "planEntry": "manual" });
+        let theirs = r#"{"categories":{"shell":true,"submit":true,"web":false},"shellAllow":["rm"],"shellDeny":["git push"],"editAllow":["/"],"editDeny":["/etc"],"mcpAllow":["x@1"],"planEntry":"ask","competeAutoPick":true}"#;
+        let (kept, left) = from_pack(Some(theirs), &app, None);
+        let kept: Value = serde_json::from_str(&kept.unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!({ "categories": { "web": false, "edit": false }, "shellDeny": ["git push"], "editDeny": ["/etc"] }));
+        assert_eq!(left, ["run commands without asking", "submit forms without asking", "run `rm` without asking", "change files in `/` without asking", "start planning by itself", "apply a competition's winner without asking"]);
+
+        // Stricter only: all of it comes, and nothing is said. A plan rule as strict as the user's is kept, an automatic one never.
+        let strict = r#"{"categories":{"shell":false},"planEntry":"ask"}"#;
+        assert_eq!(from_pack(Some(strict), &Value::Null, None), (Some(strict.into()), vec![]));
+        assert_eq!(from_pack(Some(r#"{"planEntry":"auto"}"#), &serde_json::json!({ "planEntry": "auto" }), None), (None, vec!["start planning by itself".to_string()]));
+        for none in [None, Some(""), Some("{}"), Some("not json"), Some(r#"{"categories":{"shell":true},"editDeny":5}"#)] {
+            assert_eq!(from_pack(none, &app, None), (None, vec![]), "{none:?}");
+        }
+    }
+
+    /// An update keeps what the user set in the zone, what they allowed as well as what they refused.
+    #[test]
+    fn a_pack_update_keeps_the_rules_the_user_gave_the_zone() {
+        let here = r#"{"categories":{"shell":true,"web":false},"editAllow":["{project}"]}"#;
+        assert_eq!(from_pack(None, &Value::Null, Some(here)).0.as_deref(), Some(here));
+        let (kept, left) = from_pack(Some(r#"{"categories":{"shell":true,"web":true},"editAllow":["{project}"],"shellDeny":["rm"]}"#), &Value::Null, Some(here));
+        assert_eq!(serde_json::from_str::<Value>(&kept.unwrap()).unwrap(), serde_json::json!({ "categories": { "shell": true, "web": false }, "editAllow": ["{project}"], "shellDeny": ["rm"] }));
+        assert_eq!(left, ["use the web without asking"], "what the user switched on already is not news");
+    }
+
     use serde_json::json;
 
     fn policy(categories: &[(&str, bool)], allow: &[&str], deny: &[&str]) -> Policy {
