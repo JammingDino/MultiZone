@@ -208,7 +208,7 @@ async function run(cfg, after) {
   if (how) console.error(`  run ended early: ${how}\n${a.err()}`);
   if (after) got.push(await after(a, before));
   await a.stop(); await sleep(600);
-  for (const s of got.filter((o) => o.k === "startup")) for (const k of Object.keys(s.at)) s.at[k] += s.origin - a.t0;
+  for (const s of got.filter((o) => o.k === "startup")) { s.page = s.origin - a.t0; for (const k of Object.keys(s.at)) s.at[k] += s.page; }
   return got;
 }
 /** The app, and a Chromium signed in to the page it serves; `js` runs before the app's own code. */
@@ -394,7 +394,7 @@ console.log(`${LABEL} (${SEED}), load ${loadavg()[0].toFixed(1)}`);
 for (let i = 0; i < RUNS; i++) raw.startup.push(await run({ ...CFG, what: "startup" }));
 const col = (f) => raw.startup.map(f).filter(Number.isFinite);
 for (const m of ["main", "setup", "state", "shown", "setup done"]) row(`start: rust ${m}`, col((g) => g.find((o) => o.k === "rust" && o.name === m)?.at));
-row("start: page created", col((g) => { const s = g.find((o) => o.k === "startup"); return s && s.at.shell !== undefined ? s.origin - 0 : NaN; }).map((v, i) => v - raw.startup[i].t0).filter(Number.isFinite));
+row("start: page created", col((g) => g.find((o) => o.k === "startup")?.page));
 for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`start: ${m}`, col((g) => g.find((o) => o.k === "startup")?.at[m]));
 
 for (let i = 0; i < USE; i++) raw.use.push(await run({ ...CFG, what: "use" }, async (a, before) => {
