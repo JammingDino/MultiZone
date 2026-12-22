@@ -118,6 +118,7 @@ export function SchedulesTab() {
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
+          detail="The chats it made stay. This can't be undone."
           onConfirm={() => { const r = askDelete; setAskDelete(null); void api.deleteScheduledRun(r.id).catch(reportError("Couldn't delete the run")); }}
           onCancel={() => setAskDelete(null)}
         />

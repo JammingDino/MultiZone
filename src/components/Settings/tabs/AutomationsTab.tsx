@@ -156,6 +156,7 @@ export function AutomationsTab() {
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
+          detail="Its run history goes too, and a run under way stops. The chats its runs made stay. This can't be undone."
           onConfirm={() => { const t = askDelete; setAskDelete(null); void api.deleteTrigger(t.id).catch(reportError("Couldn't delete the automation")); }}
           onCancel={() => setAskDelete(null)}
         />
