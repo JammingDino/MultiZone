@@ -3,6 +3,7 @@ import { AlertTriangle, Download, Loader2, RefreshCw } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
 import { useApp } from "@/store/app";
+import { isStale } from "@/lib/boardLive";
 import { choiceHint, KIND_LABEL, type LibraryView, type PackPreview, type UpdateChoice, type UpdatePreview, type UpdateResult } from "@/lib/packs";
 
 const button =
@@ -74,7 +75,14 @@ export function PackLibrary() {
     setUpdate({ preview: await api.libraryUpdatePreview(id), choices: {} });
   });
   const doUpdate = () => update && run(update.preview.packId, async () => {
-    setDone(await api.libraryUpdate(update.preview.packId, update.choices, update.preview.seen));
+    try {
+      setDone(await api.libraryUpdate(update.preview.packId, update.choices, update.preview.seen));
+    } catch (e) {
+      if (!isStale(e)) throw e;
+      setUpdate({ preview: await api.libraryUpdatePreview(update.preview.packId), choices: {} });
+      setMsg("Something changed since you looked, so nothing was updated. This is the update as it is now.");
+      return;
+    }
     setUpdate(null);
     void useApp.getState().refreshZones?.();
     await load();
@@ -148,9 +156,9 @@ export function PackLibrary() {
               return (
                 <li key={key}>
                   <Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.name}</span>{" "}
-                  <span className="text-[var(--color-text-muted)]">{it.status === "removed" ? "no longer in the pack (yours stays)" : it.status}</span>
+                  <span className="text-[var(--color-text-muted)]">{it.status !== "removed" ? it.status : it.deletedHere ? "no longer in the pack" : "no longer in the pack (yours stays)"}</span>
                   {it.lines.length > 0 && <ul className="mt-0.5 flex list-disc flex-col gap-0.5 pl-4 text-[var(--color-text-muted)]">{it.lines.map((l) => <li key={l} className="break-words">{l}</li>)}</ul>}
-                  {it.deletedHere && <div className="text-[var(--color-text-muted)]">You deleted this one; it stays deleted.</div>}
+                  {it.deletedHere && it.status !== "removed" && <div className="text-[var(--color-text-muted)]">You deleted this one; it stays deleted.</div>}
                   {it.edited && (
                     <div className="mt-1">
                       <div className="text-amber-600">{it.unsure ? "Installed before MultiZone kept track of changes, so it can't tell whether you changed this one." : "You changed this one too."}</div>

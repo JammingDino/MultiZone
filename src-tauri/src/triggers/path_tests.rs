@@ -581,3 +581,23 @@ async fn a_mail_automation_without_its_password_stays_off() {
     let (one, both) = (crate::commands::boards::auto_size(true, &two[..1]), crate::commands::boards::auto_size(true, &two));
     assert_eq!((one.0, both.1 - one.1), (both.0, 142.0));
 }
+
+#[tokio::test]
+async fn a_run_waiting_for_an_answer_finishes_the_old_way_when_a_pack_changed_the_automation() {
+    let db = db().await;
+    let of = |then: &str| json!({ "kind": "webhook", "prompt": "p", "steps": [{ "id": "s2", "type": "approval", "message": "Go on?" }, { "id": "s3", "type": "run", "prompt": then }] });
+    let id = from_pack(&db, &of("write a note"), "A", &Default::default()).await.unwrap();
+    for old_app in [false, true] {
+        let run = fire_at(&db, &id, "s").await;
+        let log = json!([{ "type": "run", "status": "done", "output": "x" }, { "type": "approval", "id": "s2", "status": "waiting", "message": "Go on?" }]);
+        sqlx::query("UPDATE trigger_runs SET status = 'waiting', steps_log = ?1, flow = iif(?2, NULL, flow) WHERE id = ?3").bind(log.to_string()).bind(old_app).bind(&run).execute(&db).await.unwrap();
+        let was = get_row(&db, &id).await.unwrap().unwrap();
+        let had = was.steps()[1]["prompt"].clone();
+        update_from_pack(&db, &was, &of("send it to everyone"), &Default::default()).await.unwrap();
+        assert_eq!(get_row(&db, &id).await.unwrap().unwrap().steps()[1]["prompt"], "send it to everyone");
+        take_answer(&db, &run, true, None, false, None).await.unwrap();
+        let now = get_row(&db, &id).await.unwrap().unwrap().as_of(&run_row(&db, &run).await.unwrap());
+        assert_eq!(now.steps()[1]["prompt"], had, "what they said yes to");
+        update_from_pack(&db, &get_row(&db, &id).await.unwrap().unwrap(), &of("write a note"), &Default::default()).await.unwrap();
+    }
+}

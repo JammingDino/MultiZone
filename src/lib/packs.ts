@@ -81,7 +81,7 @@ export const KIND_LABEL: Record<PackItemKind, string> = {
 export function choiceHint(kind: PackItemKind, choice: UpdateChoice): string {
   if (choice === "mine") return "Yours stays exactly as it is.";
   if (choice === "both") return `Yours stays as it is. The new one is added beside it${kind === "automation" ? ", switched off," : ""} and is the one later updates change.`;
-  if (kind === "board") return "Yours is replaced, and kept in the board's History.";
+  if (kind === "board") return "Yours is replaced. What is on it is kept in the board's History (not its paper or scale).";
   if (kind === "automation") return "What you changed in its steps and settings is replaced, for good.";
   return "What you changed is replaced, for good.";
 }

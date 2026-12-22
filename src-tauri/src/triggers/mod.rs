@@ -566,6 +566,14 @@ pub fn pack_update(cur: &Row, v: &Value, zones: &std::collections::HashMap<Strin
     }
 }
 
+/// Write [`pack_update`]. The runs that are going, also one that waits for the user's answer, keep to what they began with:
+/// unlike a change the user makes, a pack's isn't one they made with that run in mind.
+pub async fn update_from_pack(db: &SqlitePool, cur: &Row, v: &Value, zones: &std::collections::HashMap<String, String>) -> AppResult<Trigger> {
+    sqlx::query("UPDATE trigger_runs SET flow = json_set(COALESCE(flow, ?2), '$.keep', json('true')) WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")
+        .bind(&cur.id).bind(cur.flow()).execute(db).await?;
+    upsert(db, pack_update(cur, v, zones)).await
+}
+
 /// Make one that came in a pack, under `name`, its zones being those the pack made. It arrives paused, and a webhook
 /// closed to the internet: what runs by itself here is the user's to switch on.
 pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::collections::HashMap<String, String>) -> AppResult<String> {
@@ -1682,6 +1690,9 @@ async fn refreshed(tx: &mut sqlx::SqliteConnection, run: &RunRow, log: Vec<Value
     let t: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM triggers WHERE id = ?1")).bind(&run.trigger_id).fetch_optional(&mut *tx).await?;
     let same = |log| Ok((run.flow.clone(), log, at.unwrap_or(0)));
     let Some(t) = t else { return same(log) };
+    if run.flow.as_deref().and_then(|f| serde_json::from_str::<Value>(f).ok()).is_some_and(|f| f["keep"] == true) {
+        return same(log); // a pack's update came meanwhile (`update_from_pack`)
+    }
     let (now, was) = (t.steps(), t.clone().as_of(run).steps());
     let there = at.map_or(Some(1), |i| flow::number_of(&now, &flow::id_of(&was, i + 1)));
     let busy = log.iter().enumerate().any(|(i, e)| Some(i) != at && (flow::working(e) || flow::asking(e)));

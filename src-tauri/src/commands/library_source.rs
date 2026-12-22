@@ -222,10 +222,13 @@ fn changed_part(old: &str, new: &str) -> (String, String) {
     let near = |same: &[char]| same.iter().position(|c| c.is_whitespace()).map_or(0, |i| i + 1);
     let from = if start > 40 { start - 30 + near(&o[start - 30..start]) } else { 0 };
     let to = if end > 40 { end - 30 + near(&o[o.len() - end..].iter().take(30).rev().copied().collect::<Vec<_>>()) } else { 0 };
+    // Characters that don't show, or turn the text around them, could hide what it says.
+    let shown = |c: &char| if matches!(*c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}') { '\u{FFFD}' } else { *c };
+    const MOST: usize = 4000;
     let cut = |t: &[char]| {
         let part = &t[from..t.len() - to];
-        let mut s = short(&part.iter().take(600).collect::<String>(), 600);
-        if part.len() > 600 { s.push_str(&format!("… and {} more characters", part.len() - 600)); }
+        let mut s = short(&part.iter().take(MOST).map(shown).collect::<String>(), MOST);
+        if part.len() > MOST { s.push_str(&format!("… and {} more characters", part.len() - MOST)); }
         format!("“{}{s}{}”", if from > 0 { "…" } else { "" }, if to > 0 { "…" } else { "" })
     };
     (cut(&o), cut(&n))
@@ -239,6 +242,10 @@ fn words(key: &str) -> String {
         "if" => "Only if".into(),
         "ask" => "Asks you first".into(),
         "message" => "What it asks you".into(),
+        "toolConfig" => "Tool settings".into(),
+        "approvals" => "Approval rules".into(),
+        "isLeader" => "Can hand work to other zones".into(),
+        k if k.chars().count() > 60 => short(k, 60),
         "after" => "Comes after step".into(),
         "runName" => "Name of its first step".into(),
         "paperColor" => "Paper colour".into(),
@@ -250,12 +257,12 @@ fn words(key: &str) -> String {
     }
 }
 fn said(v: &Value) -> String {
-    let list = |l: Vec<String>, by: &str| if l.is_empty() { "none".to_string() } else { short(&l.join(by), 300) };
+    let list = |l: Vec<String>, by: &str| if l.is_empty() { "none".to_string() } else { l.join(by) };
     match v {
         Value::Null => "none".into(),
         Value::Bool(b) => if *b { "yes" } else { "no" }.into(),
         Value::String(s) if s.is_empty() => "none".into(),
-        Value::String(s) => short(s, 300),
+        Value::String(s) => s.clone(),
         Value::Array(a) => list(a.iter().map(said).collect(), ", "),
         Value::Object(o) => list(o.values().map(said).collect(), " "),
         n => n.to_string(),
@@ -267,15 +274,21 @@ fn key_diffs(before: &str, o: &Value, n: &Value, skip: &[&str], out: &mut Vec<St
     let keys: std::collections::BTreeSet<&String> = [o, n].into_iter().filter_map(Value::as_object).flat_map(Map::keys).collect();
     for k in keys.into_iter().filter(|k| !skip.contains(&k.as_str()) && o[k.as_str()] != n[k.as_str()]) {
         let (a, b) = (&o[k.as_str()], &n[k.as_str()]);
-        out.push(match (a, b) {
-            (Value::String(a), Value::String(b)) if !a.is_empty() && !b.is_empty() => { let (a, b) = changed_part(a, b); format!("{before}{} changed: {a} → {b}", words(k)) }
-            _ => format!("{before}{} changed: {} → {}", words(k), said(a), said(b)),
-        });
+        let none = |v: &Value| v.is_null() || v == "";
+        let text = |v: &Value| if none(v) { String::new() } else { said(v) };
+        let (mut x, mut y) = (text(a), text(b));
+        if a.is_string() || b.is_string() || x.len().max(y.len()) > 60 {
+            (x, y) = changed_part(&x, &y);
+        }
+        if none(a) { x = "none".into(); }
+        if none(b) { y = "none".into(); }
+        out.push(format!("{before}{} changed: {x} → {y}", words(k)));
     }
 }
 
-/// What a new version (`pack` says what its zones are called) changes in an automation, said in full: this is what the user agrees to.
-fn describe_automation(old: &Value, new: &Value, pack: &Value) -> Vec<String> {
+/// What a new version changes in an automation, said in full: this is what the user agrees to. `zones`: what the pack's zones
+/// are called here, by their id in the pack.
+fn describe_automation(old: &Value, new: &Value, zones: &HashMap<String, String>) -> Vec<String> {
     let (o, n) = (Value::Object(norm("automation", old)), Value::Object(norm("automation", new)));
     let mut out = Vec::new();
     let list = |v: &Value| v["steps"].as_array().cloned().unwrap_or_default();
@@ -294,16 +307,16 @@ fn describe_automation(old: &Value, new: &Value, pack: &Value) -> Vec<String> {
     key_diffs("What sets it off: ", &o["config"], &n["config"], &[], &mut out);
     let empty = vec![];
     let raw = new["steps"].as_array().unwrap_or(&empty);
-    let zones = items_of(pack, "zones");
     for (i, s) in ns.iter().enumerate() {
         let at = i + 2;
         let next = |s: &Value, n: usize| s["after"] == json!([{ "step": n - 1 }]); // simply after the one before it
         let Some((w, was)) = os.iter().enumerate().find(|(_, w)| w["id"] == s["id"]) else {
-            let zone = raw.iter().filter(|r| r.is_object()).nth(i).and_then(|r| zones.get(str_of(r, "zoneId"))).map(|z| format!(" in the zone “{}”", short(&name_of(z), 80))).unwrap_or_default();
+            let zone = raw.iter().filter(|r| r.is_object()).nth(i).and_then(|r| zones.get(str_of(r, "zoneId")));
+            let zone = zone.map_or_else(|| "this automation's own zone".to_string(), |z| format!("the zone “{}”", short(z, 80)));
             let does = match str_of(s, "type") {
                 "approval" => format!("stops and asks you {}", changed_part("", str_of(s, "message")).1),
-                "split" => format!("goes one of two ways: {}", said(&s["if"])),
-                _ => format!("runs{zone} {}", changed_part("", str_of(s, "prompt")).1),
+                "split" => format!("goes one of two ways: {}", changed_part("", &said(&s["if"])).1),
+                _ => format!("runs in {zone}: {}", changed_part("", str_of(s, "prompt")).1),
             };
             out.push(format!("New step {at}{}: {does}", named(s)));
             let told = |k: &str| match k {
@@ -311,14 +324,14 @@ fn describe_automation(old: &Value, new: &Value, pack: &Value) -> Vec<String> {
                 "after" => next(s, at),
                 _ => s[k].is_null(),
             };
-            out.extend(["after", "if", "ask", "retries"].iter().filter(|k| !told(k) && !s[**k].is_null()).map(|k| format!("New step {at}: {}: {}", words(k), said(&s[*k]))));
+            out.extend(["after", "if", "ask", "retries"].iter().filter(|k| !told(k) && !s[**k].is_null()).map(|k| format!("New step {at}: {}: {}", words(k), changed_part("", &said(&s[*k])).1)));
             continue;
         };
         let skip = [Some("id"), s["ask"].is_null().then_some("ask"), (next(was, w + 2) && next(s, at)).then_some("after")];
         key_diffs(&format!("Step {at}{}: ", named(s)), was, s, &skip.into_iter().flatten().collect::<Vec<_>>(), &mut out);
     }
     for (i, w) in os.iter().enumerate().filter(|(_, w)| w["type"] != "approval" && !ns.iter().any(|s| s["id"] == w["id"])) {
-        out.push(format!("Step {}{} is gone: {}", i + 2, named(w), if w["type"] == "split" { said(&w["if"]) } else { changed_part("", str_of(w, "prompt")).1 }));
+        out.push(format!("Step {}{} is gone: {}", i + 2, named(w), changed_part("", &if w["type"] == "split" { said(&w["if"]) } else { str_of(w, "prompt").to_string() }).1));
     }
     out
 }
@@ -344,15 +357,15 @@ fn describe_board(old: &Value, new: &Value) -> Vec<String> {
     out
 }
 
-/// Plain sentences on what differs between two versions of one item (`pack`: the new version's pack).
-fn describe(kind: &str, old: &Value, new: &Value, pack: &Value) -> Vec<String> {
+/// Plain sentences on what differs between two versions of one item (`zones` as in [`describe_automation`]).
+fn describe(kind: &str, old: &Value, new: &Value, zones: &HashMap<String, String>) -> Vec<String> {
     match kind {
-        "automation" => return describe_automation(old, new, pack),
+        "automation" => return describe_automation(old, new, zones),
         "board" => return describe_board(old, new),
         _ => {}
     }
     let (o, n) = (norm(kind, old), norm(kind, new));
-    let (mut lines, mut other) = (Vec::new(), Vec::new());
+    let mut lines = Vec::new();
     for (k, nv) in &n {
         let ov = o.get(k).unwrap_or(&Value::Null);
         if ov == nv {
@@ -380,11 +393,15 @@ fn describe(kind: &str, old: &Value, new: &Value, pack: &Value) -> Vec<String> {
             "description" => lines.push(text("Description")),
             "command" => lines.push(text("Command")),
             "url" => lines.push(text("Address")),
-            other_key => other.push(other_key.to_string()),
+            // Tool settings and rules are objects written as text: what changed inside them, not that something did.
+            _ => {
+                let open = |v: &Value| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(Value::is_object);
+                match (open(ov), open(nv)) {
+                    (None, None) => key_diffs("", &json!({ k: ov }), &json!({ k: nv }), &[], &mut lines),
+                    (a, b) => key_diffs(&format!("{}: ", words(k)), &a.unwrap_or(json!({})), &b.unwrap_or(json!({})), &[], &mut lines),
+                }
+            }
         }
-    }
-    if !other.is_empty() {
-        lines.push(format!("Settings changed: {}", other.join(", ")));
     }
     lines
 }
@@ -409,7 +426,7 @@ pub struct ItemDiff {
     pub can_keep_both: bool,
     /// The new version starts in another way, which an automation can't change to: it is added beside the one here.
     pub beside: bool,
-    /// An automation that is switched on here.
+    /// An automation that is switched on here, or a zone that one runs in.
     #[serde(skip)]
     on: bool,
     /// [`item_fp`] of the one here when this was worked out.
@@ -440,13 +457,14 @@ fn name_of(v: &Value) -> String {
 /// What changed between the installed version of a pack and a new one.
 pub fn diff_packs(old: &Value, new: &Value) -> Vec<ItemDiff> {
     let mut out = Vec::new();
+    let zones = items_of(new, "zones").into_iter().map(|(id, z)| (id, name_of(z))).collect();
     for (kind, list) in KINDS {
         let (o, n) = (items_of(old, list), items_of(new, list));
         for (id, item) in &n {
             match o.get(id) {
                 None => out.push(ItemDiff::new(kind, id, item, "added")),
                 Some(prev) if item_fp(kind, prev) != item_fp(kind, item) => {
-                    let mut lines = describe(kind, prev, item, new);
+                    let mut lines = describe(kind, prev, item, &zones);
                     if lines.is_empty() {
                         lines.push("Changed".into());
                     }
@@ -553,6 +571,19 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
     let tracked = rec.tracked();
     let here = here_now(db, &tracked.iter().map(|t| (t.kind.clone(), t.local_id.clone())).collect::<Vec<_>>()).await?;
     let find = |kind: &str, id: &str| tracked.iter().find(|t| t.kind == kind && t.pack_id == id).and_then(|t| Some((t, here.get(&format!("{kind}:{}", t.local_id))?)));
+    // What is new says what it is and what it will be called, as an install does (both lists go by kind, then id).
+    let added = subpack(new, |k, id| diffs.iter().any(|d| d.status == "added" && d.kind == k && d.pack_id == id));
+    let said = packs::preview_against(&added, &packs::taken(db).await?).items;
+    for (d, i) in diffs.iter_mut().filter(|d| d.status == "added").zip(said) {
+        (d.name, d.lines) = (i.install_as, vec![i.detail]);
+    }
+    let zones: HashMap<String, String> = diffs.iter().filter(|d| d.kind == "zone" && d.status == "added").map(|d| (d.pack_id.clone(), d.name.clone()))
+        .chain(tracked.iter().filter(|t| t.kind == "zone").filter_map(|t| Some((t.pack_id.clone(), name_of(here.get(&format!("zone:{}", t.local_id))?))))).collect();
+    let on: Vec<(String, Option<String>, String)> = sqlx::query_as("SELECT name, zone_id, steps FROM triggers WHERE enabled = 1").fetch_all(db).await?;
+    let runs_in = |zone: &str| on.iter().filter(|(_, own, steps)| own.as_deref() == Some(zone) || serde_json::from_str::<Vec<Value>>(steps).unwrap_or_default().iter().any(|s| s["zoneId"] == zone)).map(|(name, ..)| format!("“{}”", short(name, 80))).collect::<Vec<_>>();
+    for d in diffs.iter_mut().filter(|d| d.status == "removed") {
+        d.deleted_here = find(d.kind, &d.pack_id).is_none();
+    }
     for (kind, list) in KINDS {
         let (olds, news) = (items_of(&base, list), items_of(new, list));
         if is_whole(kind) {
@@ -566,10 +597,18 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
         }
         for d in diffs.iter_mut().filter(|d| d.kind == kind && d.status == "changed") {
             let (Some((t, now)), Some(item)) = (find(kind, &d.pack_id), news.get(&d.pack_id)) else { d.deleted_here = true; continue };
+            // Its MCP servers have other ids here than in the pack.
+            let item: &Value = &if kind == "zone" { serde_json::from_str(&packs::remap_mcp(&item.to_string(), &rec.map())).unwrap_or_else(|_| (*item).clone()) } else { (*item).clone() };
             let (fp, new_fp) = (item_fp(kind, now), item_fp(kind, item));
             d.edited = fp != t.fp && fp != new_fp;
             d.here = fp;
             if !is_whole(kind) {
+                // Taking the new one changes what is here, which may be behind what the pack last had.
+                if d.edited { d.lines = describe(kind, now, item, &zones); }
+                if d.lines.is_empty() { d.lines.push("Changed".into()); }
+                let live = if kind == "zone" { runs_in(&t.local_id) } else { vec![] };
+                d.on = !live.is_empty();
+                if d.on { d.lines.push(format!("Switched on and running in this zone: {}", live.join(", "))); }
                 continue;
             }
             d.name = name_of(now);
@@ -578,7 +617,7 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
             if t.fp.is_empty() && olds.get(&d.pack_id).is_some_and(|b| item_fp(kind, b) == d.here) {
                 (d.unsure, d.edited) = (false, false); // still just what the pack brought
             }
-            d.lines = describe(kind, now, item, new);
+            d.lines = describe(kind, now, item, &zones);
             if kind == "board" {
                 if !d.edited { d.lines.push("The board as it is now is kept in its History.".into()); }
                 continue;
@@ -596,12 +635,6 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
             }.into());
             d.lines.push("Your zones, project, folder, sign-ins and limits stay as you set them.".into());
         }
-    }
-    // What is new says what it is, as an install does (both lists go by kind, then id).
-    let added = subpack(new, |k, id| diffs.iter().any(|d| d.status == "added" && d.kind == k && d.pack_id == id));
-    let said = packs::preview_against(&added, &packs::Taken::default()).items;
-    for (d, i) in diffs.iter_mut().filter(|d| d.status == "added").zip(said) {
-        d.lines = vec![i.detail];
     }
     Ok(diffs)
 }
@@ -724,6 +757,9 @@ pub async fn view(app: &AppHandle) -> AppResult<View> {
     Ok(v)
 }
 
+/// Installs and updates: two at once would each write down what is here without the other's.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn preview(app: &AppHandle, pack_id: &str) -> AppResult<packs::Preview> {
     let (_, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
@@ -731,6 +767,7 @@ pub async fn preview(app: &AppHandle, pack_id: &str) -> AppResult<packs::Preview
 }
 
 pub async fn install(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<packs::InstallResult> {
+    let _one = ONE_AT_A_TIME.lock().await;
     let db = app.state::<AppState>().db.clone();
     let (source, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
@@ -981,7 +1018,7 @@ async fn put_automation(db: &SqlitePool, id: &str, item: &Value, zones: &HashMap
     if item_fp("automation", &crate::triggers::for_pack(&cur)) != here {
         return Err(changed_since());
     }
-    crate::triggers::upsert(db, crate::triggers::pack_update(&cur, item, zones)).await.map(drop)
+    crate::triggers::update_from_pack(db, &cur, item, zones).await.map(drop)
 }
 
 /// What an update does with an item the pack changed.
@@ -1003,10 +1040,10 @@ fn what_to_do(d: &ItemDiff, choices: &HashMap<String, String>) -> Do {
     }
 }
 
-/// An agent's update may not change what an automation that is on does: the user agrees to that, in the preview.
+/// An agent's update may not change what an automation that is on does, nor a zone one runs in: the user agrees to that, in the preview.
 fn refuse_running(items: &[ItemDiff], choices: &HashMap<String, String>) -> AppResult<()> {
     match items.iter().find(|d| d.on && d.status == "changed" && what_to_do(d, choices) == Do::Replace) {
-        Some(d) => Err(AppError::Invalid(format!("nothing was updated: the automation “{}” is switched on, and what it does would change. The user updates this pack, in the zone library under From your library, where they see what changes", d.name))),
+        Some(d) => Err(AppError::Invalid(format!("nothing was updated: {}, and what it may do would change. The user updates this pack, in the zone library under From your library, where they see what changes", if d.kind == "zone" { format!("an automation that is switched on runs in the zone “{}”", d.name) } else { format!("the automation “{}” is switched on", d.name) }))),
         None => Ok(()),
     }
 }
@@ -1017,6 +1054,7 @@ fn refuse_running(items: &[ItemDiff], choices: &HashMap<String, String>) -> AppR
 /// beside it and is the one later updates go to). New items install; items the
 /// pack dropped stay where they are. `seen` (the preview's) refuses an update that isn't the one shown.
 pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, String>, seen: Option<&str>, from_agent: bool) -> AppResult<UpdateResult> {
+    let _one = ONE_AT_A_TIME.lock().await;
     let db = app.state::<AppState>().db.clone();
     let (rec, new, prev) = prepare(app, pack_id, from_agent).await?;
     if !prev.up_to_date && seen.is_some_and(|s| s != prev.seen) {
@@ -1046,7 +1084,6 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
 
     let new_items: HashMap<(&str, String), &Value> =
         KINDS.iter().flat_map(|(k, l)| items_of(&new, l).into_iter().map(move |(id, v)| ((*k, id), v))).collect();
-    let mut applied = Vec::new();
     for d in prev.items.iter().filter(|d| d.status == "changed") {
         let Some(t) = tracked.iter_mut().find(|t| t.kind == d.kind && t.pack_id == d.pack_id) else { out.skipped.push(d.name.clone()); continue };
         match what_to_do(d, choices) {
@@ -1059,7 +1096,12 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
             Do::Replace => {
                 let Some(item) = new_items.get(&(d.kind, d.pack_id.clone())) else { continue };
                 match apply_item(app, d.kind, item, &t.local_id, &map, &zones, &d.here, &prev.to_version, from_agent).await {
-                    Ok(()) => { out.updated.push(d.name.clone()); applied.push(t.clone()); }
+                    Ok(()) => {
+                        out.updated.push(d.name.clone());
+                        // At once: what the user changes from here on is theirs.
+                        let now = local_fps(&db, &[(t.kind.clone(), t.local_id.clone())]).await.unwrap_or_default();
+                        t.fp = now.get(&format!("{}:{}", t.kind, t.local_id)).cloned().unwrap_or_default();
+                    }
                     Err(e) => { out.failures.push(format!("{}: {e}", d.name)); failed.insert((d.kind, &d.pack_id)); }
                 }
             }
@@ -1068,11 +1110,6 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
     let gone: Vec<&ItemDiff> = prev.items.iter().filter(|d| d.status == "removed").collect();
     out.removed_from_pack = gone.iter().map(|d| d.name.clone()).collect();
     tracked.retain(|t| !gone.iter().any(|d| d.kind == t.kind && d.pack_id == t.pack_id));
-    let local: Vec<_> = applied.iter().map(|t| (t.kind.clone(), t.local_id.clone())).collect();
-    let fps = local_fps(&db, &local).await?;
-    for t in tracked.iter_mut().filter(|t| applied.iter().any(|a| a.local_id == t.local_id && a.kind == t.kind)) {
-        t.fp = fps.get(&format!("{}:{}", t.kind, t.local_id)).cloned().unwrap_or_default();
-    }
     // What failed stays on offer: remembered as it was, under the version it was.
     let (old_base, mut base) = (rec.base(), new.clone());
     for (kind, list) in KINDS.iter().filter(|_| !failed.is_empty()) {
@@ -1444,7 +1481,7 @@ mod tests {
         assert!(!said.contains("Comes after"), "still one line: {said}");
         assert!(refuse_running(&d, &HashMap::new()).is_err(), "not for an agent while it is on");
         assert!(ad.on && !ad.edited, "none of that is a change to what the pack brought: {ad:?}");
-        for want in ["It no longer stops to ask you “Send it?”", "New step 3: runs in the zone “Sender” “tell”", "What sets it off: Globs changed: “*” → “*.pdf”", "stays on", "“p” → “p, and more”"] {
+        for want in ["It no longer stops to ask you “Send it?”", "New step 3: runs in the zone “pz2-here”: “tell”", "What sets it off: Globs changed: “*” → “*.pdf”", "stays on", "“p” → “p, and more”"] {
             assert!(said.replace("Globs changed: * → *.pdf", "Globs changed: “*” → “*.pdf”").contains(want), "{want} in\n{said}");
         }
         put_automation(&db, &a, &v2["automations"][0], &zone_map(&db, &rec.tracked()).await.unwrap(), &ad.here).await.unwrap();
@@ -1453,7 +1490,7 @@ mod tests {
         assert_eq!((&t.prompt[..], &t.config["path"], &t.config["globs"], t.config.get("host"), t.has_password), ("p, and more", &json!(dir), &json!(["*.pdf"]), None, false));
         assert_eq!(t.steps.iter().map(|s| str_of(s, "zoneId")).collect::<Vec<_>>(), ["mine", "pz2-here"], "a step that stays keeps its zone; a new one gets the pack's");
         let run: (String, String) = sqlx::query_as("SELECT status, flow FROM trigger_runs WHERE id = 'run'").fetch_one(&db).await.unwrap();
-        assert_eq!(run, ("running".into(), "{\"prompt\":\"p\"}".into()), "it finishes on the steps it began with");
+        assert_eq!(run, ("running".into(), "{\"prompt\":\"p\",\"keep\":true}".into()), "it finishes on the steps it began with");
 
         // One that couldn't run is refused while it is on, and the old one goes on as it was.
         let bad = whole(&["one"], auto("p", json!([{"id": "s3", "type": "run", "prompt": ""}])));
@@ -1465,6 +1502,28 @@ mod tests {
         assert!(refuse_running(&compare(&db, &rec, &v2).await.unwrap(), &HashMap::new()).is_ok());
         put_automation(&db, &a, &v1["automations"][0], &HashMap::new(), &here).await.unwrap();
         assert!(!crate::triggers::get(&db, &a).await.unwrap().unwrap().enabled);
+    }
+
+    #[tokio::test]
+    async fn a_zone_says_what_would_change_here_and_which_automation_runs_in_it() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, _, a) = put_in(&db, &v1, false).await;
+        sqlx::query("UPDATE zones SET system_prompt = 'Mine.' WHERE id = 'pz-here'").execute(&db).await.unwrap();
+        let mut v2 = v1.clone();
+        v2["zones"][0]["systemPrompt"] = json!("Theirs.\u{202E}");
+        v2["zones"][0]["toolConfig"] = json!(r#"{"shell_sandbox":"off"}"#);
+        let zone = |d: Vec<ItemDiff>| d.into_iter().find(|d| d.kind == "zone").unwrap();
+        let d = zone(compare(&db, &rec, &v2).await.unwrap());
+        assert!(d.edited && !d.on);
+        assert!(d.lines.iter().any(|l| l.contains("Mine.") && l.contains("Theirs.")), "from what is here: {:?}", d.lines);
+        assert!(d.lines.iter().any(|l| l.starts_with("Tool settings: ") && l.contains("off")), "{:?}", d.lines);
+        sqlx::query("UPDATE triggers SET enabled = 1 WHERE id = ?1").bind(&a).execute(&db).await.unwrap();
+        let d = zone(compare(&db, &rec, &v2).await.unwrap());
+        assert!(d.on && d.lines.iter().any(|l| l.contains("running in this zone: “Morning”")), "{:?}", d.lines);
+        let theirs = [("zone:pz".to_string(), "theirs".to_string())].into();
+        assert!(refuse_running(&[d.clone()], &HashMap::new()).is_ok(), "yours is kept");
+        assert!(refuse_running(&[d], &theirs).is_err());
     }
 
     #[tokio::test]
@@ -1505,8 +1564,10 @@ mod tests {
         let long = "Be kind. ".repeat(100);
         let (a, b) = changed_part(&format!("{long}Ask first. {long}"), &format!("{long}Never ask. {long}"));
         assert!(a.contains("Ask first.") && b.contains("Never ask.") && b.chars().count() < 100, "{a} {b}");
-        assert!(changed_part("", &"x".repeat(1000)).1.ends_with("… and 400 more characters”"));
+        assert!(changed_part("", &"x".repeat(4400)).1.ends_with("… and 400 more characters”"));
         assert_eq!(changed_part("abc", "abc abc"), ("“abc”".to_string(), "“abc abc”".to_string()));
         assert_eq!(words("timeOfDay"), "Time of day");
+        assert_eq!(changed_part("a", "a\u{200B}b").1, "“a\u{FFFD}b”", "nothing hides");
+        assert!(words(&"k".repeat(900)).chars().count() < 70);
     }
 }
