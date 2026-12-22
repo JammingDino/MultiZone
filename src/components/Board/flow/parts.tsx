@@ -32,7 +32,7 @@ export function useStepDid(id: string): Did | undefined {
   return useMemo(() => (d && asks ? { ...d, state: "waiting" as const, word: "Asks you" } : d), [d, asks]);
 }
 /** The chat, `chat` itself or a helper of it, that has something to ask, and which kind. */
-function asking(s: ReturnType<typeof useApp.getState>, chat: string): { chat: string; kind: "approval" | "question" } | undefined {
+export function asking(s: ReturnType<typeof useApp.getState>, chat: string): { chat: string; kind: "approval" | "question" } | undefined {
   for (const c of [chat, ...s.chats.filter((x) => x.parentChatId === chat).map((x) => x.id)]) {
     if (s.pendingApprovalByChat[c]?.length) return { chat: c, kind: "approval" };
     if (s.questionsByChat[c]?.length) return { chat: c, kind: "question" };

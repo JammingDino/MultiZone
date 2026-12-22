@@ -3,11 +3,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Plus } from "lucide-react";
+import { useApp } from "@/store/app";
 import { flowRows, type FlowHost } from "../chatCards";
 import { Adder, Asks, FlowBar } from "./bar";
 import { LinkLayer, flowKeys, follow, nodeEl, pressPort, openAdd, spotAt, stepKeys, useOpenFocus } from "./link";
 import { HEAD, NODE, into, landing, nameOf, needs, outOf, places, portsOf, spotAfter, spotKey, spotOf, stepOf, type Port, type Step, TOKEN } from "./model";
-import { Acts, Badges, Chip, Pills, StepEditor, iconOf, plain, sayStep, toneOf, useStepDid, useZoneColour } from "./parts";
+import { Acts, Badges, Chip, Pills, StepEditor, asking, iconOf, plain, sayStep, toneOf, useStepDid, useZoneColour } from "./parts";
 import { eventLine } from "./run";
 import { FlowCtx, didsOf, makeFlow, useF, useFlow, useRun, type FlowApi, type FlowBoard } from "./store";
 import "./flow.css";
@@ -109,7 +110,7 @@ function Canvas({ host }: { host: FlowHost }) {
   }, [z, f.steps.length]);
 
   // The light along a working step: eight times a second by hand, never at the screen's rate.
-  const dids = run && didsOf(run), busy = !!dids && f.steps.some((s) => dids[s.id]?.state === "working");
+  const dids = run && didsOf(run), busy = useApp((a) => !!dids && f.steps.some((s) => { const d = dids[s.id]; return d?.state === "working" && !(d.chat && asking(a, d.chat)); })); // not while it waits for you
   useEffect(() => {
     if (!busy || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let i = 0; const id = window.setInterval(() => { i = (i + 1) % 12; for (const e of root.current!.querySelectorAll<HTMLElement>('[data-state="working"] > .fe-run > i')) e.style.transform = `translateX(${-100 + (i * 400) / 12}%)`; }, 125);
