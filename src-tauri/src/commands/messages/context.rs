@@ -2333,6 +2333,21 @@ mod section_tests {
         assert!(names(&tools).contains(&"render_chart".to_string()), "{:?}", names(&tools));
     }
 
+    #[tokio::test]
+    async fn a_guests_turn_keeps_to_the_guest_tools_when_sharing_stops_under_it() {
+        use crate::remote::share::{apply_guest_tools, GuestRef, GuestTurn};
+        let pool = pool().await;
+        let mut z = zone();
+        z.tools_enabled = r#"["read","web_search"]"#.into();
+        let mut tools = build_tools_for_zone(&pool, "c-stopped", &z, &ToolContext::default()).await;
+        let has = |t: &[Tool], n: &str| t.iter().any(|t| t.function.name == n);
+        apply_guest_tools(&pool, "c-stopped", &z.tool_config, &mut tools).await;
+        assert!(has(&tools, "read"), "the host's own turn in a chat nobody shares");
+        let _turn = GuestTurn::enter("c-stopped", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));
+        apply_guest_tools(&pool, "c-stopped", &z.tool_config, &mut tools).await;
+        assert!(!has(&tools, "read"));
+    }
+
     fn ctx_browser_count() -> usize {
         ToolId::Browser.definitions(&ToolContext::default()).len()
     }

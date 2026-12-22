@@ -3541,7 +3541,8 @@ async fn run_participant_turn_inner(
         }
 
         let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).is_some();
-        if cli && crate::remote::share::is_shared(&ctx.db, chat_id).await {
+        // A guest's turn too: sharing may stop just as it starts, and a command-line agent brings its own tools.
+        if cli && (for_guest || crate::remote::share::is_shared(&ctx.db, chat_id).await) {
             return Err(AppError::Invalid(crate::remote::share::CLI_REFUSAL.into()));
         }
         let (req, parse_inline_think) = step_request(
