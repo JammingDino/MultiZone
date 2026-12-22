@@ -552,6 +552,8 @@ mod tests {
         assert!(done.error.is_none());
         let reason = r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
         assert!(answer("text/event-stream", &(chunk("All of it") + reason + "\n\n"), false).await.error.is_none());
+        let bare = r#"data: {"choices":[{"index":0,"finish_reason":"stop"}]}"#;
+        assert!(answer("text/event-stream", &(chunk("All of it") + bare + "\n\n"), false).await.error.is_none(), "an end without an empty delta");
         assert!(answer("text/event-stream", "", false).await.error.is_none(), "nothing at all is an empty reply, told apart later");
     }
 
