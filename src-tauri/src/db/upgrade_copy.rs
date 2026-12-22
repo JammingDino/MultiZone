@@ -50,6 +50,9 @@ pub async fn make(pool: &SqlitePool, db: &Path) {
             return Err(crate::error::AppError::Other("something else is reading the database".into()));
         }
         tokio::fs::copy(db, &part).await?;
+        // On the disk before it has its name, or a power cut could leave a copy with nothing in it. Windows wants a file
+        // that is open to write for that.
+        std::fs::File::options().write(true).open(&part)?.sync_all()?;
         std::fs::rename(&part, &copy)?;
         std::fs::write(&under_way, "")?;
         let _ = std::fs::remove_file(db.with_file_name(NOT_COPIED));
