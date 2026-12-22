@@ -5,7 +5,7 @@
 ## What you can do
 
 - **Runs that start themselves.** Settings → Automations (also the ⚡ Automations button at the bottom of the sidebar, and "Automations" in the command palette). Pick when, a zone, and a prompt:
-  - **A file lands in a folder**: new or changed files matching patterns (`*.pdf, *.png`), with a quiet time before it fires (debounce, default 2 s), optionally in subfolders. Hidden files (editor temp files) are ignored. A new file that is still being written fires when it is quiet. A file that comes while MultiZone is closed fires only with **Catch up** on (below).
+  - **A file lands in a folder**: new or changed files matching patterns (`*.pdf, *.png`), with a quiet time before it fires (debounce, default 2 s), optionally in subfolders. Hidden files (editor temp files) are ignored. A new file that is still being written fires when it is quiet. A file that comes while MultiZone is closed fires when it starts again, with **Catch up** on (below; on for new automations).
   - **A webhook is called**: each automation gets its own address, `http://<API address>/api/hooks/<id>?token=<secret>`. POST anything; the body is the event. Needs the API on (Settings → API). By default only this computer, your network and Tailscale can call it. Switch on **Public link** to let calls in from the internet (through your own tunnel, e.g. Tailscale Funnel or cloudflared); the secret token in the address is then the only lock, so "Make a new address" if it leaks.
   - **On a schedule**: every N minutes, daily or on chosen weekdays at a time (the scheduled runs' clock). A time the clocks skip when daylight saving starts runs an hour later that day.
   - **New email (IMAP)**: any provider with an app password. Filters: from (contains), subject (contains), folder. Checked every N minutes (default 5). The first check only notes what is already there.
@@ -32,7 +32,7 @@
   - Runs fired by email, Gmail, a webhook, the calendar or GitHub are told to call these tools rather than write the draft into their answer (the real-model check found drafts pasted into prose, where nothing could pick them out).
 - **Pause, resume, run now, edit, delete.** Run now fires with an empty event and is never capped.
 - **Guards.** At most N runs an hour per automation (default 20; firings past it are recorded as skipped). A folder automation doesn't start on changes while its own run is going (a new file that comes meanwhile is listed as skipped, since 0.23.9; save it again to run it), so a run that writes into its folder doesn't fire itself forever.
-- **If MultiZone closes** (16 Dec, w2): two settings per automation, both off unless you switch them on. See [below](#if-multizone-closes).
+- **If MultiZone closes** (16 Dec, w2): two settings per automation, both on for new automations since 22 Dec. See [below](#if-multizone-closes).
 - **Google.** In Automations → Google: paste your own OAuth client and press Connect; your browser opens Google's sign-in, and MultiZone is told the answer on a one-shot address on this computer (`127.0.0.1`, any port, two minutes). Read-only scopes only (`gmail.readonly`, `calendar.readonly`). Zones get three tools when you turn on **Gmail & Calendar** in their tools: `gmail_search`, `gmail_read_message` (both ask, as moderate), `calendar_list_events` (safe). Disconnect revokes the sign-in at Google and forgets it.
   - **Drafts are off until you opt in**: tick **Let zones put drafts in Gmail** under Google, then Disconnect and Connect again (the box says so while the grant doesn't match). That Connect also asks Google for `gmail.compose`. Google has no "drafts only" permission, so this one could send mail too; MultiZone has no tool that sends, and each draft asks you. Setting `googleDrafts` (off); `GET /api/google` answers `canDraft`.
 
@@ -55,7 +55,11 @@
 
 ## If MultiZone closes
 
-A quit, a crash, a restart of the computer: both settings are under "If MultiZone closes" in the automation's editor, off by default (then it is as before: a run that was cut off is marked failed, with what it had spent, and what came meanwhile is let go).
+Nothing runs while MultiZone is closed. These two settings, under "If MultiZone closes" in the automation's editor, say what happens when it starts again after a quit, a crash or a restart of the computer.
+
+**New automations have both on** (22 Dec): made in the editor, over the API, by a zone or from a pack that doesn't say. Catch up starts at 5 for folders, email, Gmail and GitHub; a calendar "added" automation starts with it off. **Automations you already had keep what they had.** With a setting off, a run that was cut off is marked failed, with what it had spent, and catch-up doesn't happen.
+
+A new automation never runs on what is already there: its first look at a folder, mailbox or repository only notes it. Catch up never runs more than its number (at most 50), and the cap on runs an hour still holds.
 
 ### Carry on a run that was cut off (`carryOn`)
 
