@@ -20,6 +20,10 @@
 //! again every now and then too ([`keep_trying`]). Nor does it say when a file
 //! is complete: a slow copy may be told of at its first byte only, so every file
 //! is waited for until it is quiet ([`settle`]). Which files those are is kept too, for the next start.
+//!
+//! A network drive may take minutes to answer, or never do. So a disk is only asked on a thread of its own, one at a time
+//! for each automation's folder ([`ask`]), and nothing else waits for it: a pause, a delete or another folder counts at
+//! once ([`sync`]), and an answer that comes after that is thrown away.
 
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -30,31 +34,139 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
-/// A trigger's live watch, and the settings it was started with. Dropping it ends the watch.
+/// Who asks the disk of one automation's folder: one at a time.
+#[derive(Default)]
+struct Line {
+    turn: Arc<tokio::sync::Mutex<()>>,
+    /// When the disk last answered, or was first asked.
+    heard: AtomicI64,
+}
+
+type Turn = tokio::sync::OwnedMutexGuard<()>;
+
+/// The line of this automation and folder: the same one while a thread still waits there, so that there is never a second.
+fn line(id: &str, config: &str) -> Arc<Line> {
+    static LINES: Mutex<Vec<(String, Weak<Line>)>> = Mutex::new(vec![]);
+    let key = json!([id, serde_json::from_str::<Value>(config).unwrap_or_default()["path"]]).to_string();
+    let mut lines = LINES.lock().unwrap_or_else(|e| e.into_inner());
+    lines.retain(|(_, l)| l.strong_count() > 0);
+    if let Some(l) = lines.iter().find(|(k, _)| *k == key).and_then(|(_, l)| l.upgrade()) {
+        return l;
+    }
+    let new = Arc::new(Line::default());
+    lines.push((key, Arc::downgrade(&new)));
+    new
+}
+
+thread_local! {
+    static ASKING: std::cell::RefCell<Option<Arc<Line>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Said before a disk is asked about `path`: it answered all that was asked before.
+fn asks(_path: &Path) {
+    ASKING.with_borrow(|l| l.as_ref().map(|l| l.heard.store(crate::commands::now_ts(), Ordering::Relaxed)));
+    // A drive that doesn't answer, for the tests and a live check: while `<folder>.hangs` lies beside the folder.
+    #[cfg(debug_assertions)]
+    if cfg!(test) || std::env::var_os("MULTIZONE_FAKE_HANGS").is_some() {
+        while _path.ancestors().any(|d| d.file_name().is_some() && d.with_extension("hangs").exists()) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Everything that asks the disk goes through here. A thread and not the runtime's pool, which has only so many and which
+/// ending the app may wait for. None: it panicked. The turn is held until the caller has dealt with the answer; when the
+/// caller is gone it ends with the thread.
+async fn ask<T: Send + 'static>(line: &Arc<Line>, f: impl FnOnce() -> T + Send + 'static) -> Option<(T, Turn)> {
+    let turn = line.turn.clone().lock_owned().await;
+    line.heard.store(crate::commands::now_ts(), Ordering::Relaxed);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let line = line.clone();
+    let asked = std::thread::Builder::new().name("folder look".into()).spawn(move || {
+        ASKING.set(Some(line));
+        let _ = tx.send((f(), turn));
+    });
+    asked.ok()?;
+    rx.await.ok()
+}
+
+/// Is this a folder? None: its disk doesn't answer soon, so whoever saves an automation isn't kept waiting.
+pub async fn is_dir(path: &str) -> Option<bool> {
+    let (line, path) = (line("", &json!({ "path": path }).to_string()), PathBuf::from(path));
+    let there = ask(&line, move || {
+        asks(&path);
+        path.is_dir()
+    });
+    tokio::time::timeout(Duration::from_secs(1), there).await.ok()?.map(|(is, _)| is)
+}
+
+/// A trigger's live watch. Dropping it ends the watch.
 struct On {
-    made_for: (String, i64),
     watch: Arc<Watch>,
     _debouncer: Debouncer<RecommendedWatcher>,
 }
 
-fn watchers() -> &'static Mutex<HashMap<String, On>> {
-    static W: OnceLock<Mutex<HashMap<String, On>>> = OnceLock::new();
-    W.get_or_init(Default::default)
+/// What looks after one automation's folder, for as long as its settings stay as they are.
+struct Keeper {
+    made_for: (String, i64),
+    made: i64,
+    line: Arc<Line>,
+    /// Nobody watched before its first start.
+    gap: Mutex<Option<Gap>>,
+    /// None: not yet, or its folder can't be watched now.
+    on: Mutex<Option<On>>,
+    /// [`tend`] is at it.
+    tending: AtomicBool,
+    /// Its page says that the folder isn't answering.
+    silent: AtomicBool,
 }
 
-/// One at a time: changing the watches, and recording what one of them saw. Otherwise a watch made anew could read
-/// `trigger_files` just before the old one writes to it, and fire for the same file.
-/// shortcut: a network folder that takes long to answer holds up the other folder automations meanwhile (nothing is
-/// lost, it comes later); a lock for each trigger when that is seen.
+impl Keeper {
+    fn new(id: &str, made_for: (String, i64)) -> Self {
+        Keeper { made: crate::commands::now_ts(), line: line(id, &made_for.0), made_for, gap: Mutex::new(Some(Gap::closed())), on: Default::default(), tending: Default::default(), silent: Default::default() }
+    }
+
+    fn watch(&self) -> Option<Arc<Watch>> {
+        self.on.lock().ok()?.as_ref().map(|on| on.watch.clone())
+    }
+
+    /// End its watch, without waiting for that.
+    fn end(&self) {
+        if let Some(on) = self.on.lock().ok().and_then(|mut on| on.take()) {
+            std::thread::spawn(move || drop(on));
+        }
+    }
+
+    fn is_current(self: &Arc<Self>, id: &str) -> bool {
+        keepers().is_ok_and(|m| m.get(id).is_some_and(|k| Arc::ptr_eq(k, self)))
+    }
+
+    /// Since when the disk hasn't answered, once that is long.
+    fn silent_since(&self) -> Option<i64> {
+        let heard = self.line.heard.load(Ordering::Relaxed);
+        (self.line.turn.try_lock().is_err() && crate::commands::now_ts() - heard > SILENT.as_millis() as i64).then_some(heard)
+    }
+}
+
+fn keepers() -> std::sync::LockResult<std::sync::MutexGuard<'static, HashMap<String, Arc<Keeper>>>> {
+    static K: OnceLock<Mutex<HashMap<String, Arc<Keeper>>>> = OnceLock::new();
+    K.get_or_init(Default::default).lock()
+}
+
+/// One at a time: changing who keeps a folder, and writing down what one of them saw. Otherwise a new one could read
+/// `trigger_files` just before the old one writes to it, and fire for the same file. For the database alone: never held
+/// while a disk is asked. Whoever has a [`Turn`] takes it before this.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Is this still the watch on that automation's folder? Asked with [`ONE`] held before anything it saw is written.
 fn current(id: &str, w: &Arc<Watch>) -> bool {
-    watchers().lock().is_ok_and(|m| m.get(id).is_some_and(|on| Arc::ptr_eq(&on.watch, w)))
+    let k = keepers().ok().and_then(|m| m.get(id).cloned());
+    k.and_then(|k| k.watch()).is_some_and(|on| Arc::ptr_eq(&on, w))
 }
 
 fn globs(patterns: &[String]) -> GlobSet {
@@ -77,6 +189,7 @@ pub fn wanted(set: &GlobSet, root: &Path, path: &Path) -> bool {
 
 /// Every file the trigger is about, by its path. A folder in it that can't be read is passed over; not the folder itself.
 fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> std::io::Result<Vec<PathBuf>> {
+    asks(root);
     std::fs::read_dir(root)?;
     let mut out = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
@@ -84,6 +197,7 @@ fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> std::io::Result<Ve
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let p = e.path();
+            asks(&p);
             if p.is_dir() {
                 if recursive && out.len() < 100_000 {
                     dirs.push(p);
@@ -106,6 +220,7 @@ fn nanos(t: std::io::Result<std::time::SystemTime>) -> u128 {
 
 /// What a file looks like: size and time.
 fn look(path: &Path) -> Option<String> {
+    asks(path);
     let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     Some(format!("{}:{}", m.len(), nanos(m.modified())))
 }
@@ -126,6 +241,7 @@ fn open_to_write(_: &Path) -> bool {
 
 /// Which folder is at a path now: the disk it is on and when it was made. A disk that goes may leave its empty folder.
 fn which(root: &Path) -> Option<(u64, u128)> {
+    asks(root);
     let m = std::fs::metadata(root).ok()?;
     #[cfg(unix)]
     let disk = std::os::unix::fs::MetadataExt::dev(&m);
@@ -275,6 +391,9 @@ impl Gap {
 
 /// What one trigger watches for, and the files it has dealt with.
 struct Watch {
+    line: Arc<Line>,
+    /// When it was asked for: what came after that is not of the files that were there.
+    asked_for: i64,
     root: PathBuf,
     recursive: bool,
     set: GlobSet,
@@ -314,6 +433,8 @@ struct Watch {
 const LOOKS: (Duration, Duration) = (Duration::from_secs(20), Duration::from_secs(300));
 /// After this long a file that never goes quiet is mentioned.
 const LONG: Duration = Duration::from_secs(600);
+/// After this long without an answer its page says so.
+const SILENT: Duration = Duration::from_secs(10);
 
 /// A file that something happened to, waited for until it is quiet.
 struct Growing {
@@ -336,6 +457,7 @@ impl Watch {
     fn new(config: &str, most: i64) -> Result<Self, String> {
         let c: Value = serde_json::from_str(config).unwrap_or_default();
         let root = PathBuf::from(c["path"].as_str().unwrap_or(""));
+        asks(&root);
         let root = root.canonicalize().map_err(|e| format!("can't watch {}: {e}", root.display()))?;
         let patterns: Vec<String> = serde_json::from_value(c["globs"].clone()).unwrap_or_else(|_| vec!["*".into()]);
         let events: Vec<String> = serde_json::from_value(c["events"].clone()).unwrap_or_default();
@@ -344,6 +466,8 @@ impl Watch {
         let own_disk = on_own_disk(&root);
         let born = format!("{}{}", folder.map_or(0, |f| f.1), if own_disk { HERE } else { "" });
         Ok(Watch {
+            line: Default::default(),
+            asked_for: crate::commands::now_ts(),
             folder,
             own_disk,
             scope: json!([root.to_string_lossy(), recursive, patterns, born]).to_string(),
@@ -448,6 +572,9 @@ impl Watch {
     fn start_list(&self) -> Result<Vec<Seen>, String> {
         let mut known = HashMap::new();
         for p in list_files(&self.root, self.recursive, &self.set).map_err(|e| format!("can't watch {}: {e}", self.root.display()))? {
+            if self.own_disk && (self.asked_for + 1..=crate::commands::now_ts()).contains(&touched(&p)) {
+                continue;
+            }
             let key = p.to_string_lossy().into_owned();
             let k = if self.was_waited_for(&p) { self.known.lock().ok().and_then(|mut k| k.remove(&key)) } else { look(&p).map(|sig| Known { sig, missed: false }) };
             known.extend(k.map(|k| (key, k)));
@@ -556,21 +683,103 @@ const HERE: &str = " here";
 
 const UNSURE: &str = "Skipped: it came while this automation was running a command, so MultiZone can't tell whether that made it. Run it if the file is yours.";
 
-/// Rebuild the watches from the triggers table, after any change to triggers. Boxed: a run it starts may come back here.
+/// Follow the triggers table, after any change to triggers. No disk is asked here, so nobody waits for one: what a paused,
+/// deleted or changed automation still has going counts for nothing from here on, and a new one starts by itself. Boxed: a
+/// run it starts may come back here.
 pub fn sync(app: &AppHandle) -> futures_util::future::BoxFuture<'_, ()> {
-    Box::pin(bring_up(app, false))
+    Box::pin(async move {
+        let db = app.state::<AppState>().db.clone();
+        let _one = ONE.lock().await;
+        let rows: Vec<(String, String, i64)> = match sqlx::query_as("SELECT id, config, catch_up FROM triggers WHERE enabled = 1 AND kind = 'folder'").fetch_all(&db).await {
+            Ok(r) => r,
+            Err(e) => return tracing::warn!("reading the folder triggers: {e}"),
+        };
+        // What lands while a trigger is paused was not missed: its list is made afresh when it resumes.
+        let _ = sqlx::query("DELETE FROM trigger_files WHERE trigger_id IN (SELECT id FROM triggers WHERE enabled = 0)").execute(&db).await;
+        let _ = sqlx::query("UPDATE triggers SET last_error = NULL WHERE enabled = 0 AND kind = 'folder' AND last_error LIKE ?1 || '%'").bind(NO_ANSWER).execute(&db).await;
+        for (id, k) in follow(rows) {
+            tauri::async_runtime::spawn(tend(app.clone(), id, k));
+        }
+    })
 }
 
-/// Try again the folders that could not be watched (a drive that was not there yet), and look for what a watch was not
-/// told of, for the life of the app.
+/// Make the keepers those of these automations (id, config, catch-up), and give the new ones.
+fn follow(rows: Vec<(String, String, i64)>) -> Vec<(String, Arc<Keeper>)> {
+    let Ok(mut now) = keepers() else { return vec![] };
+    let mut old = std::mem::take(&mut *now);
+    let mut new = vec![];
+    for (id, config, most) in rows {
+        let made_for = (config, most);
+        let k = match old.remove(&id) {
+            Some(k) if k.made_for == made_for => k,
+            was => {
+                was.inspect(|k| k.end());
+                let k = Arc::new(Keeper::new(&id, made_for));
+                new.push((id.clone(), k.clone()));
+                k
+            }
+        };
+        now.insert(id, k);
+    }
+    old.values().for_each(|k| k.end());
+    new
+}
+
+/// Try again the folders that could not be watched (a drive that was not there yet), look for what a watch was not told
+/// of, and say which disks don't answer, for the life of the app.
 pub async fn keep_trying(app: &AppHandle) {
+    let all = || keepers().map(|m| m.iter().map(|(id, k)| (id.clone(), k.clone())).collect::<Vec<_>>()).unwrap_or_default();
     loop {
-        tokio::time::sleep(LOOKS.0).await;
-        bring_up(app, true).await;
-        let due: Vec<_> = watchers().lock().map(|m| m.iter().filter(|(_, on)| on.watch.next_look.lock().is_ok_and(|mut n| n.take_if(|n| *n <= Instant::now()).is_some())).map(|(id, on)| (id.clone(), Arc::downgrade(&on.watch))).collect()).unwrap_or_default();
-        for (id, w) in due {
-            tauri::async_runtime::spawn(compare(app.clone(), id, w));
+        for _ in 0..4 {
+            tokio::time::sleep(LOOKS.0 / 4).await;
+            for (id, k) in all() {
+                say_if_silent(app, &id, &k).await;
+            }
         }
+        sync(app).await;
+        for (id, k) in all() {
+            if let Some(w) = k.watch().filter(|w| w.next_look.lock().is_ok_and(|mut n| n.take_if(|n| *n <= Instant::now()).is_some())) {
+                tauri::async_runtime::spawn(compare(app.clone(), id.clone(), Arc::downgrade(&w)));
+            }
+            tauri::async_runtime::spawn(tend(app.clone(), id, k));
+        }
+    }
+}
+
+const NO_ANSWER: &str = "Its folder isn't answering, since ";
+
+async fn say_if_silent(app: &AppHandle, id: &str, k: &Arc<Keeper>) {
+    let since = k.silent_since();
+    if since.is_some() == k.silent.load(Ordering::Relaxed) {
+        return;
+    }
+    let _one = ONE.lock().await;
+    if !k.is_current(id) {
+        return;
+    }
+    k.silent.store(since.is_some(), Ordering::Relaxed);
+    say(app, id, since.map(|t| no_answer(t, k.watch().is_some())), NO_ANSWER).await;
+}
+
+fn no_answer(since: i64, watched: bool) -> String {
+    let at = chrono::DateTime::from_timestamp_millis(since).unwrap_or_default().with_timezone(&chrono::Local);
+    let at = at.format(if at.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%a %-d %b, %H:%M" });
+    let then = if watched { "What came meanwhile counts once it answers." } else { "Once it answers, what came since MultiZone last looked at it counts. If it has never looked at this folder, the files there then count as old." };
+    format!("{NO_ANSWER}{at}. MultiZone keeps waiting for it. {then} Your other automations go on.")
+}
+
+/// On the automation's page: what is wrong with its folder. None: what begins with `over` is so no more.
+async fn say(app: &AppHandle, id: &str, error: Option<String>, over: &str) {
+    let db = app.state::<AppState>().db.clone();
+    if let Some(e) = &error {
+        tracing::warn!("folder trigger {id}: {e}");
+    }
+    let said = match error {
+        Some(e) => sqlx::query("UPDATE triggers SET last_error = ?1 WHERE id = ?2 AND last_error IS NOT ?1").bind(e).bind(id),
+        None => sqlx::query("UPDATE triggers SET last_error = NULL WHERE id = ?2 AND last_error LIKE ?1 || '%'").bind(over).bind(id),
+    };
+    if said.execute(&db).await.is_ok_and(|r| r.rows_affected() > 0) {
+        super::changed(app, json!({ "id": id }));
     }
 }
 
@@ -602,108 +811,124 @@ fn back(id: &str) {
     }
 }
 
-async fn bring_up(app: &AppHandle, retry: bool) {
-    let db = app.state::<AppState>().db.clone();
-    let _one = ONE.lock().await;
-    let rows: Vec<(String, String, i64, Option<String>)> = match sqlx::query_as("SELECT id, config, catch_up, last_error FROM triggers WHERE enabled = 1 AND kind = 'folder'").fetch_all(&db).await {
-        Ok(r) => r,
-        Err(e) => return tracing::warn!("reading the folder triggers: {e}"),
-    };
-    let mut old = watchers().lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default();
-    if !retry {
-        // What lands while a trigger is paused was not missed: its list is made afresh when it resumes.
-        let _ = sqlx::query("DELETE FROM trigger_files WHERE trigger_id IN (SELECT id FROM triggers WHERE enabled = 0)").execute(&db).await;
-    }
-    let mut map = HashMap::new();
-    for (id, config, most, last_error) in rows {
-        let made_for = (config, most);
-        // One that is as it was goes on undisturbed, unless its folder went away.
-        let was = old.remove(&id);
-        let there = was.as_ref().is_some_and(|on| on.watch.there());
-        if let Some(on) = was.filter(|on| {
-            if on.made_for == made_for && !on.watch.held && !there {
-                not_watched(&id, if on.watch.late.lock().is_ok_and(|l| l.is_none()) { on.watch.gap } else { Gap::NONE });
-            }
-            on.made_for == made_for && there
-        }) {
-            if on.watch.held {
-                not_watched(&id, Gap::NONE); // the other folder is still away
-            }
-            map.insert(id, on);
-            continue;
-        }
-        let gap = if retry { Gap::NONE } else { Gap::closed() };
-        let error = match start(app, &db, &id, made_for, gap).await {
-            Ok(on) => {
-                tauri::async_runtime::spawn(compare(app.clone(), id.clone(), Arc::downgrade(&on.watch)));
-                if !on.watch.held {
-                    back(&id);
-                }
-                map.insert(id.clone(), on);
-                last_error.clone().filter(|e| !e.starts_with("can't watch"))
-            }
-            Err(e) => {
-                not_watched(&id, gap);
-                Some(e)
-            }
-        };
-        if error != last_error {
-            if let Some(e) = &error {
-                tracing::warn!("folder trigger {id}: {e}");
-            }
-            let _ = sqlx::query("UPDATE triggers SET last_error = ?1 WHERE id = ?2").bind(&error).bind(&id).execute(&db).await;
-        }
-    }
-    if let Ok(mut w) = watchers().lock() {
-        *w = map;
+/// See to it that its folder is watched, if it is there.
+async fn tend(app: AppHandle, id: String, k: Arc<Keeper>) {
+    if !k.tending.swap(true, Ordering::Relaxed) {
+        tend_to(&app, &id, &k).await;
+        k.tending.store(false, Ordering::Relaxed);
     }
 }
 
-async fn start(app: &AppHandle, db: &SqlitePool, id: &str, made_for: (String, i64), gap: Gap) -> Result<On, String> {
-    let w = Watch::new(&made_for.0, made_for.1)?;
-    let kept = recall(db, id, &w).await?;
-    let (mut w, seen) = match kept {
-        Kept::Yes => (w, None),
-        _ => tokio::task::spawn_blocking(move || {
-            let seen = w.start_list()?;
-            Ok::<_, String>((w, Some(seen)))
-        })
-        .await
-        .map_err(|e| e.to_string())??,
-    };
-    w.held = kept == Kept::OfAnother && seen.as_ref().is_some_and(Vec::is_empty);
-    if w.held {
-        // Nothing here, and a list of what was: its disk may be away, and what comes meanwhile is told of when it is back.
-        not_watched(id, gap);
-    } else {
-        w.gap = away(id).unwrap_or(gap);
-    }
-    // Without a gap its first look finds what the watch before it didn't say, back to that one's last look.
-    w.looked = AtomicI64::new(crate::commands::now_ts() - LOOKS.1.as_millis() as i64);
-    match seen {
-        Some(mut seen) if !w.held => {
-            seen.extend(w.waited.lock().map_err(|e| e.to_string())?.iter().map(|(p, from)| waits(p, Some(*from))));
-            list_anew(db, id, &w.scope, seen).await.map_err(|e| e.to_string())?;
+async fn tend_to(app: &AppHandle, id: &str, k: &Arc<Keeper>) {
+    if let Some(w) = k.watch() {
+        let asked = w.clone();
+        let Some((there, _turn)) = ask(&k.line, move || asked.there()).await else { return };
+        let _one = ONE.lock().await;
+        if !k.is_current(id) {
+            return;
         }
-        Some(_) => {}
-        // It may say more than the one that was kept.
-        None => note(db, id, &[Seen { path: String::new(), sig: Some(w.scope.clone()), missed: false }]).await.map_err(|e| e.to_string())?,
+        if there {
+            if w.held {
+                not_watched(id, Gap::NONE); // the other folder is still away
+            }
+            return;
+        }
+        if !w.held {
+            not_watched(id, if w.late.lock().is_ok_and(|l| l.is_none()) { w.gap } else { Gap::NONE });
+        }
+        k.end();
     }
+    let gap = k.gap.lock().ok().and_then(|mut g| g.take());
+    let started = start(app, id, k, gap).await;
+    let _one = ONE.lock().await;
+    if !k.is_current(id) {
+        return;
+    }
+    match started {
+        Ok(w) => {
+            say(app, id, None, NO_ANSWER).await;
+            say(app, id, None, "can't watch").await;
+            tauri::async_runtime::spawn(compare(app.clone(), id.to_string(), Arc::downgrade(&w)));
+        }
+        Err(e) => {
+            not_watched(id, gap.unwrap_or(Gap::NONE));
+            say(app, id, Some(e), "").await;
+        }
+    }
+}
+
+/// `gap`: this is the keeper's first start.
+async fn start(app: &AppHandle, id: &str, k: &Arc<Keeper>, gap: Option<Gap>) -> Result<Arc<Watch>, String> {
+    let gone = || "can't watch it: it was changed meanwhile".to_string();
+    let db = app.state::<AppState>().db.clone();
+    let (kept_in, of, (config, most), asked_for) = (db.clone(), id.to_string(), k.made_for.clone(), gap.map(|_| k.made));
+    let first = ask(&k.line, move || {
+        let mut w = Watch::new(&config, most)?;
+        w.asked_for = asked_for.unwrap_or(w.asked_for);
+        let kept = tauri::async_runtime::block_on(recall(&kept_in, &of, &w))?;
+        let seen = if kept == Kept::Yes { None } else { Some(w.start_list()?) };
+        w.held = kept == Kept::OfAnother && seen.as_ref().is_some_and(Vec::is_empty);
+        Ok::<_, String>((w, seen))
+    });
+    let (first, turn) = first.await.ok_or("can't watch its folder")?;
+    let (mut w, seen) = first?;
+    w.line = k.line.clone();
+    let gap = gap.unwrap_or(Gap::NONE);
+    {
+        let _one = ONE.lock().await;
+        if !k.is_current(id) {
+            return Err(gone());
+        }
+        if w.held {
+            // Nothing here, and a list of what was: its disk may be away, and what comes meanwhile is told of when it is back.
+            not_watched(id, gap);
+        } else {
+            w.gap = away(id).unwrap_or(gap);
+        }
+        // Without a gap its first look finds what the watch before it didn't say, back to that one's last look.
+        w.looked = AtomicI64::new(crate::commands::now_ts() - LOOKS.1.as_millis() as i64);
+        match seen {
+            Some(mut seen) if !w.held => {
+                seen.extend(w.waited.lock().map_err(|e| e.to_string())?.iter().map(|(p, from)| waits(p, Some(*from))));
+                list_anew(&db, id, &w.scope, seen).await.map_err(|e| e.to_string())?;
+            }
+            Some(_) => {}
+            // It may say more than the one that was kept.
+            None => note(&db, id, &[Seen { path: String::new(), sig: Some(w.scope.clone()), missed: false }]).await.map_err(|e| e.to_string())?,
+        }
+    }
+    drop(turn);
     let watch = Arc::new(w);
-    let (app, id, w) = (app.clone(), id.to_string(), watch.clone());
-    let mut debouncer = new_debouncer(watch.debounce, move |res: DebounceEventResult| {
-        let Ok(events) = res else { return };
-        let mut paths: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
-        paths.sort();
-        paths.dedup();
-        came(&app, &id, &w, paths);
-    })
-    .map_err(|e| e.to_string())?;
-    debouncer
-        .watcher()
-        .watch(&watch.root, if watch.recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive })
-        .map_err(|e| format!("can't watch {}: {e}", watch.root.display()))?;
-    Ok(On { made_for, watch, _debouncer: debouncer })
+    let (app, of, w) = (app.clone(), id.to_string(), watch.clone());
+    let on = ask(&k.line, move || {
+        let told = w.clone();
+        let mut debouncer = new_debouncer(w.debounce, move |res: DebounceEventResult| {
+            let Ok(events) = res else { return };
+            let mut paths: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
+            paths.sort();
+            paths.dedup();
+            came(&app, &of, &told, paths);
+        })
+        .map_err(|e| e.to_string())?;
+        asks(&w.root);
+        debouncer
+            .watcher()
+            .watch(&w.root, if w.recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive })
+            .map_err(|e| format!("can't watch {}: {e}", w.root.display()))?;
+        Ok::<_, String>(On { watch: w, _debouncer: debouncer })
+    });
+    let (on, _turn) = on.await.ok_or("can't watch its folder")?;
+    let on = on?;
+    let _one = ONE.lock().await;
+    if !k.is_current(id) {
+        std::thread::spawn(move || drop(on));
+        return Err(gone());
+    }
+    if !watch.held {
+        back(id);
+    }
+    *k.on.lock().map_err(|e| e.to_string())? = Some(on);
+    Ok(watch)
 }
 
 /// Is there a kept list for this folder?
@@ -762,16 +987,28 @@ fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, mut paths: Vec<PathBuf>) {
     }
     let (app, id, w) = (app.clone(), id.to_string(), w.clone());
     tauri::async_runtime::spawn(async move {
-        let files: HashMap<PathBuf, String> = paths.iter().filter_map(|p| look(p).map(|sig| (p.clone(), sig))).collect();
-        paths.retain(|p| !files.contains_key(p));
-        if !paths.is_empty() {
+        let asked = w.clone();
+        let Some(((files, gone), turn)) = ask(&w.line, move || {
+            let files: HashMap<PathBuf, String> = paths.iter().filter_map(|p| look(p).map(|sig| (p.clone(), sig))).collect();
+            paths.retain(|p| !files.contains_key(p) && !p.exists());
+            // Its disk is away, and its files with it.
+            if !paths.is_empty() && !asked.there() {
+                paths.clear();
+            }
+            (files, paths)
+        })
+        .await
+        else {
+            return;
+        };
+        if !gone.is_empty() {
             let _one = ONE.lock().await;
-            // Its list has a new keeper, which finds this by itself. Or its disk is away, and its files with it.
-            if !current(&id, &w) || !w.there() {
+            // Its list has a new keeper, which finds this by itself.
+            if !current(&id, &w) {
                 return;
             }
             let mut left = vec![];
-            for p in paths.iter().filter(|p| !p.exists()) {
+            for p in &gone {
                 let key = p.to_string_lossy().into_owned();
                 if w.known.lock().is_ok_and(|mut k| k.remove(&key).is_some()) {
                     left.push(Seen { path: key, sig: None, missed: false });
@@ -781,6 +1018,7 @@ fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, mut paths: Vec<PathBuf>) {
                 let _ = super::fire_all(&app, &id, vec![], vec![], super::Mark::Files(left), false).await;
             }
         }
+        drop(turn);
         settle(app, id, Arc::downgrade(&w), files, from).await;
     });
 }
@@ -789,15 +1027,24 @@ fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, mut paths: Vec<PathBuf>) {
 async fn settle(app: AppHandle, id: String, w: Weak<Watch>, files: HashMap<PathBuf, String>, from: i64) {
     let db = app.state::<AppState>().db.clone();
     let (mut waiting, quiet) = {
-        let Some(w) = w.upgrade() else { return };
-        let mine = w.wait_for(files, from);
+        // Without a watch its list has a new keeper, or gets one, which finds these files by itself.
+        let Some(w) = w.upgrade().filter(|w| !files.is_empty() && current(&id, w)) else { return };
+        let asked = w.clone();
+        let Some(((mine, keep), _turn)) = ask(&w.line, move || {
+            let mine = asked.wait_for(files, from);
+            let keep = asked.to_keep(&mine);
+            (mine, keep)
+        })
+        .await
+        else {
+            return;
+        };
         if !mine.is_empty() {
             let _one = ONE.lock().await;
-            // Its list has a new keeper, which finds these files by itself.
             if !current(&id, &w) {
                 return;
             }
-            if let Err(e) = note(&db, &id, &w.to_keep(&mine)).await {
+            if let Err(e) = note(&db, &id, &keep).await {
                 tracing::warn!("folder trigger {id}: {e}");
             }
         }
@@ -805,21 +1052,28 @@ async fn settle(app: AppHandle, id: String, w: Weak<Watch>, files: HashMap<PathB
     };
     while !waiting.is_empty() {
         tokio::time::sleep(quiet).await;
-        let Some(w) = w.upgrade() else { return };
+        let Some(w) = w.upgrade().filter(|w| current(&id, w)) else { return };
+        let (asked, db, of) = (w.clone(), db.clone(), id.clone());
+        let sorted = ask(&w.line, move || {
+            // Its disk is away, and its files with it: they are not gone.
+            if !asked.there() {
+                return (waiting, Default::default());
+            }
+            let had: Vec<PathBuf> = waiting.keys().cloned().collect();
+            let quiet = asked.settled(&mut waiting);
+            let (run, mut skip, mut seen) = tauri::async_runtime::block_on(sort_out(&db, &of, &asked, quiet));
+            skip.extend(asked.still_written(&mut waiting));
+            seen.extend(had.iter().filter(|p| !waiting.contains_key(*p)).map(|p| waits(p, None)));
+            (waiting, (run, skip, seen))
+        });
+        let Some(((left, (run, skip, seen)), _turn)) = sorted.await else { return };
+        waiting = left;
+        if seen.is_empty() && skip.is_empty() {
+            continue;
+        }
         let _one = ONE.lock().await;
         if !current(&id, &w) {
             return;
-        }
-        // Its disk is away, and its files with it: they are not gone.
-        if !w.there() {
-            continue;
-        }
-        let had: Vec<PathBuf> = waiting.keys().cloned().collect();
-        let (run, mut skip, mut seen) = sort_out(&db, &id, &w, w.settled(&mut waiting)).await;
-        skip.extend(w.still_written(&mut waiting));
-        seen.extend(had.iter().filter(|p| !waiting.contains_key(*p)).map(|p| waits(p, None)));
-        if seen.is_empty() && skip.is_empty() {
-            continue;
         }
         if let Err(e) = super::fire_all(&app, &id, run, skip, super::Mark::Files(seen), false).await {
             tracing::warn!("folder trigger {id}: {e}");
@@ -880,7 +1134,7 @@ async fn whose(db: &SqlitePool, id: &str, f: &Taken) -> AppResult<Whose> {
     let times = f.before.iter().copied().chain([f.at]).chain((f.around > f.at).then_some(f.around)).map(near);
     // A server's clock may be off by any amount, so what this computer knows counts as well, and the surer "no" wins.
     for (from, to) in times.chain(f.heard) {
-        let then = whose_at(db, id, f, from, to).await?;
+        let then = whose_at(db, id, f, from, to, super::closed()).await?;
         if then > whose {
             whose = then;
         }
@@ -888,8 +1142,11 @@ async fn whose(db: &SqlitePool, id: &str, f: &Taken) -> AppResult<Whose> {
     Ok(whose)
 }
 
-/// The same, for a file that came between `from` and `to`.
-async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, from: i64, to: i64) -> AppResult<Whose> {
+/// How long a command that a crash left going may still make files. One that takes longer has its limit raised by hand.
+const LEFT_GOING: i64 = 120_000;
+
+/// The same, for a file that came between `from` and `to`. `shut`: when the app was last closed, from (0: not known) and to.
+async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, from: i64, to: i64, shut: (i64, i64)) -> AppResult<Whose> {
     let rows: Vec<(String, Option<String>, Option<String>, i64)> = sqlx::query_as(
         "WITH RECURSIVE going(log) AS (
             SELECT steps_log FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at <= ?2 AND COALESCE(finished_at, ?3) >= ?3
@@ -905,13 +1162,17 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, from: i64, to: i64) -> A
     .await?;
     let answered: HashMap<(&str, &str), i64> = rows.iter().filter_map(|(chat, _, call, at)| Some(((chat.as_str(), call.as_deref()?), *at))).collect();
     let mut whose = Whose::Theirs;
-    for (chat, calls, ..) in rows.iter().filter(|r| r.3 <= to) {
+    for (chat, calls, _, began) in rows.iter().filter(|r| r.3 <= to) {
         for call in calls.as_deref().and_then(|c| serde_json::from_str::<Vec<crate::llm::types::ToolCall>>(c).ok()).unwrap_or_default() {
             let c = &call.function;
             if crate::plans::allowed_in_plan_mode(&c.name) {
                 continue;
             }
-            let over = |grace| answered.get(&(chat.as_str(), call.id.as_str())).is_some_and(|end| *end + grace < from);
+            let end = answered.get(&(chat.as_str(), call.id.as_str())).copied();
+            // Without an answer when the app closed: cut off then. It may be made again since the start (allowed only now, or
+            // "Run it again"), as the same call with its old time, so it is over only for as long as the app was closed.
+            let cut_off = shut.0 > 0 && *began <= shut.0 && end.is_none_or(|end| end >= shut.1);
+            let over = |grace| end.is_some_and(|end| end + grace < from) || cut_off && shut.0 + LEFT_GOING + grace < from && to < shut.1;
             if matches!(c.name.as_str(), "write" | "edit" | "create_folder" | "delete_file") {
                 // A later save of the same file is somebody else's. A few seconds: another computer's clock on a network disk.
                 if over(5000) {
@@ -937,14 +1198,11 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, from: i64, to: i64) -> A
 /// what came before the watch: the newest few, the rest named in one line of the history. Later ones find what the
 /// watch was not told of.
 async fn compare(app: AppHandle, id: String, w: Weak<Watch>) {
-    let ((new, gone), from) = {
+    let (new, from) = {
         let Some(w) = w.upgrade() else { return };
-        let from = w.found_since();
-        let Ok(found) = tokio::task::spawn_blocking(move || w.compared()).await else { return };
-        (found, from)
-    };
-    if !gone.is_empty() {
-        if let Some(w) = w.upgrade() {
+        let (from, asked) = (w.found_since(), w.clone());
+        let Some(((new, gone), _turn)) = ask(&w.line, move || asked.compared()).await else { return };
+        if !gone.is_empty() {
             let _one = ONE.lock().await;
             // One back since is dealt with as it is now.
             let gone: Vec<Seen> = gone.into_iter().filter(|s| !w.knows(Path::new(&s.path))).collect();
@@ -952,7 +1210,8 @@ async fn compare(app: AppHandle, id: String, w: Weak<Watch>) {
                 let _ = super::fire_all(&app, &id, vec![], vec![], super::Mark::Files(gone), false).await;
             }
         }
-    }
+        (new, from)
+    };
     settle(app, id, w, new, from).await;
 }
 
@@ -963,6 +1222,7 @@ async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<(PathBuf, (i6
     taken.sort_by_key(|f| std::cmp::Reverse(f.around));
     let (mut run, mut skip, mut names, mut seen) = (vec![], vec![], vec![], vec![]);
     for f in taken {
+        asks(&f.path);
         let unseen = w.unseen(&f.path, f.at);
         w.dealt_with(&f.path);
         // Not known: said, rather than let go.
@@ -1168,6 +1428,7 @@ mod tests {
         assert!(w.take(&w.root.join("mid-command.txt"), NOW).unwrap().created);
 
         // One that was there and changed under a command is said too, and is no new file the next time.
+        let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 5).unwrap();
         w.start_list().unwrap();
         std::fs::write(dir.path().join("by-hand.txt"), "changed").unwrap();
         let (run, skip, seen) = sort_out(&db, "t", &w, vec![(w.root.join("by-hand.txt"), NOW)]).await;
@@ -1437,6 +1698,122 @@ mod tests {
                 assert!(w.found_since() > from - 5000, "later looks go on from this one");
             }
         }
+    }
+
+    /// A command that a close cut off had its end then: what comes hours later, still closed, is not its work.
+    #[tokio::test]
+    async fn a_cut_off_command_is_over_soon_after_the_close() {
+        let db = db().await;
+        let (shut, back) = (1_000_000_000, 1_030_000_000);
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, steps_log) VALUES ('r', 't', ?1, 's', 'running', '[{\"chatId\":\"c\"}]')").bind(shut - 60_000).execute(&db).await.unwrap();
+        let calls = json!([{ "id": "k", "type": "function", "function": { "name": "bash", "arguments": "{\"command\":\"make\"}" } }]);
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, created_at) VALUES ('m', 'c', 'assistant', '[]', ?1, ?2)").bind(calls.to_string()).bind(shut - 9000).execute(&db).await.unwrap();
+        let f = taken("/x/a.txt".into(), 0, 0);
+        let at = |t: i64, shut| { let (db, f) = (&db, &f); async move { whose_at(db, "t", f, t - 100, t + 100, shut).await.unwrap() } };
+        for answered in [false, true] {
+            if answered { // the run was carried on, and told that it was cut off
+                sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m2', 'c', 'tool', '[]', 'k', ?1)").bind(back + 3000).execute(&db).await.unwrap();
+            }
+            assert_eq!(at(shut + 14_400_000, (shut, back)).await, Whose::Theirs);
+            assert_eq!((at(shut + 20_000, (shut, back)).await, at(shut - 5000, (shut, back)).await), (Whose::Unsure, Whose::Unsure));
+            assert_eq!(at(shut + 14_400_000, (0, back)).await, Whose::Unsure, "not known when");
+        }
+        // Made again after the start, under its old time: allowed only then, or told to run again.
+        for (tool, args, its) in [("bash", json!({ "command": "make" }), Whose::Unsure), ("write", json!({ "path": "/x/a.txt", "content": "" }), Whose::Own)] {
+            let calls = json!([{ "id": "k", "type": "function", "function": { "name": tool, "arguments": args.to_string() } }]);
+            sqlx::query("UPDATE messages SET tool_calls = ?1 WHERE id = 'm'").bind(calls.to_string()).execute(&db).await.unwrap();
+            sqlx::query("DELETE FROM messages WHERE id = 'm2'").execute(&db).await.unwrap();
+            assert_eq!(at(back + 600_000, (shut, back)).await, its, "{tool}: not answered yet");
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m2', 'c', 'tool', '[]', 'k', ?1)").bind(back + 600_050).execute(&db).await.unwrap();
+            assert_eq!(at(back + 600_000, (shut, back)).await, its, "{tool}: made ten minutes after the start");
+            assert_eq!(at(back + 700_000, (shut, back)).await, Whose::Theirs, "{tool}: over");
+            assert_eq!(at(shut + 14_400_000, (shut, back)).await, Whose::Theirs, "{tool}: while closed");
+        }
+    }
+
+    fn hang(dir: &Path, on: bool) {
+        let mark = dir.canonicalize().unwrap().with_extension("hangs");
+        if on { std::fs::write(mark, "").unwrap() } else { std::fs::remove_file(mark).unwrap() }
+    }
+
+    /// A drive that doesn't answer: the other automations go on, no second thread waits for it, and an answer that comes after
+    /// the automation was changed counts for nothing.
+    #[tokio::test]
+    async fn a_drive_that_does_not_answer_holds_up_its_own_automation_alone() {
+        let (slow, good) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let of = |d: &Path| json!({ "path": d.canonicalize().unwrap() }).to_string();
+        let row = |id: &str, d: &Path| (id.to_string(), of(d), 5);
+        let soon = Duration::from_secs(5);
+        let new: HashMap<_, _> = follow(vec![row("slow", slow.path()), row("good", good.path())]).into_iter().collect();
+        assert!(new.len() == 2 && follow(vec![row("slow", slow.path()), row("good", good.path())]).is_empty(), "those that stay as they are are left alone");
+        for (id, k) in &new {
+            let watch = Arc::new(Watch::new(&k.made_for.0, 5).unwrap());
+            *k.on.lock().unwrap() = Some(On { watch: watch.clone(), _debouncer: new_debouncer(Duration::from_secs(1), |_| {}).unwrap() });
+            assert!(current(id, &watch));
+        }
+        let (k, w) = (new["slow"].clone(), new["slow"].watch().unwrap());
+        hang(slow.path(), true);
+        let looks = Arc::new(AtomicUsize::new(0));
+        let look = |line: Arc<Line>| { let (w, n) = (w.clone(), looks.clone()); async move { ask(&line, move || { n.fetch_add(1, Ordering::Relaxed); w.there() }).await.map(|(there, _)| there) } };
+        let waits = tokio::spawn(look(k.line.clone()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let g = new["good"].watch().unwrap();
+        assert!(tokio::time::timeout(soon, ask(&new["good"].line, move || g.there())).await.expect("the other one answers").unwrap().0);
+
+        // Its page says so after a while.
+        assert_eq!(k.silent_since(), None);
+        k.line.heard.fetch_sub(20_000, Ordering::Relaxed);
+        assert!(no_answer(k.silent_since().unwrap(), true).starts_with(NO_ANSWER) && new["good"].silent_since().is_none());
+
+        // Paused and resumed: the same drive isn't asked a second time while the first still waits.
+        assert!(follow(vec![row("good", good.path())]).is_empty() && !current("slow", &w) && !k.is_current("slow"));
+        let again = follow(vec![row("slow", slow.path()), row("good", good.path())]).remove(0).1;
+        assert!(again.silent_since().is_some(), "and is known not to answer");
+        let second = tokio::spawn(look(again.line.clone()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(looks.load(Ordering::Relaxed), 1);
+        // Another folder starts at once.
+        let moved = follow(vec![row("slow", good.path()), row("good", good.path())]).remove(0).1;
+        assert!(!again.is_current("slow") && moved.is_current("slow"));
+        assert!(tokio::time::timeout(soon, ask(&moved.line, || ())).await.is_ok());
+
+        assert!(!waits.is_finished() && !second.is_finished());
+        hang(slow.path(), false);
+        assert_eq!((tokio::time::timeout(soon, waits).await.unwrap().unwrap(), tokio::time::timeout(soon, second).await.unwrap().unwrap()), (Some(true), Some(true)));
+        assert!(!current("slow", &w), "what it saw is thrown away");
+        assert!(k.silent_since().is_none() && again.silent_since().is_none());
+        follow(vec![]);
+    }
+
+    /// Whoever saves an automation doesn't wait for its drive.
+    #[tokio::test]
+    async fn saving_does_not_wait_for_a_drive() {
+        let (db, dir) = (db().await, tempfile::tempdir().unwrap());
+        let input = |id: Option<&str>, path: &Path, prompt: &str| crate::triggers::TriggerInput { id: id.map(String::from), kind: "folder".into(), prompt: prompt.into(), config: Some(json!({ "path": path })), ..Default::default() };
+        let path = dir.path().canonicalize().unwrap();
+        hang(&path, true);
+        let saved = tokio::time::timeout(Duration::from_secs(5), crate::triggers::upsert(&db, input(None, &path, "a"))).await.expect("saved at once").unwrap();
+        hang(&path, false);
+        let e = crate::triggers::upsert(&db, input(None, &path.join("no"), "a")).await.unwrap_err();
+        assert!(e.to_string().contains("is not a folder"), "{e}");
+        // Its drive is away: the rest of it can still be changed.
+        drop(dir);
+        let again = crate::triggers::upsert(&db, input(Some(&saved.id), &path, "b")).await.unwrap();
+        assert_eq!(again.prompt, "b");
+    }
+
+    /// Saving doesn't wait until the folder has been listed, so what comes right after is not taken for one that was there.
+    #[test]
+    fn a_file_that_comes_before_the_first_list_is_new() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("old.txt"), "x").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let w = Watch::new(&json!({ "path": dir.path() }).to_string(), 0).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(dir.path().join("new.txt"), "x").unwrap();
+        assert_eq!(w.start_list().unwrap().len(), 1);
+        assert_eq!(files(w.compared().0), [(w.root.join("new.txt"), NOW)]);
     }
 
     #[test]
