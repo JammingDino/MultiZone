@@ -35,7 +35,7 @@ import { splitDrop } from "@/lib/dropPaths";
 import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
 import { KNOB_R, followEdge, knobAt, paintReadout, paintSnap, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
-import { LookBar, MoreMenu, MoreSheet, type More } from "./BoardMore";
+import { LookBar, MoreMenu, MoreSheet, NeedCount, useAsks, type More } from "./BoardMore";
 import { giveWay, type BoardPanels } from "@/lib/boardPanels";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardOptions } from "@/components/Sidebar/BoardOptions";
@@ -258,7 +258,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const off = api.onGoalsChanged(load);
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
-  const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
+  const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]), asks = useAsks(needs.map((r) => r.chat));
   const [hop, setHop] = useState(0), [goalSheet, setGoalSheet] = useState<string | null>(null), [autoSheet, setAutoSheet] = useState<string | null>(null), [needSheet, setNeedSheet] = useState<{ chat: string; title: string } | null>(null); // a phone: where the hop bar is, the goal list, the approval screen
   const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
   const [reviewCards, setReviewCards] = useState<ReviewCard[]>([]); // review cards big enough to answer on (portals below)
@@ -1419,6 +1419,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       pane!.style.translate = `${off[0]}px ${off[1]}px`;
     };
     const finger = window.matchMedia("(pointer: coarse)");
+    let kept = 0;
     const fit = () => {
       if (asleep.current) return;
       const c = finger.matches, w0 = wrap.clientWidth / ui.current; // in the controls' own px; a finger's buttons are wider
@@ -1427,7 +1428,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const dpr = window.devicePixelRatio || 1;
       onPixel();
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
-      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; if (cards.current?.inKey) { window.clearTimeout(kept); kept = window.setTimeout(() => keepIn.current(), 200); } } // once it stops changing
       for (const c of [cv, inkCv.current]) if (c) { c.style.width = `${w / dpr}px`; c.style.height = `${h / dpr}px`; } // a canvas pixel is a screen pixel, at 125% and 150% too
       if (inkCv.current) (inkLine.current ??= new LiveInk(inkCv.current)).size(w, h);
       theme.current = null;
@@ -1500,7 +1501,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     cv.addEventListener("gesturestart", onGesture);
     cv.addEventListener("gesturechange", onGesture);
     return () => {
-      ro.disconnect();
+      ro.disconnect(); window.clearTimeout(kept);
       moved.disconnect();
       if (pane) pane.style.translate = ""; // what opens here next starts from the layout's own place
       finger.removeEventListener("change", fit); // left on, it held every board ever opened: its canvases, items and controls
@@ -1613,6 +1614,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
     s.updateTabLayout((l) => (phone ? openTab(l, tab) : showBeside(l, tab, boardTab(boardId))));
   };
+  /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size. */
+  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined);
   /**
    * Into a card: its real chat, in place, taking the keys. A small card first glides up to reading size (Esc glides back).
    * On a phone the chat opens full screen instead, and Back comes back to the same spot.
@@ -1630,9 +1633,17 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
       if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
     }
-    const to = readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined); // a window is a whole page: near its own size
+    const to = toUse(it, cv);
     if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
     if (c.enter(key) && sel.current.length) { sel.current = []; setSelN(0); redraw(); } // the chat is open, not picked: no handles or style panel over it
+  };
+  /** The board's room changed (a pane opened beside it, the screen turned): the card or window you are in comes whole into what is left. */
+  const keepIn = useRef(() => {});
+  keepIn.current = () => {
+    const c = cards.current, cv = canvasRef.current, it = c?.inKey && withCards().find((x) => (x.t === "chat" || x.t === "window") && c.keyOf(x) === c.inKey);
+    if (!cv || !it || (it.t !== "chat" && it.t !== "window")) return;
+    const to = toUse(it, cv);
+    if (to) go(to, 110);
   };
   /** Gives the keys back to the board; with `glide`, the view goes back to where it was before a small card was brought up. */
   const leaveCard = (glide: boolean) => {
@@ -4063,13 +4074,13 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <div ref={layerRef} data-board-controls className="mz-own-scale pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
       {needs.length > 0 && !present && !narrow && ( // chats on the board waiting for you: each in turn, nearest first
-        <button type="button" onClick={nextNeeding} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
-          <span aria-hidden className="mz-gc-needs-dot" />{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}
+        <button type="button" onClick={nextNeeding} {...asks} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
+          <span aria-hidden className="mz-gc-needs-dot" /><NeedCount n={needs.length} asks={asks} />
         </button>
       )}
       {narrow && !phone && cardRows.length > 0 && !present && ( // a phone: a corner of its own opens the list of the board's chats
-        <button type="button" onClick={() => setChatList((o) => !o)} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" style={{ visibility: underSheet }} title="The chats on this board" aria-live="polite">
-          {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? (needs.length === 1 ? "1 needs you" : `${needs.length} need you`) : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
+        <button type="button" onClick={() => setChatList((o) => !o)} {...asks} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" style={{ visibility: underSheet }} title="The chats on this board" aria-live="polite">
+          {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? <NeedCount n={needs.length} asks={asks} /> : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
         </button>
       )}
       {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
@@ -4412,7 +4423,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
               <button type="button" aria-label="Undo" disabled={!hist.u} onClick={() => step(true)}><Undo2 size={18} /></button>
               <button type="button" aria-label="More tools" aria-expanded={!!moreOpen} onClick={() => setMoreOpen((m) => (m ? false : "bottom"))}><MoreHorizontal size={20} /></button>
             </> : (
-              <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} list={chatList} more={!!moreOpen}
+              <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} asks={asks} list={chatList} more={!!moreOpen}
                 onHop={(d) => { setChatList(false); hopTo((hop + d + places.length) % places.length); }} onList={() => { setMoreOpen(false); setChatList((o) => !o); }} onAll={() => fitTo(false)}
                 onDraw={() => setTool(lastDraw.current)} onAdd={() => showAdd(true)} onMore={() => { setChatList(false); setMoreOpen((m) => (m ? false : "bottom")); }} />
             )}

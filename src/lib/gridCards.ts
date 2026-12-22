@@ -15,8 +15,8 @@ export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (scre
 export const FAR_CARD = 116;
 export const isFar = (cardW: number, z: number) => Math.max(cardW, 150) * z < FAR_CARD;
 /** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, `of`: how many letters say what it is of; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
-export interface FarHas { title: string; big?: number; of?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; now?: boolean; sub?: boolean; rows?: number }
-export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark (in its name, or `below` it). */ word: "" | "under" | "beside" | "mark" | "below"; big: boolean; of: boolean; need: boolean; bar: boolean; now: boolean; sub: boolean; rows: number; cols: number; /** Its steps, each only by how it went: beside how it is, or on a line of their own. */ marks: "" | "beside" | "under" }
+export interface FarHas { title: string; big?: number; of?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; /** How many letters its line has, and whether that is a question for you: that is never cut to a few words. */ now?: number; asks?: boolean; sub?: boolean; rows?: number }
+export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark (in its name, or `below` it). */ word: "" | "under" | "beside" | "mark" | "below"; big: boolean; of: boolean; need: boolean; bar: boolean; /** How many lines of what it is at. */ now: number; sub: boolean; rows: number; cols: number; /** Its steps, each only by how it went: beside how it is, or on a line of their own. */ marks: "" | "beside" | "under" }
 /**
  * What a goal, automation, widget or window says from far out, and how big, in `w` by `h` px on screen: a page of its own, laid out
  * for that room, never a shrunken copy. Its name first (a widget's number), then how it is and what needs you, then the rest as far
@@ -32,16 +32,16 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   if (has.first && ih - line - gap >= 13) b = Math.min(b, (ih - line - gap) / 1.05); // the number never pushes its own name out
   let left = ih + gap; // each line brings the gap before it, the first has none
   const take = (want: unknown, tall: number) => { const ok = !!want && left >= tall + gap; if (ok) left -= tall + gap; return ok; };
-  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: false, sub: false, rows: 0, cols: 1, marks: "" };
+  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: 0, sub: false, rows: 0, cols: 1, marks: "" };
   if (w < 56 || h < 26) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
   if (has.first) plan.big = take(has.big, b * 1.05);
   if (!take(true, line) && plan.big) plan.lines = 0;
   const chip = has.word ? has.word * s * 0.56 + 30 : 0;
   const steps = has.rows && !has.now, low = steps && ih < line + s * 1.5 + s * 1.7 + 2 * gap; // too low for its name, how it is and its steps under each other
-  if (chip) plan.word = low && chip + letters * t + 24 <= iw ? "beside" : take(chip <= iw, s * 1.5) ? "under" : chip + 5 * t <= iw ? "beside" : iw < 72 && take(true, s * 1.35) ? "below" : "mark";
+  if (chip) plan.word = low && chip + letters * t + 24 <= iw ? "beside" : take(chip <= iw, s * 1.5) ? "under" : iw >= 72 && chip + letters * t + 24 <= iw ? "beside" : iw < 72 && take(true, s * 1.35) ? "below" : "mark";
   plan.need = take(has.need, s * 1.75);
   if (!has.first) plan.big = take(has.big, b * 1.05);
-  for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
+  for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first || has.asks ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
   plan.bar = take(has.bar && plan.big, 7);
   if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
     const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
@@ -50,7 +50,10 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
     }
   }
   if (steps && !plan.rows) { const run = has.rows! * s * 1.6; plan.marks = plan.word === "under" && chip + 8 + run <= iw ? "beside" : run <= iw && take(true, s * 1.4) ? "under" : ""; }
-  if (!plan.rows) plan.now = take(has.now, s * 1.4);
+  if (!plan.rows && has.now) { // a question as far as it takes, or not at all: a few words of it say nothing
+    const want = Math.min(has.asks ? 5 : 2, Math.ceil((has.now * s * 0.54) / (iw * 0.9))), n = Math.min(want, Math.floor((left - gap) / (s * 1.4)));
+    if (n >= (has.asks ? Math.min(3, want) : 1) && take(true, n * s * 1.4)) plan.now = n;
+  }
   plan.sub = take(has.sub, s * 1.4);
   return plan;
 }
@@ -177,6 +180,15 @@ export function tailOf(msgs: { role: string; text: string }[], chars: number): B
     }
   }
   return out.reverse();
+}
+
+/** What a step's card says of its chat in a few lines: the opening of its last answer, or while it writes, what it is on now; never code, a table or a row of figures. */
+export function gistOf(msgs: { role: string; text: string; cut?: boolean }[], writing: string): string {
+  const m = msgs.filter((x) => x.role === "assistant" && x.text.trim()).at(-1), words = (t: string, cut?: boolean) => {
+    const all = blocksOf(t).slice(cut ? 1 : 0); // its start is missing: from the next whole one
+    return all.filter((b) => b.k !== "code" && b.k !== "h" && !/^[[{]/.test(b.s) && (b.s.match(/\p{L}/gu)?.length ?? 0) > b.s.length / 2).map((b) => b.s);
+  };
+  return (writing && words(writing).at(-1)) || (m ? words(m.text, m.cut)[0] ?? "" : "");
 }
 
 /**
@@ -405,7 +417,7 @@ export function goalSize(n: number): [number, number] {
 
 export type ReviewKind = "approval" | "question" | "changes" | "goal";
 /** A review card's size on the board (board units): room for a short diff, the question's options, a goal card's rating. */
-export const REVIEW_SIZE: Record<ReviewKind, [number, number]> = { approval: [440, 340], question: [400, 300], changes: [460, 360], goal: [400, 320] };
+export const REVIEW_SIZE: Record<ReviewKind, [number, number]> = { approval: [440, 340], question: [400, 300], changes: [460, 360], goal: [400, 380] };
 /** On screen at least this big, a review card is drawn, with the chat's own buttons; smaller, the chat's card (or the goal's band) says it waits. */
 export const REVIEW_READ: [number, number] = [280, 180];
 export const reviewReads = (r: Box, z: number) => r.w * z >= REVIEW_READ[0] && r.h * z >= REVIEW_READ[1];
@@ -486,7 +498,7 @@ export function freeSpot(c: Box, items: readonly BoardItem[]): [number, number] 
 // stored. components/Board/chatCards.ts puts it on screen, at most `gridCardUpdatesPerSecond` times a second.
 
 /** A widget's size when none is given, by kind: tall enough for the rows it lists. */
-export const WIDGET_SIZE: Record<string, [number, number]> = { chats: [380, 460], needs: [380, 320], spend: [320, 200], goal: [380, 210], "goals-week": [340, 230] };
+export const WIDGET_SIZE: Record<string, [number, number]> = { chats: [380, 460], needs: [380, 460], spend: [380, 218], goal: [380, 218], "goals-week": [380, 218] };
 /** Its name in its head. */
 export function widgetTitle(w: Pick<BoardWidget, "kind" | "filter">, names: { zone?: string; project?: string; goal?: string } = {}): string {
   const f = w.filter ?? {};
