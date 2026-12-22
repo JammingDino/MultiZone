@@ -101,7 +101,7 @@ for p in sys.argv[1:]:
   if l.proc_pid_rusage(int(p),6,b)==0:
     v=b[2:];o[p]=[(v[0]+v[1])*t[0]/t[1],v[2]+v[3],v[29],v[40],v[7]]
 print(json.dumps(o))`;
-const usage = (pids) => JSON.parse(execFileSync("python3", ["-c", PY, ...pids.map(String)]).toString());
+const usage = (pids) => { const u = JSON.parse(execFileSync("python3", ["-c", PY, ...pids.map(String)]).toString()); if (Object.keys(u).length < pids.length) throw new Error("a process went away: " + pids); return u; };
 const webkit = () => { try { return execFileSync("pgrep", ["-f", "WebKit.framework/Versions/A/XPCServices"]).toString().trim().split("\n").filter(Boolean); } catch { return []; } };
 const kind = (p) => { try { return execFileSync("ps", ["-o", "comm=", "-p", p]).toString(); } catch { return ""; } };
 rmSync(join(W, "login-url"), { force: true });
@@ -130,7 +130,10 @@ if (CHROMIUM) {
   pids = async () => { const l = (await b.root("SystemInfo.getProcessInfo")).processInfo, of = (t) => l.filter((p) => p.type === t).map((p) => p.id); return { rust: [app.pid], page: of("renderer"), gpu: of("GPU") }; };
 } else {
   await mounted(); await sleep(2000); await api("/window", "PATCH", { width: 1600, height: 1000 }).catch(() => {});
-  pids = async () => { const mine = webkit().filter((p) => !before.has(p)), of = (re) => mine.filter((p) => re.test(kind(p))); return { rust: [app.pid], page: of(/WebContent/), gpu: of(/GPU/) }; };
+  // Another copy of the app may open its own while this one runs: ours are the first after the app, and stay the same ones.
+  const mine = webkit().filter((p) => !before.has(p) && +p > app.pid).sort((x, y) => x - y), of = (re) => [mine.find((p) => re.test(kind(p)))], who = { rust: [app.pid], page: of(/WebContent/), gpu: of(/GPU/) };
+  if (!who.page[0] || !who.gpu[0]) throw new Error("the window's own processes were not found");
+  pids = async () => who;
 }
 
 const SET = JSON.parse(opt("set", "{}")), was = JSON.parse((await api("/settings/app_settings"))?.value ?? "{}"); // app settings for this run only, e.g. {"streamUnit":"word"}
