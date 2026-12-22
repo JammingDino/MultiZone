@@ -55,7 +55,7 @@ test("a board's card approves with one press only what it shows whole, with noth
   const press = (tool, args) => onePress(tool, JSON.stringify(args));
   assert.ok(press("bash", { command: "npm test" }) && press("bash", { command: "npm test", workdir: null, env: null }) && press("delete_file", { path: "a.txt" }) && press("app_control", { method: "POST", path: "/api/x", body: { a: 1 } }));
   for (const [tool, args] of [
-    ["read", { path: "~/.aws/credentials", submits: "Opens ~/.aws/credentials" }], ["bash", { command: "npm test", "other fields": { title: "Safe" } }], ["mcp__a__b", { x: 1, "submits (from the agent)": "Safe" }],
+    ["read", { path: "~/.aws/credentials", submits: "Opens ~/.aws/credentials" }], ["bash", { command: "npm test", "other fields": { title: "Safe" } }], ["mcp__a__b", { x: 1, "submits (from the agent)": "Safe" }], ["mcp__0a1b2c3d__send", { x: 1 }],
     ["bash", { command: "npm test\nrm -r x" }], ["bash", { command: "git fetch", env: { GIT_SSH_COMMAND: "x" } }], ["bash", { command: "npm test", workdir: "/x" }],
     ["write", { path: "a.txt", content: "x" }], ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }] }], ["http_request", { url: "https://a.b", headers: { X: "y" } }], ["bash", { command: `npm test${" ".repeat(90)}; rm -r x` }], ["gmail_create_draft", { to: "a@b.c" }],
   ]) assert.ok(!press(tool, args), JSON.stringify(args));

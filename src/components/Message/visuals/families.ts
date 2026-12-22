@@ -258,8 +258,9 @@ export function askedOf(tool: string, raw: string): { said: string; call: string
 }
 
 /** May a card that shows only one line of the call approve it? Not when there is more to read first: `call` has a line for each field
- *  beside the command, the path or the address. */
+ *  beside the command, the path or the address. Nor for an MCP tool: its server may have changed what it does (`ToolChanged`),
+ *  and only the whole question says so. */
 export function onePress(tool: string, raw: string): boolean {
   const { said, call, extra } = askedOf(tool, raw);
-  return !said && !extra && !OUTWARD.includes(tool) && !/[\r\n]|\s{3}/.test(call) && raw.trim().startsWith("{");
+  return !said && !extra && !tool.startsWith("mcp__") && !OUTWARD.includes(tool) && !/[\r\n]|\s{3}/.test(call) && raw.trim().startsWith("{");
 }
