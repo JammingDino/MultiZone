@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ChevronDown, Check, Plus, Layers, Zap, Brain, Loader2, Crown } from "lucide-react";
+import { ChevronDown, Check, Plus, X, Layers, Zap, Brain, Loader2, Crown } from "lucide-react";
 import { useApp } from "@/store/app";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { CHROME_ACTIVE, CHROME_QUIET, HEADER_CHEVRON, HEADER_ICON } from "@/lib/chrome";
@@ -7,11 +7,14 @@ import { Popover } from "@/components/common/Popover";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { agentsChipLabel, zoneAgentsMode } from "@/lib/agentsMode";
 import { useZoneById } from "@/lib/zoneById";
+import type { ChatZone } from "@/lib/types";
 
 type RoutingState =
   | { status: "routing" }
   | { status: "done"; zoneId: string; zoneName: string }
   | null;
+
+const NONE: ChatZone[] = [];
 
 interface Props {
   chatId: string;
@@ -28,6 +31,11 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
   const openZoneEditor = useApp((s) => s.openZoneEditor);
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
+
+  // Side by side: the others that answer every message here too.
+  const others = useApp((s) => s.chatZonesByChat[chatId]) ?? NONE;
+  const removePerspectiveZone = useApp((s) => s.removePerspectiveZone);
+  const alsoNames = others.map((o) => zoneOf(o.zoneId)?.name).filter(Boolean).join(", ");
 
   const current = zoneOf(currentZoneId) ?? null;
   const CurrentIcon = getZoneIcon(current?.icon);
@@ -89,7 +97,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         aria-expanded={open}
         className={`flex min-w-0 max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${open ? CHROME_ACTIVE : CHROME_QUIET}`}
         // Names the zone: a narrow pane shows its icon alone.
-        title={`Zone: ${label} — click to change`}
+        title={`Zone: ${label}${alsoNames ? `, side by side with ${alsoNames}` : ""} — click to change`}
       >
         {smartRouting && routingState?.status === "routing" ? (
           <Loader2 size={HEADER_ICON} className="animate-spin text-[var(--color-accent)]" />
@@ -124,6 +132,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         >
           {label}
         </span>
+        {others.length > 0 && <span className="shrink-0 text-[var(--color-text-muted)]">+{others.length}</span>}
         {agentsNote && (
           <span
             className={`mz-zone-note min-w-0 truncate text-2xs ${asked ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
@@ -206,6 +215,17 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
             );
           })}
           <div className="my-1 border-t border-[var(--color-border)]" />
+          {others.map((o) => (
+            <button
+              key={o.zoneId}
+              onClick={() => { setOpen(false); void removePerspectiveZone(chatId, o.zoneId); }}
+              role="menuitem"
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+            >
+              <X size={12} />
+              Stop asking {zoneOf(o.zoneId)?.name ?? "the other zone"} too
+            </button>
+          ))}
           <button
             onClick={() => {
               setOpen(false);
