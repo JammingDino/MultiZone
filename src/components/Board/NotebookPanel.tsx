@@ -488,7 +488,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                   {e.photo ? <Photo notebookId={notebookId} entryId={e.id} className="h-10 w-14 shrink-0 rounded object-cover" /> : <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1">Reading</span>}
                   <span className={`min-w-0 truncate ${e.state === "ok" ? "font-medium" : "text-[var(--color-text-muted)]"}`}>{e.state === "ok" ? reading(e) : e.state === "reading" ? "reading the photo…" : "to check"}</span>
                 </button>
-                <button type="button" onClick={() => dropEntry(e)} title="Remove" aria-label="Remove" className="rounded p-0.5 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger-ink,#e5484d)] group-hover:opacity-100 focus:opacity-100"><X size={11} /></button>
+                <button type="button" onClick={() => void ask({ name: reading(e) || "this reading", detail: `It comes out of the table${e.photo ? ", with its photo" : ""}. This can't be undone.` }).then((yes) => { if (yes) dropEntry(e); })} title="Remove" aria-label="Remove" className="rounded p-0.5 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger-ink,#e5484d)] group-hover:opacity-100 focus:opacity-100"><X size={11} /></button>
               </div>
             );
           })}

@@ -9,6 +9,8 @@ import { ToggleRow } from "@/components/common/Toggle";
 import type { Provider } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { SettingSelect, SliderRow } from "../controls";
 
 const COMMON_TTS_VOICES = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"];
@@ -205,6 +207,7 @@ function VoiceCloningSettings() {
   const [busy, setBusy] = useState<null | "transcribing" | "creating">(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [voices, setVoices] = useState<import("@/lib/tauri").ClonedVoice[]>([]);
+  const [ask, dialog] = useConfirmDelete();
 
   const canConfigureProvider = !!appSettings.ttsProviderId && !!appSettings.ttsModel;
 
@@ -253,6 +256,7 @@ function VoiceCloningSettings() {
 
   return (
     <section>
+      {dialog}
       <div className="mb-1 flex items-center gap-2">
         <AudioLines size={14} className="text-[var(--color-accent)]" />
         <h3 className="text-sm font-medium">Voice cloning</h3>
@@ -363,7 +367,7 @@ function VoiceCloningSettings() {
                       title="The sample's text; edit if wrong"
                     />
                     <button
-                      onClick={async () => { await api.deleteClonedVoice(v.name); refreshVoices(); }}
+                      onClick={async () => { if (!(await ask({ name: v.name, detail: "The recording it was made from goes too. This can't be undone." }))) return; await api.deleteClonedVoice(v.name).catch(reportError("Couldn't delete the voice")); refreshVoices(); }}
                       className="text-[var(--color-text-muted)] hover:text-red-500"
                       title="Delete voice"
                     >

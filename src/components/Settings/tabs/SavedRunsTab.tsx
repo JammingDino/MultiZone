@@ -9,6 +9,7 @@ import { runParams, type RunParam, type SavedRun } from "@/lib/types";
 import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from "@/lib/savedRunFile";
 import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { EmptyState } from "@/components/common/EmptyState";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
 const SMALL = "min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]";
@@ -26,6 +27,7 @@ export function SavedRunsTab() {
   const runs = useApp((s) => s.savedRuns);
   const refresh = useApp((s) => s.refreshSavedRuns);
   const zones = useApp((s) => s.zones);
+  const [ask, dialog] = useConfirmDelete();
   const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<RunInput>("savedRun");
   const stored = (l: SavedRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
   const now = async () => stored(await api.listSavedRuns());
@@ -59,6 +61,7 @@ export function SavedRunsTab() {
   }
 
   async function remove(r: SavedRun) {
+    if (!(await ask({ name: r.name, detail: "Chats started from it stay. This can't be undone." }))) return;
     try {
       await api.deleteSavedRun(r.id);
       if (draft?.id === r.id) setDraft(null);
@@ -89,6 +92,7 @@ export function SavedRunsTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      {dialog}
       <section>
         <h3 className="mb-1 text-sm font-medium">Saved runs</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
