@@ -163,16 +163,28 @@ const CACHES: &[&str] = &[
     ".gradle", ".m2", "go/pkg", "Library/Caches", "Library/pnpm",
 ];
 
-/// A git worktree keeps its index and objects in the main repository's
-/// `.git`, which `git commit` must write.
+/// A git worktree keeps its index and objects in the main repository's `.git`, and a submodule in its parent's, which `git commit`
+/// must write. The project's own `.git` file can be written by the command, so its word is not enough: the git folder must name this
+/// project too. The main repository is where the folder really is, never what a file says.
 fn git_dirs(project: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(project.join(".git")) else { return vec![] };
-    let Some(dir) = text.trim().strip_prefix("gitdir:").map(|d| project.join(d.trim())) else { return vec![] };
-    let mut dirs = vec![dir.clone()];
-    if let Ok(common) = std::fs::read_to_string(dir.join("commondir")) {
-        dirs.push(dir.join(common.trim()));
+    let (project, own) = (real(project), project.join(".git"));
+    let Some(text) = std::fs::read_to_string(&own).ok().filter(|_| !own.is_symlink()) else { return vec![] };
+    let Some(dir) = text.trim().strip_prefix("gitdir:").map(|d| real(&project.join(d.trim()))) else { return vec![] };
+    let is_git = |d: &Path| d.join("HEAD").is_file();
+    if !is_git(&dir) {
+        return vec![];
     }
-    dirs
+    if let Ok(back) = std::fs::read_to_string(dir.join("gitdir")) {
+        let main = dir.parent().filter(|w| w.ends_with("worktrees")).and_then(Path::parent).filter(|m| is_git(m)).map(Path::to_path_buf);
+        return match main {
+            Some(main) if real(&dir.join(back.trim())) == project.join(".git") => vec![dir, main],
+            _ => vec![],
+        };
+    }
+    // A submodule has no `gitdir`: its config names the folder.
+    let config = std::fs::read_to_string(dir.join("config")).unwrap_or_default();
+    let back = config.lines().find_map(|l| l.trim().strip_prefix("worktree")?.trim_start().strip_prefix('='));
+    if back.is_some_and(|b| real(&dir.join(b.trim().trim_matches('"'))) == project) { vec![dir] } else { vec![] }
 }
 
 /// A Seatbelt string literal.
@@ -577,19 +589,54 @@ mod tests {
         assert!(profile_for(Some("/Users/someone/code"), &cfg).unwrap().contains("/Users/someone/elsewhere"));
     }
 
+    fn git(at: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git").arg("-C").arg(at).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Real ones, as git makes them. What the project's own files say is never enough: a command can write those.
     #[test]
-    fn a_worktree_can_commit_to_its_main_repository() {
-        let base = std::env::temp_dir().join(format!("mz-sbx-wt-{}", std::process::id()));
-        let wt = base.join("wt");
-        let gitdir = base.join("main/.git/worktrees/wt");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::create_dir_all(&gitdir).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
-        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
-        let roots = writable_roots(Some(&wt), &[], Path::new("/nowhere"), Path::new("/nowhere/T"));
-        let common = std::fs::canonicalize(base.join("main/.git")).unwrap();
-        assert!(roots.contains(&common), "{roots:?}");
-        let _ = std::fs::remove_dir_all(base);
+    fn a_worktree_and_a_submodule_can_commit_and_a_rewritten_git_file_opens_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = real(tmp.path());
+        let (main, wt, sub) = (base.join("main"), base.join("wt"), base.join("main/sub"));
+        for repo in ["main", "lib"] {
+            std::fs::create_dir(base.join(repo)).unwrap();
+            git(&base.join(repo), &["init", "-q"]);
+            git(&base.join(repo), &["commit", "-q", "--allow-empty", "-m", "x"]);
+        }
+        git(&main, &["worktree", "add", "-q", "../wt"]);
+        git(&main, &["worktree", "add", "-q", "../other"]);
+        git(&main, &["submodule", "add", "-q", "../lib", "sub"]);
+        let admin = main.join(".git/worktrees/wt");
+        let worktree = vec![admin.clone(), main.join(".git")];
+        assert_eq!(git_dirs(&wt), worktree);
+        assert_eq!(git_dirs(&sub), vec![main.join(".git/modules/sub")]);
+        assert!(git_dirs(&main).is_empty(), "its .git is inside it");
+
+        // The common folder is where the worktree's folder is, whatever `commondir` says.
+        std::fs::write(admin.join("commondir"), base.display().to_string()).unwrap();
+        assert_eq!(git_dirs(&wt), worktree);
+
+        // A folder that isn't git's, one with nothing that names this project, and another project's.
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join("worktrees/x")).unwrap();
+        for d in [&home, &home.join("worktrees/x"), &main.join(".git"), &main.join(".git/worktrees/other"), &main.join(".git/modules/sub")] {
+            std::fs::write(wt.join(".git"), format!("gitdir: {}\n", d.display())).unwrap();
+            assert!(git_dirs(&wt).is_empty(), "{}", d.display());
+        }
+        // One that names this project, in a folder that is no repository.
+        let x = home.join("worktrees/x");
+        std::fs::write(x.join("HEAD"), "ref: refs/heads/x").unwrap();
+        std::fs::write(x.join("gitdir"), wt.join(".git").display().to_string()).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", x.display())).unwrap();
+        assert!(git_dirs(&wt).is_empty());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(wt.join(".git")).unwrap();
+            std::os::unix::fs::symlink(base.join("other/.git"), wt.join(".git")).unwrap();
+            assert!(git_dirs(&wt).is_empty(), "a link to another worktree's");
+        }
     }
 
     #[test]
