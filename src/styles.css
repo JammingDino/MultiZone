@@ -2611,6 +2611,8 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
    whole width and the actions go on a line below. `mz-fold-words` names each icon there from its title. */
 .mz-fold { container: mz-fold / inline-size; }
 .mz-fold-line { display: flex; align-items: flex-start; gap: 0.5rem 0.75rem; }
+/* A long name or address breaks instead of pushing the actions out. */
+.mz-fold-line > :not(.mz-fold-acts) { overflow-wrap: anywhere; }
 .mz-fold-acts { display: flex; flex-shrink: 0; align-items: center; gap: 0.25rem; }
 @media (pointer: coarse) {
   .mz-fold-acts button:not([role="switch"]) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; }

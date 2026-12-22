@@ -492,7 +492,7 @@ export function AutomationsTab() {
                       </div>
                     )}
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt}</div>
-                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger)] [overflow-wrap:anywhere]">{t.lastError}</div>}
+                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
                   <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
