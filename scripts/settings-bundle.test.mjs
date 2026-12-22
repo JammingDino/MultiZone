@@ -60,6 +60,23 @@ test("an import that turns the sandbox down, hands MCP commands to Claude or bri
     ["Zone “Safe”: stops always asking about shell tools.", "Zone “Safe”: stops refusing these commands: `rm`.", "Zone “Safe”: uses the shell sandbox for unattended runs only."]);
 });
 
+test("an import names what else lets agents, guests or a zone do more", () => {
+  const says = (inc, cur, zones) => riskyImportChanges(inc, cur, zones).approvals;
+  assert.deepEqual(says({ approvals: { mcpAllow: ["a@1", "b@2"] } }, { approvals: { mcpAllow: ["a@1"], mcpDeny: ["c"] } }),
+    ["Runs the tools of 1 MCP server without asking.", "Stops refusing the tools of 1 MCP server."]);
+  assert.deepEqual(says({ reviewQueue: false, guestTools: ["smart_search", "render_chart", "bash"], webPictures: "show", shareGuestDailyCapUsd: 5 },
+    { reviewQueue: true, guestTools: ["smart_search"], webPictures: "ask", shareGuestDailyCapUsd: 2 }),
+    ["Stops holding edits for your review.", "Gives guests in a shared chat more tools: render_chart.", "Raises what a guest may spend to $5 a day (now: $2).", "Shows pictures from the web in answers without asking."]);
+  assert.deepEqual(says({ reviewQueue: true, guestTools: ["smart_search"], webPictures: "never", shareGuestDailyCapUsd: 1, approvals: { mcpDeny: ["c"] } }, {}), []);
+
+  const wide = { name: "Z", toolsEnabled: '["shell_exec","file_system"]', toolConfig: JSON.stringify({ shell_sandbox_allow: ["/out"], file_system: { allowed_roots: ["/in"] }, browser_profile: true, browser_show_unattended: true }) };
+  assert.deepEqual(says({}, {}, [{ ...wide, here: { toolsEnabled: '["memory"]', toolConfig: "{}" } }]), [
+    "Zone “Z”: lets sandboxed commands write in: `/out`.", "Zone “Z”: lets its file tools reach: `/in`.", "Zone “Z”: keeps its browser signed in between chats.",
+    "Zone “Z”: opens a browser window on your screen in runs nobody watches.", "Zone “Z”: gains tools that run commands.", "Zone “Z”: gains tools that change files."]);
+  assert.equal(says({}, {}, [wide]).length, 4, "a new zone's tools are not news");
+  assert.deepEqual(says({}, {}, [{ ...wide, here: wide }]), []);
+});
+
 import { blankValues, keepLocalValues } from "../src/lib/settingsBundleFile.ts";
 
 test("a file without secrets keeps MCP env and header names but no values, and importing it keeps this install's", () => {
