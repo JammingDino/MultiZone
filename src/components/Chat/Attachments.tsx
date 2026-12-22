@@ -473,7 +473,7 @@ export function AttachmentChip({
       }
     >
       {icon}
-      <span className="max-w-[160px] truncate">{attachment.fileName}</span>
+      <span className="max-w-[10rem] truncate">{attachment.fileName}</span>
       {large && (
         <span className="flex shrink-0 items-center gap-1 text-amber-500">
           <AlertTriangle size={11} />
@@ -551,7 +551,7 @@ export function AttachmentPreview({
         )}
       </div>
     ) : (
-      <div className="flex w-[70vw] max-w-[720px] flex-col gap-3">
+      <div className="flex w-[70vw] max-w-[45rem] flex-col gap-3">
         <textarea
           value={(attachment.payload as string) ?? ""}
           onChange={(e) => onEdit?.(e.target.value)}
@@ -581,7 +581,7 @@ export function AttachmentPreview({
       attachment.media?.kind === "video" ? (
         <video src={attachment.payload as string} controls className="max-h-[70vh] max-w-[75vw] rounded" />
       ) : (
-        <audio src={attachment.payload as string} controls className="w-[min(480px,75vw)]" />
+        <audio src={attachment.payload as string} controls className="w-[min(30rem,75vw)]" />
       );
   } else if (attachment.fileType === "board" && attachment.board) {
     body = <BoardPreviewBody board={attachment.board.ref} image={attachment.payload as string} onClose={onClose} />;
@@ -635,7 +635,7 @@ export function AttachmentPreview({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-6">
-          <span className="max-w-[400px] truncate text-sm font-medium">{attachment.fileName}</span>
+          <span className="max-w-[25rem] truncate text-sm font-medium">{attachment.fileName}</span>
           <button
             onClick={onClose}
             aria-label="Close"

@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const dir = new URL("../src/components/Board/", import.meta.url).pathname;
 const store = "{ getState: () => ({ chats: [], theme: {}, pendingApprovalByChat: {}, questionsByChat: {}, streamingByChat: {}, appSettings: {} }), subscribe: () => () => {} }";
 const stubs = { // what draws or asks the app
-  "@/store/app": `export const useApp = ${store};`,
+  "@/store/app": `export const useApp = ${store}; export const cardScale = () => 1;`,
   "@/lib/chatLock": "export const isLockedNow = () => false; export const useChatLocks = { getState: () => ({ unlocked: {} }), subscribe: () => () => {} };",
   "@/lib/tauri": "module.exports = { pendingQuestions: async () => [] };",
   "@/lib/gridTheme": "export const LOOK_RADIUS = {}, wornLook = 'chat', lookOf = () => 'chat', paletteOf = () => ({}), wearTheme = () => {};",

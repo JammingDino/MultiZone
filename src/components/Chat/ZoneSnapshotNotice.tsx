@@ -5,6 +5,7 @@ import { useApp } from "@/store/app";
 import type { ZoneSnapshot } from "@/lib/types";
 import { DiffView } from "@/components/common/DiffView";
 import { reportError } from "@/lib/reportError";
+import { zoneById } from "@/lib/zoneById";
 
 const FIELD_LABELS: Record<string, string> = {
   systemPrompt: "Prompt", toolsEnabled: "Tools", toolConfig: "Tool settings", approvals: "Approvals",
@@ -20,7 +21,7 @@ const FIELD_LABELS: Record<string, string> = {
  */
 export function ZoneSnapshotNotice({ chatId, zoneId }: { chatId: string; zoneId: string | null | undefined }) {
   const keep = useApp((s) => s.appSettings.zoneSnapshots === "keep");
-  const zoneUpdated = useApp((s) => s.zones.find((z) => z.id === zoneId)?.updatedAt);
+  const zoneUpdated = useApp((s) => zoneById(s, zoneId)?.updatedAt);
   const [snap, setSnap] = useState<ZoneSnapshot | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,7 @@ export function ZoneSnapshotNotice({ chatId, zoneId }: { chatId: string; zoneId:
         <div className="flex max-w-2xl flex-col gap-2 border-t border-[var(--color-border)] p-3">
           <div>Changed: {snap.changed.map((f) => FIELD_LABELS[f] ?? f).join(", ")}</div>
           {snap.changed.includes("toolsEnabled") && <ToolChanges was={tools(snap.snapshot.toolsEnabled)} now={tools(snap.current?.toolsEnabled ?? "[]")} />}
-          {snap.promptDiff && <DiffView diff={snap.promptDiff} maxHeight="max-h-[240px]" />}
+          {snap.promptDiff && <DiffView diff={snap.promptDiff} maxHeight="max-h-[15rem]" />}
         </div>
       )}
     </div>

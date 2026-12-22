@@ -103,7 +103,7 @@ export function ImportSettingsDialog() {
       onClose={busy ? () => {} : close}
       header={<ModalTitle>{result ? "Import complete" : "Import settings"}</ModalTitle>}
       size="dialog"
-      className="w-[560px]"
+      className="w-[35rem]"
     >
       <div className="overflow-y-auto px-5 py-4">
         {result ? (
@@ -290,7 +290,7 @@ function ConflictList({ plan }: { plan: ImportPlan }) {
       <div className="flex flex-col gap-1">
         {rows.slice(0, 8).map((r, i) => (
           <div key={i} className="flex gap-1.5 text-xs">
-            <span className="w-[76px] shrink-0 text-[var(--color-text-muted)]">{r.kind}</span>
+            <span className="w-[4.75rem] shrink-0 text-[var(--color-text-muted)]">{r.kind}</span>
             <span className="truncate">{r.name}</span>
           </div>
         ))}

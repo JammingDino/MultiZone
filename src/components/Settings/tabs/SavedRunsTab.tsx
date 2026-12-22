@@ -130,7 +130,7 @@ export function SavedRunsTab() {
           </Field>
           <Field label="Prompt">
             <textarea
-              className={`${INPUT} min-h-[110px] font-mono text-xs`}
+              className={`${INPUT} min-h-[6.875rem] font-mono text-xs`}
               value={draft.template}
               onChange={(e) => set({ template: e.target.value })}
               placeholder={"Write the release notes for {{version}} from the commits since {{previous}}. Keep them {{tone}}."}

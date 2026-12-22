@@ -253,6 +253,7 @@ test("\"N need you\" shows the card with its review card, or the review card alo
 
 test("the view comes to a new thing that can't be read from where it is, and stays put otherwise", () => {
   const w = { x: 0, y: 0, w: 380, h: 460 }, W = 1600, H = 1000, see = (b, v, chosen = false, w1 = W, h1 = H) => landingView(b, w1, h1, v, { l: 0, t: 60, r: 0, b: 140 }, chosen);
+  assert.equal(landingView(w, 2400, 1500, { x: 0, y: 0, z: 0.8 }, { l: 0, t: 60, r: 0, b: 140 }, false, 1.5).z, 1.5, "on a 4K screen 80% is too far out to read, and it opens at 150%");
   const shown = (b, v) => [v.x + b.x * v.z, v.y + b.y * v.z, b.w * v.z, b.h * v.z].map(Math.round);
   assert.equal(see(w, { x: 600, y: 200, z: 1 }), null, "in sight and readable");
   for (const chosen of [false, true]) for (const z of [0.05, 0.11, 0.6, 9.31, 24]) assert.deepEqual(shown(w, see(w, { x: 0, y: 0, z }, chosen)), [610, 230, 380, 460], `at ${z} it comes to 100%, clear of the bars`);

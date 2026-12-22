@@ -6,6 +6,7 @@ const loadFunctionPlot = async () => (fp ??= await import("function-plot"));
 import { useSettledValue } from "@/lib/useSettledValue";
 import { readChartTheme, seriesColor, type ChartTheme } from "@/lib/chart";
 import { useChartTheme } from "@/components/Renderers/ChartBlock";
+import { useApp } from "@/store/app";
 
 /** One curve. `fn` for linear and implicit, `x`/`y` for parametric, `r` for polar. */
 export interface PlotCurve {
@@ -179,6 +180,7 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
   const isError = "error" in parsed;
   const data = isError ? null : parsed;
   const theme = useChartTheme();
+  const scale = useApp((s) => s.uiPx / 16);
 
   // Drawn at the column's width and redrawn when it changes, like the charts.
   useLayoutEffect(() => {
@@ -200,7 +202,10 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
         setError(null);
         ref.current.innerHTML = "";
         try {
-          drawPlot(ref.current, data, theme, width);
+          drawPlot(ref.current, data, theme, Math.round(width / scale));
+          // Drawn as at 100%, then shown at the interface size, words and all.
+          const svg = scale !== 1 && ref.current.querySelector("svg");
+          if (svg) { svg.setAttribute("viewBox", `0 0 ${svg.getAttribute("width")} ${svg.getAttribute("height")}`); svg.style.cssText = "width:100%;height:auto"; }
         } catch (e: any) {
           setError(String(e?.message || e));
         }
@@ -210,7 +215,7 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
     return () => {
       live = false;
     };
-  }, [JSON.stringify(data), theme, width]);
+  }, [JSON.stringify(data), theme, width, scale]);
 
   if (isError || error) {
     const msg = isError ? parsed.error : error;

@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 import { resolveZoneRun } from "../src/lib/baseZone.ts";
 
 const providers = [
-  { id: "p1", name: "First", defaultModel: "first-default" },
-  { id: "p2", name: "Second", defaultModel: "second-default" },
+  // Listed by name; "first" is the first one added, as Rust picks it.
+  { id: "p2", name: "Second", defaultModel: "second-default", createdAt: 2 },
+  { id: "p1", name: "The first added", defaultModel: "first-default", createdAt: 1 },
 ];
 const zone = (id, providerId, model) => ({ id, providerId, model });
 const runs = (z, zones, baseZoneId) => {

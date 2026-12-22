@@ -166,7 +166,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
         aria-controls="settings-search-results"
         aria-activedescendant={q && flat[cursor] ? `settings-hit-${cursor}` : undefined}
         spellCheck={false}
-        className={`w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] py-1.5 pl-7 ${query ? "pr-7" : "pr-2"} text-[13px] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
+        className={`w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] py-1.5 pl-7 ${query ? "pr-7" : "pr-2"} text-[0.8125rem] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
       />
       {query && (
         <button

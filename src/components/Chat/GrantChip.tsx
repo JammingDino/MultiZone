@@ -80,7 +80,7 @@ export function GrantedStrip({ chatId, notice, onDismissNotice }: {
             onClick={() => focusWorkspace("files")}
           >
             {p.isDir ? <Folder size={11} className="shrink-0" /> : <FileIcon size={11} className="shrink-0" />}
-            <span className="max-w-[220px] truncate">{baseName(p.path)}</span>
+            <span className="max-w-[13.75rem] truncate">{baseName(p.path)}</span>
           </button>
           {p.inherited ? (
             <Lock size={10} className="shrink-0 opacity-60" />
@@ -156,7 +156,7 @@ export function PathOffers({ offers, actions, onDismiss }: {
       {shown.map(({ o, acts }) => (
         <span key={o.path} className={CHIP_ACCENT} title={o.path}>
           {o.isDir ? <Folder size={11} className="shrink-0" /> : <FileIcon size={11} className="shrink-0" />}
-          <span className="max-w-[220px] truncate">{baseName(o.path)}</span>
+          <span className="max-w-[13.75rem] truncate">{baseName(o.path)}</span>
           {acts.map((a) => (
             <button
               key={a.label}
@@ -215,7 +215,7 @@ export function PendingPaths({ items, onChange, canChooseProject }: {
       {items.map(({ ctx, mode }) => (
         <span key={ctx.path} className={mode === "grant" ? CHIP_NEUTRAL : CHIP_ACCENT} title={ctx.path}>
           {ctx.isDir ? <Folder size={11} className="shrink-0" /> : <FileIcon size={11} className="shrink-0" />}
-          <span className="max-w-[200px] truncate">{baseName(ctx.path)}</span>
+          <span className="max-w-[12.5rem] truncate">{baseName(ctx.path)}</span>
           {mode === "project" && ctx.project && (
             <>
               <span className="opacity-70">→ in {ctx.project.name}</span>

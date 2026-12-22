@@ -92,7 +92,7 @@ export function UpdatePrompt() {
     <Modal
       onClose={close}
       size="dialog"
-      className="w-[560px]"
+      className="w-[35rem]"
       header={
         <>
           <Sparkles size={16} className="shrink-0 text-[var(--color-accent)]" />
@@ -114,12 +114,12 @@ export function UpdatePrompt() {
               <div className="flex items-center gap-3">
                 <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${t.tile}`}>{t.icon}</span>
                 <div className="min-w-0">
-                  <div className="text-[15px] font-semibold leading-snug">{t.head}</div>
-                  {t.sub && <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{t.sub}</div>}
+                  <div className="text-[0.9375rem] font-semibold leading-snug">{t.head}</div>
+                  {t.sub && <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{t.sub}</div>}
                 </div>
               </div>
               {u.error && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[13px] leading-relaxed">{u.error}</div>
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[0.8125rem] leading-relaxed">{u.error}</div>
               )}
             </>
           );
@@ -130,12 +130,12 @@ export function UpdatePrompt() {
             <div className="mb-2 text-2xs font-semibold text-[var(--color-text-muted)]">
               What's new
             </div>
-            <Markdown source={u.notes} fontSize="13px" plainTables />
+            <Markdown source={u.notes} fontSize="0.8125rem" plainTables />
           </div>
         )}
 
         {downloading && (
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3 text-[13px] text-[var(--color-text-muted)]">
+          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3 text-[0.8125rem] text-[var(--color-text-muted)]">
             <div className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-2 font-medium"><Loader2 size={16} className="animate-spin text-[var(--color-accent)]" />Downloading{u.progress == null && "…"}</span>
               {u.progress != null && <span className="text-xl font-semibold leading-none tabular-nums text-[var(--color-text)]">{u.progress}%</span>}
@@ -171,19 +171,19 @@ export function UpdatePrompt() {
                 if (offered) writeSkipped(offered);
                 setDismissed(true);
               }}
-              className="rounded-lg px-3 py-1.5 text-[12.5px] coarse:min-h-11 text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+              className="rounded-lg px-3 py-1.5 text-[0.78125rem] coarse:min-h-11 text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
             >
               Skip this version
             </button>
             <button
               onClick={() => setDismissed(true)}
-              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
+              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[0.78125rem] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
             >
               Later
             </button>
             <button
               onClick={() => void u.downloadAndInstall()}
-              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] coarse:min-h-11 font-semibold ${PRIMARY_ACTION}`}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[0.78125rem] coarse:min-h-11 font-semibold ${PRIMARY_ACTION}`}
             >
               <Download size={14} /> Download &amp; install
             </button>
@@ -191,7 +191,7 @@ export function UpdatePrompt() {
         )}
 
         {downloading && (
-          <span className="text-[12.5px] text-[var(--color-text-muted)] narrow:text-center">
+          <span className="text-[0.78125rem] text-[var(--color-text-muted)] narrow:text-center">
             Installing — this window closes on restart.
           </span>
         )}
@@ -200,13 +200,13 @@ export function UpdatePrompt() {
           <>
             <button
               onClick={() => setDismissed(true)}
-              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
+              className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[0.78125rem] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
             >
               Restart later
             </button>
             <button
               onClick={() => void u.restart()}
-              className={`rounded-lg px-3.5 py-1.5 text-[12.5px] coarse:min-h-11 font-semibold ${PRIMARY_ACTION}`}
+              className={`rounded-lg px-3.5 py-1.5 text-[0.78125rem] coarse:min-h-11 font-semibold ${PRIMARY_ACTION}`}
             >
               Restart now
             </button>
@@ -216,7 +216,7 @@ export function UpdatePrompt() {
         {u.stage === "error" && (
           <button
             onClick={() => setDismissed(true)}
-            className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[12.5px] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
+            className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-[0.78125rem] coarse:min-h-11 font-medium transition hover:bg-[var(--color-panel-hover)]"
           >
             Close
           </button>

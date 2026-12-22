@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { createOutbox } from "@/lib/outbox";
+import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
@@ -34,6 +35,7 @@ import {
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
+import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -488,6 +490,8 @@ interface AppStore {
   /** The chat list has been read at least once. */
   chatsLoaded: boolean;
   zones: Zone[];
+  /** Zones that belong to one chat (models asked side by side): looked up by id (`lib/zoneById`), never listed. */
+  chatOnlyZones: Zone[];
   chats: Chat[];
   projects: Project[];
   /** Icons a model drew (see `GeneratedIcon`), loaded with the projects. */
@@ -648,6 +652,8 @@ interface AppStore {
   appSettings: AppSettings;
   /** True once app settings have been read from the backend (gates seeding). */
   appSettingsLoaded: boolean;
+  /** The interface size on screen now (the root font size), whoever chose it. */
+  uiPx: number;
   loadAppSettings: () => Promise<void>;
   setAppSettings: (partial: Partial<AppSettings>) => Promise<void>;
 
@@ -1277,25 +1283,18 @@ function mergeAppSettings(...parts: Partial<AppSettings>[]): AppSettings {
   );
   const merged = Object.assign({ ...DEFAULT_APP_SETTINGS }, ...defined) as AppSettings;
   merged.approvals = normalizeApprovals(merged.approvals);
+  merged.uiSizeAuto = followsScreen(Object.assign({}, ...defined));
   return merged;
 }
 
 function applyAppSettingsToDom(settings: AppSettings) {
-  // The Appearance sliders' ranges; a value set over the API outside them (0
-  // made message text invisible, "big" was applied raw) is held to them.
-  const within = (v: unknown, lo: number, hi: number, d: number) =>
-    typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
-  const fs = within(settings.fontSize, 10, 24, 14);
-  document.documentElement.style.setProperty("--font-size-message", `${fs}px`);
-
-  // Interface size rides the root font size, which is what every rem-based
-  // Tailwind size in the app resolves against. Linked mode keeps the same ratio
-  // the defaults have (16px UI to 14px messages) rather than making them equal.
-  const linked = !!settings.fontSizeLinked;
-  const ui = linked
-    ? Math.round((fs / 14) * 16)
-    : within(settings.uiFontSize, 12, 22, 16);
+  // Interface size rides the root font size, which is what every rem-based size in the app resolves against.
+  const { ui, message } = sizesFor(settings, thisScreen());
+  document.documentElement.style.setProperty("--font-size-message", `${message}px`);
   document.documentElement.style.fontSize = `${ui}px`;
+  document.documentElement.style.setProperty("--mz-ui", String(Math.max(1, ui / UI_PX))); // what is written in px is made bigger by it
+  document.documentElement.toggleAttribute("data-big-screen", settings.uiSizeAuto && ui > UI_PX);
+  if (useApp.getState().uiPx !== ui) useApp.setState({ uiPx: ui });
 
   const family = settings.fontFamily?.trim();
   if (family) {
@@ -1304,22 +1303,12 @@ function applyAppSettingsToDom(settings: AppSettings) {
     document.documentElement.style.removeProperty("--font-family");
   }
 
-  // The face the app is actually about to render in — the user's choice, or Inter,
-  // which the default stack asks for first and no desktop OS ships. Fetching it
-  // here rather than only when the user picks something means it is on its way
-  // during launch, behind the splash.
-  //
-  // It was previously fetched *only* for a custom family, so the app ran on the
-  // stack's next fallback (Segoe UI on Windows) until something else happened to
-  // pull Inter down — and one thing did: opening Settings → Appearance, whose
-  // dropdown loads every preset face for its previews, Inter among them. Every
-  // piece of text in the app then re-rendered in a different typeface, on a panel
-  // where the user had changed nothing.
-  const webfont = family || "Inter";
-  const encoded = encodeURIComponent(webfont);
-  const href = `https://fonts.googleapis.com/css2?family=${encoded}:wght@400;500;600;700&display=swap`;
+  // Inter ships with the app (assets/fonts/inter.css), so only a face the user
+  // picked is fetched, from Google Fonts. index.html replays it at next launch.
+  const href = pickedFontHref(family);
   let link = fontLinkEl();
-  if (!link || link.href !== href) {
+  if (!href) link?.remove();
+  else if (link?.href !== href) {
     link?.remove();
     link = document.createElement("link");
     link.id = FONT_LINK_ID;
@@ -1433,11 +1422,15 @@ const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentS
   joinUnsent,
 );
 
+/** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
+export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
+
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
   chatsLoaded: false,
   zones: [],
+  chatOnlyZones: [],
   chats: [],
   projects: [],
   generatedIcons: [],
@@ -1489,6 +1482,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   themeLoaded: false,
   appSettings: DEFAULT_APP_SETTINGS,
   appSettingsLoaded: false,
+  uiPx: (typeof document !== "undefined" && parseFloat(document.documentElement.style.fontSize)) || 16, // what the boot script put back
 
   pendingByChat: {},
 
@@ -1548,8 +1542,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ providers, providersLoaded: true });
   },
   async refreshZones() {
-    const zones = await api.listZones();
-    set({ zones });
+    const every = await api.listZones(true);
+    const zones = every.filter((z) => !z.chatId);
+    set({ zones, chatOnlyZones: every.filter((z) => z.chatId) });
 
     // One-time cleanup: the retired `web_search` tool kept its provider and key
     // in each zone's `tool_config`. Nothing reads that block any more (the tool
@@ -3152,7 +3147,16 @@ if (typeof window !== "undefined") {
   // The new-chat screen's words, typed on or sent in another window while this one shows something else.
   watchDraft("home", (was, now) => { if (useApp.getState().homeScreenDraft === was) useApp.setState({ homeScreenDraft: now }); });
   let wasPhone = phoneNow();
+  // Carried to another screen (its size changes; zooming a browser page only changes the ratio): the size that suits it.
+  const size = () => `${window.screen?.width}x${window.screen?.height}`;
+  let on = size();
+  const moved = () => {
+    const now = size(), s = useApp.getState();
+    if (now !== on && s.appSettingsLoaded) { on = now; applyAppSettingsToDom(s.appSettings); }
+  };
+  window.addEventListener("focus", moved);
   window.addEventListener("resize", () => {
+    moved();
     if (phoneNow() === wasPhone) return;
     wasPhone = !wasPhone;
     useApp.setState(wasPhone ? { sidebarOpen: false, workspaceOpen: false } : panelFlags(useApp.getState().tabLayout));

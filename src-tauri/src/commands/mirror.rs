@@ -335,7 +335,7 @@ fn write_chat_file(dir: &Path, chat_id: &str, slug: &str, md: &str) -> AppResult
 
 /// Export every zone config as `zones/<zone_id>.json` alongside the chats.
 async fn mirror_zones(db: &SqlitePool, dir: &Path) -> AppResult<()> {
-    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones"))
+    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id IS NULL"))
         .fetch_all(db)
         .await?;
     let zdir = dir.join("zones");
@@ -593,7 +593,7 @@ pub async fn import_chat_from_markdown(
     let parsed = parse_markdown(&src);
 
     let zone_id: Option<String> = match &parsed.zone {
-        Some(name) => sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 LIMIT 1")
+        Some(name) => sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 AND chat_id IS NULL LIMIT 1")
             .bind(name)
             .fetch_optional(&state.db)
             .await?,

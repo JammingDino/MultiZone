@@ -10,7 +10,7 @@
 .mz-auto-body, .fe[data-flow] { border-radius: inherit; }
 .fe-over { position: fixed; inset: 0; z-index: 66; pointer-events: none; }
 .fe-over > :not(.fe-link) { pointer-events: auto; }
-.fe .text-2xs { font-size: 12px; }
+.fe .text-2xs { font-size: calc(12 * var(--mz-px)); }
 .fe [data-board-add] input:focus-visible { outline: none; }
 .fe-grow { flex: 1 1 0; min-width: 0; }
 .fe-label { font-size: 12px; color: var(--color-text-muted); white-space: nowrap; }
@@ -149,7 +149,7 @@ html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split
 .fe-link path { fill: none; stroke: var(--color-accent); stroke-width: 2.5px; stroke-linecap: round; }
 .fe-link[data-no] path { stroke: var(--mz-failed); stroke-dasharray: 3 6; }
 .fe-link[data-rest] path { stroke-dasharray: 5 6; }
-.fe-tag { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 99px; background: var(--color-panel); border: 1px solid var(--color-accent); font-size: 12.5px; white-space: nowrap; }
+.fe-tag { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 99px; background: var(--color-panel); border: 1px solid var(--color-accent); font-size: 12.5px; white-space: nowrap; }
 .fe-link[data-no] .fe-tag { border-color: var(--mz-failed); }
 [data-linking] .fe-plus { visibility: hidden; }
 
@@ -233,7 +233,7 @@ html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split
 .fe-adder { position: fixed; z-index: 45; }
 .fe-pop { background: var(--color-panel); color: var(--color-text); font: 13px/1.45 var(--font-family, "Inter", system-ui, sans-serif); }
 .fe-pop:not(.fe-ask) { border: 1px solid var(--color-border); border-radius: 12px; padding: 8px; box-shadow: 0 12px 32px -10px rgb(0 0 0 / .45); }
-.fe-menu { width: 300px; }
+.fe-menu { width: calc(300px * var(--mz-ui, 1)); } .fe-menu > div { zoom: var(--mz-ui, 1); }
 .fe-menu p { padding: 2px 8px; margin: 0; }
 .fe-menu button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 6px 8px; border-radius: 8px; text-align: left; }
 .fe-menu button:hover { background: var(--color-panel-hover); }
@@ -246,7 +246,7 @@ html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split
 .fe-peek > summary { list-style: none; padding: 4px 0; font-size: 12.5px; color: var(--gc-text); }
 .fe-peek > summary span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .fe-peek[open] > summary { color: var(--color-text-muted); }
-.fe-note { width: max-content; position: fixed; z-index: 44; left: 50%; bottom: 62px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; min-height: 32px; max-width: calc(100% - 20px); padding: 4px 13px; border-radius: 99px; font-size: 12.5px; }
+.fe-note { width: max-content; position: fixed; z-index: 44; left: 50%; bottom: calc(62px * var(--mz-ui, 1)); transform: translateX(-50%) scale(var(--mz-ui, 1)); transform-origin: 50% 100%; display: flex; align-items: center; gap: 10px; min-height: 32px; max-width: calc(100% - 20px); padding: 4px 13px; border-radius: 99px; font-size: 12.5px; }
 .fe-note button { font-weight: 650; color: var(--color-accent-ink); padding: 3px 2px; }
 
 /* ── A finger: everything to press is 44 px ── */

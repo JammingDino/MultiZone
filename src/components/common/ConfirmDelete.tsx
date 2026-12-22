@@ -22,7 +22,7 @@ export function ConfirmDelete({
   onCancel: () => void;
 }) {
   return (
-    <Modal onClose={onCancel} header={<ModalTitle>{action} “{name}”?</ModalTitle>} size="dialog" className="w-[380px]">
+    <Modal onClose={onCancel} header={<ModalTitle>{action} “{name}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <div className="p-4">
         <p className="mb-4 text-xs text-[var(--color-text-muted)]">{detail ?? "This can't be undone."}</p>
         <div className="flex justify-end gap-2">
@@ -62,7 +62,7 @@ export function DeleteProjectDialog({
   const them = chatCount === 1 ? "it" : "them";
   return (
     // The shared dialog (0.21), for Escape, focus kept inside it and given back.
-    <Modal onClose={onCancel} header={<ModalTitle>Delete “{project.name}”?</ModalTitle>} size="dialog" className="w-[380px]">
+    <Modal onClose={onCancel} header={<ModalTitle>Delete “{project.name}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <div className="p-4">
         <p className="mb-4 text-xs text-[var(--color-text-muted)]">
           {chatCount === 0

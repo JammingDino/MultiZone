@@ -21,6 +21,7 @@
 //! model the user set (or the chat's own provider on its side model), at most
 //! `perHour` chats an hour, into `brain_facts`.
 
+use crate::brain_snippet;
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
 use crate::knowledge;
@@ -229,6 +230,19 @@ pub(crate) fn visible_text(content: &str) -> String {
         .join("\n")
 }
 
+/// The words in a message sent for the user by the app itself: a goal's
+/// instructions to its lead and the app's own "carry on" say nothing of the
+/// user's, so only the goal's description is kept. A schedule's or an
+/// automation's prompt is the user's own and stays.
+fn own_words(content: &str, text: String) -> String {
+    const OURS: [&str; 3] = ["the goal \\\"", "the check-in clock of the goal \\\"", "MultiZone, "];
+    let Some((_, by)) = content.split_once("This message was sent by ") else { return text };
+    if !OURS.iter().any(|o| by.starts_with(o)) {
+        return text;
+    }
+    text.split_once(crate::goals::GOAL_MARK).map(|(_, goal)| goal.to_string()).unwrap_or_default()
+}
+
 async fn chat_messages(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<(String, String, String, i64)>> {
     let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
         "SELECT id, role, content, created_at FROM messages
@@ -239,7 +253,11 @@ async fn chat_messages(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<(String,
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, role, content, at)| (id, role, visible_text(&content), at))
+        .map(|(id, role, content, at)| {
+            let text = visible_text(&content);
+            let text = if role == "user" { own_words(&content, text) } else { text };
+            (id, role, text, at)
+        })
         .filter(|m| !m.2.trim().is_empty())
         .collect())
 }
@@ -454,6 +472,17 @@ pub async fn reset(db: &SqlitePool) -> AppResult<()> {
     Ok(())
 }
 
+/// The chats whose passages still hold a goal's instructions to its lead.
+async fn goal_prompts(db: &SqlitePool) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT d.source_id FROM kb_chunks_fts f JOIN kb_chunks c ON c.rowid = f.rowid JOIN kb_documents d ON d.id = c.document_id
+          WHERE kb_chunks_fts MATCH '\"You lead the goal below\"' AND d.project_id = ?1 AND d.kind = 'chat'",
+    )
+    .bind(BRAIN_ID)
+    .fetch_all(db)
+    .await?)
+}
+
 /// The table a change-log row is about, as a source kind.
 fn kind_of_log(tbl: &str) -> Option<&'static str> {
     match tbl {
@@ -512,6 +541,14 @@ pub async fn pass(db: &SqlitePool, http: &reqwest::Client) -> AppResult<PassSumm
         (Some(p), Some((_, m))) => Some((LlmClient::new(http, &p.base_url, p.api_key.as_deref()), m.clone())),
         _ => None,
     };
+
+    // Chats indexed before a goal's own instructions were left out: read again, once.
+    static OLD_GOALS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if OLD_GOALS.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        for id in goal_prompts(db).await? {
+            out.changed += index_one(db, &emb, "chat", &id).await? as usize;
+        }
+    }
 
     loop {
         let seq: i64 = sqlx::query_scalar("SELECT seq FROM brain_cursor WHERE id = 1").fetch_one(db).await?;
@@ -694,7 +731,13 @@ pub struct Hit {
     #[serde(rename = "ref")]
     pub reference: Option<String>,
     pub at: i64,
+    /// A line or two in plain words, from where it matches best.
     pub text: String,
+    /// The words in `title` and `text` that matched, for highlighting.
+    pub marks: Vec<String>,
+    /// The whole passage as it was written; a model reads part of it (`brain_snippet::passage`).
+    #[serde(skip)]
+    pub raw: String,
     pub project_id: Option<String>,
     /// A file's absolute path, to open it.
     pub path: Option<String>,
@@ -775,11 +818,13 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         .bind(serde_json::to_string(&top).unwrap_or_default())
         .fetch_all(db)
         .await?;
+    let stems = stems(words);
     let mut by_id: std::collections::HashMap<i64, Hit> = rows
         .into_iter()
         .filter(|r| filter.is_empty() || filter.passes_source(&r.1, &r.2, &r.6))
         .map(|(rid, kind, source_id, title, reference, at, text, project_id, path)| {
-            (rid, Hit { kind, source_id, title, reference, at, text: snippet(&text, words), project_id, path })
+            let s = brain_snippet::shown(&text, &kind, &title, &stems);
+            (rid, Hit { kind, source_id, title, reference, at, text: s.text, marks: s.marks, raw: text, project_id, path })
         })
         .collect();
     let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).take(limit).collect();
@@ -794,7 +839,13 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
 /// "conflicts" find "decided" and "conflict"), OR-ed for bm25 to rank. FTS5's
 /// tokenizer here has no stemmer, and a question rarely uses the passage's form.
 pub fn stem_query(query: &str) -> Option<String> {
-    let words: Vec<String> = query
+    let words: Vec<String> = stems(query).iter().map(|w| format!("\"{}\"*", w.replace('"', "\"\""))).collect();
+    if words.is_empty() { None } else { Some(words.join(" OR ")) }
+}
+
+/// Each word of a question that says what it is about, cut to a rough stem.
+pub fn stems(query: &str) -> Vec<String> {
+    query
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.')
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
         .filter(|w| w.chars().count() > 1 && !STOP.contains(&w.as_str()))
@@ -806,10 +857,9 @@ pub fn stem_query(query: &str) -> Option<String> {
                     break;
                 }
             }
-            format!("\"{}\"*", stem.replace('"', "\"\""))
+            stem.to_string()
         })
-        .collect();
-    if words.is_empty() { None } else { Some(words.join(" OR ")) }
+        .collect()
 }
 
 /// The brain's chunks by cosine to the question, when a local model is set and
@@ -839,32 +889,6 @@ async fn semantic_order(db: &SqlitePool, http: &reqwest::Client, words: &str, ki
     // shortcut: a relative cut (60% of the best), not a calibrated one per model; tune if real models list too much or too little.
     let floor = scored.first().map_or(0.0, |b| b.1 * 0.6);
     scored.into_iter().take_while(|(_, c)| *c > 0.0 && *c >= floor).take(DEPTH as usize).map(|(id, _)| id).collect()
-}
-
-/// About 400 characters of a chunk, starting a little before the first word
-/// of the query it contains.
-pub fn snippet(text: &str, words: &str) -> String {
-    const LEN: usize = 400;
-    let lower = text.to_lowercase();
-    let at = words
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() > 2)
-        .filter_map(|w| lower.find(&w.to_lowercase()))
-        .min()
-        .unwrap_or(0);
-    // Byte offsets in the lowercased text can differ from the original's; go by chars.
-    let start_char = lower[..at.min(lower.len())].chars().count().saturating_sub(80);
-    let chars: Vec<char> = text.chars().collect();
-    let start = start_char.min(chars.len());
-    let end = (start + LEN).min(chars.len());
-    let mut s: String = chars[start..end].iter().collect();
-    if start > 0 {
-        s.insert(0, '…');
-    }
-    if end < chars.len() {
-        s.push('…');
-    }
-    s
 }
 
 // ── facts ────────────────────────────────────────────────────────────────────
@@ -926,7 +950,7 @@ pub async fn facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppR
 }
 
 /// Words too common to say a decision is about the question.
-const STOP: &[&str] = &["what", "did", "decide", "decided", "about", "the", "and", "for", "with", "that", "this", "was", "were", "how", "why", "when", "who", "which", "todo", "todos", "decision", "decisions"];
+const STOP: &[&str] = &["what", "did", "decide", "decided", "about", "the", "and", "for", "with", "that", "this", "was", "were", "how", "why", "when", "who", "which", "is", "are", "does", "should", "we", "you", "my", "of", "in", "on", "to", "todo", "todos", "decision", "decisions"];
 
 pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
     let r = sqlx::query("DELETE FROM brain_facts WHERE id = ?1").bind(id).execute(db).await?;
@@ -1161,7 +1185,7 @@ pub(crate) async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, S
     }
     let zid = match crate::limit_resume::app_setting(db, "baseZoneId").await.as_str().filter(|z| !z.is_empty()) {
         Some(z) => z.to_string(),
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1").fetch_optional(db).await.ok()??,
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1").fetch_optional(db).await.ok()??,
     };
     let (zone, provider) = crate::commands::messages::load_zone_and_provider(db, &zid).await.ok()?;
     Some((provider.id.clone(), crate::llm::cli::side_model(&provider.base_url, &zone.model)))
@@ -1206,9 +1230,13 @@ pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str, entiti
     let Some((pid, model)) = ask_model(db, &s).await else {
         return Ok(json!({ "answer": null, "sources": sources, "note": "No model to write an answer; the sources are below." }));
     };
+    let asked = stems(question);
+    // The page shows each source's plain line; the model reads more of it, as written.
+    let read = |i: usize, v: &Value| i.checked_sub(facts.len()).map_or_else(|| v["text"].as_str().unwrap_or("").to_string(), |h| brain_snippet::passage(&hits[h].raw, &asked));
     let context = sources
         .iter()
-        .map(|v| format!("[{}] ({} \"{}\", {}) {}", v["n"], v["kind"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), fmt_day(v["at"].as_i64().unwrap_or(0)), v["text"].as_str().unwrap_or("")))
+        .enumerate()
+        .map(|(i, v)| format!("[{}] ({} \"{}\", {}) {}", v["n"], v["kind"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), fmt_day(v["at"].as_i64().unwrap_or(0)), read(i, v)))
         .collect::<Vec<_>>()
         .join("\n\n");
     match complete(db, http, &pid, &model, ASK_PROMPT, format!("Sources:\n{context}\n\nQuestion: {question}")).await {
@@ -1239,13 +1267,14 @@ pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> 
         Err(e) => return Err(e),
     };
     let facts = if with_facts { related_facts(db, query, &hits, &entities).await? } else { Vec::new() };
+    let asked = stems(query);
     let mut results: Vec<Value> = Vec::new();
     for f in facts.iter().take(6) {
         results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("{} \"{}\"", if f.mail_id.is_some() { "email" } else { "chat" }, f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "mail_id": f.mail_id, "message_id": f.message_id }));
     }
     for h in &hits {
         let source = match h.kind.as_str() { "file" => h.path.clone().unwrap_or_else(|| h.title.clone()), k => format!("{k} \"{}\"", h.title) };
-        results.push(json!({ "ref": results.len() + 1, "kind": h.kind, "text": h.text, "source": source, "date": fmt_day(h.at), "id": h.source_id, "at": h.reference }));
+        results.push(json!({ "ref": results.len() + 1, "kind": h.kind, "text": brain_snippet::passage(&h.raw, &asked), "source": source, "date": fmt_day(h.at), "id": h.source_id, "at": h.reference }));
     }
     if results.is_empty() {
         return Ok(json!({ "results": [], "note": "Nothing in the user's chats, boards, memories or files matches." }).to_string());
@@ -1312,7 +1341,7 @@ mod tests {
         sqlx::query("INSERT INTO brain_mail_sources (id, enabled, facts) VALUES ('s', 1, 1)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body) VALUES ('m', 's', 'e', 'Site visit', 'Hemi', '', 5, '')").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO brain_mail_facts (id, kind, text, mail_id, at, created_at) VALUES ('f', 'todo', 'Confirm the delivery address', 'm', 5, 5)").execute(&db).await.unwrap();
-        let hit = |kind: &str, id: &str| Hit { kind: kind.into(), source_id: id.into(), title: "t".into(), reference: None, at: 5, text: "x".into(), project_id: None, path: None };
+        let hit = |kind: &str, id: &str| Hit { kind: kind.into(), source_id: id.into(), title: "t".into(), reference: None, at: 5, text: "x".into(), marks: Vec::new(), raw: String::new(), project_id: None, path: None };
         let got = related_facts(&db, "what must I send zzz", &[hit("email", "m")], &[]).await.unwrap();
         assert_eq!(got.len(), 1, "the email passage brings its to-do though no word matches");
         assert!(related_facts(&db, "what must I send zzz", &[hit("email", "other")], &[]).await.unwrap().is_empty());
@@ -1384,14 +1413,6 @@ mod tests {
         assert_eq!(stem_query("? a what"), None);
     }
 
-    #[test]
-    fn a_snippet_starts_near_the_match() {
-        let t = format!("{}the zeolite rule{}", "a ".repeat(300), " b".repeat(300));
-        let s = snippet(&t, "zeolite?");
-        assert!(s.starts_with('…') && s.contains("zeolite") && s.ends_with('…'), "{s}");
-        assert_eq!(snippet("short", "zz"), "short");
-    }
-
     async fn db() -> SqlitePool {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
@@ -1412,6 +1433,28 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn a_goals_own_instructions_stay_out_and_an_old_index_drops_them() {
+        let db = db().await;
+        chat(&db, "g", "Goal: Tidy the shed", None, &[("user", "x"), ("user", "x"), ("assistant", "Three shelves first.")]).await;
+        let sent = |note: &str, text: &str| json!([{ "type": "hidden_text", "text": note }, { "type": "text", "text": text }]).to_string();
+        let lead = format!("You lead the goal below. Call goal_plan once.{}Sort the zeolite jars.", crate::goals::GOAL_MARK);
+        for (id, content) in [
+            ("g-m0", sent("This message was sent by the goal \"Tidy\", not typed by the user.", &lead)),
+            ("g-m1", sent("This message was sent by the scheduled run \"Weekly\" at noon", "Which jars are empty?")),
+        ] {
+            sqlx::query("UPDATE messages SET content = ?1 WHERE id = ?2").bind(content).bind(id).execute(&db).await.unwrap();
+        }
+        ensure_project(&db).await.unwrap();
+        index_one(&db, &None, "chat", "g").await.unwrap();
+        let text: String = sqlx::query_scalar("SELECT text FROM kb_chunks").fetch_one(&db).await.unwrap();
+        assert_eq!(text, "You: Sort the zeolite jars.\nYou: Which jars are empty?\nAssistant: Three shelves first.");
+        assert!(goal_prompts(&db).await.unwrap().is_empty());
+        sqlx::query("UPDATE kb_chunks_fts SET text = ?1").bind(format!("You: {lead}")).execute(&db).await.unwrap();
+        assert_eq!(goal_prompts(&db).await.unwrap(), ["g"], "an index from before");
+        assert_eq!(own_words(&sent("This message was sent by the goal \"T\"", "Judge them"), "Judge them".into()), "");
     }
 
     async fn find(db: &SqlitePool, q: &str) -> Vec<Hit> {

@@ -263,17 +263,17 @@ export const READ_ZOOM = 0.65;
 /**
  * Where the view goes when `b` was just added, on a board W by H whose bars and panels cover `clear` of it. `null`: it stays.
  * Things land at their own size on the board, as a card's words are laid out for it, and it is the view that comes to them:
- * too far out to read, or too close to see all of it, to 100% or to where the whole of it fits.
+ * too far out to read, or too close to see all of it, to `most` (100%) or to where the whole of it fits.
  * Just out of sight, it slides over at the same zoom, unless the place was chosen (`chosen`).
  */
-export function landingView(b: Box, W: number, H: number, v: View, { l, t: top, r, b: bottom }: Clear, chosen: boolean): View | null {
+export function landingView(b: Box, W: number, H: number, v: View, { l, t: top, r, b: bottom }: Clear, chosen: boolean, most = 1): View | null {
   const M = 12, room = H - top - bottom, across = W - l - r, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
   const sx = v.x + b.x * v.z, sy = v.y + b.y * v.z, sw = b.w * v.z, sh = b.h * v.z;
-  if (v.z >= READ_ZOOM && sw <= across && sh <= room) {
+  if (v.z >= READ_ZOOM * most && sw <= across && sh <= room) {
     const x = slide(sx, sw, l, W - r), y = slide(sy, sh, top, H - bottom);
     return chosen || (x === sx && y === sy) ? null : { x: v.x + x - sx, y: v.y + y - sy, z: v.z };
   }
-  const z = Math.min(1, (across - 2 * M) / b.w, (room - 2 * M) / b.h);
+  const z = Math.min(most, (across - 2 * M) / b.w, (room - 2 * M) / b.h);
   const at = (size: number, lo: number, span: number) => lo + Math.max(M, (span - size) / 2);
   return { x: at(b.w * z, l, across) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
 }

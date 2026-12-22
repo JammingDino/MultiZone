@@ -37,4 +37,8 @@ test("boot.ts asks as lib/tauri.ts does, or the app would ask twice", () => {
   for (const c of lists[0]) assert.match(api, new RegExp(`"${c}"\\)`), c);
   for (const c of lists[2]) assert.match(api, new RegExp(`"${c}", \\{ chatId \\}\\)`), c);
   assert.match(api, /"get_setting", \{ key \}\)/);
+  // The store asks for every zone, those of one chat too.
+  assert.match(boot, /readAhead\("list_zones", \{ all: true \}\)/);
+  assert.match(api, /"list_zones", \{ all \}\)/);
+  assert.match(readFileSync(root + "src/store/app.ts", "utf8"), /every = await api\.listZones\(true\)/);
 });

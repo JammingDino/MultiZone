@@ -29,7 +29,7 @@ function Items({ items, onOpen }: { items: BrainEntityItem[]; onOpen: Open }) {
         <li key={`${it.sourceId}:${it.ref}:${i}`}>
           <button onClick={() => onOpen(it.kind, it.sourceId, it.ref)} onContextMenu={(e) => { if (it.kind === "board") openBoardMenu(e, it.sourceId); }} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
             <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{it.title || "(untitled)"}</span><span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{day(it.at)}</span></div>
-            {it.text && <Snippet text={it.text} />}
+            {it.text && <Snippet text={it.text} className="text-xs" />}
           </button>
         </li>
       ))}
@@ -57,7 +57,7 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
   };
   return (
     <div data-testid="entity-page">
-      <button onClick={onBack} className="mb-2 flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> People &amp; Topics</button>
+      <button onClick={onBack} className="mb-2 flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> People &amp; topics</button>
       <div className="flex flex-wrap items-center gap-2">
         {editing === null ? <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{page.name}</h2>
           : <input autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") setEditing(null); }} onBlur={() => void save()} aria-label="Name" className="input h-8 text-base" />}
@@ -145,12 +145,12 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {([["person", "People", <User key="p" size={12} />], ["topic", "Topics", <Hash key="t" size={12} />]] as const).map(([k, label, icon]) => (
           <button key={k} aria-pressed={kind === k} onClick={() => { picked.current = true; setKind(k); }}
-            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 ${kind === k ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{icon} {label}</button>
+            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 coarse:min-h-11 coarse:px-3.5 ${kind === k ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{icon} {label}</button>
         ))}
         {kind === "topic" && (showAll || extra > 0) && (
-          <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show all{extra > 0 ? ` (${extra} more)` : ""}</label>
+          <label className="flex items-center gap-1.5 text-[var(--color-text-muted)] coarse:min-h-11"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show all{extra > 0 ? ` (${extra} more)` : ""}</label>
         )}
-        <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Hidden</label>
+        <label className="flex items-center gap-1.5 text-[var(--color-text-muted)] coarse:min-h-11"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Hidden</label>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs narrow:ml-0 narrow:w-full" />
       </div>
       {!list ? <Loader2 size={14} className="mt-3 animate-spin" />
@@ -159,7 +159,7 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
           <ul className="mt-2 flex flex-col gap-0.5" data-testid="entity-list">
             {list.map((e) => (
               <li key={e.id}>
-                <button onClick={() => setOpen(e.id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)]">
+                <button onClick={() => setOpen(e.id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left coarse:min-h-11 hover:bg-[var(--color-panel-hover)]">
                   <span className="min-w-0 truncate text-sm font-medium">{e.name}</span>
                   {e.emails[0] && <span className="min-w-0 truncate text-2xs text-[var(--color-text-muted)]">{e.emails[0]}</span>}
                   <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{e.sources} {e.sources === 1 ? "place" : "places"} · {day(e.lastAt)}</span>

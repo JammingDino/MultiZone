@@ -20,5 +20,5 @@ export function placesOf(items: BoardItem[]): Place[] {
   return out;
 }
 
-/** The view that shows the whole of place `p` as large as the bars over a w × h screen allow (never past 120%). */
-export const placeView = (p: Place, w: number, h: number, clear: Clear): View => fitClear([p.item], w, h, clear, 12, 1.2);
+/** The view that shows the whole of place `p` as large as the bars over a w × h screen allow (never past 120%, `ui` times that where the app is so much bigger). */
+export const placeView = (p: Place, w: number, h: number, clear: Clear, ui = 1): View => fitClear([p.item], w, h, clear, 12, 1.2 * ui);

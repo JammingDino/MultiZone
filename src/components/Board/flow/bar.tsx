@@ -4,6 +4,7 @@ import { ChevronDown, Play, Plus, Redo2, Square, Undo2, WandSparkles, X, Zap } f
 import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
+import { cardScale } from "@/store/app";
 import type { TriggerRun } from "@/lib/types";
 import { newAlso } from "@/lib/triggerSwitch";
 import { GoneNote } from "@/components/Settings/controls";
@@ -129,7 +130,8 @@ export function Asks({ phone }: { phone?: boolean }) {
   useEffect(() => { if (!note) return; const t = setTimeout(() => F.set((s) => (s.note?.n === note.n ? { note: null } : {})), note.undo ? 6000 : 4500); return () => clearTimeout(t); }, [note, F]);
   useLayoutEffect(() => { // beside the hand, inside the window
     const e = box.current; if (!e || phone) return;
-    e.style.transform = "none"; e.style.left = `${Math.max(10, Math.min(innerWidth - e.offsetWidth - 10, lastAt.x - e.offsetWidth / 3))}px`; e.style.top = `${Math.max(48, Math.min(innerHeight - e.offsetHeight - 60, lastAt.y + 22))}px`;
+    const k = cardScale(), w = e.offsetWidth * k, h = e.offsetHeight * k;
+    e.style.transformOrigin = "0 0"; e.style.transform = k > 1 ? `scale(${k})` : "none"; e.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, lastAt.x - w / 3))}px`; e.style.top = `${Math.max(48, Math.min(innerHeight - h - 60, lastAt.y + 22))}px`;
   }, [ask, phone]);
   return (
     <>
@@ -153,7 +155,7 @@ export function Adder({ phone }: { phone?: boolean }) {
     F.addStep(stepFrom(F.get().flow, c, row), a.spot, a.at);
   }} />;
   if (phone) return panel({ height: "60%", zIndex: 45 });
-  const w = Math.min(520, innerWidth - 16), h = Math.min(540, innerHeight - 24);
+  const k = cardScale(), w = Math.min(520 * k, innerWidth - 16), h = Math.min(540 * k, innerHeight - 24);
   return <div className="fe-adder" style={{ width: w, left: Math.max(8, Math.min(innerWidth - w - 8, a.x + 14)), top: Math.max(12, Math.min(innerHeight - h - 8, a.y - 40)) }}>{panel({ position: "relative", left: 0, right: 0, maxHeight: h })}</div>;
 }
 /** The step whose answer the picked spot carries. */

@@ -52,7 +52,7 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
     <Modal
       onClose={onClose}
       size="dialog"
-      className="w-[560px]"
+      className="w-[35rem]"
       header={
         <>
           <Sparkles size={16} className="shrink-0 text-[var(--color-accent)]" />
@@ -61,7 +61,7 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
       }
     >
       <div className="min-h-0 max-h-[60vh] overflow-y-auto px-5 py-4">
-        {notes ? <Markdown source={notes} fontSize="14px" plainTables /> : <span className="text-xs text-[var(--color-text-muted)]">No release notes for this version.</span>}
+        {notes ? <Markdown source={notes} fontSize="0.875rem" plainTables /> : <span className="text-xs text-[var(--color-text-muted)]">No release notes for this version.</span>}
         {tries.length > 0 && (
           <div ref={tryRef} className="mt-5 border-t border-[var(--color-border)] pt-4" data-testid="whatsnew-try">
             <div className="mb-3 text-base font-semibold">Try it</div>
@@ -70,12 +70,12 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
                 <li key={t.id} className="flex items-center gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-3">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold">{t.title}</div>
-                    <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{t.blurb}</div>
+                    <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{t.blurb}</div>
                   </div>
                   <button
                     data-testid={`try-${t.id}`}
                     onClick={() => { onClose(); openTry(t.id); }}
-                    className="shrink-0 rounded-lg border border-[var(--color-accent)]/50 px-4 py-1.5 text-[13px] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 coarse:min-h-11"
+                    className="shrink-0 rounded-lg border border-[var(--color-accent)]/50 px-4 py-1.5 text-[0.8125rem] font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 coarse:min-h-11"
                   >
                     Try it
                   </button>
@@ -87,7 +87,7 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--color-border)] px-5 py-4">
         {tries.length > 0 ? <button onClick={() => tryRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline coarse:min-h-11">Try the new things ↓</button> : <span />}
-        <button onClick={onClose} className={`rounded-lg px-5 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
+        <button onClick={onClose} className={`rounded-lg px-5 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
           Got it
         </button>
       </div>

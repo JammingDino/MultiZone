@@ -55,7 +55,7 @@ function ShapedString({ text }: { text: string }) {
   }
   if (text.length > LONG_TEXT || text.includes("\n")) {
     return (
-      <pre className="max-h-[240px] overflow-auto whitespace-pre-wrap break-words text-[var(--color-text-muted)]">
+      <pre className="max-h-[15rem] overflow-auto whitespace-pre-wrap break-words text-[var(--color-text-muted)]">
         {text}
       </pre>
     );

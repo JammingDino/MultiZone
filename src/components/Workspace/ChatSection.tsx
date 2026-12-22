@@ -20,12 +20,15 @@ import { byId } from "@/lib/byId";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { Popover } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
+import { useZoneById } from "@/lib/zoneById";
+import { reportError } from "@/lib/reportError";
+import * as api from "@/lib/tauri";
 import type { Zone } from "@/lib/types";
 
 const EMPTY: never[] = [];
 
 /**
- * What the chat *is* — its project, tags and perspectives — and what can be
+ * What the chat *is* — its project, tags and the zones that answer — and what can be
  * done with it as a document (0.17.9).
  *
  * These were the header: a folder chip that opened a second bar of project
@@ -40,7 +43,8 @@ export function ChatSection({ chatId }: { chatId: string }) {
   const chat = useApp((s) => byId(s.chats, chatId) ?? null);
   const projects = useApp((s) => s.projects);
   const allTags = useApp((s) => s.tags);
-  const zones = useApp((s) => s.zones);
+  const zones = useApp((s) => s.zones), zoneOf = useZoneById();
+  const refreshZones = useApp((s) => s.refreshZones);
   const chatTags = useApp((s) => s.tagsByChat[chatId] ?? EMPTY);
   const perspectiveZones = useApp((s) => s.chatZonesByChat[chatId] ?? EMPTY);
   const globalMode = useApp((s) => s.appSettings.perspectiveMode);
@@ -77,6 +81,8 @@ export function ChatSection({ chatId }: { chatId: string }) {
   const perspIds = new Set(perspectiveZones.map((z) => z.zoneId));
   const addableZones = zones.filter((z) => z.id !== chat.zoneId && !perspIds.has(z.id));
   const mode = chat.perspectiveMode;
+  // Models asked side by side: theirs are zones only this chat has, until kept.
+  const chatOnly = [chat.zoneId, ...perspectiveZones.map((z) => z.zoneId)].map(zoneOf).filter((z): z is Zone => !!z?.chatId);
 
   // Everything being prepended to the system prompt for this chat.
   const injected: { label: string; color: string; text: string }[] = [];
@@ -112,7 +118,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
             onClose={() => setProjectOpen(false)}
             anchorRef={projectRef}
             zIndex={50}
-            className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+            className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
           >
             <div>
               <MenuItem
@@ -149,14 +155,14 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 on={chat.projectContextEnabled}
                 color={projectColor}
                 icon={<Zap size={9} />}
-                label="Context"
+                label="About the project"
                 onClick={() => void toggleProjectContext(chatId, !chat.projectContextEnabled)}
                 title={
                   !projectHasSnippet
-                    ? "No context snippet, so this does nothing. Add one in Manage Projects."
+                    ? "Nothing is written about this project yet. Write it in Projects → New chats."
                     : chat.projectContextEnabled
-                      ? "Project context ON — its snippet is added to the system prompt."
-                      : "Project context OFF — click to inject the project's snippet."
+                      ? "On: this chat knows what you wrote about the project."
+                      : "Off: this chat isn't told what you wrote about the project."
                 }
               />
               {projectIndexed && (
@@ -177,7 +183,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
           )}
         </div>
         {project && chat.projectContextEnabled && !projectHasSnippet && (
-          <p className="mt-1 text-2xs italic text-[var(--color-text-muted)]">no context snippet set</p>
+          <p className="mt-1 text-2xs italic text-[var(--color-text-muted)]">Nothing written about the project yet</p>
         )}
       </div>
 
@@ -226,7 +232,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 onClose={() => setTagOpen(false)}
                 anchorRef={tagRef}
                 zIndex={50}
-                className="min-w-[160px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+                className="min-w-[10rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
               >
                 <div>
                   {unassignedTags.map((t) => (
@@ -273,7 +279,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
         )}
       </div>
 
-      {/* ── Perspectives ──────────────────────────────────────────────── */}
+      {/* ── Side by side ──────────────────────────────────────────────── */}
       <div>
         <Label
           right={
@@ -281,9 +287,9 @@ export function ChatSection({ chatId }: { chatId: string }) {
               <div className="flex overflow-hidden rounded border border-[var(--color-border)] text-2xs">
                 {(
                   [
-                    { value: null, label: `Default (${globalMode})` },
-                    { value: "parallel", label: "Parallel" },
-                    { value: "sequential", label: "Sequential" },
+                    { value: null, label: `Default (${globalMode === "sequential" ? "one at a time" : "all at once"})` },
+                    { value: "parallel", label: "All at once" },
+                    { value: "sequential", label: "One at a time" },
                   ] as { value: "sequential" | "parallel" | null; label: string }[]
                 ).map((opt) => (
                   <button
@@ -302,11 +308,11 @@ export function ChatSection({ chatId }: { chatId: string }) {
             )
           }
         >
-          Other zones
+          Side by side
         </Label>
         <div className="flex flex-wrap items-center gap-1.5">
           {perspectiveZones.map((pz) => {
-            const zone = zones.find((z) => z.id === pz.zoneId);
+            const zone = zoneOf(pz.zoneId);
             return <ZoneChip key={pz.zoneId} zone={zone} fallback={pz.zoneId} onOpen={() => zone && openZoneEditor(zone.id)} onRemove={() => void removePerspectiveZone(chatId, pz.zoneId)} />;
           })}
           {addableZones.length > 0 && (
@@ -314,7 +320,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
               <button
                 ref={zoneRef}
                 onClick={() => setZoneOpen((v) => !v)}
-                title="Add a zone that answers alongside the primary one"
+                title="Add a zone that answers side by side with this chat's own"
                 className="flex items-center gap-1 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 coarse:min-h-11 text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 <SplitSquareHorizontal size={10} /> Add
@@ -324,7 +330,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 onClose={() => setZoneOpen(false)}
                 anchorRef={zoneRef}
                 zIndex={50}
-                className="min-w-[200px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+                className="min-w-[12.5rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
               >
                 <div>
                   {addableZones.map((z) => (
@@ -344,6 +350,18 @@ export function ChatSection({ chatId }: { chatId: string }) {
             </span>
           )}
         </div>
+        {chatOnly.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="basis-full text-2xs text-[var(--color-text-muted)]">
+              {chatOnly.length === 1 ? "This model is" : "These models are"} only in this chat. Keep one to use it anywhere, with its own instructions and tools.
+            </span>
+            {chatOnly.map((z) => (
+              <ActionButton key={z.id} title={`Add ${z.name} to your zones`} onClick={() => void api.keepZone(z.id).then(refreshZones, reportError("Couldn't keep it"))}>
+                Keep {z.name}
+              </ActionButton>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* ── Document actions ──────────────────────────────────────────── */}
@@ -427,7 +445,7 @@ function ZoneChip({ zone, fallback, onOpen, onRemove }: { zone: Zone | undefined
         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: color }}>
           <Icon size={10} color="white" />
         </span>
-        <span className="max-w-[120px] truncate">{zone?.name ?? fallback}</span>
+        <span className="max-w-[7.5rem] truncate">{zone?.name ?? fallback}</span>
       </button>
       <button onClick={onRemove} className="rounded-full p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Remove zone">
         <X size={9} />

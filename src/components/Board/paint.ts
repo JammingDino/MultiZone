@@ -626,6 +626,9 @@ function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
 /** A frame: a faint sheet with soft corners and a quiet outline, and its name above the top-left corner. */
 /** How far over a frame its name can reach from far out (inkBox leaves that much for it). */
 const FRAME_NAME = 46;
+/** The smallest a frame's name is drawn on screen: as much bigger as the rest of the app is. */
+let namePx = 12;
+export const setNamePx = (px: number) => { namePx = px; };
 function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "frame" }>, ink: string) {
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = ink;
@@ -644,7 +647,7 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     ctx.restore();
   }
   ctx.globalAlpha = 0.72;
-  const name = (it.s || "Frame").slice(0, 80), far = (12 * (window.devicePixelRatio || 1)) / ctx.getTransform().a; // from far out it stays 12 px on screen, as far as its frame is wide and FRAME_NAME high
+  const name = (it.s || "Frame").slice(0, 80), far = (namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a; // from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
   ctx.font = `600 ${Math.max(13, Math.min(far, FRAME_NAME - 10, (it.w - 8) / (name.length * 0.6)))}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
   ctx.fillText(name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));

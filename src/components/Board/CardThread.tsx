@@ -1,6 +1,7 @@
 // A chat card close up (The Grid): the end of the chat, drawn by the chat's own message components, so it looks exactly like
 // the chat in its tab, in every theme and message style. It is still (paneChat.ts CardView): it follows nothing between two
 // draws, and the card (chatCards.ts) decides when to draw it again.
+import { byId } from "@/lib/byId";
 import { startTransition, useMemo } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -37,7 +38,7 @@ const lettersFor = (w: number, h: number) => { let n = 500; while (n < (w * h) /
 export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: CardThreadProps) {
   const zones = useApp((s) => s.chatZonesByChat[chatId]) ?? NO_ZONES;
   const order = useMemo(() => zones.map((z) => z.zoneId), [zones]);
-  const columns = useApp((s) => s.appSettings.zoneLayout) === "columns";
+  const columns = useApp((s) => byId(s.chats, chatId)?.zoneLayout ?? s.appSettings.zoneLayout) === "columns";
   const units = useMemo(() => groupThread(rows, streaming, lanes, order), [rows, streaming, lanes, order]);
   const chars = lettersFor(w, h), view = useMemo(() => ({ chars, rows }), [chars, rows]);
   const from = units.length - firstTurns(h, units.map((u) => (u.type === "user" ? u.message.content.length : u.blocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 200), 0))).reverse());
