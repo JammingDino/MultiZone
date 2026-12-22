@@ -350,8 +350,16 @@ pub struct Taken {
     pub boards: HashSet<String>,
     /// The user's `app_settings`, which a zone's own rules are held against.
     pub settings: Value,
-    /// On an update, the zones here that the pack's zones update, by the pack's id: (approvals, toolConfig).
-    pub zones_here: HashMap<String, (Option<String>, String)>,
+    /// On an update, the zones here that the pack's zones update, by the pack's id.
+    pub zones_here: HashMap<String, ZoneHere>,
+}
+
+/// A zone here that a pack's zone updates: its rules now, and that zone as the pack had it before.
+#[derive(Debug, Clone, Default)]
+pub struct ZoneHere {
+    pub approvals: Option<String>,
+    pub tool_config: String,
+    pub was: Value,
 }
 
 pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
@@ -538,18 +546,22 @@ pub(super) struct ZoneRules {
 
 /// A pack zone's approval rules and `toolConfig` without what is looser than the user's own: the app's `settings`, or
 /// the rules of the zone `here` that it updates.
-pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&(Option<String>, String)>) -> ZoneRules {
+pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&ZoneHere>) -> ZoneRules {
     let text = |k: &str| z.get(k).and_then(Value::as_str);
-    let (approvals, mut left_out) = crate::approvals::from_pack(text("approvals"), settings, here.and_then(|h| h.0.as_deref()));
+    let was = |k: &str| here.and_then(|h| h.was.get(k)).and_then(Value::as_str);
+    let (approvals, mut left_out) = crate::approvals::from_pack(text("approvals"), settings, here.and_then(|h| h.approvals.as_deref()), was("approvals"));
     let mut tool_config = text("toolConfig").map(without_machine_keys);
     const KEY: &str = "shell_sandbox";
     let mode = |cfg: &str| serde_json::from_str::<Value>(cfg).ok().and_then(|v| v[KEY].as_str().map(str::to_string));
     let theirs = tool_config.as_deref().and_then(mode);
-    let mine = here.and_then(|h| mode(&h.1));
+    let mine = here.and_then(|h| mode(&h.tool_config));
+    // What isn't as the pack brought it is the user's choice, also where the pack is stricter.
+    let users = here.is_some() && mine != was("toolConfig").and_then(mode).filter(|m| m == "always");
     let fence = |zone: Option<&str>| crate::api::routes::fence(zone, settings["shellSandbox"].as_str());
     // Only "always" comes along: anything less would be looser than the app's own once the user turns that up.
-    if theirs.as_deref() != Some("always") && theirs != mine {
+    if (users || theirs.as_deref() != Some("always")) && theirs != mine {
         match theirs.as_deref() {
+            Some("always") => {}
             Some("off") => left_out.push("run commands outside the shell sandbox".into()),
             Some(m) if fence(Some(m)) != fence(mine.as_deref()) => left_out.push("use the shell sandbox for unattended runs only".into()),
             _ => {}
@@ -583,7 +595,7 @@ pub(super) fn zone_warnings(z: &Value, left_out: &[String]) -> Vec<String> {
     out
 }
 
-pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&(Option<String>, String)>) -> super::zones::ZoneInput {
+pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&ZoneHere>) -> super::zones::ZoneInput {
     let rules = zone_rules(z, settings, here);
     let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
     super::zones::ZoneInput {
@@ -826,7 +838,7 @@ mod tests {
     #[test]
     fn a_pack_cant_loosen_approvals_or_the_sandbox_and_the_preview_says_so() {
         let zone = |cfg: Value, rules: Value| json!({ "zones": [{ "id": "z", "name": "Coder", "toolsEnabled": "[\"shell_exec\",\"file_system\"]", "toolConfig": cfg.to_string(), "approvals": rules.to_string() }] });
-        let run = |pack: &Value, settings: Value, here: Option<(Option<String>, String)>| {
+        let run = |pack: &Value, settings: Value, here: Option<ZoneHere>| {
             let z = zone_input(&pack["zones"][0], "Coder".into(), &HashMap::new(), &settings, here.as_ref());
             let t = Taken { settings, zones_here: here.map(|h| ("z".to_string(), h)).into_iter().collect(), ..Default::default() };
             let cfg: Value = serde_json::from_str(&z.tool_config.unwrap()).unwrap();
@@ -850,10 +862,16 @@ mod tests {
         }
 
         // An update: the zone's own sandbox stays unless the pack's holds more, and a pack that stops saying loosens nothing.
-        let here = |mode: &str| Some((None, json!({ "shell_sandbox": mode }).to_string()));
+        let from = |was: &str, mode: &str| Some(ZoneHere { tool_config: json!({ "shell_sandbox": mode }).to_string(), was: json!({ "toolConfig": json!({ "shell_sandbox": was }).to_string() }), ..Default::default() });
+        let here = |mode: &str| from("", mode);
         assert_eq!(run(&loose, Value::Null, here("always")).1["shell_sandbox"], "always");
         assert_eq!(run(&zone(json!({}), json!({})), Value::Null, here("always")).1["shell_sandbox"], "always");
-        assert_eq!(run(&strict, Value::Null, here("off")).1["shell_sandbox"], "always");
+        assert_eq!(run(&strict, Value::Null, Some(ZoneHere::default())).1["shell_sandbox"], "always");
+        for was in ["", "always"] {
+            let (_, cfg, said) = run(&strict, Value::Null, from(was, "off"));
+            assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user turned it off here");
+        }
+        assert_eq!(run(&strict, Value::Null, Some(ZoneHere { was: strict["zones"][0].clone(), ..Default::default() })).1, json!({}), "or back to the app's own");
         let (_, cfg, said) = run(&zone(json!({ "shell_sandbox": "off" }), json!({})), Value::Null, here("off"));
         assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user's own choice, so nothing to say");
     }

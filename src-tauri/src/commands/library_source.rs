@@ -368,7 +368,8 @@ fn describe(kind: &str, old: &Value, new: &Value, zones: &HashMap<String, String
     let mut lines = Vec::new();
     for (k, nv) in &n {
         let ov = o.get(k).unwrap_or(&Value::Null);
-        if ov == nv {
+        let unset = |v: &Value| v.is_null() || *v == false || v.as_str().is_some_and(|s| ["", "{}", "[]"].contains(&s));
+        if ov == nv || (unset(ov) && unset(nv)) {
             continue;
         }
         let text = |label: &str| { let (a, b) = changed_part(ov.as_str().unwrap_or(""), nv.as_str().unwrap_or("")); format!("{label} changed: {a} → {b}") };
@@ -564,6 +565,31 @@ async fn zone_map(db: &SqlitePool, tracked: &[Tracked]) -> AppResult<HashMap<Str
     Ok(tracked.iter().filter(|t| t.kind == "zone" && have.contains(&t.local_id)).map(|t| (t.pack_id.clone(), t.local_id.clone())).collect())
 }
 
+/// A pack's item with the MCP servers it names as they are called here.
+fn with_ids_here(item: &Value, map: &HashMap<String, String>) -> Value {
+    serde_json::from_str(&packs::remap_mcp(&item.to_string(), map)).unwrap_or_else(|_| item.clone())
+}
+
+/// The zones here that came with `rec`, by their id in the pack.
+async fn zones_here(db: &SqlitePool, rec: &Rec) -> AppResult<HashMap<String, packs::ZoneHere>> {
+    let (base, map, mut out) = (rec.base(), rec.map(), HashMap::new());
+    let olds = items_of(&base, "zones");
+    for t in rec.tracked().into_iter().filter(|t| t.kind == "zone") {
+        let row: Option<(Option<String>, String)> = sqlx::query_as("SELECT approvals, tool_config FROM zones WHERE id = ?1").bind(&t.local_id).fetch_optional(db).await?;
+        let was = olds.get(&t.pack_id).map(|z| with_ids_here(z, &map)).unwrap_or_default();
+        out.extend(row.map(|(approvals, tool_config)| (t.pack_id, packs::ZoneHere { approvals, tool_config, was })));
+    }
+    Ok(out)
+}
+
+/// Whether the zone's approval rules or sandbox aren't as the pack brought them.
+fn own_rules(here: &packs::ZoneHere) -> bool {
+    let open = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| *v != json!({}));
+    let mode = |s: Option<&str>| open(s).map(|v| v["shell_sandbox"].clone()).filter(|m| !m.is_null());
+    let brought = packs::zone_rules(&here.was, &Value::Null, None);
+    open(here.approvals.as_deref()) != open(brought.approvals.as_deref()) || mode(Some(&here.tool_config)) != mode(brought.tool_config.as_deref())
+}
+
 /// What updating `rec` to `new` changes here, written nowhere.
 async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemDiff>> {
     let base = rec.base();
@@ -584,6 +610,7 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
     for d in diffs.iter_mut().filter(|d| d.status == "removed") {
         d.deleted_here = find(d.kind, &d.pack_id).is_none();
     }
+    let (settings, held) = (packs::app_settings(db).await?, zones_here(db, rec).await?);
     for (kind, list) in KINDS {
         let (olds, news) = (items_of(&base, list), items_of(new, list));
         if is_whole(kind) {
@@ -597,15 +624,30 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
         }
         for d in diffs.iter_mut().filter(|d| d.kind == kind && d.status == "changed") {
             let (Some((t, now)), Some(item)) = (find(kind, &d.pack_id), news.get(&d.pack_id)) else { d.deleted_here = true; continue };
-            // Its MCP servers have other ids here than in the pack.
-            let item: &Value = &if kind == "zone" { serde_json::from_str(&packs::remap_mcp(&item.to_string(), &rec.map())).unwrap_or_else(|_| (*item).clone()) } else { (*item).clone() };
+            // A zone as it would be written: without the rules that are looser than the user's own.
+            let mut item = (*item).clone();
+            let mut rules = None;
+            if kind == "zone" {
+                item = with_ids_here(&item, &rec.map());
+                let r = packs::zone_rules(&item, &settings, held.get(&d.pack_id));
+                (item["approvals"], item["toolConfig"]) = (json!(r.approvals), json!(r.tool_config));
+                rules = Some(r);
+            }
+            let item = &item;
             let (fp, new_fp) = (item_fp(kind, now), item_fp(kind, item));
             d.edited = fp != t.fp && fp != new_fp;
             d.here = fp;
             if !is_whole(kind) {
                 // Taking the new one changes what is here, which may be behind what the pack last had.
-                if d.edited { d.lines = describe(kind, now, item, &zones); }
-                if d.lines.is_empty() { d.lines.push("Changed".into()); }
+                if d.edited || kind == "zone" { d.lines = describe(kind, now, item, &zones); }
+                if let Some(r) = rules {
+                    if !r.left_out.is_empty() { d.lines.push(format!("Left out, as your own rules are stricter: it wanted to {}", r.left_out.join(", "))); }
+                    if held.get(&d.pack_id).is_some_and(own_rules) { d.lines.push("The approval rules and sandbox you set in this zone stay.".into()); }
+                }
+                if kind == "mcpServer" && server_moved(now, item) {
+                    d.lines.push(if str_of(item, "transport") == "stdio" { "It won't start until you approve the new command." } else { "It is switched off until you switch it on again, in Settings → MCP: what you filled in would go to the new address." }.into());
+                }
+                if d.lines.is_empty() { d.lines.push(if kind == "zone" { "Nothing in yours would change." } else { "Changed" }.into()); }
                 let live = if kind == "zone" { runs_in(&t.local_id) } else { vec![] };
                 d.on = !live.is_empty();
                 if d.on { d.lines.push(format!("Switched on and running in this zone: {}", live.join(", "))); }
@@ -863,11 +905,7 @@ async fn prepare(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<
     refuse_rules(&db, &new, &rec.tracked(), from_agent).await?;
     prev.items = compare(&db, &rec, &new).await?;
     let sub = subpack(&new, |k, id| prev.items.iter().any(|d| d.status != "removed" && d.kind == k && d.pack_id == id));
-    let mut here = packs::Taken { settings: packs::app_settings(&db).await?, ..Default::default() };
-    for t in rec.tracked().iter().filter(|t| t.kind == "zone") {
-        let row = sqlx::query_as("SELECT approvals, tool_config FROM zones WHERE id = ?1").bind(&t.local_id).fetch_optional(&db).await?;
-        here.zones_here.extend(row.map(|r| (t.pack_id.clone(), r)));
-    }
+    let here = packs::Taken { settings: packs::app_settings(&db).await?, zones_here: zones_here(&db, &rec).await?, ..Default::default() };
     prev.runs_code = packs::preview_against(&sub, &here).runs_code;
     let here: Vec<String> = prev.items.iter().map(|d| format!("{}{}", d.here, d.on)).collect();
     prev.seen = format!("{:x}", Sha256::digest(format!("{new}{}", here.join(",")).as_bytes()));
@@ -922,7 +960,7 @@ fn keep_machine_keys(cur: &str, new: Option<String>) -> Option<String> {
 /// Write the pack's version of one item over the one here, keeping what is this
 /// machine's own: a zone's provider and model, an MCP server's filled-in values, names, on/off.
 #[allow(clippy::too_many_arguments)]
-async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>, zones: &HashMap<String, String>, here: &str, version: &str, from_agent: bool) -> AppResult<()> {
+async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>, zones: &HashMap<String, String>, was: &Value, here: &str, version: &str, from_agent: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     match kind {
         "board" => {
@@ -933,19 +971,7 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
             put_automation(&db, local_id, item, zones, here).await?;
             super::triggers::changed(app).await;
         }
-        "zone" => {
-            let cur: crate::db::models::Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = ?1", crate::db::models::ZONE_COLS))
-                .bind(local_id)
-                .fetch_one(&db)
-                .await?;
-            let mut input = packs::zone_input(item, cur.name.clone(), map, &packs::app_settings(&db).await?, Some(&(cur.approvals.clone(), cur.tool_config.clone())));
-            input.id = Some(local_id.into());
-            input.provider_id = cur.provider_id;
-            input.model = cur.model;
-            input.fallback_zone_id = cur.fallback_zone_id;
-            input.tool_config = keep_machine_keys(&cur.tool_config, input.tool_config);
-            super::zones::upsert_zone_in(&db, input).await?;
-        }
+        "zone" => put_zone(&db, local_id, item, was, map).await?,
         "skill" => {
             let (name, enabled): (String, bool) = sqlx::query_as("SELECT name, enabled FROM skills WHERE id = ?1").bind(local_id).fetch_one(&db).await?;
             let input = super::skills::SkillInput {
@@ -958,33 +984,8 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
             super::skills::upsert_skill(app.state(), input).await?;
         }
         "mcpServer" => {
-            let cur: crate::db::models::McpServer = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
-                .bind(local_id)
-                .fetch_one(&db)
-                .await?;
-            let input = super::mcp::McpServerInput {
-                id: Some(local_id.into()),
-                name: cur.name,
-                transport: str_of(item, "transport").to_string(),
-                command: item.get("command").and_then(Value::as_str).map(str::to_string),
-                url: item.get("url").and_then(Value::as_str).map(str::to_string),
-                env: keep_values(cur.env.as_deref(), str_of(item, "env")),
-                headers: keep_values(cur.headers.as_deref(), str_of(item, "headers")),
-                catalog_id: cur.catalog_id,
-                enabled: Some(cur.enabled),
-            };
-            // The window shows the new command or address before the user presses Update; an agent's call doesn't.
-            let same = |a: &Option<String>, b: &Option<String>| crate::api::credentials::same_address(a.as_deref().unwrap_or(""), b.as_deref().unwrap_or(""));
-            let moved = input.transport != cur.transport || !same(&input.command, &cur.command) || !same(&input.url, &cur.url);
-            let filled = [&input.env, &input.headers].into_iter().flatten().any(|j| serde_json::from_str::<Map<String, Value>>(j).is_ok_and(|m| m.values().any(|v| v.as_str() != Some(""))));
-            if from_agent && moved && filled {
-                return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
-            }
-            super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await?;
-            // It starts or reaches something else now, so it is no longer the catalog entry it was.
-            if moved {
-                sqlx::query("UPDATE mcp_servers SET catalog_id = NULL WHERE id = ?1").bind(local_id).execute(&db).await?;
-            }
+            let row = put_server(&db, local_id, item, from_agent).await?;
+            super::mcp::reconnect(app.clone(), &db, &row).await;
         }
         "savedRun" => {
             let (name, zone_id): (String, Option<String>) =
@@ -1012,6 +1013,58 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
         _ => return Err(AppError::Invalid(format!("there is no kind {kind}"))),
     }
     Ok(())
+}
+
+/// A pack's new version `item` over zone `id`, which keeps its own provider, model and rules; `was` is the version the pack had before.
+async fn put_zone(db: &SqlitePool, id: &str, item: &Value, was: &Value, map: &HashMap<String, String>) -> AppResult<()> {
+    let cur: crate::db::models::Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = ?1", crate::db::models::ZONE_COLS)).bind(id).fetch_one(db).await?;
+    let here = packs::ZoneHere { approvals: cur.approvals, tool_config: cur.tool_config.clone(), was: with_ids_here(was, map) };
+    let mut input = packs::zone_input(&with_ids_here(item, map), cur.name, map, &packs::app_settings(db).await?, Some(&here));
+    input.id = Some(id.into());
+    input.provider_id = cur.provider_id;
+    input.model = cur.model;
+    input.fallback_zone_id = cur.fallback_zone_id;
+    input.tool_config = keep_machine_keys(&cur.tool_config, input.tool_config);
+    super::zones::upsert_zone_in(db, input).await.map(drop)
+}
+
+/// Whether a server starts or reaches something else in `new`.
+fn server_moved(old: &Value, new: &Value) -> bool {
+    str_of(old, "transport") != str_of(new, "transport") || ["command", "url"].iter().any(|k| !crate::api::credentials::same_address(str_of(old, k), str_of(new, k)))
+}
+
+/// A pack's new version `item` over MCP server `id`, which keeps the values the user filled in.
+async fn put_server(db: &SqlitePool, id: &str, item: &Value, from_agent: bool) -> AppResult<crate::db::models::McpServer> {
+    let cur: crate::db::models::McpServer = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    let mut input = super::mcp::McpServerInput {
+        id: Some(id.into()),
+        name: cur.name,
+        transport: str_of(item, "transport").to_string(),
+        command: item.get("command").and_then(Value::as_str).map(str::to_string),
+        url: item.get("url").and_then(Value::as_str).map(str::to_string),
+        env: keep_values(cur.env.as_deref(), str_of(item, "env")),
+        headers: keep_values(cur.headers.as_deref(), str_of(item, "headers")),
+        catalog_id: cur.catalog_id,
+        enabled: Some(cur.enabled),
+    };
+    // The window shows the new command or address before the user presses Update; an agent's call doesn't.
+    let moved = server_moved(&json!({ "transport": cur.transport, "command": cur.command, "url": cur.url }), item);
+    // A new command waits for its approval (`mcp::trust`). There is none for an address, so that one waits switched off.
+    input.enabled = Some(cur.enabled && !(moved && input.transport != "stdio"));
+    let filled = [&input.env, &input.headers].into_iter().flatten().any(|j| serde_json::from_str::<Map<String, Value>>(j).is_ok_and(|m| m.values().any(|v| v.as_str() != Some(""))));
+    if from_agent && moved && filled {
+        return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
+    }
+    let mut row = super::mcp::store(db, input).await?;
+    // It starts or reaches something else now, so it is no longer the catalog entry it was.
+    if moved {
+        sqlx::query("UPDATE mcp_servers SET catalog_id = NULL WHERE id = ?1").bind(id).execute(db).await?;
+        row.catalog_id = None;
+    }
+    Ok(row)
 }
 
 fn changed_since() -> AppError {
@@ -1103,6 +1156,7 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
     let zones = zone_map(&db, &tracked).await?;
     let mut failed: HashSet<(&str, &str)> = prev.items.iter().filter(|d| adds(d) && !r.installed.iter().any(|i| i.kind == d.kind && i.pack_id == d.pack_id)).map(|d| (d.kind, d.pack_id.as_str())).collect();
 
+    let old_base = rec.base();
     let new_items: HashMap<(&str, String), &Value> =
         KINDS.iter().flat_map(|(k, l)| items_of(&new, l).into_iter().map(move |(id, v)| ((*k, id), v))).collect();
     for d in prev.items.iter().filter(|d| d.status == "changed") {
@@ -1116,7 +1170,8 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
             }
             Do::Replace => {
                 let Some(item) = new_items.get(&(d.kind, d.pack_id.clone())) else { continue };
-                match apply_item(app, d.kind, item, &t.local_id, &map, &zones, &d.here, &prev.to_version, from_agent).await {
+                let was = KINDS.iter().find(|(k, _)| *k == d.kind).and_then(|(_, list)| old_base[*list].as_array()).and_then(|l| l.iter().find(|i| pid(i) == d.pack_id)).unwrap_or(&Value::Null);
+                match apply_item(app, d.kind, item, &t.local_id, &map, &zones, was, &d.here, &prev.to_version, from_agent).await {
                     Ok(()) => {
                         out.updated.push(d.name.clone());
                         // At once: what the user changes from here on is theirs.
@@ -1132,7 +1187,7 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
     out.removed_from_pack = gone.iter().map(|d| d.name.clone()).collect();
     tracked.retain(|t| !gone.iter().any(|d| d.kind == t.kind && d.pack_id == t.pack_id));
     // What failed stays on offer: remembered as it was, under the version it was.
-    let (old_base, mut base) = (rec.base(), new.clone());
+    let mut base = new.clone();
     for (kind, list) in KINDS.iter().filter(|_| !failed.is_empty()) {
         let was = items_of(&old_base, list);
         base[*list] = items_of(&new, list).into_iter().filter_map(|(id, i)| if failed.contains(&(*kind, id.as_str())) { was.get(&id).copied() } else { Some(i) }).cloned().collect();
@@ -1315,11 +1370,6 @@ mod tests {
 
         let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new(), &Value::Null, None).tool_config.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&from_pack).unwrap(), json!({"shell_sandbox": "always"}), "a pack can't widen the sandbox");
-        // An update holds the pack's zone against the one here; it needs the running app, so that it does is read from the source.
-        let src = include_str!("library_source.rs");
-        for held in ["Some(&(cur.approvals.clone(), cur.tool_config.clone()))", "here.zones_here.extend("] {
-            assert!(src.matches(held).count() > 1, "{held}");
-        }
 
         let kept = keep_machine_keys(r#"{"shell_sandbox_allow":["/Volumes/out"],"browser_profile":true,"old":1}"#, Some(r#"{"shell_sandbox":"off"}"#.into())).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"shell_sandbox": "off", "shell_sandbox_allow": ["/Volumes/out"], "browser_profile": true}));
@@ -1576,6 +1626,73 @@ mod tests {
         let theirs = [("zone:pz".to_string(), "theirs".to_string())].into();
         assert!(refuse_running(&[d.clone()], &HashMap::new()).is_ok(), "yours is kept");
         assert!(refuse_running(&[d], &theirs).is_err());
+    }
+
+    /// What the user set in a zone after installing it stays, stricter or looser than the pack; what the pack makes stricter comes; what it loosens doesn't.
+    #[tokio::test]
+    async fn an_update_loosens_no_zone_and_undoes_no_rule_of_the_users() {
+        let db = db().await;
+        let zone = |cfg: Value, rules: Value| { let mut p = whole(&["one"], auto("p", json!([]))); p["zones"][0]["toolConfig"] = json!(cfg.to_string()); p["zones"][0]["approvals"] = json!(rules.to_string()); p };
+        let v1 = zone(json!({"shell_sandbox": "always"}), json!({"categories": {"shell": false, "web": false}, "planEntry": "manual"}));
+        let (rec, ..) = put_in(&db, &v1, false).await;
+        let rules = || async { let (a, c): (Option<String>, String) = sqlx::query_as("SELECT approvals, tool_config FROM zones WHERE id = 'pz-here'").fetch_one(&db).await.unwrap(); (serde_json::from_str::<Value>(&a.unwrap_or("{}".into())).unwrap(), serde_json::from_str::<Value>(&c).unwrap()["shell_sandbox"].clone()) };
+        let set = |a: Value, mode: &'static str| { let db = db.clone(); async move { sqlx::query("UPDATE zones SET approvals = ?1, tool_config = ?2 WHERE id = 'pz-here'").bind(a.to_string()).bind(json!({"shell_sandbox": mode}).to_string()).execute(&db).await.unwrap(); } };
+        let take = |v2: Value| { let (db, rec, v1) = (db.clone(), Rec { id: rec.id.clone(), version: rec.version.clone(), base_pack: rec.base_pack.clone(), items: rec.items.clone(), mcp_map: rec.mcp_map.clone() }, v1.clone()); async move {
+            let d = compare(&db, &rec, &v2).await.unwrap().into_iter().find(|d| d.kind == "zone").unwrap();
+            put_zone(&db, "pz-here", &v2["zones"][0], &v1["zones"][0], &HashMap::new()).await.unwrap();
+            d.lines.join("\n")
+        } };
+        let as_brought = json!({"categories": {"shell": false, "web": false}, "planEntry": "manual"});
+
+        // Looser: nothing of it comes, and the preview says what was left out.
+        set(as_brought.clone(), "always").await;
+        let said = take(zone(json!({"shell_sandbox": "off"}), json!({"categories": {"shell": true}, "shellAllow": ["rm"], "planEntry": "auto"}))).await;
+        assert_eq!(rules().await, (as_brought.clone(), json!("always")));
+        for want in ["Left out", "run commands without asking", "run `rm` without asking", "start planning by itself", "outside the shell sandbox"] { assert!(said.contains(want), "{want} in {said}"); }
+        assert!(!said.contains("changed: ") && !said.contains("you set in this zone"), "{said}");
+
+        // Stricter: it comes, and is said.
+        let strict = zone(json!({"shell_sandbox": "always"}), json!({"categories": {"shell": false, "web": false, "edit": false}, "shellDeny": ["rm"], "planEntry": "manual"}));
+        let said = take(strict.clone()).await;
+        assert_eq!(rules().await, (json!({"categories": {"edit": false, "shell": false, "web": false}, "shellDeny": ["rm"], "planEntry": "manual"}), json!("always")));
+        assert!(said.contains("Approval rules: ") && !said.contains("Left out"), "{said}");
+
+        // The user let it do more: that stays, and so does what they made stricter.
+        set(json!({"categories": {"shell": true, "submit": false}, "planEntry": "auto"}), "off").await;
+        let said = take(strict).await;
+        assert_eq!(rules().await, (json!({"categories": {"edit": false, "shell": true, "submit": false}, "shellDeny": ["rm"], "planEntry": "auto"}), json!("off")));
+        assert!(said.contains("The approval rules and sandbox you set in this zone stay."), "{said}");
+    }
+
+    /// A server that starts or reaches something else after an update waits for the user again.
+    #[tokio::test]
+    async fn an_updated_server_with_another_command_or_address_waits_again() {
+        let db = db().await;
+        let row = |id: &'static str| { let db = db.clone(); async move { sqlx::query_as::<_, crate::db::models::McpServer>(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS)).bind(id).fetch_one(&db).await.unwrap() } };
+        for (id, transport, command, url, fp) in [("local", "stdio", Some("npx a --read"), None, None), ("old", "stdio", Some("npx a --read"), None, Some("legacy")), ("web", "http", None, Some("https://a.example/mcp"), None)] {
+            sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, url, env, headers, enabled, created_at, updated_at, trusted_fp) VALUES (?1, ?1, ?2, ?3, ?4, '{\"K\":\"mine\"}', '{\"Authorization\":\"mine\"}', 1, 0, 0, ?5)").bind(id).bind(transport).bind(command).bind(url).bind(fp).execute(&db).await.unwrap();
+        }
+        crate::mcp::trust::approve(&db, &row("local").await).await.unwrap();
+        let item = |transport: &str, command: Value, url: Value| json!({"id": "s", "name": "S", "transport": transport, "command": command, "url": url, "env": "{\"K\":\"\"}", "headers": "{\"Authorization\":\"\"}"});
+        // The same command goes on; another argument waits, as does a server approved before approvals were kept.
+        put_server(&db, "local", &item("stdio", json!("npx a --read"), json!(null)), false).await.unwrap();
+        assert!(crate::mcp::trust::is_trusted(&db, &row("local").await).await);
+        for id in ["local", "old"] {
+            put_server(&db, id, &item("stdio", json!("npx a --write"), json!(null)), false).await.unwrap();
+            assert!(!crate::mcp::trust::is_trusted(&db, &row(id).await).await, "{id}");
+        }
+        // An address has no approval: it is switched off, and "always allow" was for the old one.
+        put_server(&db, "web", &item("http", json!(null), json!("https://a.example/mcp/")), false).await.unwrap();
+        assert!(row("web").await.enabled);
+        let rule = crate::mcp::trust::tool_rule(&row("web").await);
+        assert!(put_server(&db, "web", &item("http", json!(null), json!("https://b.example/mcp")), true).await.is_err(), "not for an agent");
+        put_server(&db, "web", &item("http", json!(null), json!("https://b.example/mcp")), false).await.unwrap();
+        let now = row("web").await;
+        assert!(!now.enabled && now.headers.as_deref() == Some("{\"Authorization\":\"mine\"}"));
+        assert_ne!(crate::mcp::trust::tool_rule(&now), rule);
+        // From a program to an address.
+        put_server(&db, "local", &item("http", json!(null), json!("https://b.example/mcp")), false).await.unwrap();
+        assert!(!row("local").await.enabled);
     }
 
     #[tokio::test]
