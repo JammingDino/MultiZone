@@ -98,16 +98,16 @@ export function RunOnce() {
   };
   return (
     <span className="fe-runs" ref={pick}>
-      <button type="button" className={`${MAIN} fe-runbtn`} onClick={run} title={`Run it once now${test ? `, with "${test.label}"` : ""}. It really runs, and spends (Ctrl+Enter)`}><Play size={14} />Run once</button>
+      <button type="button" className={`${MAIN} fe-runbtn`} onClick={(e) => { if (e.detail < 2) run(); /* a double click is one run: each spends */ }} title={`Run it once now${test ? `, with "${test.label}"` : ""}. It really runs, and spends (Ctrl+Enter)`}><Play size={14} />Run once</button>
       {asks && <button type="button" className={`${MAIN} fe-caret`} aria-label="Choose the test data" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronDown size={15} /></button>}
       <Popover open={open} onClose={() => setOpen(false)} anchorRef={pick} align="end" className="fe fe-pop fe-menu">
         <div onKeyDown={(e) => e.stopPropagation()}>
           {old.length > 0 && <><p className="fe-label">Run it with what came before</p>
             {old.map((r) => { const { trigger: _, ...event } = r.event ?? {}, label = eventLine(f, r); return <button key={r.id} type="button" className="fe-old" aria-pressed={test?.label === label} onClick={() => go(label, event)}>{label}<span className="fe-hint">{ago(r.firedAt)}{event.from ? `, from ${String(event.from)}` : ""}</span></button>; })}</>}
           <p className="fe-label">{old.length ? "Or type something" : "Type what it should run with"}</p>
-          <div className="fe-typed">{fields.map(([k, words]) => k === "body" || k === "description" ? <textarea key={k} className="fe-in" rows={3} aria-label={words} placeholder={words} value={typed[k] ?? ""} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} />
+          <form className="fe-typed" onSubmit={(e) => { e.preventDefault(); type(); }}>{fields.map(([k, words]) => k === "body" || k === "description" ? <textarea key={k} className="fe-in" rows={3} aria-label={words} placeholder={words} value={typed[k] ?? ""} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} />
             : <input key={k} className="fe-in" type="text" aria-label={words} placeholder={f.on === "folder" ? "A file on this computer, /Users/me/Scans/bill.pdf" : words} value={typed[k] ?? ""} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} />)}
-            <button type="button" className={MAIN} disabled={!Object.values(typed).some((v) => v.trim())} onClick={type}><Play size={14} />Run it with this</button></div>
+            <button type="submit" className={MAIN} disabled={!Object.values(typed).some((v) => v.trim())}><Play size={14} />Run it with this</button></form>
           <p className="fe-hint">It really runs, and spends. It asks you before anything that sends or writes.</p>
         </div>
       </Popover>
