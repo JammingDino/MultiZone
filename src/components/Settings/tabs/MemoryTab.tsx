@@ -9,14 +9,14 @@ import type { Memory } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { breadcrumb, groupMemories, isTopic, moveTargets, scopeKey, topicOptions, treeOf, type TopicNode } from "@/lib/memoryScopes";
 import { ToggleRow } from "@/components/common/Toggle";
-import { ChangedNote, NumberField } from "../controls";
+import { ChangedNote, GoneNote, NumberField } from "../controls";
 
 const selectCls =
   "min-w-0 max-w-[16rem] truncate rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs font-medium text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]";
 const textBtn = "rounded px-2 py-0.5 text-2xs hover:bg-[var(--color-panel-hover)]";
 
 /** A memory as its form holds it. */
-const asInput = (m: Memory) => ({ id: m.id, content: m.content, title: (isTopic(m) ? m.title : m.label) ?? "" });
+const asInput = (m: Memory) => ({ id: m.id, scope: m.scope, scopeId: m.scopeId, topic: isTopic(m), content: m.content, title: (isTopic(m) ? m.title : m.label) ?? "" });
 
 export function MemoryTab() {
   const [ask, askDialog] = useConfirmDelete();
@@ -26,9 +26,10 @@ export function MemoryTab() {
   const refreshMemories = useApp((s) => s.refreshMemories);
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
-  const { draft, changed, open: setForm, edit, meet } = useEditForm<ReturnType<typeof asInput>>("memory");
+  const { draft, changed, open: setForm, edit, look, gone, toSave } = useEditForm<ReturnType<typeof asInput>>("memory");
   const stored = (l: Memory[]) => { const m = l.find((x) => x.id === draft?.id); return m && asInput(m); };
-  useEffect(() => { meet(stored(memories)); }, [memories]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = async () => stored(await api.listMemories());
+  useEffect(() => { look(now).catch(() => {}); }, [memories]); // eslint-disable-line react-hooks/exhaustive-deps
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   // Search runs server-side, with the same word matching recall uses, so what
@@ -51,11 +52,12 @@ export function MemoryTab() {
     return () => { live = false; clearTimeout(t); };
   }, [query, memories]);
 
-  async function saveEdit(m: Memory) {
-    if (!draft || meet(stored(await api.listMemories()))) return;
-    // A fact's short title: blank clears it, and the list derives one from the text.
-    const named = isTopic(m) ? { title: draft.title.trim() || m.title } : { label: draft.title.trim() };
-    await api.upsertMemory({ id: m.id, scope: m.scope, scopeId: m.scopeId, content: draft.content, ...named });
+  async function saveEdit() {
+    if (!draft || await look(now)) return;
+    // A fact's short title: blank clears it, and the list derives one from the text. A topic keeps its old name.
+    const title = draft.title.trim();
+    const named = draft.topic ? { title: title || (gone ? "New topic" : undefined) } : { label: title };
+    await api.upsertMemory({ id: toSave!.id, scope: draft.scope, scopeId: draft.scopeId, content: draft.content, ...named });
     setForm(null);
     await refreshMemories();
   }
@@ -104,7 +106,7 @@ export function MemoryTab() {
   const editButtons = (m: Memory) =>
     draft?.id === m.id ? (
       <>
-        <button onClick={() => saveEdit(m).catch(reportError("Couldn't save the memory"))} className={`${textBtn} text-[var(--color-accent)]`}>Save</button>
+        <button onClick={() => saveEdit().catch(reportError("Couldn't save the memory"))} className={`${textBtn} text-[var(--color-accent)]`}>Save</button>
         <button onClick={() => setForm(null)} className={`${textBtn} text-[var(--color-text-muted)]`}>Cancel</button>
       </>
     ) : (
@@ -140,7 +142,7 @@ export function MemoryTab() {
   };
 
   const factRow = (m: Memory, crumb?: string) => (
-    <div key={m.id} data-memory-id={m.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+    <div key={m.id} data-memory-id={m.id} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
       <div className="mb-1 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <select
@@ -162,7 +164,7 @@ export function MemoryTab() {
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="mz-fold-acts">
           {editButtons(m)}
           <button
             onClick={() => togglePin(m).catch(reportError("Couldn't pin the memory"))}
@@ -193,7 +195,7 @@ export function MemoryTab() {
             aria-label="Memory"
             className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
           />
-          <ChangedNote show={changed} />
+          <ChangedNote show={changed && !gone} />
         </div>
       ) : (
         <>
@@ -213,8 +215,8 @@ export function MemoryTab() {
     const t = n.topic;
     const open = !collapsed.has(t.id);
     return (
-      <div key={t.id} data-memory-topic={t.id} className="flex flex-col gap-2">
-        <div className="flex items-start justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5">
+      <div key={t.id} data-memory-topic={t.id} className="mz-fold flex flex-col gap-2">
+        <div className="mz-fold-line rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5">
           <button
             onClick={() => toggle(t.id)}
             aria-expanded={open}
@@ -240,7 +242,7 @@ export function MemoryTab() {
                   aria-label="Topic summary"
                   className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
                 />
-                <ChangedNote show={changed} />
+                <ChangedNote show={changed && !gone} />
               </div>
             ) : (
               <>
@@ -259,7 +261,7 @@ export function MemoryTab() {
               </>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="mz-fold-acts">
             {topicSelect(t)}
             {editButtons(t)}
             {deleteButton(t)}
@@ -329,6 +331,18 @@ export function MemoryTab() {
             className="w-48 max-w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
           />
         </div>
+        {/* A deleted memory has no row left to hold its form, so the form gets a place of its own. */}
+        {draft && gone && (
+          <div data-memory-gone className="mb-3 flex flex-col gap-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+            <input value={draft.title} onChange={(e) => edit((d) => ({ ...d, title: e.target.value }))} aria-label={draft.topic ? "Topic name" : "Short title"} className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]" />
+            <textarea value={draft.content} onChange={(e) => edit((d) => ({ ...d, content: e.target.value }))} rows={3} aria-label="Memory" className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]" />
+            <GoneNote show />
+            <div className="flex justify-end gap-1">
+              <button onClick={() => saveEdit().catch(reportError("Couldn't save the memory"))} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)]`}>Save as new</button>
+              <button onClick={() => setForm(null)} className={`${textBtn} coarse:min-h-11 text-[var(--color-text-muted)]`}>Cancel</button>
+            </div>
+          </div>
+        )}
         {shown.length === 0 ? (
           <EmptyState icon={<Brain size={16} />} title={found ? "No memory mentions that" : "No memories yet"} className="rounded-lg border border-dashed border-[var(--color-border)]">
             {found ? "Try another word." : "Zones that remember things save them here, for you to read, pin or delete."}

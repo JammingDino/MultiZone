@@ -7,7 +7,7 @@ import { reportError } from "@/lib/reportError";
 import { saveTextFile } from "@/lib/saveFile";
 import { runParams, type RunParam, type SavedRun } from "@/lib/types";
 import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from "@/lib/savedRunFile";
-import { ChangedNote, Field, SettingSelect } from "../controls";
+import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { EmptyState } from "@/components/common/EmptyState";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
@@ -26,9 +26,10 @@ export function SavedRunsTab() {
   const runs = useApp((s) => s.savedRuns);
   const refresh = useApp((s) => s.refreshSavedRuns);
   const zones = useApp((s) => s.zones);
-  const { draft, changed, open: setDraft, edit: change, meet } = useEditForm<RunInput>("savedRun");
+  const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<RunInput>("savedRun");
   const stored = (l: SavedRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
-  useEffect(() => { meet(stored(runs)); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = async () => stored(await api.listSavedRuns());
+  useEffect(() => { look(now).catch(() => {}); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -47,9 +48,9 @@ export function SavedRunsTab() {
   async function save() {
     if (!draft) return;
     try {
-      if (draft.id && meet(stored(await api.listSavedRuns()))) return;
+      if (await look(now)) return;
       // A row left without a name is a row nobody finished; it can't be filled in.
-      await api.upsertSavedRun({ ...draft, params: draft.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) });
+      await api.upsertSavedRun({ ...toSave!, params: draft.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) });
       setDraft(null);
       await refresh();
     } catch (e) {
@@ -186,14 +187,15 @@ export function SavedRunsTab() {
               {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </SettingSelect>
           </Field>
-          <ChangedNote show={changed} />
+          <ChangedNote show={changed && !gone} />
+          <GoneNote show={gone} />
           <div className="mt-3 flex gap-2">
             <button
               onClick={save}
               disabled={!draft.name.trim() || !draft.template.trim()}
               className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50"
             >
-              Save
+              {gone ? "Save as new" : "Save"}
             </button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
               Cancel
@@ -215,8 +217,8 @@ export function SavedRunsTab() {
               const params = runParams(r);
               const zone = zoneName(r.zoneId);
               return (
-                <li key={r.id} className="rounded border border-[var(--color-border)] p-2.5">
-                  <div className="flex items-start gap-2">
+                <li key={r.id} className="mz-fold rounded border border-[var(--color-border)] p-2.5">
+                  <div className="mz-fold-line">
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">{r.name}</div>
                       <div className="text-2xs text-[var(--color-text-muted)]">
@@ -226,6 +228,7 @@ export function SavedRunsTab() {
                       </div>
                       <div className="mt-1 line-clamp-2 font-mono text-2xs text-[var(--color-text-muted)]">{r.template}</div>
                     </div>
+                    <div className="mz-fold-acts mz-fold-words">
                     <button title="Export as a file" aria-label={`Export ${r.name}`} onClick={() => void exportRun(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                       <Download size={14} />
                     </button>
@@ -235,6 +238,7 @@ export function SavedRunsTab() {
                     <button title="Delete" aria-label={`Delete ${r.name}`} onClick={() => void remove(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                       <Trash2 size={14} />
                     </button>
+                    </div>
                   </div>
                 </li>
               );

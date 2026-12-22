@@ -130,15 +130,15 @@ export function SkillsTab() {
           {sortedSkills.map((s) => (
             <div
               key={s.id}
-              className={`rounded border bg-[var(--color-bg)] p-3 ${
+              className={`mz-fold rounded border bg-[var(--color-bg)] p-3 ${
                 s.authoredByZoneId && !s.enabled
                   ? "border-[var(--color-accent)]/40"
                   : "border-[var(--color-border)]"
               }`}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="mz-fold-line">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     {!s.enabled && (
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
@@ -154,7 +154,7 @@ export function SkillsTab() {
                   </div>
                   {s.description && <ClampText text={s.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />}
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="mz-fold-acts">
                   <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
                   <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete" aria-label={`Delete ${s.name}`}>
@@ -331,10 +331,10 @@ function SkillPacksSection() {
       ) : (
         <div className="mt-3 flex flex-col gap-2">
           {packs.map((pack) => (
-            <div key={pack.dir} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
-              <div className="flex items-start justify-between gap-3">
+            <div key={pack.dir} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
+              <div className="mz-fold-line">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{pack.name}</span>
                     {pack.fileCount !== null && (
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
@@ -350,7 +350,7 @@ function SkillPacksSection() {
                   )}
                   <MiddlePath path={pack.dir} className="mt-1 block text-2xs text-[var(--color-text-muted)]" />
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="mz-fold-acts">
                   <span title={pack.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} label={`${pack.name} enabled`} /></span>
                   <button
                     onClick={() => api.openPath(pack.dir).catch(reportError("Couldn't open the folder"))}

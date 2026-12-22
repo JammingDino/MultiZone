@@ -3,13 +3,17 @@ export function switchSource<T extends { name: string; prompt: string; zoneId?: 
   return { ...fresh, name: draft.name, zoneId: draft.zoneId ?? fresh.zoneId, prompt: draft.prompt === oldExample || !draft.prompt.trim() ? fresh.prompt : draft.prompt, steps: (draft as any).steps ?? (fresh as any).steps, enabled: (draft as any).enabled, maxPerHour: (draft as any).maxPerHour, carryOn: (draft as any).carryOn, catchUp: (draft as any).catchUp };
 }
 
+/** What a new automation catches up on until the form says otherwise (as `new_catch_up` in triggers/mod.rs). */
+export const newCatchUp = (kind: string): number => (["folder", "imap", "gmail", "github"].includes(kind) ? 5 : 0);
+
 /** What an automation can do about the things that happen while MultiZone is closed: a switch for the sources that can look back, else how it is. */
 export function whileClosed(kind: string, config: Record<string, any>): { catchUp: string } | { note: string } {
-  const look = (what: string) => ({ catchUp: `When MultiZone starts again, run for ${what}. The newest come first; the rest are listed in the run history, not run.` });
+  const look = (what: string, off = "they are not run for.") => ({ catchUp: `When MultiZone starts again, run for ${what}. The newest come first; the rest are listed in the run history, not run. Off: ${off}` });
+  const recent = "only the usual next check, which finds just the recent ones.";
   switch (kind) {
     case "folder": return look("files that landed or changed meanwhile, once they have stopped changing");
-    case "imap": case "gmail": return look("mail that arrived meanwhile");
-    case "github": return look("what turned up on GitHub meanwhile");
+    case "imap": case "gmail": return look("mail that arrived meanwhile", recent);
+    case "github": return look("what turned up on GitHub meanwhile", recent);
     case "calendar": return config.mode === "new" ? look("events that were added meanwhile") : { note: "Events that started while MultiZone was closed are passed over." };
     case "schedule": return { note: "A time that passes while MultiZone is closed still runs, once, when it starts again, however many were missed." };
     default: return { note: "Calls made while MultiZone is closed are lost: whoever sends them gets no answer and has to try again." };

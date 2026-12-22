@@ -1,3 +1,4 @@
+import { keepInStep } from "@/lib/rebase";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -128,10 +129,12 @@ export function McpTab() {
     await refreshMcpServers();
   }
 
-  if (editing) {
+  // As stored now, not as it was when Edit was pressed. Removed elsewhere: back to the list, rather than saving it back.
+  const current = editing && editing !== "new" ? mcpServers.find((s) => s.id === editing.id) : null;
+  if (editing === "new" || current) {
     return (
       <McpServerEditor
-        server={editing === "new" ? null : editing}
+        server={current ?? null}
         onDone={async () => { setEditing(null); await refreshMcpServers(); }}
         onCancel={() => setEditing(null)}
       />
@@ -194,15 +197,15 @@ export function McpTab() {
       ) : (
         <div className="flex flex-col gap-4 coarse:gap-5">
           {mcpServers.map((s) => (
-            <div key={s.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5">
+            <div key={s.id} className="mz-fold rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5 narrow:p-3">
               {/* Five actions and four badges fit a 980px panel and not a phone
                   (0.17.3). Unwrapped, the name column collapsed to nothing and
                   the buttons still ran off the right edge — the screenshot that
                   prompted this had a card showing half a Disconnect button and
                   no server name at all. */}
-              <div className="flex items-start justify-between gap-3 narrow:flex-col narrow:items-stretch">
+              <div className="mz-fold-line">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 narrow:flex-wrap">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
                       {whereItRuns(s.transport)}
@@ -222,7 +225,7 @@ export function McpTab() {
                     <div className="mt-1 text-2xs text-[var(--color-danger)]">{s.status.error}</div>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5 coarse:gap-2.5 narrow:flex-wrap">
+                <div className="mz-fold-acts">
                   {s.trust.state !== "needsComputer" && <>
                   <button
                     onClick={() => connect(s)}
@@ -628,10 +631,10 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
           <section key={category} className="flex flex-col gap-2 coarse:gap-3">
             <div className="text-2xs font-medium text-[var(--color-text-muted)]">{category}</div>
             {entries.map((e) => (
-              <div key={e.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+              <div key={e.id} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
+                <div className="mz-fold-line">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="truncate text-sm font-medium">{e.name}</span>
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">{whereItRuns(e.transport)}</span>
                       {catalog.installed[e.id] && (
@@ -643,7 +646,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{e.description}</div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1 coarse:gap-2">
+                  <div className="mz-fold-acts">
                     <button
                       onClick={() => setChosen(e)}
                       className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
@@ -938,6 +941,19 @@ function SecretRows({ label, value, onChange, name }: { label: string; value: st
   );
 }
 
+/** A stored server, or a new one's pasted fields, as the editor holds it. */
+function toForm(server: McpServerView | null, initial?: McpDraft) {
+  return {
+    name: server?.name ?? initial?.name ?? "",
+    transport: (server ? (server.transport === "stdio" ? "stdio" : "sse") : ALONE ? "sse" : initial?.transport ?? "stdio") as "stdio" | "sse",
+    command: server?.command ?? initial?.command ?? "",
+    url: server?.url ?? initial?.url ?? "",
+    env: server?.env ?? initial?.env ?? "",
+    headers: server?.headers ?? initial?.headers ?? "",
+    enabled: server?.enabled ?? true,
+  };
+}
+
 export function McpServerEditor({
   server,
   initial,
@@ -953,13 +969,14 @@ export function McpServerEditor({
   onDone: (serverId?: string) => void;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState(server?.name ?? initial?.name ?? "");
-  const [transport, setTransport] = useState<"stdio" | "sse">(server ? (server.transport === "stdio" ? "stdio" : "sse") : ALONE ? "sse" : initial?.transport ?? "stdio");
-  const [command, setCommand] = useState(server?.command ?? initial?.command ?? "");
-  const [url, setUrl] = useState(server?.url ?? initial?.url ?? "");
-  const [env, setEnv] = useState(server?.env ?? initial?.env ?? "");
-  const [headers, setHeaders] = useState(server?.headers ?? initial?.headers ?? "");
-  const [enabled, setEnabled] = useState(server?.enabled ?? true);
+  const [start] = useState(() => toForm(server, initial));
+  const [name, setName] = useState(start.name);
+  const [transport, setTransport] = useState(start.transport);
+  const [command, setCommand] = useState(start.command);
+  const [url, setUrl] = useState(start.url);
+  const [env, setEnv] = useState(start.env);
+  const [headers, setHeaders] = useState(start.headers);
+  const [enabled, setEnabled] = useState(start.enabled);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
@@ -978,7 +995,8 @@ export function McpServerEditor({
     return null;
   }
 
-  function payload() {
+  const form = () => ({ name, transport, command, url, env, headers, enabled });
+  function payload({ name, transport, command, url, env, headers, enabled } = form()) {
     return {
       id: server?.id,
       name: name.trim(),
@@ -990,6 +1008,15 @@ export function McpServerEditor({
       enabled,
     };
   }
+
+  // A change made elsewhere comes into the form, under what is typed and not saved yet (the next save would undo it).
+  const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>());
+  useEffect(() => {
+    const now = step.arrived(server && { ...toForm(server), id: server.id, updatedAt: server.updatedAt }, form);
+    if (!now) return;
+    setName(now.name); setTransport(now.transport); setCommand(now.command); setUrl(now.url);
+    setEnv(now.env); setHeaders(now.headers); setEnabled(now.enabled);
+  }, [server?.id, server?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function onCreate() {
     const problem = invalid();
@@ -1012,7 +1039,7 @@ export function McpServerEditor({
   useAutosave(server?.id, server?.id && !problem ? async () => {
     setSaving(true);
     try {
-      await api.upsertMcpServer(payload());
+      await step.save(server.id, form(), (f) => api.upsertMcpServer(payload(f)));
       await refreshMcpServers();
     } catch (e) {
       setError(String(e));
