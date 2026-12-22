@@ -2338,7 +2338,7 @@ mod section_tests {
         use crate::remote::share::{apply_guest_tools, GuestRef, GuestTurn};
         let pool = pool().await;
         let mut z = zone();
-        z.tools_enabled = r#"["read","web_search"]"#.into();
+        z.tools_enabled = r#"["file_system","web_search"]"#.into();
         let mut tools = build_tools_for_zone(&pool, "c-stopped", &z, &ToolContext::default()).await;
         let has = |t: &[Tool], n: &str| t.iter().any(|t| t.function.name == n);
         apply_guest_tools(&pool, "c-stopped", &z.tool_config, &mut tools).await;
