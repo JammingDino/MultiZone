@@ -3660,6 +3660,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
   findRef.current = find;
   cropRef.current = cropOn && selN === 1 && chosen()[0]?.t === "image";
   useEffect(() => refit.current(), [uiK]);
+  // The app grew or shrank with a board open (its window went to another screen): what is on the board does too, as when it is opened there.
+  const cardK = useApp((st) => Math.max(1, st.uiPx / 16)), hadK = useRef(cardK);
+  useLayoutEffect(() => {
+    const k = cardK / hadK.current, by = (v: View): View => ({ x: v.x * k, y: v.y * k, z: v.z * k });
+    hadK.current = cardK;
+    if (k === 1) return;
+    views.current = views.current.map((v) => v && by(v));
+    if (!presenting.current) view.current = by(view.current);
+    redraw();
+  }, [cardK, redraw]);
   const darkUi = useApp((st) => st.theme.mode) === "dark";
   const palette = tool === "highlighter" ? HIGHLIGHTER_COLOURS : darkUi ? COLOURS_DARK : COLOURS;
   const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
