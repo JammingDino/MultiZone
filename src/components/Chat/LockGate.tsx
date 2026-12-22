@@ -213,7 +213,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
   );
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Lock chat</ModalTitle>} size="dialog" className="w-[420px]">
+    <Modal onClose={onClose} header={<ModalTitle>Lock chat</ModalTitle>} size="dialog" className="w-[26.25rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}
@@ -275,7 +275,7 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
   }
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Remove lock</ModalTitle>} size="dialog" className="w-[380px]">
+    <Modal onClose={onClose} header={<ModalTitle>Remove lock</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
@@ -317,7 +317,7 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
   }
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Delete locked chat</ModalTitle>} size="dialog" className="w-[380px]">
+    <Modal onClose={onClose} header={<ModalTitle>Delete locked chat</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-xs text-[var(--color-text-muted)]">

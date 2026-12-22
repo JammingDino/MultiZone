@@ -214,7 +214,7 @@ export function InstalledZones({
                         actions.cancelRename();
                       }
                     }}
-                    className="min-w-0 flex-1 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 py-0.5 text-[13px] outline-none"
+                    className="min-w-0 flex-1 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 py-0.5 text-[0.8125rem] outline-none"
                   />
                 </div>
               );
@@ -261,7 +261,7 @@ export function InstalledZones({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1">
-                    <span className="truncate text-[13px] font-medium leading-tight">{z.name}</span>
+                    <span className="truncate text-[0.8125rem] font-medium leading-tight">{z.name}</span>
                     {z.isLeader && (
                       <Crown
                         size={11}
@@ -309,7 +309,7 @@ export function ZoneContextMenu({
       onClose={onClose}
       anchorRect={pointRect(x, y)}
       zIndex={70}
-      className="min-w-[160px] rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-2xl"
+      className="min-w-[10rem] rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-2xl"
     >
       <div>
         <MenuItem icon={<SettingsIcon size={13} />} label="Edit" onClick={onEdit} />
@@ -336,7 +336,7 @@ function MenuItem({
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[13px] hover:bg-[var(--color-panel-hover)] ${danger ? "text-[var(--color-danger-ink)]" : ""}`}
+      className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] ${danger ? "text-[var(--color-danger-ink)]" : ""}`}
     >
       {icon} {label}
     </button>

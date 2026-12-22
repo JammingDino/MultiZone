@@ -33,7 +33,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
         {name === "gmail_create_draft" && (
           <p className="mb-1 text-xs" data-testid="draft-subject"><span className="text-[var(--color-text-muted)]">Subject: </span>{str("subject")}{str("replyTo") && <span className="text-[var(--color-text-muted)]"> · a reply in the same thread</span>}</p>
         )}
-        <pre data-testid="outward-text" className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[12px] leading-relaxed text-[var(--color-text)]">{text}</pre>
+        <pre data-testid="outward-text" className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[0.75rem] leading-relaxed text-[var(--color-text)]">{text}</pre>
       </Frame>
     );
   }
@@ -47,7 +47,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
       const cwd = str("cwd") || str("working_dir");
       return (
         <Frame icon={Terminal} title={label(name)} subtitle={cwd || undefined}>
-          <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-[12px] leading-relaxed text-[var(--color-text)]">
+          <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed text-[var(--color-text)]">
             {cmd}
           </pre>
         </Frame>

@@ -15,6 +15,7 @@ import { getZoneIcon } from "@/lib/zoneIcons";
 import { usePersistentBool } from "@/lib/uiState";
 import { Markdown } from "@/components/Renderers/Markdown";
 import * as api from "@/lib/tauri";
+import { zoneById } from "@/lib/zoneById";
 
 /** Concatenated text of a stored message content JSON (array of content parts). */
 function contentText(json: string): string {
@@ -80,7 +81,7 @@ export function StackTrace({
   const [open, setOpen] = usePersistentBool(`stacktrace:${chatId}:${spawnedIds[0] ?? ""}`, false);
   const [nodes, setNodes] = useState<SubchatNode[] | null>(null);
   const [loading, setLoading] = useState(false);
-  const leaderZone = useApp((s) => s.zones.find((z) => z.id === leaderZoneId));
+  const leaderZone = useApp((s) => zoneById(s, leaderZoneId));
 
   // Lazily fetch the call tree the first time the block is opened.
   useEffect(() => {
@@ -181,7 +182,7 @@ function SubchatNodeRow({
   // Each subchat row remembers whether its transcript is open, keyed by the
   // globally-unique subchat id, so the view is restored next session.
   const [expanded, setExpanded] = usePersistentBool(`subchat:${node.id}`, false);
-  const zone = useApp((s) => s.zones.find((z) => z.id === node.zoneId));
+  const zone = useApp((s) => zoneById(s, node.zoneId));
   const ZoneIcon = getZoneIcon(zone?.icon);
   const color = zone?.accentColor ?? null;
   const children = childMap.get(node.id) ?? [];

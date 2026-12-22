@@ -104,7 +104,7 @@ export function ActivityRail({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         title={open ? "Hide the step-by-step trace" : "Show the step-by-step trace"}
-        className="group flex w-full items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2 text-left text-[13px] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
+        className="group flex w-full items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
         <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${tint}`}>{icon}</span>
         <span className={`min-w-0 flex-1 truncate font-medium ${active ? "text-[var(--color-text)]" : "text-[var(--color-text)]"}`}>

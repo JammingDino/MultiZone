@@ -519,7 +519,12 @@ pub async fn send(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &st
     // A sub-agent still working gets it as the user's mid-turn note does: at its
     // next step, or as a follow-up turn if it finishes first. Starting a second
     // turn would interleave two in one transcript.
-    if steer_if_running(&subchat_id, &message) {
+    let asks = crate::triggers::restart::asks_first(&ctx.db, chat_id).await;
+    if asks {
+        // Before it reads the message: a turn already at work keeps to the rule from here on.
+        crate::triggers::restart::ask_for_now(&ctx.db, &subchat_id).await?;
+    }
+    if steer_if_running(&subchat_id, &message, asks) {
         return Ok(json!({
             "status": "running",
             "subchat_id": subchat_id,
@@ -796,9 +801,9 @@ fn start_background(
     let sink = sink.clone();
     let chat_id = subchat_id.to_string();
     tokio::spawn(async move {
-        let mut parts = parts;
+        let (mut parts, mut ov) = (parts, agent_turn());
         loop {
-            let result = run_turn_owned(ctx.clone(), sink.clone(), chat_id.clone(), parts).await;
+            let result = run_turn_owned_as(ctx.clone(), sink.clone(), chat_id.clone(), parts, ov).await;
             let state = match result {
                 Ok(()) => RunState::Done,
                 Err(e) => {
@@ -809,9 +814,10 @@ fn start_background(
             let settled = settle(&chat_id, state, &tx);
             crate::commands::pending::sync_chat(&ctx.db, &chat_id).await;
             match settled {
-                Some((next, asked)) => {
+                Some((next, asked, asks_first)) => {
                     keep_reply(&ctx.db, &chat_id, asked).await;
                     parts = next;
+                    ov = TurnOverride { asks_first, ..agent_turn() };
                 }
                 None => break,
             }
@@ -825,12 +831,12 @@ fn start_background(
 /// Queue `message` for a background run still in flight, under the registry's
 /// lock so it cannot slip in after [`settle`] has looked. False when the
 /// sub-agent is not running.
-fn steer_if_running(subchat_id: &str, message: &str) -> bool {
+fn steer_if_running(subchat_id: &str, message: &str, asks: bool) -> bool {
     let mut map = pending().lock().unwrap();
     let Some(p) = map.get_mut(subchat_id).filter(|p| matches!(*p.state.borrow(), RunState::Running)) else {
         return false;
     };
-    p.lead_sent.push(crate::commands::pending::push(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer));
+    p.lead_sent.push(crate::commands::pending::push_as(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer, asks));
     true
 }
 
@@ -838,7 +844,7 @@ fn steer_if_running(subchat_id: &str, message: &str) -> bool {
 /// the next turn's input, with the texts of those a user (not the lead) sent;
 /// otherwise the run's end is published. A failed run drops what was queued,
 /// as a stopped chat does.
-fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<(Vec<InputPart>, Vec<String>)> {
+fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<(Vec<InputPart>, Vec<String>, bool)> {
     let map = pending().lock().unwrap();
     let left = crate::commands::pending::take_all(chat_id);
     if left.is_empty() || state != RunState::Done {
@@ -849,7 +855,7 @@ fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Optio
     }
     let lead = map.get(chat_id).map(|p| p.lead_sent.as_slice()).unwrap_or_default();
     let asked = left.iter().filter(|q| !lead.contains(&q.id)).map(|q| q.text.clone()).collect();
-    Some((crate::commands::pending::as_parts(&left), asked))
+    Some((crate::commands::pending::as_parts(&left), asked, crate::commands::pending::turn_of(&left).asks_first))
 }
 
 /// A follow-up turn is about to start in `chat_id`: when it is a background
@@ -1088,7 +1094,7 @@ fn truncate(s: &str, max: usize) -> String {
 /// no unambiguous match.
 async fn resolve_zone(db: &SqlitePool, query: &str) -> AppResult<Option<(String, String)>> {
     let matches: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, name FROM zones WHERE id = ?1 OR lower(name) = lower(?1)",
+        "SELECT id, name FROM zones WHERE id = ?1 OR (chat_id IS NULL AND lower(name) = lower(?1))",
     )
     .bind(query)
     .fetch_all(db)
@@ -1479,13 +1485,13 @@ mod tests {
     #[test]
     fn a_message_to_a_running_sub_agent_reaches_it() {
         let tx = register("steer-running");
-        assert!(steer_if_running("steer-running", "also sum them"));
+        assert!(steer_if_running("steer-running", "also sum them", false));
         let queued = crate::commands::pending::take_steers("steer-running");
         assert_eq!(queued.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["also sum them"]);
         // Not running: nothing is queued, and the caller starts a turn as before.
         tx.send(RunState::Done).unwrap();
-        assert!(!steer_if_running("steer-running", "late"));
-        assert!(!steer_if_running("steer-unknown", "x"));
+        assert!(!steer_if_running("steer-running", "late", false));
+        assert!(!steer_if_running("steer-unknown", "x", false));
         assert!(crate::commands::pending::take_all("steer-running").is_empty());
         assert!(crate::commands::pending::take_all("steer-unknown").is_empty());
     }
@@ -1495,16 +1501,17 @@ mod tests {
     #[test]
     fn a_late_message_keeps_the_run_going() {
         let tx = register("steer-late");
-        assert!(steer_if_running("steer-late", "one more thing"));
-        let (next, asked) = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
+        assert!(steer_if_running("steer-late", "one more thing", true));
+        let (next, asked, asks_first) = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
         assert!(matches!(&next[0], InputPart::Text { text } if text == "one more thing"));
         assert!(asked.is_empty(), "the lead's own message is not the user's");
+        assert!(asks_first, "sent by a lead on Run once's work: the turn it starts asks first too");
         assert!(is_running("steer-late"));
         assert!(settle("steer-late", RunState::Done, &tx).is_none());
         assert!(!is_running("steer-late"));
         // A failed run drops what was queued.
         let tx = register("steer-failed");
-        assert!(steer_if_running("steer-failed", "x"));
+        assert!(steer_if_running("steer-failed", "x", false));
         assert!(settle("steer-failed", RunState::Failed("boom".into()), &tx).is_none());
         assert!(crate::commands::pending::take_all("steer-failed").is_empty());
     }
@@ -1516,8 +1523,8 @@ mod tests {
     fn a_users_follow_up_keeps_the_reply_to_the_task() {
         let tx = register("user-late");
         crate::commands::pending::push("user-late", None, "mind the tabs".into(), vec![], crate::commands::pending::Mode::Next);
-        assert!(steer_if_running("user-late", "and b.txt"));
-        let (_, asked) = settle("user-late", RunState::Done, &tx).expect("a follow-up turn");
+        assert!(steer_if_running("user-late", "and b.txt", false));
+        let (_, asked, _) = settle("user-late", RunState::Done, &tx).expect("a follow-up turn");
         assert_eq!(asked, ["mind the tabs"]);
 
         assert_eq!(with_earlier(&[], "done".into()), "done");

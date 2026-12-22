@@ -110,7 +110,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
           </div>
           <ul>
             {granted.map((g) => (
-              <li key={g.path} className="flex h-[22px] coarse:h-11 items-center gap-1 px-2.5 hover:bg-[var(--color-panel-hover)]">
+              <li key={g.path} className="flex h-[1.375rem] coarse:h-11 items-center gap-1 px-2.5 hover:bg-[var(--color-panel-hover)]">
                 <button
                   className={`flex min-w-0 flex-1 items-center gap-1 text-left ${g.exists ? "" : "opacity-50"}`}
                   title={`${g.path}${g.inherited ? "\nGranted on the chat this one belongs to" : ""}`}
@@ -313,7 +313,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
         <button
           onClick={() => setOpen((v) => !v)}
           onContextMenu={onContextMenu}
-          className={`relative flex h-[22px] coarse:h-11 w-full items-center gap-1 pr-2 text-left hover:bg-[var(--color-panel-hover)] ${hidden ? "opacity-60" : ""}`}
+          className={`relative flex h-[1.375rem] coarse:h-11 w-full items-center gap-1 pr-2 text-left hover:bg-[var(--color-panel-hover)] ${hidden ? "opacity-60" : ""}`}
           style={indent}
         >
           <Guides depth={depth} />
@@ -346,7 +346,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
         onContextMenu={onContextMenu}
         title={`${entry.path}
 Middle-click to open in a background tab`}
-        className={`group relative flex h-[22px] coarse:h-11 w-full items-center gap-1 pr-2 text-left ${
+        className={`group relative flex h-[1.375rem] coarse:h-11 w-full items-center gap-1 pr-2 text-left ${
           selected
             ? "bg-[var(--color-accent)]/15 text-[var(--color-text)]"
             : "hover:bg-[var(--color-panel-hover)]"
@@ -392,7 +392,7 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
   const item = "flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-11 text-left text-sm hover:bg-[var(--color-panel-hover)]";
   return (
     <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
-      className="min-w-[200px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
+      className="min-w-[12.5rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
       <div role="menu">
         <button role="menuitem" className={item} onClick={act(() => navigator.clipboard.writeText(path), "Couldn't copy the path")}>
           <Copy size={14} /> Copy path

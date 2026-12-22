@@ -10,7 +10,7 @@ export function ErrorToasts() {
   const items = useReported((s) => s.items);
   if (items.length === 0) return null;
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2">
+    <div className="pointer-events-none fixed bottom-4 right-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2">
       {items.map((item) => <Toast key={item.id} item={item} />)}
     </div>
   );

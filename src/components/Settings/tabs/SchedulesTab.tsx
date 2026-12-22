@@ -143,7 +143,7 @@ export function SchedulesTab() {
           </Field>
           <Field label="Prompt">
             <textarea
-              className={`${INPUT} min-h-[90px]`}
+              className={`${INPUT} min-h-[5.625rem]`}
               value={draft.prompt}
               onChange={(e) => set({ prompt: e.target.value })}
               placeholder="Check my inbox for anything that needs a reply today and summarise it."

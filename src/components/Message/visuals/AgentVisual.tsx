@@ -154,7 +154,7 @@ function AgentCard({
       )}
 
       {body && (
-        <div className="max-h-[220px] overflow-auto px-2 py-1.5">
+        <div className="max-h-[13.75rem] overflow-auto px-2 py-1.5">
           <div className="mb-0.5 text-2xs text-[var(--color-text-muted)]">
             {failed ? "Error" : "Reply"}
           </div>

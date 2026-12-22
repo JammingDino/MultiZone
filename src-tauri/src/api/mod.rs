@@ -234,8 +234,7 @@ pub(crate) async fn call_in_process(
     // from the user's own script holding the same kind of token.
     request.extensions_mut().insert(FromAgent);
 
-    let response = build_router(state)
-        .oneshot(request)
+    let response = crate::chat_lock::as_agent(build_router(state).oneshot(request))
         .await
         .map_err(|e| AppError::Other(format!("api call failed: {e}")))?;
     let status = response.status().as_u16();
@@ -347,6 +346,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/zones", get(list_zones).post(h::upsert_zone))
         .route("/api/thinking-profile", get(h::thinking_profile))
         .route("/api/zones/:id", axum::routing::delete(h::delete_zone))
+        .route("/api/zones/:id/keep", post(h::keep_zone))
         .route("/api/zone-fallbacks", get(h::list_zone_fallbacks))
         .route("/api/zones/:id/sandbox-allow", post(h::zone_sandbox_allow))
         .route("/api/zones/:id/probe", post(h::probe_zone))
@@ -483,6 +483,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/trigger-runs", get(h::list_trigger_runs))
         .route("/api/trigger-runs/:id/answer", post(h::answer_trigger_approval))
         .route("/api/trigger-runs/:id/retry", post(h::retry_trigger_run))
+        .route("/api/trigger-runs/:id/stop", post(h::stop_trigger_run))
         .route("/api/google", get(h::google_status))
         .route("/api/google/connect", post(h::google_connect))
         .route("/api/google/disconnect", post(h::google_disconnect))
@@ -548,6 +549,7 @@ fn build_router(state: ApiState) -> Router {
             get(list_perspectives).post(add_perspective).delete(remove_perspective),
         )
         .route("/api/chats/:id/perspective-mode", post(h::set_perspective_mode))
+        .route("/api/chats/:id/models", post(h::set_chat_models))
         .route("/api/chats/:id/subagents", get(h::list_subagents).post(h::set_subagents))
         .route("/api/chats/:id/subchats", get(h::subchat_tree))
         .route("/api/chats/:id/branch", post(h::branch_chat))
@@ -1092,14 +1094,9 @@ async fn health(State(st): State<ApiState>, req: axum::extract::Request) -> impl
     }))
 }
 
-use crate::db::models::ZONE_COLS;
-
-async fn list_zones(State(st): State<ApiState>) -> ApiResult<Json<Vec<Zone>>> {
-    let rows = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones ORDER BY name"))
-        .fetch_all(&st.db)
-        .await
-        .map_err(AppError::from)?;
-    Ok(Json(rows))
+async fn list_zones(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Json<Vec<Zone>>> {
+    let all = q.get("all").is_some_and(|v| v == "true" || v == "1");
+    Ok(Json(crate::commands::zones::zones_in(&st.db, all).await?))
 }
 
 async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project>>> {
@@ -1421,6 +1418,8 @@ async fn send_message(
         // A caller blocked on `?wait=true` is a script, not someone at the window.
         unattended: q.wait,
         sandbox: body.sandbox,
+        // Sent for a zone: not the user's own message.
+        not_yours: body.sender_zone_id.is_some(),
         ..TurnOverride::default()
     };
     let board = match &body.board {
@@ -1647,6 +1646,10 @@ async fn regenerate(
         return waited(&st, &chat_id, start, None).await;
     }
 
+    // Refused here with words; the stream below would only end at once.
+    if st.active_streams.read().await.contains_key(&chat_id) {
+        return Err(AppError::Conflict(crate::commands::messages::BUSY.into()).into());
+    }
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let sink = StreamSink::api(st.app.clone(), tx);
     tokio::spawn(crate::chat_lock::carry(async move {

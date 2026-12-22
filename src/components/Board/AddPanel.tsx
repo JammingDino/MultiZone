@@ -116,8 +116,8 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
   return (
     <div ref={ref} role="dialog" aria-label="Add to the board" data-board-add={mode} tabIndex={-1} onKeyDown={keys} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => { if (e.target !== qRef.current) e.preventDefault(); }}
       style={style}
-      className={`pointer-events-auto flex select-none flex-col bg-[var(--color-panel)] text-xs outline-none ${mode === "side" ? "w-[17rem] shrink-0 border-l border-[var(--color-border)]"
-        : `mz-ink mz-ink-pop absolute z-40 ${pop ? "inset-x-2 mx-auto max-w-[34rem] rounded-2xl" : "inset-x-0 bottom-0 rounded-t-2xl"}`}`}>
+      className={`pointer-events-auto flex select-none flex-col bg-[var(--color-panel)] text-xs outline-none ${mode === "side" ? "mz-own-scale w-[272px] shrink-0 border-l border-[var(--color-border)]"
+        : `mz-ink mz-ink-pop absolute z-40 ${pop ? "inset-x-2 mx-auto max-w-[544px] rounded-2xl" : "inset-x-0 bottom-0 rounded-t-2xl"}`}`}>
       <div className="flex items-center gap-1 px-2 pt-2">
         {open && <button type="button" aria-label="Back to everything" title="Back to everything" onClick={() => enter(null)} className={iconBtn}><ChevronLeft size={16} /></button>}
         <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-[var(--color-panel-hover)] px-2 py-1.5 coarse:h-11 coarse:py-0"><Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
@@ -129,7 +129,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
         {found.groups.map((g) => (
           <section key={g.title} className="mb-2 last:mb-0">
             <h3 className="px-1 pb-1 text-2xs coarse:text-xs font-medium text-[var(--color-text-muted)]">{g.title}</h3>
-            <div className={pop ? "grid grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))] gap-1.5" : mode === "sheet" ? "grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-x-1.5" : "flex flex-col gap-0.5"}>{g.cards.map(card)}</div>
+            <div className={pop ? "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-1.5" : mode === "sheet" ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-1.5" : "flex flex-col gap-0.5"}>{g.cards.map(card)}</div>
           </section>
         ))}
         {shown.length > 0 && (
@@ -142,7 +142,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
         {nothing && <p className="px-2 py-6 text-center text-[var(--color-text-muted)]">{q.trim() ? `Nothing called "${q.trim()}"` : open?.pick!.none}</p>}
         {open?.pick!.note && <p className="px-2 pt-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{open.pick!.note}</p>}
       </div>
-      {!pop && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]"><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></p>}
+      {!pop && sizeOf && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]"><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></p>}
       {drag && createPortal( // what is in the hand: its name, and over the board the outline of where it lands, at its size there
         <div ref={(el) => { if (el) follow.current(); }} className="pointer-events-none">
           {drag.size && <div className="fixed z-[90] overflow-hidden" style={drag.clip}><span ref={outline} style={{ width: drag.size.w, height: drag.size.h, visibility: "hidden" }} className="absolute left-0 top-0 rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" /></div>}

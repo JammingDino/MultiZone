@@ -90,7 +90,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
         <span aria-hidden className="pointer-events-none absolute rounded-full bg-[color-mix(in_srgb,var(--color-text)_5%,transparent)]" style={{ inset: R.d / 2 - R.hub - 4 }} />
         {tiles.map((it, i) => (
           <button key={it.label} type="button" role="menuitem" disabled={it.off} title={it.hint} onClick={() => go(it)} style={onRing(R.d, (i * 360) / tiles.length, R.tools)}
-            className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-0.5 rounded-full disabled:opacity-40 ${big ? "h-14 w-[3.75rem]" : "h-[3.25rem] w-14"} ${it.danger ? "text-[var(--color-danger-ink,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-text)_9%,transparent)] font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}>
+            className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-0.5 rounded-full disabled:opacity-40 ${big ? "h-14 w-[60px]" : "h-[52px] w-14"} ${it.danger ? "text-[var(--color-danger-ink,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-text)_9%,transparent)] font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}>
             {it.Icon && <it.Icon size={19} strokeWidth={1.75} />}<span className="text-2xs leading-tight">{it.label}</span>
           </button>
         ))}
@@ -108,7 +108,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
       onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}
       tabIndex={-1}
       onKeyDown={keys}
-      className={`mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex select-none ${big ? "w-[18rem] [&_button]:min-h-11" : "w-[15.5rem]"} outline-none max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-2xl bg-[var(--color-panel)] p-1.5 text-xs`}>
+      className={`mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex select-none ${big ? "w-[288px] [&_button]:min-h-11" : "w-[248px]"} outline-none max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-2xl bg-[var(--color-panel)] p-1.5 text-xs`}>
       {sub && <button type="button" onClick={back} className={`${itemCls} font-medium`}>← {path[path.length - 2]?.label ?? model.title}</button>}
       {sections.map((s, n) => {
         if (s.k === "title") return <p key={n} className="px-2 pt-1 text-2xs text-[var(--color-text-muted)]">{s.text}</p>;

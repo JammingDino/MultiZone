@@ -6,6 +6,7 @@ import {
   Users,
 } from "lucide-react";
 import { useApp } from "@/store/app";
+import { useZoneById } from "@/lib/zoneById";
 import * as api from "@/lib/tauri";
 import type { LibraryEntry, Provider, Zone } from "@/lib/types";
 import { ALL_TOOLS } from "@/lib/types";
@@ -67,7 +68,7 @@ function driftsFromLibrary(entry: LibraryEntry, zone: Zone): boolean {
  */
 export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.ReactNode }) {
   const closeSettings = useApp((s) => s.closeSettings);
-  const zones = useApp((s) => s.zones);
+  const zones = useApp((s) => s.zones), zoneOf = useZoneById();
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
   const pageSize = useApp((s) => s.appSettings.zoneLibraryPageSize) || 6;
@@ -182,7 +183,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   const pageAvailable = available.slice(start, start + pageSize);
 
   const selected = entries.find((e) => e.id === selectedId) ?? null;
-  const editorZone = editorZoneId ? zones.find((z) => z.id === editorZoneId) ?? null : null;
+  const editorZone = zoneOf(editorZoneId) ?? null;
 
   function openEditor(zoneId: string | null) {
     setEditorZoneId(zoneId);
@@ -212,11 +213,11 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   // Deleting the zone whose editor is open leaves the editor pointed at
   // nothing, whichever route the delete came in by — fall back to the library.
   useEffect(() => {
-    if (view === "editor" && editorZoneId && !zones.some((z) => z.id === editorZoneId)) {
+    if (view === "editor" && editorZoneId && !editorZone) {
       setEditorZoneId(null);
       setView("library");
     }
-  }, [view, editorZoneId, zones]);
+  }, [view, editorZoneId, editorZone]);
 
   async function onInstall(e: LibraryEntry) {
     if (!quickProvider || busy) return;
@@ -506,7 +507,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
         />
 
         {toast && (
-          <div className="absolute bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg bg-[var(--color-text)] px-4 py-2 text-[12.5px] font-medium text-[var(--color-bg)] shadow-xl">
+          <div className="absolute bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg bg-[var(--color-text)] px-4 py-2 text-[0.78125rem] font-medium text-[var(--color-bg)] shadow-xl">
             {toastOk ? <Check size={14} className="text-green-400" /> : <AlertTriangle size={14} className="text-amber-400" />}
             {toast}
           </div>
@@ -574,12 +575,12 @@ function LibraryView(props: {
               ref={saveRef}
               onClick={p.onToggleSave}
               disabled={p.zones.length === 0}
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-medium transition hover:bg-[var(--color-panel-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium transition hover:bg-[var(--color-panel-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Bookmark size={13} /> Save a zone…
             </button>
             {/* A Popover, not an absolute box: on a phone the box hung off the screen's edge. */}
-            <Popover open={p.savePicker} onClose={p.onToggleSave} anchorRef={saveRef} align="end" className="min-w-[210px] rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-xl">
+            <Popover open={p.savePicker} onClose={p.onToggleSave} anchorRef={saveRef} align="end" className="min-w-[13.125rem] rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-xl">
               <>
                   {p.zones.map((z) => {
                     const Icon = getZoneIcon(z.icon);
@@ -599,7 +600,7 @@ function LibraryView(props: {
           <button
             onClick={() => openPacks()}
             title="Share or install packs: zones, skills, servers and boards"
-            className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-medium transition hover:bg-[var(--color-panel-hover)]"
+            className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium transition hover:bg-[var(--color-panel-hover)]"
           >
             <Package size={13} /> Packs
           </button>
@@ -608,17 +609,17 @@ function LibraryView(props: {
             <button
               ref={addRef}
               onClick={p.onToggleAdd}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-semibold transition ${
+              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[0.78125rem] font-semibold transition ${
                 p.addOpen ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
               }`}
             >
               <Download size={13} /> Add zones <ChevronDown size={12} />
             </button>
-            <Popover open={p.addOpen} onClose={p.onCloseAdd} anchorRef={addRef} align="end" className="w-[340px] rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-2xl">
+            <Popover open={p.addOpen} onClose={p.onCloseAdd} anchorRef={addRef} align="end" className="w-[21.25rem] rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-2xl">
               <>
                 <div>
                   <div className="mb-3 flex items-center justify-between">
-                    <span className="text-[13px] font-semibold">Add a zone to your library</span>
+                    <span className="text-[0.8125rem] font-semibold">Add a zone to your library</span>
                     <button type="button" aria-label="Close" title="Close" onClick={p.onCloseAdd} className={`rounded p-1 ${CHROME_QUIET}`}><X size={13} /></button>
                   </div>
                   <div
@@ -634,8 +635,8 @@ function LibraryView(props: {
                     }`}
                   >
                     <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><Upload size={17} /></span>
-                    <span className="text-[12.5px] font-medium">Drop a zone <span className="font-mono text-2xs text-[var(--color-text-muted)]">.json</span> here</span>
-                    <span className="text-[11.5px] text-[var(--color-text-muted)]">or <span className="font-medium text-[var(--color-accent)]">browse files</span></span>
+                    <span className="text-[0.78125rem] font-medium">Drop a zone <span className="font-mono text-2xs text-[var(--color-text-muted)]">.json</span> here</span>
+                    <span className="text-[0.71875rem] text-[var(--color-text-muted)]">or <span className="font-medium text-[var(--color-accent)]">browse files</span></span>
                   </div>
                   <div className="my-3 flex items-center gap-2.5">
                     <div className="h-px flex-1 bg-[var(--color-border)]" />
@@ -648,9 +649,9 @@ function LibraryView(props: {
                       onChange={(e) => p.onUrlInput(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter") p.onAddUrl(); }}
                       placeholder="https://…/zone.json"
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-[12.5px] outline-none focus:border-[var(--color-accent)]"
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-[0.78125rem] outline-none focus:border-[var(--color-accent)]"
                     />
-                    <button onClick={p.onAddUrl} className={`flex h-9 items-center rounded-lg px-4 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}>Add</button>
+                    <button onClick={p.onAddUrl} className={`flex h-9 items-center rounded-lg px-4 text-[0.78125rem] font-semibold ${PRIMARY_ACTION}`}>Add</button>
                   </div>
                 </div>
               </>
@@ -683,7 +684,7 @@ function LibraryView(props: {
 
         <SectionLabel>Curated</SectionLabel>
         {p.pageAvailable.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[12.5px] text-[var(--color-text-muted)]">
+          <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[0.78125rem] text-[var(--color-text-muted)]">
             No curated zones.
           </div>
         ) : (
@@ -699,7 +700,7 @@ function LibraryView(props: {
 
         <div className="mt-6"><SectionLabel>Saved by you</SectionLabel></div>
         {p.yours.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[12.5px] text-[var(--color-text-muted)]">
+          <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[0.78125rem] text-[var(--color-text-muted)]">
             Nothing saved yet.
           </div>
         ) : (
@@ -722,14 +723,14 @@ function LibraryView(props: {
 
       {/* pagination */}
       <div className="flex h-12 short:h-9 flex-shrink-0 items-center justify-between border-t border-[var(--color-border)] px-6">
-        <div className="text-[11.5px] text-[var(--color-text-muted)]">{p.rangeLabel}</div>
+        <div className="text-[0.71875rem] text-[var(--color-text-muted)]">{p.rangeLabel}</div>
         <div className="flex items-center gap-1.5">
           <PageBtn label="Previous page" disabled={p.page === 0} onClick={p.onPrev}><ChevronLeft size={15} /></PageBtn>
           {Array.from({ length: p.totalPages }, (_, i) => (
             <button
               key={i}
               onClick={() => p.onPage(i)}
-              className={`flex h-7 min-w-[28px] items-center justify-center rounded-md px-2 text-[12.5px] font-semibold transition ${
+              className={`flex h-7 min-w-[1.75rem] items-center justify-center rounded-md px-2 text-[0.78125rem] font-semibold transition ${
                 i === p.page ? "bg-[var(--color-text)] text-[var(--color-bg)]" : "border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
               }`}
             >
@@ -792,24 +793,24 @@ function TeamCard({
         </span>
         <div className="min-w-0 flex-1 basis-48">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="mz-zone-ink truncate text-[14px] font-semibold tracking-tight" style={nameInk(accent)}>{team.name}</span>
+            <span className="mz-zone-ink truncate text-[0.875rem] font-semibold tracking-tight" style={nameInk(accent)}>{team.name}</span>
             <span className="flex-shrink-0 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-2xs text-[var(--color-text-muted)]">
               {total} zones · {installedCount} installed
             </span>
           </div>
-          <div className="mt-1 text-[12px] leading-snug text-[var(--color-text-muted)]">
+          <div className="mt-1 text-[0.75rem] leading-snug text-[var(--color-text-muted)]">
             {leader?.description || "A leader zone plus the specialists it delegates to."}
           </div>
         </div>
         {complete ? (
-          <span className="flex h-9 flex-shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-semibold text-green-500">
+          <span className="flex h-9 flex-shrink-0 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-semibold text-green-500">
             <Check size={14} /> Team installed
           </span>
         ) : (
           <button
             onClick={onInstallTeam}
             disabled={!canInstall || busy}
-            className={`flex h-9 flex-shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}
+            className={`flex h-9 flex-shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-[0.78125rem] font-semibold ${PRIMARY_ACTION}`}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
             Install team ({total - installedCount})
@@ -834,7 +835,7 @@ function TeamCard({
                 <Icon size={10} color="white" />
               </span>
               {m.isLeader && <Crown size={10} className="text-amber-500" />}
-              <span className="max-w-[190px] truncate">{m.name}</span>
+              <span className="max-w-[11.875rem] truncate">{m.name}</span>
               <span className="font-mono text-2xs text-[var(--color-text-muted)]">{m.temperature === null ? "—" : m.temperature.toFixed(1)}</span>
               {on && <Check size={10} className="text-green-500" />}
             </button>
@@ -870,7 +871,7 @@ function ZoneCard({
     <div
       onClick={onOpen}
       onContextMenu={onContextMenu}
-      className={`relative flex cursor-pointer flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-4 transition hover:-translate-y-0.5 hover:border-[var(--color-accent)]/50 hover:shadow-lg ${compact ? "min-h-[188px]" : "min-h-[230px]"}`}
+      className={`relative flex cursor-pointer flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-4 transition hover:-translate-y-0.5 hover:border-[var(--color-accent)]/50 hover:shadow-lg ${compact ? "min-h-[11.75rem]" : "min-h-[14.375rem]"}`}
     >
       {installed && (
         updateAvailable ? (
@@ -894,8 +895,8 @@ function ZoneCard({
         <Icon size={21} color="white" />
       </span>
       {/* The name is the card's keyboard way in (0.21); the card is a click target only. */}
-      <button type="button" onClick={(e) => stop(e, onOpen)} className="mz-zone-ink mb-1 self-start text-left text-[14px] font-semibold tracking-tight" style={nameInk(accent)}>{entry.name}</button>
-      <div className="text-[12px] leading-snug text-[var(--color-text-muted)]" style={{ display: "-webkit-box", WebkitLineClamp: compact ? 2 : 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+      <button type="button" onClick={(e) => stop(e, onOpen)} className="mz-zone-ink mb-1 self-start text-left text-[0.875rem] font-semibold tracking-tight" style={nameInk(accent)}>{entry.name}</button>
+      <div className="text-[0.75rem] leading-snug text-[var(--color-text-muted)]" style={{ display: "-webkit-box", WebkitLineClamp: compact ? 2 : 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
         {entry.description || (entry.systemPrompt ?? "").replace(/\s+/g, " ").trim() || "No description."}
       </div>
 
@@ -910,14 +911,14 @@ function ZoneCard({
 
       <div className="flex-1" />
       {installed ? (
-        <button onClick={(e) => stop(e, onConfigure)} className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] text-[12.5px] font-semibold transition hover:bg-[var(--color-panel-hover)]">
+        <button onClick={(e) => stop(e, onConfigure)} className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border)] text-[0.78125rem] font-semibold transition hover:bg-[var(--color-panel-hover)]">
           <SettingsIcon size={14} /> Configure
         </button>
       ) : (
         <button
           onClick={(e) => stop(e, onInstall)}
           disabled={!canInstall || busy}
-          className={`mt-3 flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold border border-[var(--color-border)] transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10 disabled:cursor-not-allowed disabled:opacity-50`}
+          className={`mt-3 flex h-9 items-center justify-center gap-1.5 rounded-lg text-[0.78125rem] font-semibold border border-[var(--color-border)] transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10 disabled:cursor-not-allowed disabled:opacity-50`}
         >
           <Download size={14} /> Install
         </button>
@@ -942,16 +943,16 @@ function EditorView({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--color-border)] px-6 py-3">
-        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
+        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.78125rem] font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
           <ChevronLeft size={15} /> Library
         </button>
         <div className="flex items-center gap-2.5">
-          <span className="text-[13px] font-semibold">{zone ? "Edit zone" : "New zone"}</span>
+          <span className="text-[0.8125rem] font-semibold">{zone ? "Edit zone" : "New zone"}</span>
           {zone && (
             <button
               onClick={onToggleDefault}
               title={isDefault ? "This is the default zone for new chats" : "Make this the default zone for new chats"}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition ${
+              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[0.75rem] font-medium transition ${
                 isDefault ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
               }`}
             >
@@ -991,12 +992,12 @@ function DetailView({
   return (
     <>
       <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--color-border)] px-6 py-3">
-        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
+        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.78125rem] font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
           <ChevronLeft size={15} /> Library
         </button>
         <div className="flex items-center gap-2">
           {!entry.curated && (
-            <button onClick={onDelete} disabled={busy} className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-medium text-[var(--color-text-muted)] transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
+            <button onClick={onDelete} disabled={busy} className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium text-[var(--color-text-muted)] transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               <Trash2 size={13} /> Remove
             </button>
           )}
@@ -1005,17 +1006,17 @@ function DetailView({
               onClick={onUpdate}
               disabled={busy}
               title="Re-apply the shipped setup (keeps name, provider and model)"
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-[12.5px] font-semibold text-amber-500 transition hover:bg-amber-500/10 disabled:opacity-50"
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-[0.78125rem] font-semibold text-amber-500 transition hover:bg-amber-500/10 disabled:opacity-50"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Update from library
             </button>
           )}
           {installed ? (
-            <button onClick={onUninstall} disabled={busy} className="group flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 text-[12.5px] font-semibold text-green-500 transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
+            <button onClick={onUninstall} disabled={busy} className="group flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 text-[0.78125rem] font-semibold text-green-500 transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               <Check size={14} /> <span className="group-hover:hidden">Installed</span><span className="hidden group-hover:inline">Uninstall</span>
             </button>
           ) : (
-            <button onClick={onInstall} disabled={!canInstall || busy} className={`flex h-8 items-center gap-1.5 rounded-lg px-4 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}>
+            <button onClick={onInstall} disabled={!canInstall || busy} className={`flex h-8 items-center gap-1.5 rounded-lg px-4 text-[0.78125rem] font-semibold ${PRIMARY_ACTION}`}>
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Install zone
             </button>
           )}
@@ -1028,19 +1029,19 @@ function DetailView({
             <Icon size={28} color="white" />
           </span>
           <div className="min-w-0 pt-0.5">
-            <div className="text-[21px] font-bold tracking-tight">{entry.name}</div>
-            {meta && <div className="mt-1 text-[12.5px] text-[var(--color-text-muted)]">{meta}</div>}
+            <div className="text-[1.3125rem] font-bold tracking-tight">{entry.name}</div>
+            {meta && <div className="mt-1 text-[0.78125rem] text-[var(--color-text-muted)]">{meta}</div>}
           </div>
         </div>
 
-        <div className="max-w-[640px] text-[14px] leading-relaxed text-[var(--color-text)]">{entry.description || "—"}</div>
+        <div className="max-w-[40rem] text-[0.875rem] leading-relaxed text-[var(--color-text)]">{entry.description || "—"}</div>
 
         {tools.length > 0 && (
           <>
             <DetailLabel>Tools</DetailLabel>
             <div className="flex flex-wrap gap-2">
               {tools.map((t) => (
-                <span key={t} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/50 px-2.5 py-1 text-[12px]">
+                <span key={t} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/50 px-2.5 py-1 text-[0.75rem]">
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: accent }} />
                   {toolLabel(t)}
                 </span>
@@ -1053,7 +1054,7 @@ function DetailView({
           <>
             <DetailLabel>Instructions</DetailLabel>
             <div className="relative max-h-40 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/50 p-4">
-              <pre className="whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-[var(--color-text-muted)]">{entry.systemPrompt}</pre>
+              <pre className="whitespace-pre-wrap font-mono text-[0.75rem] leading-relaxed text-[var(--color-text-muted)]">{entry.systemPrompt}</pre>
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-[var(--color-panel)]" />
             </div>
           </>
@@ -1062,11 +1063,11 @@ function DetailView({
         {entry.examples.length > 0 && (
           <>
             <DetailLabel>Example prompts</DetailLabel>
-            <div className="flex max-w-[640px] flex-col gap-2">
+            <div className="flex max-w-[40rem] flex-col gap-2">
               {entry.examples.map((ex, i) => (
                 <div key={i} className="flex items-start gap-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-3 py-2.5">
                   <MessageSquare size={15} className="mt-0.5 flex-shrink-0 text-[var(--color-text-muted)]" />
-                  <span className="text-[13px] leading-snug">{ex}</span>
+                  <span className="text-[0.8125rem] leading-snug">{ex}</span>
                 </div>
               ))}
             </div>
@@ -1094,7 +1095,7 @@ function MetaCell({ label, value, mono }: { label: string; value: string; mono?:
   return (
     <div>
       <div className="text-2xs font-semibold text-[var(--color-text-muted)]">{label}</div>
-      <div className={`mt-1 text-[12.5px] ${mono ? "font-mono" : ""}`}>{value}</div>
+      <div className={`mt-1 text-[0.78125rem] ${mono ? "font-mono" : ""}`}>{value}</div>
     </div>
   );
 }

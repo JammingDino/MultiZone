@@ -81,6 +81,8 @@ pub struct TurnState {
     pub limit_resume: Option<crate::limit_resume::LimitResume>,
     /// The provider an unattended run is queued behind, for a window opened after the wait began (the `queued` stream event is gone by then).
     pub queued_for: Option<String>,
+    /// It asks before anything with an effect, whatever its zone allows (Run once): "always", or "now", until the user's next message.
+    pub asks_first: Option<&'static str>,
 }
 
 /// Has this turn written its ending?
@@ -314,7 +316,8 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
             _ => None,
         }
     };
-    TurnState { running, interrupted, failed, runaway, limit_resume, queued_for }
+    let asks_first = crate::triggers::restart::asks_how(&ctx.db, chat_id).await;
+    TurnState { running, interrupted, failed, runaway, limit_resume, queued_for, asks_first }
 }
 
 /// The provider named by the chat's latest queue event, when it is still waiting (`queued` with no `queue_done` after it).

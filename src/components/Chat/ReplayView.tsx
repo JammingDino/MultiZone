@@ -428,7 +428,7 @@ function Block({ text, prose }: { text: string; prose?: boolean }) {
   return (
     <pre
       className={`whitespace-pre-wrap break-words rounded border border-[var(--color-border)] bg-[var(--color-bg)]/50 p-2 ${
-        prose ? "font-sans text-[12px] leading-relaxed text-[var(--color-text)]" : "text-2xs text-[var(--color-text-muted)]"
+        prose ? "font-sans text-[0.75rem] leading-relaxed text-[var(--color-text)]" : "text-2xs text-[var(--color-text-muted)]"
       }`}
     >
       {clamp(text)}
@@ -628,6 +628,7 @@ function kindLabel(kind: string): string {
     instructions: "directory rules",
     checks_passed: "checks passed",
     checks_failed: "checks failed",
+    checks_held: "checks not run",
     tool_repair: "repaired call",
     tool_invalid: "bad call",
     nudge: "nudge",

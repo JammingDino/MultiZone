@@ -49,7 +49,7 @@ export function PickList({
           <button onClick={() => onAll(false)} className="text-[var(--color-accent)] hover:underline">None</button>
         </div>
       </div>
-      <div className="flex max-h-[120px] flex-col gap-0.5 overflow-y-auto">
+      <div className="flex max-h-[7.5rem] flex-col gap-0.5 overflow-y-auto">
         {rows.map((r) => (
           <label key={r.id} className="flex cursor-pointer items-center gap-2 text-xs">
             <input type="checkbox" checked={isOn(r.id)} onChange={() => onToggle(r.id)} />
@@ -400,5 +400,5 @@ export function SliderRow({
 
 /** Above "Save as new", when what the form edits was deleted while it was open (`useEditForm`). */
 export function GoneNote({ show, also }: { show: boolean; also?: string }) {
-  return show && <p role="alert" className="my-2 text-xs text-amber-600 dark:text-amber-400">This was deleted while the form was open. What you typed is kept. Save as new makes a new one.{also && ` ${also}`}</p>;
+  return show && <p role="alert" className="my-2 text-xs text-amber-600 dark:text-amber-400">This was deleted while it was open here. What you typed is kept. Save as new makes a new one.{also && ` ${also}`}</p>;
 }

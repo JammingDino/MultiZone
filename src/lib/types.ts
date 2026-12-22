@@ -49,6 +49,8 @@ export interface Zone {
   approvals: string | null;
   /** The library entry it was installed from (0.23.2); null for older or hand-made zones. */
   libraryEntryId?: string | null;
+  /** The one chat it belongs to (a model asked side by side), in no list of zones until kept; null for your own. */
+  chatId?: string | null;
   /**
    * Zone to answer with when this one's provider will not serve the request —
    * rate limited past its cooldown, host down, key rejected (0.14.1). Null for
@@ -69,6 +71,8 @@ export interface Chat {
   knowledgeEnabled: boolean;
   /** Per-chat override for perspective execution; null = inherit global setting. */
   perspectiveMode: "sequential" | "parallel" | null;
+  /** "columns" lays this chat's answers out side by side whatever `zoneLayout` says; null follows the setting. */
+  zoneLayout?: "columns" | null;
   /** When true, the router picks the best zone per turn (Smart chat). */
   smartRouting: boolean;
   /** Set on chats created via "Branch from here" — the chat this forked from. */
@@ -129,16 +133,26 @@ export interface Chat {
 export type TriggerKind = "folder" | "webhook" | "schedule" | "imap" | "gmail" | "calendar" | "github";
 /** Only run a step if... (steps count the trigger's own run as 1; `step` defaults to the previous one). */
 export type StepCondition = { type: "contains" | "notContains"; text: string; step?: number } | { type: "model"; question: string; step?: number };
-export type TriggerStep =
-  | { type: "approval"; message?: string; if?: StepCondition | null }
-  | { type: "run"; zoneId?: string | null; prompt: string; retries?: number; if?: StepCondition | null };
+/** What every step may say: its name, its lasting id (arrows, places and runs hold on to it), and what it follows: earlier
+ * steps by number (0: what sets it off), of a split with the answer. No `after`: the step before it. */
+interface StepAny { id?: string; name?: string; after?: { step: number; answer?: "yes" | "no" }[]; if?: StepCondition | null }
+/** `split`: its `if` sends the run one of two ways. `ask` on a run: what it asks you before it starts. */
+export type TriggerStep = StepAny & (
+  | { type: "approval"; message?: string }
+  | { type: "split" }
+  | { type: "run"; zoneId?: string | null; prompt: string; retries?: number; ask?: string | null });
 export interface Trigger {
   id: string;
   name: string;
   kind: TriggerKind;
   zoneId: string | null;
   projectId: string | null;
+  /** What its own run does (step 1). Empty with steps: it has none, and they come straight after what sets it off. */
   prompt: string;
+  /** What that run is called. */
+  runName?: string | null;
+  /** What it still needs before it can be turned on or run. Read-only. */
+  missing?: string | null;
   config: Record<string, any>;
   /** Keys in `config` this kind does not read, each with the closest one it does. Read-only. */
   configWarnings?: string[];
@@ -171,6 +185,9 @@ export interface TriggerInput {
   prompt: string;
   config: Record<string, any>;
   steps?: TriggerStep[];
+  runName?: string | null;
+  /** Save it, switched off, though something is still missing. */
+  unfinished?: boolean;
   enabled?: boolean;
   maxPerHour?: number;
   retries?: number;
@@ -180,6 +197,8 @@ export interface TriggerInput {
   catchUp?: number;
   password?: string;
   newToken?: boolean;
+  /** The one it was read with: refused ("stale: …") when it was changed since. */
+  updatedAt?: number;
 }
 export interface TriggerRun {
   id: string;
@@ -196,7 +215,12 @@ export interface TriggerRun {
   costMicros: number;
   steps: {
     type: string;
-    /** "cut_off": MultiZone closed in the middle of something that can't simply be repeated, and it asks. */
+    /** The step's lasting id (none: "s" and its number). */
+    id?: string;
+    /** When you answered what it asked. */
+    answeredAt?: number;
+    /** "cut_off": MultiZone closed in the middle of something that can't simply be repeated, and it asks. "later": not come
+     * to yet. "off": the run went the other way. "none": it has no run of its own. */
     status: string;
     /** A cut-off step whose half-done call can be run again. */
     canRepeat?: boolean;
@@ -214,6 +238,8 @@ export interface TriggerRun {
     condition?: { type: string; text?: string; question?: string; step?: number; result: boolean } | null;
   }[];
   waitingFor?: string;
+  /** Every step that waits on you: two paths can wait at once. */
+  waiting?: { step: number; message: string; cutOff: boolean; canRepeat: boolean }[];
   /** "Waiting for <provider>" while the run's chat is queued behind other runs on that provider. */
   queuedFor?: string;
   finishedAt: number | null;
@@ -1308,6 +1334,8 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
+  /** In a very wide window the sidebar and the workspace stop growing ("steady"), or keep their share of it ("share"). */
+  sideColumns: "steady" | "share";
   /**
    * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
    * at the end of the turn, or under the tool call that made each change (a
@@ -1361,6 +1389,13 @@ export interface AppSettings {
    * with it.
    */
   uiFontSize: number;
+  /**
+   * The interface and message text at the size that suits the screen the
+   * window is on (lib/uiScale.ts), whatever the two sizes say. Off: the two
+   * sizes. A stored row without it follows the screen unless it holds a size
+   * other than 16 or 14.
+   */
+  uiSizeAuto: boolean;
   /** When true, the interface size follows the message size. */
   fontSizeLinked: boolean;
   /** Font family for message text. Empty string = Inter (default). */
@@ -1531,7 +1566,7 @@ export interface AppSettings {
   boardPaperColor: string;
   /** What one finger does on every board, at once: "auto" draws until a pen has been used on this device, then pans. */
   boardTouch: "auto" | "draw" | "pan";
-  /** How big a board's controls and handles are: 1 to 2, or 0 to follow the board's size on screen. */
+  /** How big a board's controls and handles are: 1 to 2, or 0 for the same size as the rest of the app. */
   boardControlSize: number;
   /** A board's panels, each folded away by its own handle: the tools on the left, the style panel on the right, the actions along the top, the zoom bar and pages along the bottom. */
   boardToolsShown: boolean;
@@ -2198,7 +2233,7 @@ export interface AppSettings {
   whatsNewSeenVersion: string;
 }
 
-// A 2560 px or wider screen at 1x starts at 125% (16 -> 20 px); anyone's saved choice replaces it.
+// Sizes set by hand start from 125% on a 2560 px or wider screen at 1x (16 -> 20 px).
 const BIG_SCREEN_UI_FONT_SIZE =
   typeof window !== "undefined" && window.devicePixelRatio === 1 && window.screen?.width >= 2560 ? 20 : 16;
 
@@ -2207,6 +2242,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatClickOpens: "tab",
   searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
+  sideColumns: "steady",
   changedFilesShow: "dropdown",
   quickAssistant: true,
   quickShortcut: "CmdOrCtrl+Shift+Space",
@@ -2221,6 +2257,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   compactSteps: true,
   fontSize: 14,
   uiFontSize: BIG_SCREEN_UI_FONT_SIZE,
+  uiSizeAuto: true,
   fontSizeLinked: false,
   fontFamily: "",
   defaultDirectory: "",
@@ -3382,6 +3419,8 @@ export interface TurnState {
   limitResume: LimitResume | null;
   /** The provider an unattended run is waiting on for a free slot, when this is asked mid-wait. */
   queuedFor?: string | null;
+  /** It asks before anything with an effect, whatever its zone allows (Run once): for good, or until your next message. */
+  asksFirst?: "always" | "now" | null;
 }
 
 /** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */

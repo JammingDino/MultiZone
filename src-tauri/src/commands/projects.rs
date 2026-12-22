@@ -376,7 +376,7 @@ pub async fn upsert_project(state: State<'_, AppState>, project: ProjectInput) -
 /// What a project write accepts, for a caller that has not read this file —
 /// an agent setting a project up. Served at `GET /api/projects/schema`.
 pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
-    let zones: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM zones ORDER BY name")
+    let zones: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM zones WHERE chat_id IS NULL ORDER BY name")
         .fetch_all(db)
         .await?;
     let drawn: Vec<(String, String)> =

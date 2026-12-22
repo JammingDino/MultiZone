@@ -30,7 +30,8 @@ export const UI_KEYS = [
   "study.padCols", // "1" | "2" | …
   "study.sheetCols",
   "study.sheetDensity", // "comfortable" | "compact"
-  "home.start", // the home screen's start: "chat" | "research" | "goal" | "board" | "meeting"
+  "home.start", // the home screen's start: "chat" | "side" (side by side) | "research" | "goal" | "board" | "meeting"
+  "home.models", // the models Side by side asks: [{providerId, model}]
 ] as const;
 const synced = new Set<string>(UI_KEYS);
 
@@ -179,6 +180,11 @@ export function usePersistentChoice<T extends string>(
   const value = s !== null && allowed.includes(s) ? s : defaultValue;
   const update = useCallback((v: T) => setUi(key, v), [key]);
   return [value, update];
+}
+
+/** Whatever is stored under `key`, for a caller that checks it. */
+export function usePersistentValue(key: string): [unknown, (v: unknown) => void] {
+  return [useUi(key), useCallback((v: unknown) => setUi(key, v), [key])];
 }
 
 /** A stored number (a panel's width), or undefined. */

@@ -171,7 +171,7 @@ function NewGoal() {
       )}
       <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code (a git folder)"], ["general", "Research, writing or planning"]]} /></div>
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
-        <textarea className={`${INPUT} mt-1 min-h-[90px]`} value={description} onChange={(e) => setDescription(e.target.value)}
+        <textarea className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => setDescription(e.target.value)}
           placeholder={code ? "Get the phone app to parity with the desktop's settings screens" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
       {!code && (
@@ -353,7 +353,7 @@ function GoalView({ id }: { id: string }) {
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
           <button ref={boardBtn} type="button" className={BTN} aria-haspopup="menu" aria-expanded={boarding} onClick={() => setBoarding((v) => !v)}><LayoutDashboard size={13} /> Show on a board</button>
-          <Popover open={boarding} onClose={() => setBoarding(false)} anchorRef={boardBtn} align="start" className="min-w-[220px] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
+          <Popover open={boarding} onClose={() => setBoarding(false)} anchorRef={boardBtn} align="start" className="min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
             <div role="menu" aria-label="Show on a board">
               <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its sub-agents as cards, lit while they work</p>
               {[...(goal.boardId ? [{ id: goal.boardId, title: "Its results board" }] : []), ...useApp.getState().boards.filter((b) => !b.joined && b.id !== goal.boardId).slice(0, 10)].map((b) => (
@@ -370,7 +370,7 @@ function GoalView({ id }: { id: string }) {
       </header>
       {askDialog}
       {raise !== null && (
-        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the cap</ModalTitle>} size="dialog" className="w-[380px]">
+        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the cap</ModalTitle>} size="dialog" className="w-[23.75rem]">
           <form className="p-4" onSubmit={(e) => { e.preventDefault(); const n = Number(raise); if (!(n > (goal.capUsd ?? 0))) return; setRaise(null); act(() => api.resumeGoal(id, n), "Couldn't resume")(); }}>
             <label className="mb-4 flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">New cap in $ (more than {money(goal.capUsd ?? 0)})
               <input autoFocus type="number" min="0" step="any" value={raise} onChange={(e) => setRaise(e.target.value)} aria-label="New cap in dollars" className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
@@ -383,7 +383,7 @@ function GoalView({ id }: { id: string }) {
         </Modal>
       )}
       {asking && (
-        <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[380px]">
+        <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
           <div className="p-4">
             <p className="mb-4 text-xs text-[var(--color-text-muted)]">Branches and chats stay. The goal's record goes.{goal.folderCopy && " Changes in its copy that you haven't applied go too."}</p>
             <div className="flex flex-col gap-2">
@@ -479,7 +479,7 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
               className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
           </div>
           <div className="flex gap-1.5">
-            <textarea className={`${INPUT} min-h-[36px]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
+            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
           </div>
           {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}

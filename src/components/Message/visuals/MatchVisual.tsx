@@ -136,7 +136,7 @@ function Frame({
         </span>
         <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
-      <div className="max-h-[320px] overflow-auto">{children}</div>
+      <div className="max-h-[20rem] overflow-auto">{children}</div>
       {note && (
         <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
           {note}

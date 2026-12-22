@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { CircleHelp, ChevronRight, FileDown, Flag, PenLine, NotebookPen, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, Flag, PenLine, NotebookPen, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
+import { startSideBySide } from "@/components/Home/SideBySide";
 import { openEverything } from "@/lib/everything";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
@@ -165,8 +166,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
   if (!sidebarOpen && !docked) {
     return (
-      <aside className={asideClass} style={{ width: 48 }}>
-        <div className="flex h-12 w-full shrink-0 items-center border-b border-[var(--color-border)] pl-[9px]">
+      <aside className={asideClass} style={{ width: "3rem" }}>
+        <div className="flex h-12 w-full shrink-0 items-center border-b border-[var(--color-border)] pl-[0.5625rem]">
           <button onClick={() => setSidebarOpen(true)} title="Expand sidebar" className={`rounded-md p-1.5 ${CHROME_QUIET}`}>
             <PanelLeftOpen size={16} />
           </button>
@@ -179,6 +180,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             disabled={!canNewChat}
             onClick={() => onNewChat()}
           />
+          <RailButton icon={<SplitSquareHorizontal size={16} />} label="Side by side: ask two models the same thing" open={false} disabled={!canNewChat} onClick={startSideBySide} />
           <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
           <RailButton icon={<Search size={16} />} label="Search messages" open={false} onClick={focusChatSearch} />
         </div>
@@ -268,7 +270,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
       {/* New chat and Search: the same height, the same outline, one above the
           other — the rail's two buttons in the same order. */}
-      <div className="@container grid shrink-0 grid-cols-[1fr_1fr_auto] gap-1.5 p-2 pb-2">
+      <div className="@container grid shrink-0 grid-cols-[1fr_1fr_auto_auto] gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
@@ -287,6 +289,15 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         >
           <PenLine size={15} className="shrink-0" />
           <span className="hidden min-w-0 truncate @[12rem]:inline"><span className="@[17rem]:hidden">Board</span><span className="hidden @[17rem]:inline">New board</span></span>
+        </button>
+        <button
+          onClick={() => { startSideBySide(); if (phoneNow()) setSidebarOpen(false); }}
+          disabled={!canNewChat}
+          className="flex h-8 coarse:h-10 coarse:min-w-10 items-center justify-center rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          title="Side by side: ask two models the same thing"
+          aria-label="Side by side"
+        >
+          <SplitSquareHorizontal size={15} className="shrink-0" />
         </button>
         <button
           onClick={() => void newNotebook().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't start the notebook"))}
@@ -417,7 +428,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           onClose={() => setProjectMenu(null)}
           anchorRect={pointRect(projectMenu.x, projectMenu.y)}
           zIndex={40}
-          className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+          className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
         >
           <div>
             <button

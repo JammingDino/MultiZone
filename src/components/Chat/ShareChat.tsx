@@ -93,7 +93,7 @@ export function ShareButton({ chatId }: { chatId: string }) {
     >
       {guests.length ? guests.slice(0, 3).map((g) => <PersonAvatar key={g.id} id={g.id} icon={g.icon} className="h-4 w-4 rounded" />) : <Users size={13} />}
       {share?.active ? (
-        <span data-share-people className="max-w-[200px] truncate whitespace-nowrap">
+        <span data-share-people className="max-w-[12.5rem] truncate whitespace-nowrap">
           {guests.length === 0 ? "Shared" : guests.map((g) => g.name).join(", ")}
           {typing.length > 0 && <span className="text-[var(--color-text-muted)]"> · {typing.join(", ")} typing…</span>}
         </span>
@@ -123,7 +123,7 @@ export function BoardShareButton({ boardId, onShare }: { boardId: string; onShar
       title={share?.active ? `Shared: ${guests.map((g) => g.name).join(", ") || "nobody here yet"}` : "Share this board: draw on it live with someone on your network"}
       aria-label={share?.active ? "Sharing: who's here" : "Share board"}>
       <Users size={16} />
-      {share?.active && <span data-share-people className="max-w-[140px] truncate whitespace-nowrap">{guests.length ? guests.map((g) => g.name).join(", ") : "Shared"}</span>}
+      {share?.active && <span data-share-people className="max-w-[8.75rem] truncate whitespace-nowrap">{guests.length ? guests.map((g) => g.name).join(", ") : "Shared"}</span>}
     </button>
   );
 }
@@ -161,7 +161,7 @@ function JoinBoardDialog({ start, onClose }: { start: string; onClose: () => voi
     }
   };
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Join a shared board</ModalTitle>} size="dialog" className="w-[460px]">
+    <Modal onClose={onClose} header={<ModalTitle>Join a shared board</ModalTitle>} size="dialog" className="w-[28.75rem]">
       <form className="flex flex-col gap-3 px-5 py-4 text-sm" onSubmit={(e) => { e.preventDefault(); void join(); }}>
         <p className="text-[var(--color-text-muted)]">Paste a link from someone's MultiZone to draw on their board live. Your own agent can draw too, on your models.</p>
         <label className="flex flex-col gap-1">Share link
@@ -173,7 +173,7 @@ function JoinBoardDialog({ start, onClose }: { start: string; onClose: () => voi
         {err && <p role="alert" className="text-[var(--color-danger-ink,#c0392b)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
-          <button type="submit" className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`} disabled={busy || !link.trim() || !name.trim()} data-join-go>
+          <button type="submit" className={`rounded-lg px-3.5 py-1.5 text-[0.78125rem] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`} disabled={busy || !link.trim() || !name.trim()} data-join-go>
             {busy ? <Loader2 size={14} className="animate-spin" /> : "Join"}
           </button>
         </div>
@@ -227,12 +227,12 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
     }
   };
   return (
-    <div data-host-ask className="fixed bottom-4 right-4 z-40 flex h-[420px] w-[380px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xl">
+    <div data-host-ask className="fixed bottom-4 right-4 z-40 flex h-[26.25rem] w-[23.75rem] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xl">
       <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-sm">
         <span className="font-medium" title={`The agent on ${host}, on the host's models. The host's limits apply to you.`}>Ask the host's agent</span>
         <button type="button" aria-label="Close" onClick={onClose}><X size={14} /></button>
       </div>
-      <div ref={log} className="flex-1 space-y-2 overflow-y-auto px-3 py-2 text-[13px]">
+      <div ref={log} className="flex-1 space-y-2 overflow-y-auto px-3 py-2 text-[0.8125rem]">
         {st.msgs.length === 0 && <p className="text-[var(--color-text-muted)]">The host's chat for the board. Your question goes to their agent, on their models; everyone sees it. Yours is “Ask my agent”.</p>}
         {st.msgs.filter((m) => m.text || m.tool).map((m) => (
           <div key={m.id} data-host-msg={m.role}>
@@ -246,7 +246,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
       {!st.canEdit && !st.notice && <p className="px-3 pb-1 text-xs text-[var(--color-text-muted)]">The host made you view-only: you can read along but not ask.</p>}
       <form className="flex gap-2 border-t border-[var(--color-border)] p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <input className={`${INPUT} flex-1`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask the host's agent…" maxLength={4000} data-host-text />
-        <button type="submit" disabled={st.busy || !text.trim()} data-host-send className={`rounded-lg px-3 py-1.5 text-[12.5px] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`}>Send</button>
+        <button type="submit" disabled={st.busy || !text.trim()} data-host-send className={`rounded-lg px-3 py-1.5 text-[0.78125rem] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`}>Send</button>
       </form>
     </div>
   );
@@ -267,7 +267,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
       <span className={`flex items-center gap-1 rounded p-1.5 ${joined.ended ? "text-[var(--color-text-muted)]" : "text-[var(--color-accent)]"}`}
         title={joined.ended ? "The share has ended: this copy is read-only." : `Joined from ${joined.host} as ${joined.name}`}>
         <Users size={16} />
-        <span className="max-w-[160px] truncate whitespace-nowrap">{joined.ended ? "Share ended · read-only" : `Joined as ${joined.name}`}</span>
+        <span className="max-w-[10rem] truncate whitespace-nowrap">{joined.ended ? "Share ended · read-only" : `Joined as ${joined.name}`}</span>
       </span>
       {chat && (
         <button type="button" data-joined-ask
@@ -338,7 +338,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
   const link = share?.active ? (share.public || share.onNetwork || !here ? share.link : `${here}${share.path}`) : null;
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Share “{title}”</ModalTitle>} size="dialog" className="w-[460px]">
+    <Modal onClose={onClose} header={<ModalTitle>Share “{title}”</ModalTitle>} size="dialog" className="w-[28.75rem]">
       <div className="flex flex-col gap-3 px-5 py-4 text-sm" data-share-dialog>
         {!share ? (
           <Loader2 size={16} className="animate-spin" />
