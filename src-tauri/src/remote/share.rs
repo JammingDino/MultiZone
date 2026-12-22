@@ -544,7 +544,7 @@ impl Drop for GuestTurn {
 /// request the app books (`record_request_on`); a no-op outside guest turns.
 #[allow(clippy::too_many_arguments)]
 pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &str, input: i64, cached: i64, writes: (i64, i64), output: i64, cost: Option<f64>) {
-    let Some(GuestRef { id: guest_id, own_key, .. }) = turn_of(chat_id) else { return };
+    let Some(GuestRef { id: guest_id, name, own_key, .. }) = turn_of(chat_id) else { return };
     // On the guest's own key, the guest pays the provider, not the host.
     if own_key.is_some_and(|p| p == provider_id) {
         return;
@@ -562,7 +562,28 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
         }
     }
     let micros = (cost.unwrap_or(0.0).max(0.0) * 1e6).round() as i64;
-    let _ = add_spend(db, &guest_id, micros, &today()).await;
+    let _ = book(db, chat_id, &guest_id, &name, micros, &today()).await;
+}
+
+/// Book it to the share in force now. Someone who asked under an earlier share, or before ids were kept, isn't among its
+/// guests: they get a row there, already removed, so the share's total counts them like anyone who left.
+async fn book(db: &SqlitePool, chat_id: &str, guest_id: &str, name: &str, micros: i64, today: &str) -> AppResult<()> {
+    let Some(share) = active(db, chat_id).await? else { return add_spend(db, guest_id, micros, today).await };
+    let here: Option<i64> = sqlx::query_scalar("SELECT 1 FROM chat_guests WHERE id = ?1 AND share_id = ?2").bind(guest_id).bind(&share.id).fetch_optional(db).await?;
+    if here.is_some() {
+        return add_spend(db, guest_id, micros, today).await;
+    }
+    let row = format!("{}:{}", share.id, if guest_id.is_empty() { name } else { guest_id });
+    // The hash of a token nobody was given.
+    sqlx::query("INSERT OR IGNORE INTO chat_guests (id, share_id, name, token_hash, created_at, removed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)")
+        .bind(&row)
+        .bind(&share.id)
+        .bind(name)
+        .bind(crate::remote::devices::hash_token(&uuid::Uuid::new_v4().to_string()))
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    add_spend(db, &row, micros, today).await
 }
 
 async fn add_spend(db: &SqlitePool, guest_id: &str, micros: i64, today: &str) -> AppResult<()> {
@@ -1968,6 +1989,30 @@ mod tests {
         who.own_key = Some("p".into());
         let _turn = GuestTurn::enter("c-cap", Some(&who));
         assert_eq!(turn_over_cap(&db, "c-cap").await, None, "and so does one the guest pays");
+    }
+
+    #[tokio::test]
+    async fn an_old_guests_question_answered_again_counts_toward_the_share_in_force_now() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-old', 't', 0, 0)").execute(&db).await.unwrap();
+        let first = start(&db, "c-old", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &first.code, "Ana", None, false).await.unwrap();
+        end(&db, "c-old").await.unwrap();
+        let now = start(&db, "c-old", Some(1.0), None).await.unwrap();
+        // One with an id from the share before, one from before ids were kept.
+        for (n, id) in [(1, Some(g.id.clone())), (2, None)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES (?1, 'c-old', 'user', '[]', 'Ana', ?2, ?1)")
+                .bind(n).bind(id).execute(&db).await.unwrap();
+            let who = asked_again(&db, "c-old").await.unwrap().unwrap();
+            let _turn = GuestTurn::enter("c-old", Some(&who));
+            for _ in 0..2 {
+                charge(&db, "c-old", "p", "m", 0, 0, (0, 0), 0, Some(0.25)).await;
+            }
+            assert_eq!(share_spent(&db, &now.id, &today()).await.unwrap(), n * 500_000);
+        }
+        assert!(asked_again(&db, "c-old").await.is_err(), "and so the limit holds");
+        assert!(guests(&db, &now.id).await.unwrap().is_empty(), "nobody has joined this share");
+        assert_eq!(share_spent(&db, &first.id, &today()).await.unwrap(), 0);
     }
 
     #[tokio::test]
