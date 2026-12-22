@@ -42,6 +42,7 @@ mod knowledge;
 mod brain;
 mod brain_mail;
 mod brain_people;
+mod brain_snippet;
 mod llm;
 // Fallback zones coming back on their own (0.22).
 mod fallback;

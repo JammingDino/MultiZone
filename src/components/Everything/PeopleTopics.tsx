@@ -29,7 +29,7 @@ function Items({ items, onOpen }: { items: BrainEntityItem[]; onOpen: Open }) {
         <li key={`${it.sourceId}:${it.ref}:${i}`}>
           <button onClick={() => onOpen(it.kind, it.sourceId, it.ref)} onContextMenu={(e) => { if (it.kind === "board") openBoardMenu(e, it.sourceId); }} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
             <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{it.title || "(untitled)"}</span><span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{day(it.at)}</span></div>
-            {it.text && <Snippet text={it.text} />}
+            {it.text && <Snippet text={it.text} className="text-xs" />}
           </button>
         </li>
       ))}
@@ -57,7 +57,7 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
   };
   return (
     <div data-testid="entity-page">
-      <button onClick={onBack} className="mb-2 flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> People &amp; Topics</button>
+      <button onClick={onBack} className="mb-2 flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> People &amp; topics</button>
       <div className="flex flex-wrap items-center gap-2">
         {editing === null ? <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{page.name}</h2>
           : <input autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") setEditing(null); }} onBlur={() => void save()} aria-label="Name" className="input h-8 text-base" />}

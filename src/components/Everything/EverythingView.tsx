@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone, SlidersHorizontal, Library, X, type LucideIcon } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { openBoard } from "@/components/Sidebar/BoardList";
@@ -11,15 +11,23 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { BrainAnswer, BrainEntity, BrainFact, BrainMail, BrainHit, BrainKind, BrainStatus } from "@/lib/types";
 import { EverythingSettings } from "./EverythingSettings";
 import { PeopleTopics } from "./PeopleTopics";
-import { Snippet } from "./Snippet";
+import { Marked, Snippet } from "./Snippet";
+import { Popover } from "@/components/common/Popover";
+import { EmptyState } from "@/components/common/EmptyState";
+import { SettingSelect } from "@/components/Settings/controls";
+import { Markdown } from "@/components/Renderers/Markdown";
+import { relTime, timeGroup } from "@/lib/homeFeed";
+import { mailSnippet } from "@/lib/mailSnippet";
+import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
 
-const KINDS: { id: BrainKind; label: string; icon: React.ReactNode }[] = [
-  { id: "chat", label: "Chats", icon: <MessageSquare size={12} /> },
-  { id: "board", label: "Boards", icon: <PenLine size={12} /> },
-  { id: "memory", label: "Memories", icon: <Brain size={12} /> },
-  { id: "file", label: "Files", icon: <FileText size={12} /> },
-  { id: "email", label: "Email", icon: <Mail size={12} /> },
+const KINDS: { id: BrainKind; label: string; one: string; Icon: LucideIcon }[] = [
+  { id: "chat", label: "Chats", one: "Chat", Icon: MessageSquare },
+  { id: "board", label: "Boards", one: "Board", Icon: PenLine },
+  { id: "memory", label: "Memories", one: "Memory", Icon: Brain },
+  { id: "file", label: "Files", one: "File", Icon: FileText },
+  { id: "email", label: "Emails", one: "Email", Icon: Mail },
 ];
+const TABS = [["results", "Results"], ["decision", "Decisions"], ["todo", "To-dos"], ["people", "People & topics"]] as const;
 const RANGES = [
   { id: "any", label: "Any time", days: 0 },
   { id: "week", label: "Past week", days: 7 },
@@ -38,19 +46,12 @@ export function openSource(kind: BrainKind, id: string, ref: string | null, path
   else if (path) void api.openPath(path).catch(reportError("Couldn't open the file"));
 }
 
-const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-/** Monday of the week, for the timeline's headings. */
-function weekOf(ms: number) {
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return d.getTime();
-}
+/** Where a row's time is said in full. */
+const fullTime = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
 
 function KindIcon({ kind }: { kind: string }) {
-  if (kind === "decision") return <CheckCircle2 size={13} className="text-[var(--color-accent)]" />;
-  if (kind === "todo") return <ListTodo size={13} className="text-[var(--color-accent)]" />;
-  return <span className="text-[var(--color-text-muted)]">{KINDS.find((k) => k.id === kind)?.icon}</span>;
+  const Icon = kind === "decision" ? CheckCircle2 : kind === "todo" ? ListTodo : KINDS.find((k) => k.id === kind)?.Icon ?? FileText;
+  return <Icon size={15} aria-hidden className="mz-ev-icon" />;
 }
 
 /** An indexed email, read in the app (text only; the mailbox itself is never opened). */
@@ -114,7 +115,7 @@ function EverythingBody() {
   const [range, setRange] = useState("any");
   const [sort, setSort] = useState<"relevance" | "date">("relevance");
   const [projectId, setProjectId] = useState("");
-  const [tab, setTab] = useState<"results" | "decision" | "todo">("results");
+  const [tab, setTab] = useState<"results" | "decision" | "todo" | "people">("results");
   const [hits, setHits] = useState<BrainHit[]>([]);
   const [facts, setFacts] = useState<BrainFact[]>([]);
   const [answer, setAnswer] = useState<BrainAnswer | null>(null);
@@ -122,13 +123,16 @@ function EverythingBody() {
   const [status, setStatus] = useState<BrainStatus | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [mailId, setMailId] = useState(() => takePendingMail());
-  const [mode, setMode] = useState<"search" | "people">("search");
   // People and topics the search and the question are narrowed to.
   const [who, setWho] = useState<BrainEntity[]>([]);
   const [choices, setChoices] = useState<BrainEntity[]>([]);
-
-  // Browsing, a chat is one row (the first of its parts in the list), not one per indexed piece; a search keeps every matching part.
-  const shown = query.trim() ? hits : hits.filter((h, i) => hits.findIndex((x) => x.kind === h.kind && x.sourceId === h.sourceId) === i);
+  const [filtering, setFiltering] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  // Results whose other places are shown, for this search.
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const filterBtn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const now = Date.now();
 
   const search = useCallback(async (q: string) => {
     const days = RANGES.find((r) => r.id === range)?.days ?? 0;
@@ -141,15 +145,17 @@ function EverythingBody() {
       limit: 60,
       entities: who.map((e) => e.id).join(",") || undefined,
     }));
+    setLoaded(true);
+    setOpened(new Set());
   }, [kinds, range, sort, projectId, who]);
 
   const loadFacts = useCallback(async (q: string) => {
-    if (tab !== "results") setFacts(await api.brainFacts(tab, q.trim() || undefined));
+    if (tab === "decision" || tab === "todo") setFacts(await api.brainFacts(tab, q.trim() || undefined));
   }, [tab]);
 
   const loadStatus = () => void api.brainStatus().then(setStatus).catch(() => {});
   useEffect(loadStatus, []);
-  useEffect(() => { void api.brainEntities({}).then(setChoices).catch(() => {}); }, [mode]);
+  useEffect(() => { void api.brainEntities({}).then(setChoices).catch(() => {}); }, [tab]);
   // Filters apply at once; typing applies after a pause.
   useEffect(() => {
     const t = setTimeout(() => {
@@ -189,7 +195,24 @@ function EverythingBody() {
   }
 
   const timeline = sort === "date" || !query.trim();
-  const counts = status ? KINDS.map((k) => `${status.sources[k.id]?.documents ?? 0} ${k.label.toLowerCase()}`).join(", ") : "";
+  const counts = status ? KINDS.filter((k) => status.sources[k.id]?.documents).map((k) => { const n = status.sources[k.id]!.documents; return `${n} ${(n === 1 ? k.one : k.label).toLowerCase()}`; }).join(", ") : "";
+  // One row for each chat, board or file; its other places wait behind "more".
+  const rows: { hit: BrainHit; more: BrainHit[] }[] = [];
+  for (const h of hits) {
+    const same = rows.find((r) => r.hit.kind === h.kind && r.hit.sourceId === h.sourceId);
+    if (!same) rows.push({ hit: h, more: [] });
+    else if (query.trim()) same.more.push(h); // browsing, the newest place says enough
+  }
+  const project = projects.find((p) => p.id === projectId);
+  // What narrows the list, each shown as a chip that takes it off.
+  const narrowed: { key: string; label: string; off: () => void }[] = [
+    ...KINDS.filter((k) => kinds.includes(k.id)).map((k) => ({ key: k.id, label: k.label, off: () => setKinds(kinds.filter((x) => x !== k.id)) })),
+    ...(range !== "any" ? [{ key: "range", label: RANGES.find((r) => r.id === range)!.label, off: () => setRange("any") }] : []),
+    ...who.map((e) => ({ key: e.id, label: e.name, off: () => setWho(who.filter((x) => x.id !== e.id)) })),
+    ...(project ? [{ key: "project", label: project.name, off: () => setProjectId("") }] : []),
+    ...(sort === "date" && query.trim() ? [{ key: "sort", label: "Newest first", off: () => setSort("relevance") }] : []),
+  ];
+  const clear = () => { setKinds([]); setRange("any"); setWho([]); setProjectId(""); setSort("relevance"); };
 
   if (mailId) return <MailView id={mailId} onBack={() => setMailId("")} />;
   if (showSettings) return (
@@ -201,158 +224,180 @@ function EverythingBody() {
       <div className="min-h-0 flex-1 overflow-y-auto p-4"><EverythingSettings /></div>
     </div>
   );
-  const askAbout = (e: BrainEntity) => { setWho([e]); setMode("search"); setAnswer(null); };
+  const askAbout = (e: BrainEntity) => { setWho([e]); setTab("results"); setAnswer(null); };
+
+  const count = (id: string) => (id === "people" ? (status?.people ?? 0) + (status?.topics ?? 0) : id === "results" ? 0 : status?.facts[id as "decision" | "todo"] ?? 0);
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div role="tablist" aria-label="Everything" className="flex gap-3 border-b border-[var(--color-border)] px-3 pt-2 text-xs">
-        {([["search", "Search"], ["people", "People & Topics"]] as const).map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={mode === id} onClick={() => setMode(id)}
-            className={`border-b-2 pb-1 ${mode === id ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
-            {label}{id === "people" && status && (status.people || status.topics) ? ` (${(status.people ?? 0) + (status.topics ?? 0)})` : ""}
-          </button>
-        ))}
-      </div>
-      {mode === "people" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          <PeopleTopics onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} />
-        </div>
-      ) : (<>
-      <div className="border-b border-[var(--color-border)] p-3">
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
-          <div className="relative min-w-0 flex-1">
-            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => { setQuery(e.target.value); setAnswer(null); }}
-              placeholder="Search or ask Everything"
-              aria-label="Search everything"
-              className="input h-9 w-full pl-8"
-            />
-          </div>
-          <button type="submit" disabled={!query.trim() || asking} title="Answer from your chats, boards, memories and files, with sources"
-            className={`flex shrink-0 items-center gap-1.5 rounded px-3 text-sm ${PRIMARY_ACTION}`}>
-            {asking ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />} Ask
+    <div className="mz-ev flex h-full min-h-0 flex-col overflow-hidden" data-probe>
+      <div className="mz-ev-head">
+        <form className="mz-ev-ask" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
+          <Search size={16} aria-hidden className="shrink-0 text-[var(--color-text-muted)]" />
+          <input
+            autoFocus={!matchMedia("(pointer: coarse)").matches} // on a phone the keyboard would cover the results
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setAnswer(null); if (tab === "people") setTab("results"); }}
+            onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); list.current?.querySelector<HTMLElement>("[data-row]")?.focus(); } }}
+            placeholder="Search, or ask a question"
+            aria-label="Search everything"
+          />
+          {query && <button type="button" onClick={() => { setQuery(""); setAnswer(null); }} aria-label="Clear the search" title="Clear" className="mz-ev-clear"><X size={14} /></button>}
+          <button type="submit" disabled={!query.trim() || asking} title="Answer from your chats, boards, memories and files, with sources" className="mz-ev-go">
+            {asking ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Ask
           </button>
         </form>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-          {KINDS.map((k) => {
-            const on = kinds.includes(k.id);
-            return (
-              <button key={k.id} type="button" aria-pressed={on}
-                onClick={() => setKinds(on ? kinds.filter((x) => x !== k.id) : [...kinds, k.id])}
-                className={`flex items-center gap-1 rounded-full border px-2 py-0.5 ${on ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
-                {k.icon} {k.label}
+        <div className="mz-ev-bar">
+          <div role="tablist" aria-label="Everything" onKeyDown={(e) => rovingKeyDown(e, "[role=tab]", { orientation: "horizontal", select: true })} className="mz-ev-tabs">
+            {TABS.map(([id, label], i) => (
+              <button key={id} role="tab" aria-selected={tab === id} tabIndex={rovingTab(tab === id, i, true)} onClick={() => setTab(id)}>
+                {label}{count(id) > 0 && <span className="mz-ev-n">{count(id)}</span>}
               </button>
-            );
-          })}
-          <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="When" className="input h-6 w-auto py-0 text-xs">
-            {RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-          </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value as "relevance" | "date")} aria-label="Order" className="input h-6 w-auto py-0 text-xs">
-            <option value="relevance">Best match</option>
-            <option value="date">Newest first</option>
-          </select>
-          {who.map((e) => (
-            <button key={e.id} type="button" onClick={() => setWho(who.filter((x) => x.id !== e.id))} title="Stop narrowing to this" aria-label={`Remove ${e.name}`}
-              className="flex items-center gap-1 rounded-full border border-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent)]">{e.name} ×</button>
-          ))}
-          {choices.length > 0 && (
-            <select value="" aria-label="Only about a person or topic" className="input h-6 w-auto py-0 text-xs"
-              onChange={(ev) => { const c = choices.find((x) => x.id === ev.target.value); if (c) setWho([...who, c]); }}>
-              <option value="">Anyone or anything</option>
-              {choices.filter((c) => !who.some((w) => w.id === c.id)).map((c) => <option key={c.id} value={c.id}>{c.kind === "person" ? "Person: " : "Topic: "}{c.name}</option>)}
-            </select>
-          )}
-          {projects.length > 0 && (
-            <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Project" className="input h-6 w-auto py-0 text-xs">
-              <option value="">All projects</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          )}
-        </div>
-        <div role="tablist" className="mt-2 flex gap-3 text-xs">
-          {([["results", "Results"], ["decision", "Decisions"], ["todo", "To-dos"]] as const).map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-              className={`border-b-2 pb-0.5 ${tab === id ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
-              {label}{id !== "results" && status?.facts[id] ? ` (${status.facts[id]})` : ""}
+            ))}
+          </div>
+          {tab === "results" && (
+            <button ref={filterBtn} type="button" onClick={() => setFiltering((v) => !v)} aria-haspopup="dialog" aria-expanded={filtering} aria-label="Filter" title="Filter" className="mz-ev-filter">
+              <SlidersHorizontal size={14} /> <span>Filter</span>
             </button>
-          ))}
+          )}
         </div>
+        {tab === "results" && narrowed.length > 0 && (
+          <div className="mz-ev-chips" data-testid="everything-narrowed">
+            {narrowed.map((n) => (
+              <button key={n.key} type="button" onClick={n.off} aria-label={`Remove ${n.label}`}>{n.label} <X size={12} /></button>
+            ))}
+            {narrowed.length > 1 && <button type="button" onClick={clear} className="all">Clear all</button>}
+          </div>
+        )}
       </div>
+      <Popover open={filtering} onClose={() => setFiltering(false)} anchorRef={filterBtn} align="end" className="mz-ev-pop rounded-lg bg-[var(--color-panel)] shadow-lg ring-1 ring-[var(--color-border)]">
+        <div role="dialog" aria-label="Filter" data-testid="everything-filter">
+          <h3>Kind</h3>
+          <div className="mz-ev-kinds">
+            {KINDS.map((k) => {
+              const on = kinds.includes(k.id);
+              return <button key={k.id} type="button" aria-pressed={on} onClick={() => setKinds(on ? kinds.filter((x) => x !== k.id) : [...kinds, k.id])}><k.Icon size={13} /> {k.label}</button>;
+            })}
+          </div>
+          <label><span>When</span>
+            <SettingSelect value={range} onChange={setRange} label="When">{RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</SettingSelect>
+          </label>
+          <label><span>Order</span>
+            <SettingSelect value={sort} onChange={(v) => setSort(v as "relevance" | "date")} label="Order">
+              <option value="relevance">Best match</option>
+              <option value="date">Newest first</option>
+            </SettingSelect>
+          </label>
+          {projects.length > 0 && (
+            <label><span>Project</span>
+              <SettingSelect value={projectId} onChange={setProjectId} label="Project">
+                <option value="">All projects</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </SettingSelect>
+            </label>
+          )}
+          {choices.length > 0 && (
+            <label><span>About</span>
+              <SettingSelect value="" label="Only about a person or topic" onChange={(v) => { const c = choices.find((x) => x.id === v); if (c) setWho([...who, c]); }}>
+                <option value="">{who.length ? "Add a person or topic" : "Anyone or anything"}</option>
+                {choices.filter((c) => !who.some((w) => w.id === c.id)).map((c) => <option key={c.id} value={c.id}>{c.kind === "person" ? "Person: " : "Topic: "}{c.name}</option>)}
+              </SettingSelect>
+            </label>
+          )}
+        </div>
+      </Popover>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto" data-tall>
+       <div ref={list} className="mz-ev-list" onKeyDown={(e) => rovingKeyDown(e, "[data-row]", { orientation: "vertical" })}>
+        {tab === "people" ? <PeopleTopics onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} /> : (<>
         {answer && tab === "results" && (
-          <div className="mb-4 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3" data-testid="everything-answer">
-            {answer.answer ? <p className="whitespace-pre-wrap text-sm">{answer.answer}</p> : <p className="text-xs text-[var(--color-text-muted)]">{answer.note}</p>}
+          <section className="mz-ev-answer" aria-label="Answer" data-testid="everything-answer">
+            {answer.answer ? <Markdown source={answer.answer} fontSize="inherit" plainTables /> : <p className="text-[var(--color-text-muted)]">{answer.note}</p>}
             {answer.sources.length > 0 && (
-              <ol className="mt-2 flex flex-col gap-1">
+              <ol aria-label="Sources">
                 {answer.sources.map((src) => (
                   <li key={src.n}>
-                    <button onClick={() => openSource(src.sourceKind, src.sourceId, src.ref, src.path)} className="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-xs hover:bg-[var(--color-panel-hover)]">
-                      <span className="shrink-0 font-mono text-[var(--color-text-muted)]">[{src.n}]</span>
+                    <button onClick={() => openSource(src.sourceKind, src.sourceId, src.ref, src.path)} title={mailSnippet(src.text)?.body ?? src.text}>
+                      <span className="n">{src.n}</span>
                       <KindIcon kind={src.kind} />
-                      <span className="min-w-0"><span className="font-medium">{src.title}</span> <span className="text-[var(--color-text-muted)]">· {day(src.at)} · {src.text.slice(0, 160)}</span></span>
+                      <span className="t">{src.title}</span>
+                      <time>{relTime(src.at, now)}</time>
                     </button>
                   </li>
                 ))}
               </ol>
             )}
-          </div>
+          </section>
         )}
 
         {tab === "results" ? (
-          shown.length === 0 ? (
-            <p className="text-xs text-[var(--color-text-muted)]">{query.trim() ? `Nothing matches “${query.trim()}”.` : "Nothing indexed yet. Chats, boards and memories are added in the background."}</p>
+          rows.length === 0 ? (!loaded ? null
+            : query.trim() || narrowed.length ? (
+              <EmptyState icon={<Search size={16} />} title={query.trim() ? `Nothing matches “${query.trim()}”` : "Nothing here"} action={narrowed.length > 0 && <button type="button" onClick={clear} className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)] coarse:min-h-11">Clear the filters</button>}>
+                {narrowed.length ? "Only looking where the filters say." : "Try fewer or other words."}
+              </EmptyState>
+            ) : <EmptyState icon={<Library size={16} />} title="Nothing here yet">Chats, boards and memories are added in the background as you use them.</EmptyState>
           ) : (
-            <ul className="flex flex-col gap-1" data-testid="everything-results">
-              {shown.map((h, i) => {
-                const heading = timeline && (i === 0 || weekOf(shown[i - 1].at) !== weekOf(h.at));
+            <ul data-testid="everything-results">
+              {rows.map(({ hit: h, more }, i) => {
+                const group = timeline ? timeGroup(h.at, now) : "";
+                const kind = KINDS.find((k) => k.id === h.kind)?.one;
+                const from = projects.find((p) => p.id === h.projectId)?.name;
+                // A memory with no title is named by its own first words: say it once, whole.
+                const whole = h.text.startsWith(h.title.replace(/…$/, ""));
+                const all = opened.has(`${h.kind}:${h.sourceId}`);
                 return (
-                  <li key={`${h.kind}:${h.sourceId}:${h.ref}:${i}`}>
-                    {heading && <div className="mb-1 mt-2 text-2xs font-medium text-[var(--color-text-muted)]">Week of {day(weekOf(h.at))}</div>}
-                    <button onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="w-full rounded-md px-2 py-1.5 text-left transition hover:bg-[var(--color-panel-hover)]">
-                      <div className="flex items-center gap-1.5 text-sm">
-                        <KindIcon kind={h.kind} />
-                        <span className="min-w-0 truncate font-medium">{h.title}</span>
-                        <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{day(h.at)}</span>
-                      </div>
-                      <Snippet text={h.text} className="mt-0.5" />
+                  <li key={`${h.kind}:${h.sourceId}`}>
+                    {group && (i === 0 || timeGroup(rows[i - 1].hit.at, now) !== group) && <h3>{group}</h3>}
+                    <button data-row onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="mz-ev-row">
+                      <KindIcon kind={h.kind} />
+                      <span className="mz-ev-title"><Marked text={whole ? h.text : h.title} marks={h.marks} /></span>
+                      <span className="mz-ev-meta" title={fullTime(h.at)}>{from && <span className="from">{from}</span>}<span className="kind">{kind}</span><time>{relTime(h.at, now)}</time></span>
+                      {!whole && <Snippet text={h.text} marks={h.marks} className="mz-ev-text" />}
                     </button>
+                    {more.length > 0 && !all && (
+                      <button type="button" data-row className="mz-ev-more" onClick={() => setOpened(new Set(opened).add(`${h.kind}:${h.sourceId}`))}>{more.length} more {more.length === 1 ? "place" : "places"} in this {kind?.toLowerCase()}</button>
+                    )}
+                    {all && more.map((m) => (
+                      <button key={`${m.ref}:${m.text}`} data-row onClick={() => openSource(m.kind, m.sourceId, m.ref, m.path)} className="mz-ev-row also">
+                        <Snippet text={m.text} marks={m.marks} className="mz-ev-text" />
+                      </button>
+                    ))}
                   </li>
                 );
               })}
             </ul>
           )
         ) : facts.length === 0 ? (
-          <p className="text-xs text-[var(--color-text-muted)]">{status?.extract === false ? "Finding decisions and to-dos is off (see settings)." : "None found yet. Chats are read once they have been quiet a while."}</p>
+          <EmptyState icon={tab === "todo" ? <ListTodo size={16} /> : <CheckCircle2 size={16} />} title={query.trim() ? `Nothing matches “${query.trim()}”` : tab === "todo" ? "No to-dos yet" : "No decisions yet"}>
+            {status?.extract === false ? "Finding decisions and to-dos is off. Turn it on in Sources & settings." : "They are picked out of chats that have been quiet a while."}
+          </EmptyState>
         ) : (
-          <ul className="flex flex-col gap-1" data-testid="everything-facts">
+          <ul data-testid="everything-facts">
             {facts.map((f) => (
-              <li key={f.id} className="group flex items-start gap-1.5 rounded-md px-2 py-1.5 hover:bg-[var(--color-panel-hover)]">
-                <KindIcon kind={f.kind} />
-                <button onClick={() => f.mailId ? openMail(f.mailId) : openSource("chat", f.chatId, f.messageId)} className="min-w-0 flex-1 text-left">
-                  <div className="text-sm">{f.text}</div>
-                  <div className="text-2xs text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
+              <li key={f.id} className="mz-ev-fact">
+                <button data-row onClick={() => f.mailId ? openMail(f.mailId) : openSource("chat", f.chatId, f.messageId)} className="mz-ev-row">
+                  <KindIcon kind={f.kind} />
+                  <span className="mz-ev-title">{f.text}</span>
+                  <span className="mz-ev-meta" title={fullTime(f.at)}><time>{relTime(f.at, now)}</time></span>
+                  <span className="mz-ev-text text-[var(--color-text-muted)]">{f.chatTitle}</span>
                 </button>
-                <button title="Delete: it's wrong" aria-label="Delete" onClick={() => void api.brainDeleteFact(f.id).then(() => setFacts(facts.filter((x) => x.id !== f.id))).catch(reportError("Couldn't delete it"))}
-                  className="shrink-0 rounded p-1 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger)] group-hover:opacity-100 focus:opacity-100">
-                  <Trash2 size={12} />
+                <button title="Delete: it's wrong" aria-label={`Delete: ${f.text}`} onClick={() => void api.brainDeleteFact(f.id).then(() => setFacts(facts.filter((x) => x.id !== f.id))).catch(reportError("Couldn't delete it"))} className="mz-ev-del">
+                  <Trash2 size={14} />
                 </button>
               </li>
             ))}
           </ul>
         )}
+        </>)}
+       </div>
       </div>
-      </>)}
 
-      <div className="flex items-center gap-2 border-t border-[var(--color-border)] px-3 py-1.5 text-2xs text-[var(--color-text-muted)]">
+      <div className="mz-ev-foot">
         <span className="min-w-0 truncate" title={status?.embeddingNote ?? undefined}>
-          {status ? `${counts} · searching by ${status.search === "keyword" ? "words" : "words and meaning"}${status.pendingChanges ? ` · ${status.pendingChanges} changes to read` : ""}` : ""}
+          {status ? `${counts || "Nothing read yet"}${status.pendingChanges ? ` · ${status.pendingChanges} changes to read` : ""}${status.search === "keyword" ? "" : " · by words and meaning"}` : ""}
         </span>
-        <button onClick={() => void refresh()} title="Read new changes now" aria-label="Refresh" className="ml-auto rounded p-1 hover:text-[var(--color-text)]"><RefreshCw size={12} /></button>
-        <button onClick={() => setShowSettings(!showSettings)} title="Everything settings" aria-label="Everything settings" aria-pressed={showSettings} className="flex items-center gap-1 rounded p-1 hover:text-[var(--color-text)]"><Settings2 size={12} /> Sources &amp; settings</button>
+        <button onClick={() => void refresh()} title="Read new changes now" aria-label="Refresh" className="ml-auto"><RefreshCw size={13} /></button>
+        <button onClick={() => setShowSettings(!showSettings)} title="Everything settings" aria-label="Everything settings" aria-pressed={showSettings}><Settings2 size={13} /> <span>Sources &amp; settings</span></button>
       </div>
     </div>
   );
