@@ -105,6 +105,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Cards on boards",
+    "description": "Goals, lists, automations and windows on a board. Chat cards stay as they are.",
+    "keywords": []
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Background",
     "description": "Shows between the panes, and through them with glass on.",
     "keywords": [

@@ -1,12 +1,13 @@
 // The Grid's colours from the app theme: chat cards, widgets and windows on a board take the theme's surfaces and accent,
 // so Ember cards are warm, Lagoon ones teal, Paper ones ink on cream. Pure (hex in, hex out), so the canvas painter, the
 // DOM cards and the tests all use the same numbers.
-import { accentInk, contrast, normalizeHex } from "./color.ts";
+import { accentButton, accentInk, accentInkOn, contrast, normalizeHex } from "./color.ts";
 import { BASE_PALETTE } from "./themes.ts";
 import type { CardState } from "./gridCards.ts";
 import type { ThemeColorKey } from "../store/app";
 
 export interface GridPalette { mode: "dark" | "light"; bg: string; panel: string; panelHover: string; border: string; text: string; textMuted: string; accent: string }
+const STATES: CardState[] = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
 /** One state's colours. `glow`: the soft ring a card that needs you, or is working, wears (none for the rest). */
 export interface GridTone { fill: string; edge: string; edgeW: number; text: string; word: string; chip: string; glow: string | null }
 
@@ -15,6 +16,12 @@ export function mix(a: string, b: string, t: number): string {
   const x = normalizeHex(a) ?? "#000000", y = normalizeHex(b) ?? "#000000";
   const ch = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16);
   return `#${[1, 3, 5].map((i) => Math.round(ch(x, i) + (ch(y, i) - ch(x, i)) * t).toString(16).padStart(2, "0")).join("")}`;
+}
+/** What a chip of word `word` is filled with on `on`: the word's colour, faint enough that the word still reads on it at 4.5:1. */
+export function chipOn(word: string, on: string, dark: boolean): string {
+  let k = dark ? 0.82 : 0.86;
+  while (k < 1 && contrast(word, mix(word, on, k)) < 4.5) k += 0.01;
+  return mix(word, on, k);
 }
 /** The first of `want`, then the theme's text, that reads on `on` at 4.5:1. */
 const readable = (want: string, on: string, text: string) => (contrast(want, on) >= 4.5 ? want : accentInk(want, on) ?? text);
@@ -39,8 +46,10 @@ export function gridTone(state: CardState, p: GridPalette): GridTone {
   // working goes quieter (the accent toward the text, no ring), so "needs you" is still the loudest thing on the board.
   const work = hueGap(hueOf(p.accent), hueOf(amber)) < 40 ? mix(p.accent, p.text, 0.5) : p.accent, workRing = work === p.accent;
   const base = mix(p.panel, p.bg, 0.35); // a card at rest sits a step into the board, not on top of it
-  const tone = (fill: string, edge: string, edgeW: number, word: string, glow: string | null, text = p.text): GridTone =>
-    ({ fill, edge, edgeW, text: readable(text, fill, p.text), word: readable(word, fill, p.text), chip: mix(word, fill, dark ? 0.82 : 0.86), glow });
+  const tone = (fill: string, edge: string, edgeW: number, want: string, glow: string | null, text = p.text): GridTone => {
+    const word = readable(want, fill, p.text);
+    return { fill, edge, edgeW, text: readable(text, fill, p.text), word, chip: chipOn(word, fill, dark), glow };
+  };
   switch (state) {
     case "needs": { const f = mix(p.panel, amber, dark ? 0.12 : 0.08); return tone(f, amber, 2, amber, mix(amber, p.bg, 0.55)); }
     case "failed": { const f = mix(p.panel, red, dark ? 0.1 : 0.06); return tone(f, mix(red, f, 0.25), 1.5, red, null); }
@@ -59,7 +68,42 @@ export function paletteOf(theme: { mode: "dark" | "light"; accent: string; color
   return { ...BASE_PALETTE[theme.mode], ...own, mode: theme.mode, accent: normalizeHex(theme.accent) ?? "#3b82f6" };
 }
 
-const STATES: CardState[] = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
+/** How the cards that are not chats are drawn (ThemePrefs.gridCards): as a chat card, one big thing, a ruled table, or filled with the theme's colour. */
+export type GridLook = "chat" | "glance" | "ledger" | "colour";
+export const GRID_LOOKS: [GridLook, string, string][] = [
+  ["chat", "Chat", "Like a chat card"], ["glance", "Glance", "One big thing"], ["ledger", "Ledger", "Lines and columns"], ["colour", "Colour", "Your theme's colour"],
+];
+/** Any value a theme holds as a look this app has. */
+export const lookOf = (v: unknown): GridLook => (GRID_LOOKS.some(([k]) => k === v) ? (v as GridLook) : "chat");
+/** A card's corners in each look, in board units. */
+export const LOOK_RADIUS: Record<GridLook, number> = { chat: 12, glance: 20, ledger: 5, colour: 14 };
+
+export interface LookColours {
+  /** A card's ground, the words on it and the quieter ones. */
+  card: string; text: string; mute: string;
+  /** Every ground a state's word lands on in this look, and that word. */
+  word: (s: CardState) => string; under: (s: CardState) => string[];
+  /** Colour: a card or header filled with the theme's colour, and one that needs you, each with its words. */
+  solid: string; onSolid: string; needs: string; onNeeds: string;
+  /** An automation's step in Colour. */
+  node: string;
+  /** A goal's or automation's frame: `a` of `tint` over the board's paper. */
+  tint: string; a: number;
+}
+export function lookColours(look: GridLook, p: GridPalette): LookColours {
+  const dark = p.mode === "dark", ask = gridTone("needs", p), work = gridTone("working", p).edge;
+  const card = look === "glance" ? p.panel : look === "colour" ? mix(p.panel, p.accent, 0.15) : p.bg;
+  const row = (s: CardState) => (s === "needs" || s === "failed" || s === "working" ? mix(p.panel, gridTone(s, p).edge, 0.2) : mix(card, p.panel, 0.65)); // Colour: each chat's own row
+  const node = mix(p.panel, p.accent, dark ? 0.24 : 0.04);
+  const under = (s: CardState) => (look === "colour" ? [card, node, row(s)] : look === "glance" ? [card] : [card, gridTone(s, p).fill]);
+  const reads = (want: string, on: string[]) => { const c = accentInkOn(want, on); return on.every((b) => contrast(c, b) >= 4.5) ? c : p.text; };
+  // An accent near the "needs you" amber (Ember, Paper, High contrast) fills nothing with itself, as on the chat cards: the filled cards stay for what needs you.
+  const { fill, ink } = accentButton(work);
+  const needs = dark ? { fill: ask.edge, ink: "#1b1303" } : accentButton(ask.edge); // on light, deep enough for white
+  return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, look === "colour" ? [card, node, row("idle")] : look === "glance" ? [card] : [card, ...STATES.map((s) => gridTone(s, p).fill)]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: needs.fill, onNeeds: needs.ink, node,
+    tint: look === "colour" ? p.accent : look === "glance" ? p.panel : p.bg, a: look === "colour" ? 0.11 : look === "glance" ? 0.62 : 0 };
+}
+
 /**
  * Every state's colours as CSS: an element says its state (`data-tone`) and wears `--gc-…`. One small style sheet for all
  * boards, so a new theme colours every card at once and no card is drawn again for it.
@@ -74,12 +118,21 @@ export function toneCss(p: GridPalette): string {
 .mz-goal{--goal-lit:${work.edge};--goal-amber:${needs.edge}}`;
 }
 
+const OTHERS = ":is(.mz-wg,.mz-wn,.mz-rc,.mz-goal,.mz-gc-live[data-tab])";
+/** The look's own colours as CSS: `--gl-…`, and each state's word and chip on this look's grounds, on every card that is not a chat. */
+export function lookCss(look: GridLook, p: GridPalette): string {
+  const c = lookColours(look, p), dark = p.mode === "dark";
+  return `:root{--gl-card:${c.card};--gl-text:${c.text};--gl-mute:${c.mute};--gl-solid:${c.solid};--gl-on-solid:${c.onSolid};--gl-needs:${c.needs};--gl-on-needs:${c.onNeeds};--gl-node:${c.node}}
+` + STATES.map((s) => { const w = c.word(s), row = c.under(s).at(-1)!; return `${OTHERS}[data-tone="${s}"],${OTHERS} [data-tone="${s}"]:not(.mz-gc-chat){--gc-word:${w};--gc-chip:${chipOn(w, row, dark)};--gl-row:${row}}`; }).join("\n");
+}
+
 /** What the boards' cards wear now, for the canvas under them (`null`: no cards on this page, as on a guest's). */
 export let worn: GridPalette | null = null;
-/** Puts the theme's colours on every card on the page. */
-export function wearTheme(p: GridPalette): void {
-  worn = p;
+export let wornLook: GridLook = "chat";
+/** Puts the theme's colours on every card on the page, and the look the other cards have. */
+export function wearTheme(p: GridPalette, look: GridLook = "chat"): void {
+  worn = p; wornLook = look;
   let el = document.getElementById("mz-grid-tones");
   if (!el) { el = document.createElement("style"); el.id = "mz-grid-tones"; document.head.append(el); }
-  el.textContent = toneCss(p);
+  el.textContent = `${toneCss(p)}\n${lookCss(look, p)}`;
 }
