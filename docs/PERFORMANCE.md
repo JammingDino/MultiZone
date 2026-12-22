@@ -12,6 +12,8 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **19 December (R28):** the start draws the tab in focus first and the rest after: its long tasks fell from about 250 to 80 ms slowed 4 times, and the chat shows 16% sooner. Frames over 50 ms remain. See [Frames over 50 ms](#frames-over-50-ms-r28-19-december).
 
+**23 December (T196):** an ordinary start has no wait left to take out: window after 0.2 s, first pixels after 0.4. A start that first had to take down a left-over Tailscale address waited up to 5 s for it, and no longer does. See [From launch to the window](#from-launch-to-the-window-t196-23-december).
+
 **17 December:** a second try took a new chat from 64 to 57 ms and fixed a search hit that jumped; a seen chat stayed at 14 to 18 ms. See [the second try](#switching-chats-second-try-17-december).
 
 **18 December:** a long chat draws only the turns on screen and a screen around them. Scrolling the 2,000-message chat misses the 4.17 ms frame about half as often, the page holds 11,300 elements instead of 35,000, and a chat has its own find bar. See [Long chats draw only what is on screen](#long-chats-draw-only-what-is-on-screen-18-december).
@@ -178,6 +180,24 @@ w1, branch `work/w1-r17-seen-switch` against `fff02c41`. `perf.mjs <release bina
 **Differs for the user.** With a mouse, a chat opens as the button goes down. Dragging a chat from the sidebar onto a pane shows it in the pane for that moment, then puts back what was there.
 
 **Checked.** `--steps switch` rounds have no failed step on either side, including ten quick switches with every frame showing the chat picked; a full heavy round on the new page (streaming, typing, scrolling, resizing, Settings, the palette, boards, search) has no failed step either, and switching while another chat streams shows the chat 3.7 ms after the click (p95 9.3). In the page: a press then a click opens the chat once; a press that turns into a drag leaves the tabs and the chat in front exactly as before the press.
+
+## From launch to the window (T196, 23 December)
+
+Branch `work/w2-start-speed` against `2dbc0b72`. Release builds in the real window on this Mac, a test profile with 200 chats, opened as an app (the way Finder does), old and new in turns, 10 starts a side, load 3 to 9, no compiler of ours running. Medians, ms from opening:
+
+| | window before | window after | first pixels before | first pixels after |
+|---|---|---|---|---|
+| **An ordinary start** | 208 | 208 | 405 | 405 |
+| Start after an update on Windows or a crash, with the web app's Tailscale address on, Tailscale quick | 449 | **203** | 653 | **404** |
+| The same, Tailscale not answering | 5,308 | **197** | 5,515 | **390** |
+
+**An ordinary start has no wait to take out.** Of the 140 ms from the process starting to its window, about 120 are macOS and WebKit making the app, the window and the web view; everything MultiZone does before showing it (database, settings, tray) takes about 20. The page then takes about 200 ms to its first pixels, all of it work: its data is there before the bundle has finished running.
+
+**The one real wait.** While its Tailscale address is on, the app leaves a marker, and a start that finds one takes the address down first: two calls of the Tailscale command, each checked every 100 ms and given up after 5 s, on the way to the window. It is meant for a crash, but an update on Windows ends the app without its quit steps too, so there it comes after every update. It now runs beside the start, holding the lock that turning the address on takes, so the old one still goes before a new one can come (checked with a stand-in for the command: the same calls in the same order).
+
+**The 5 to 6 seconds a soak test saw were the test's own.** AppKit looks in `~/Library/Autosave Information` for windows to reopen. macOS guards that folder, and for a process started from a background shell it holds the read for 5 s before refusing it. An app opened normally answers for itself and is not held: the same debug binary showed its window after 5.8 s from the shell and 0.2 s opened as an app. `-ApplePersistenceIgnoreState YES` on the command line skips the look (5.7 s to 0.22), and the scripts in `scripts/perf` now pass it.
+
+**Only reasoned about: Windows.** Not measured there: that an update skips the quit steps is read from the updater's code (`std::process::exit` after starting the installer), and how long WebView2 takes to start is not known; the speed report has it from the real machine.
 
 ## How it is measured
 
