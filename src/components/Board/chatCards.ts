@@ -25,6 +25,7 @@ import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
 import { AUTO_HEAD, ChatReads, askReach, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
+import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
 import { reuseRows } from "@/lib/byId";
@@ -310,11 +311,9 @@ function scrolls(t: EventTarget | null, stop: HTMLElement, dy: number): boolean 
   return false;
 }
 
-/** A short line saying what an approval would do: the tool and its first plain argument. */
+/** A short line saying what an approval would do: the app's own reason for asking, else the tool and its command or path. */
 function approvalLine(name: string, args: string): string {
-  let what = "";
-  try { const v = JSON.parse(args) as Record<string, unknown>; what = String(Object.values(v).find((x) => typeof x === "string" && x.trim()) ?? ""); } catch { /* not JSON yet */ }
-  what = what.replace(/\s+/g, " ").trim();
+  const a = askedOf(name, args), what = (a.said || a.call).replace(/\s+/g, " ").trim();
   return `Wants to ${toolWord(name)}${what ? `: ${what.length > 140 ? what.slice(0, 139) + "…" : what}` : ""}`;
 }
 
@@ -1330,7 +1329,7 @@ export class ChatCards {
       if (!now || now.name !== a.name || now.arguments !== a.arguments) { w.drawn = ""; this.drawWidget(w); return; }
       if (performance.now() - w.asked > 400) useApp.getState().respondApproval(c.id, now.zoneId, yes).catch(reportError("Couldn't answer that"));
     };
-    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(what.length <= chars && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
+    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && what.length <= chars && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
   }
 
   /** Puts in what a widget shows now; the same as last time changes nothing on the page. */

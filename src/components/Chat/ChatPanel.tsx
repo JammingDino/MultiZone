@@ -41,6 +41,7 @@ import {
   rulePrefixes,
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
+import { askedOf } from "@/components/Message/visuals/families";
 import { HomeScreen } from "./HomeScreen";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
@@ -956,6 +957,7 @@ function ToolApprovalBanner({
     argsDisplay = JSON.stringify(parsedArgs, null, 2);
   } catch { /* leave as-is */ }
 
+  const asked = askedOf(toolName, toolArguments);
   const hunkCount = diff?.hunks.length ?? 0;
   const partial = hunkCount > 0 && taken.size < hunkCount;
 
@@ -1036,6 +1038,7 @@ function ToolApprovalBanner({
               {parsedArgs.submits}
             </p>
           )}
+          {asked.extra && <p className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {asked.extra}</p>}
           <div className="mb-3 narrow:max-h-[30vh] narrow:overflow-y-auto">
             {diff ? (
               <>
@@ -1051,7 +1054,7 @@ function ToolApprovalBanner({
                 )}
               </>
             ) : (
-              <IntentVisual name={toolName} args={(({ submits: _said, ...rest }) => rest)(parsedArgs ?? {})} />
+              <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />
             )}
           </div>
           {showArgs && (

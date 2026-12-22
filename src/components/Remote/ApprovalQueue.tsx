@@ -22,16 +22,13 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
-import { callText } from "@/components/Message/visuals/families";
+import { askedOf, OUTWARD } from "@/components/Message/visuals/families";
 import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
 /** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name. */
-/** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`). */
-const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
-
 const toolName = (t: string) => humanizeTool(parseMcpName(t)?.tool ?? t);
 
 /** How often the queue is re-read when something is waiting.
@@ -218,15 +215,12 @@ function Answer({
 /** What Approve here would run: the app's own reason for asking (a place with saved keys, a form about to be sent), then the call itself,
  *  whole, since this bar can approve it. */
 function Asked({ item }: { item: PendingApproval }) {
-  let args: Record<string, unknown> = {};
-  try {
-    args = Object(JSON.parse(item.arguments));
-  } catch { /* the tool's name still stands */ }
-  const said = typeof args.submits === "string" ? args.submits : null;
+  const { said, call, extra } = askedOf(item.tool, item.arguments);
   return (
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[13px] [overflow-wrap:anywhere]">{said}</div>}
-      <div data-testid="approval-call" className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs [overflow-wrap:anywhere]">{callText(item.tool, args)}</div>
+      <div data-testid="approval-call" className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs [overflow-wrap:anywhere]">{call}</div>
+      {extra && <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {extra}</div>}
     </>
   );
 }

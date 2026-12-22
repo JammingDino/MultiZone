@@ -161,9 +161,32 @@ export function callText(tool: string, args: Record<string, unknown>): string {
   const said =
     family === "terminal" ? str(tool === "execute_code" ? "code" : "command") || str("input")
     : family === "file" || family === "diff" || family === "tree" ? (str("from") && str("to") ? `${str("from")} → ${str("to")}` : str("path"))
-    : family === "http" && str("url") ? `${(str("method") || "GET").toUpperCase()} ${str("url")}`
+    : family === "http" && str("url") ? `${(str("method") || "GET").toUpperCase()} ${str("url")}${args.body ? ` ${str("body") || JSON.stringify(args.body)}` : ""}`
     : tool === "app_control" ? `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {})}`
     : "";
   const { submits: _said, ...rest } = args;
   return said || JSON.stringify(rest);
+}
+
+/** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`): approved only where their whole text is shown, the chat's card. */
+export const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
+
+/** What to show for a call waiting for a yes: the app's own reason for asking, the call itself, and what the model wrote that its tool
+ *  doesn't take (Rust `shown_arguments` sorts the three). The last is the model's words, never to be shown as the app's. */
+export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string } {
+  let args: Record<string, unknown>;
+  try {
+    args = Object(JSON.parse(raw));
+  } catch {
+    return { said: "", call: raw, extra: "" };
+  }
+  const { "other fields": other, "submits (from the agent)": theirs, ...own } = args;
+  const extra = [other, theirs].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
+  return { said: typeof args.submits === "string" ? args.submits : "", call: callText(tool, own), extra };
+}
+
+/** May a card that shows only one line of the call approve it? Not when there is more to read first. */
+export function onePress(tool: string, raw: string): boolean {
+  const { said, call, extra } = askedOf(tool, raw);
+  return !said && !extra && !OUTWARD.includes(tool) && !/[\r\n]|\s{3}/.test(call) && raw.trim().startsWith("{");
 }
