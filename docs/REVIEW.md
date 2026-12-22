@@ -60,6 +60,7 @@ Nothing here changes until you say.
 | Q29 | Which start-up animation: Through the M, Meet, Unfold, Tiles, Swarm or Still? And should it play only while the app is loading, or every time you open it? The page to play them was linked in chat on 22 Dec (T169) | Through the M, only while loading. All six, and None, would be in Appearance either way |
 | Q30 | The phone as an agent: the five decisions at the end of [the design](designs/phone-agent.md) (T166) | Yes to all five as suggested: phone files and "ask my computer" first, then stop for you to try it |
 | Q31 | A picture linked in an answer loads from its site by itself, and hostile text (a web page, a mail) can use that to make a model leak what is in the chat. Should new installs start on "Ask first"? (T180; yours stays as you set it) | Yes, new installs on "Ask first" |
+| Q32 | The project's front page on GitHub (README) is rewritten: under 800 words, what the app does for you first, honest limits, how to install. The old text moves to docs/GUIDE.md, nothing lost. It says "Most commits are co-written with Claude" and that keys are kept in plain text. It has no pictures yet. OK to put in? (branch `work/w7-readme`; suggested: yes, together with new pictures) | |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
