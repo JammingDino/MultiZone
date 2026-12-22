@@ -992,6 +992,34 @@ async fn copy_child_chats(
     Ok(())
 }
 
+/// When a message of this chat was sent; not found when it isn't there.
+pub(crate) async fn sent_at(db: &mut sqlx::SqliteConnection, chat_id: &str, message_id: &str) -> AppResult<i64> {
+    sqlx::query_scalar("SELECT created_at FROM messages WHERE id = ?1 AND chat_id = ?2")
+        .bind(message_id)
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("message {message_id}")))
+}
+
+/// Delete a message and all after it in its chat: when it was sent, and the ids that went.
+pub(crate) async fn remove_from(db: &mut sqlx::SqliteConnection, chat_id: &str, message_id: &str) -> AppResult<(i64, Vec<String>)> {
+    let ts = sent_at(db, chat_id, message_id).await?;
+    let ids = sqlx::query_scalar("DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2 RETURNING id")
+        .bind(chat_id)
+        .bind(ts)
+        .fetch_all(db)
+        .await?;
+    Ok((ts, ids))
+}
+
+/// The log keeps the removed turns' events; this marks where they end, so
+/// the replay can show them as removed rather than as more of the turn before.
+pub(crate) async fn note_removed(db: &sqlx::SqlitePool, chat_id: &str, from: i64, count: usize) {
+    let what = format!("{count} message{} removed from here", if count == 1 { "" } else { "s" });
+    crate::events::record(db, chat_id, None, None, "messages_removed", what, Some(serde_json::json!({ "from": from, "count": count }))).await;
+}
+
 /// Deletes the given message and everything chronologically after it in the same chat.
 #[tauri::command]
 pub async fn delete_messages_from(
@@ -999,33 +1027,8 @@ pub async fn delete_messages_from(
     chat_id: String,
     message_id: String,
 ) -> AppResult<()> {
-    let row: Option<(i64,)> =
-        sqlx::query_as("SELECT created_at FROM messages WHERE id = ?1 AND chat_id = ?2")
-            .bind(&message_id)
-            .bind(&chat_id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((ts,)) = row else {
-        return Err(AppError::NotFound(format!("message {message_id}")));
-    };
-    let removed = sqlx::query("DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2")
-        .bind(&chat_id)
-        .bind(ts)
-        .execute(&state.db)
-        .await?
-        .rows_affected();
-    // The log keeps the removed turns' events; this marks where they end, so
-    // the replay can show them as removed rather than as more of the turn before.
-    crate::events::record(
-        &state.db,
-        &chat_id,
-        None,
-        None,
-        "messages_removed",
-        format!("{removed} message{} removed from here", if removed == 1 { "" } else { "s" }),
-        Some(serde_json::json!({ "from": ts, "count": removed })),
-    )
-    .await;
+    let (from, ids) = remove_from(&mut *state.db.acquire().await?, &chat_id, &message_id).await?;
+    note_removed(&state.db, &chat_id, from, ids.len()).await;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
         .bind(now_ts())
         .bind(&chat_id)
@@ -1982,6 +1985,24 @@ mod fork_tests {
         )
         .bind(id).bind(chat_id).bind(json!([{"type":"text","text":id}]).to_string()).bind(ts)
         .execute(pool).await.unwrap();
+    }
+
+    /// Edit & resend took the message out before the new one was sent: refused, both were gone.
+    #[tokio::test]
+    async fn what_an_edit_replaces_goes_only_with_the_new_message() {
+        let pool = pool().await;
+        chat(&pool, "a", None, None).await;
+        for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 3)] { msg(&pool, id, "a", ts).await; }
+        let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY id").fetch_all(&pool).await.unwrap() };
+        let mut tx = pool.begin().await.unwrap();
+        assert!(remove_from(&mut tx, "other", "m2").await.is_err(), "another chat's message");
+        let (from, mut ids) = remove_from(&mut tx, "a", "m2").await.unwrap();
+        ids.sort();
+        assert_eq!((from, ids), (2, vec!["m2".to_string(), "m3".into()]));
+        tx.rollback().await.unwrap();
+        assert_eq!(left().await, ["m1", "m2", "m3"]);
+        remove_from(&mut *pool.acquire().await.unwrap(), "a", "m2").await.unwrap();
+        assert_eq!(left().await, ["m1"]);
     }
 
     #[tokio::test]

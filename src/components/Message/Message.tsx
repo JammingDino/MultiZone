@@ -36,6 +36,7 @@ import {
 import { attachmentToParts, type PendingAttachment } from "@/lib/attachFiles";
 import { EditComposer } from "@/components/Chat/EditComposer";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import { CardView, usePaneChatId, useRows } from "@/lib/paneChat";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -190,7 +191,6 @@ function UserMessageImpl({ message }: { message: Message }) {
   const [editing, setEditing] = useState(false);
   const [preview, setPreview] = useState<MessagePreview | null>(null);
   const resending = useRef(false);
-  const loadMessages = useApp((s) => s.loadMessages);
   const refreshChats = useApp((s) => s.refreshChats);
   // In a subchat, user-role turns are the owning zone's prompts — render them
   // with that zone's avatar instead of the generic user avatar.
@@ -234,7 +234,8 @@ function UserMessageImpl({ message }: { message: Message }) {
 
   /**
    * Send this turn again — the given text plus the attachments it should carry —
-   * with this message and everything after it dropped first. Shared by "Save"
+   * in place of this message and everything after it, which go once the new one
+   * is saved: a send that is refused leaves them, and rejects here. Shared by "Save"
    * (an edit) and "Resend" (unchanged), which differ only in what they pass.
    *
    * Attachments arrive as staged items rather than as the old parts, so an
@@ -250,8 +251,6 @@ function UserMessageImpl({ message }: { message: Message }) {
     const chatId = message.chatId;
     const known = new Set(carried.map((a) => a.id));
     try {
-      await api.deleteMessagesFrom(chatId, message.id);
-      await loadMessages(chatId);
       const next: InputPart[] = [];
       // `/agents` was taken out of the stored text; put it back so the turn asks again.
       const body = message.agentsAsked ? withAgentsCommand(nextText) : nextText;
@@ -266,10 +265,8 @@ function UserMessageImpl({ message }: { message: Message }) {
         if (p.type === "hidden_text") next.push({ type: "hidden_text", text: p.text });
         else if (p.type === "hidden_image") next.push({ type: "hidden_image", data_url: p.image_url.url });
       }
-      await api.sendMessage(chatId, next);
+      await api.sendMessage(chatId, next, { replaces: message.id, clientId: crypto.randomUUID() });
       refreshChats();
-    } catch (e) {
-      console.error(e);
     } finally {
       resending.current = false;
     }
@@ -286,9 +283,10 @@ function UserMessageImpl({ message }: { message: Message }) {
             saveLabel="Save & resend"
             saveTitle="Save this message and run the turn again from here"
             onCancel={() => setEditing(false)}
+            // Open until this message is replaced (it goes with its row), so words that could not be sent stay in it.
             onSave={async (nextText, attachments) => {
-              setEditing(false);
               await resend(nextText, attachments);
+              setEditing(false);
             }}
           />
         </div>
@@ -428,7 +426,7 @@ function UserMessageImpl({ message }: { message: Message }) {
           variant="user"
           start={!!guest}
           onEdit={() => setEditing(true)}
-          onResend={() => resend(text.trim(), carried)}
+          onResend={() => resend(text.trim(), carried).catch(reportError("Couldn't send it again"))}
           branchFromMessageId={message.id}
         />
       </div>

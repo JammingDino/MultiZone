@@ -1300,6 +1300,9 @@ struct SendBody {
     /// `shellSandbox` (docs/SANDBOX.md). Unset: the settings decide.
     #[serde(default)]
     sandbox: Option<bool>,
+    /// Edit & resend: the message this one takes the place of. It and all after it go when this one is saved.
+    #[serde(default)]
+    replaces: Option<String>,
 }
 
 /// True the first time a (chat, client id) is seen within ten minutes. In memory: a restart
@@ -1417,9 +1420,6 @@ fn resolve_parts(body: SendBody, board: Option<InputPart>) -> Result<Vec<InputPa
     )))
 }
 
-async fn send_message(
-    State(st): State<ApiState>,
-    Path(chat_id): Path<String>,
 /// Is this event the one that says the message was taken: saved, or queued behind the running turn?
 fn took_message(line: &str) -> bool {
     // Unescaped quotes can't be part of a message's own words.
@@ -1456,6 +1456,9 @@ async fn relay(
     }
 }
 
+async fn send_message(
+    State(st): State<ApiState>,
+    Path(chat_id): Path<String>,
     Query(q): Query<SendQuery>,
     Json(body): Json<SendBody>,
 ) -> ApiResult<Response> {
@@ -1479,6 +1482,7 @@ async fn relay(
         // A caller blocked on `?wait=true` is a script, not someone at the window.
         unattended: q.wait,
         sandbox: body.sandbox,
+        replaces: body.replaces.clone(),
         // Sent for a zone: not the user's own message.
         not_yours: body.sender_zone_id.is_some(),
         ..TurnOverride::default()
@@ -1516,11 +1520,11 @@ async fn relay(
     }
 
     if q.wait {
+        guard.0 = None; // from here a repeat of this id is a repeat
         // Blocking: run to completion, then return the turn's new primary messages.
         let start = now_ts();
         let sink = StreamSink::tauri(st.app.clone());
         // Spawned and then awaited, not run in place: a caller that hangs up
-        guard.0 = None; // from here a repeat of this id is a repeat
         // (a client timeout) would otherwise drop the turn halfway through,
         // leaving a tool approval waiting on a turn that no longer exists.
         let id = chat_id.clone();
@@ -1778,10 +1782,6 @@ async fn resume(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_same_client_id_twice_stores_one_message() {
-        use super::first_send;
-        assert!(first_send("dup-chat", "id-1"));
     /// A streamed send answered 200 before the message was saved: a phone whose message was refused threw the words away.
     #[tokio::test]
     async fn a_streamed_send_that_is_refused_is_not_answered_as_sent() {
@@ -1806,6 +1806,10 @@ mod tests {
         assert!(answer.is_ok() && lines == 3 && !again, "saved: the answer that failed later is the stream's to tell");
     }
 
+    #[test]
+    fn the_same_client_id_twice_stores_one_message() {
+        use super::first_send;
+        assert!(first_send("dup-chat", "id-1"));
         assert!(!first_send("dup-chat", "id-1"), "a repeat is not run again");
         assert!(first_send("dup-chat", "id-2") && first_send("other-chat", "id-1"));
         // a send refused before it was stored gives its id back

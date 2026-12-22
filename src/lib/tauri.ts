@@ -867,6 +867,7 @@ export const pagePrintWorks = () => !isTauri() || !/Mac|Android/.test(navigator.
 export const allowPreview = (path: string, project?: string | null) =>
   invoke<string | null>("allow_preview", { path, project: project ?? null });
 
+/** Not for an edit sent again: that is `replaces` on {@link sendMessage}, which keeps them if the send is refused. */
 export const deleteMessagesFrom = (chatId: string, messageId: string) =>
   invoke<void>("delete_messages_from", { chatId, messageId });
 export const getMessages = (chatId: string) =>
@@ -926,12 +927,13 @@ export const fixDiagram = (args: {
 /**
  * Send a message. `override` applies to this turn only (the chat's stored zone
  * is untouched): `zoneId` "__simple__" forces a Quick turn, any other id picks
- * a one-off zone; `model` overrides the resolved zone's model.
+ * a one-off zone; `model` overrides the resolved zone's model. `replaces` is
+ * the message an edit is sent in place of: it and all after it go once this one is saved.
  */
 export const sendMessage = (
   chatId: string,
   parts: InputPart[],
-  override?: { zoneId?: string | null; model?: string | null; clientId?: string },
+  override?: { zoneId?: string | null; model?: string | null; clientId?: string; replaces?: string },
 ) => {
   noteLocalSend(chatId);
   return invoke<void>("send_message", {
@@ -940,6 +942,7 @@ export const sendMessage = (
     overrideZoneId: override?.zoneId ?? null,
     overrideModel: override?.model ?? null,
     clientId: override?.clientId,
+    replaces: override?.replaces,
   });
 };
 export const regenerateResponse = (chatId: string) =>
