@@ -187,6 +187,11 @@ async fn taking_a_cut_off_call_as_done_holds_when_the_automation_was_changed_mea
 
     let (_, at, status, chat) = take_answer(&db, &run, true, None, false, None).await.unwrap();
     assert_eq!((at, status, chat.as_deref()), (2, "running", Some("c")), "the command's own chat, wherever its step is now");
+    // It goes on without that command; a new try from the prompt would run it again.
+    let entry = &run_row(&db, &run).await.unwrap().log()[at];
+    assert!(!tries_again(entry, Some("no"), 1, 3), "however many tries it has");
+    let plain = json!({ "type": "run", "status": "running" });
+    assert!(tries_again(&plain, Some("no"), 3, 3) && !tries_again(&plain, Some("no"), 4, 3) && !tries_again(&plain, Some(STOPPED), 1, 3) && !tries_again(&plain, None, 1, 3));
 }
 
 #[tokio::test]

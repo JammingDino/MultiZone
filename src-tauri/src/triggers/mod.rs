@@ -1202,7 +1202,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         };
         cost += spent;
         attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent, "at": now_ts() }));
-        let again = failed.is_some() && failed.as_deref() != Some(STOPPED) && nth as i64 <= retries && !gone;
+        let again = !gone && tries_again(&entry, failed.as_deref(), nth as i64, retries);
         if !again {
             break (chat, answer, failed);
         }
@@ -1543,6 +1543,12 @@ async fn refreshed(tx: &mut sqlx::SqliteConnection, run: &RunRow, log: Vec<Value
         Some(n) if !busy && flow::missing(&t.prompt, &now).is_none() => Ok((Some(t.flow()), flow::refit(&was, &now, !t.prompt.is_empty(), &log), n - 1)),
         _ => same(log),
     }
+}
+
+/// Is a step that failed run again by itself? Not one that was cut off with a call half done: a try starts from the prompt
+/// and would make that call again, which was the user's to say.
+fn tries_again(entry: &Value, failed: Option<&str>, nth: i64, retries: i64) -> bool {
+    failed.is_some_and(|e| e != STOPPED) && nth <= retries && entry["canRepeat"].is_null()
 }
 
 /// Woken when a run is stopped or its automation deleted: a step that waits for its next try then looks whether it still is to.
