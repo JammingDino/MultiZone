@@ -4,14 +4,15 @@
  * there each time: another window or tab may have typed on, or sent it, since.
  * shortcut: the words only, not attached files (they can be many MB); keep those in the database if they are missed.
  */
-import { claimWords } from "./wordsOwner.ts";
+import { claimWords, wordsOwner } from "./wordsOwner.ts";
 
 const PREFIX = "ui.draft.";
 const HOLD_MS = 400;
 /** The words, or what makes them: a big file's are only put together when they are stored. */
 type Words = string | (() => string);
 const said = (t: Words) => (typeof t === "function" ? t() : t);
-const waiting = new Map<string, { text: Words; timer: ReturnType<typeof setTimeout> }>();
+/** `by`: the computer in use when they were last typed. */
+const waiting = new Map<string, { text: Words; by?: string; timer: ReturnType<typeof setTimeout> }>();
 /** What could not be stored (storage full or off): this window still has it. */
 const unstored = new Map<string, string>();
 
@@ -25,8 +26,13 @@ export function draftOf(id: string): string {
   try { return words(localStorage.getItem(PREFIX + id)); } catch { return ""; }
 }
 
-function store(id: string, what: Words) {
+/** A draft is owned by the computer it was last really edited for. */
+const claim = (id: string, by: string | undefined) => claimWords(`draft:${id}`, by);
+
+function store(id: string, what: Words, by?: string) {
   const text = said(what);
+  // A file's words are only known now: put back as they were is no edit.
+  if (typeof what === "function" && text) try { if (localStorage.getItem(PREFIX + id) !== JSON.stringify(text)) claim(id, by); } catch { /* storage is off */ }
   waiting.delete(id);
   unstored.delete(id);
   try {
@@ -38,19 +44,22 @@ function store(id: string, what: Words) {
 export function keepDraft(id: string, text: Words) {
   const w = waiting.get(id);
   // Later keys don't restart the clock: someone who types without a pause is stored too.
-  if (text && w) { w.text = text; return; }
+  if (text && w) {
+    if (text !== w.text) { w.text = text; w.by = wordsOwner(); if (typeof text === "string") claim(id, w.by); }
+    return;
+  }
   clearTimeout(w?.timer);
   waiting.delete(id);
   if (typeof text === "string" && text === draftOf(id)) return;
-  if (text) claimWords(id, !w && !draftOf(id));
+  if (typeof text === "string" && text) claim(id, wordsOwner());
   // Sent or cleared: gone at once, so a restart never offers a message again that went out.
   if (!text) store(id, text);
-  else { const now: { text: Words; timer: ReturnType<typeof setTimeout> } = { text, timer: setTimeout(() => store(id, now.text), HOLD_MS) }; waiting.set(id, now); }
+  else { const now: { text: Words; by?: string; timer: ReturnType<typeof setTimeout> } = { text, by: wordsOwner(), timer: setTimeout(() => store(id, now.text, now.by), HOLD_MS) }; waiting.set(id, now); }
 }
 
 // A reload or a close gives no later turn to the timers.
 globalThis.addEventListener?.("pagehide", () => {
-  for (const [id, w] of [...waiting]) { clearTimeout(w.timer); store(id, w.text); }
+  for (const [id, w] of [...waiting]) { clearTimeout(w.timer); store(id, w.text, w.by); }
 });
 
 /** A message that was refused goes back to its chat, never over newer words. */

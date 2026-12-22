@@ -9,7 +9,7 @@ import { wordsOf } from "./wordsOwner.ts";
 export async function clearIfRevoked(res: Response, computer: string) {
   const said = (await res.json().catch(() => null)) as { error?: unknown } | null;
   if (res.status !== 401 || said?.error !== "revoked") return;
-  const ids = wordsOf(computer);
-  for (const id of ids) keepDraft(id, "");
-  clearUnsent((id) => ids.has(id));
+  for (const id of wordsOf(computer, "draft")) keepDraft(id, "");
+  const held = wordsOf(computer, "held");
+  clearUnsent((id) => held.has(id));
 }

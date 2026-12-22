@@ -9,12 +9,18 @@ export function setWordsOwner(of: () => string | undefined) { source = of; }
 
 const read = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; } };
 
-/** Words are being kept under `id`. `fresh`: there were none, so whoever owned the last ones no longer matters. */
-export function claimWords(id: string, fresh = false) {
-  const all = read(), now = source();
-  if ((all[id] && !fresh) || all[id] === now) return;
-  if (now) all[id] = now; else delete all[id];
+/**
+ * Words are being kept under `key`, typed for `owner` (none: for this device itself). `keepFirst`: an owner already
+ * noted stays, as for a held message, which is for the computer it was first held for.
+ */
+export function claimWords(key: string, owner = source(), keepFirst = false) {
+  const all = read();
+  if ((keepFirst && all[key]) || all[key] === owner) return;
+  if (owner) all[key] = owner; else delete all[key];
   try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage is full or off: the words stay */ }
 }
 
-export const wordsOf = (computer: string) => new Set(Object.entries(read()).filter(([, c]) => c === computer).map(([id]) => id));
+export const wordsOwner = () => source();
+/** The ids of one kind ("draft" or "held") owned by a computer: a chat's draft and its held messages are owned apart. */
+export const wordsOf = (computer: string, kind: "draft" | "held") =>
+  new Set(Object.entries(read()).filter(([k, c]) => c === computer && k.startsWith(`${kind}:`)).map(([k]) => k.slice(kind.length + 1)));
