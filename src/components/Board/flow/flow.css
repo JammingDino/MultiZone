@@ -285,7 +285,7 @@ html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split
 .fe-node[data-open] .fe-card { cursor: default; }
 /* A narrow frame on screen: what is used most stays. */
 @container (max-width: 700px) { .fe-sets { display: none; } }
-@container (max-width: 560px) { .fe-bar .fe-tool[title^="Add"] { font-size: 0; gap: 0; } .fe-flowname { max-width: 14ch; } }
+@container (max-width: 560px) { .fe-bar .fe-tool[title^="Add"] { font-size: 0; gap: 0; } .fe-flowname { max-width: 20ch; } }
 @container (max-width: 520px) { .fe-bar-row:first-child .fe-tool:not([title^="Add"]) { display: none; } }
 @container (max-width: 430px) { .fe-bar-row:first-child :is(.fe-tool, .fe-onoff b, .fe-caret) { display: none; } .fe-runs .fe-runbtn:not(:last-child) { border-radius: 8px; } }
 @media (max-width: 640px) { .fe[data-flow] * { pointer-events: none !important; } } /* a tap opens its steps down the page */

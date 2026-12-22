@@ -8,6 +8,7 @@ import { useApp } from "@/store/app";
 import { flowRows, type FlowHost } from "../chatCards";
 import { Adder, Asks, FlowBar, Gone } from "./bar";
 import { LinkLayer, flowKeys, follow, nodeEl, pressPort, openAdd, spotAt, stepKeys, useOpenFocus } from "./link";
+import { isFar } from "@/lib/gridCards";
 import { HEAD, NODE, into, landing, nameOf, needs, outOf, outY, places, portsOf, spotAfter, spotKey, spotOf, stepOf, type Port, type Step, TOKEN } from "./model";
 import { Acts, Badges, Chip, Pills, StepEditor, asking, iconOf, plain, sayStep, toneOf, useStepDid, useZoneColour } from "./parts";
 import { eventLine } from "./run";
@@ -102,11 +103,14 @@ function Canvas({ host }: { host: FlowHost }) {
     return () => { delete el.dataset.grown; e.minWidth = e.minHeight = ""; };
   }, [open, drag, boxes, z, host.body]);
 
-  // After a zoom the steps are laid out for the new size two a frame, as the Grid's cards are.
+  // After a zoom the steps are laid out for the new size two a frame, as the Grid's cards are; from far out, where only a summary stood, all at once.
+  const wasFar = useRef(false);
   useLayoutEffect(() => {
+    if (isFar(NODE.w, z)) { wasFar.current = true; return; }
+    const every = wasFar.current; wasFar.current = false;
     const l = root.current!, lv = z < 0.8 ? "1" : "2", big = String(Math.max(1, 1 / z));
     const todo = [...l.querySelectorAll<HTMLElement>("[data-node]")].filter((e) => e.dataset.lv !== lv || e.style.getPropertyValue("--big") !== big); let raf = 0;
-    const next = () => { for (const e of todo.splice(-2)) { e.dataset.lv = lv; e.style.setProperty("--big", big); } if (todo.length) raf = requestAnimationFrame(next); else { l.dataset.lv = lv; l.style.setProperty("--iz", String(1 / z)); } };
+    const next = () => { for (const e of todo.splice(every ? 0 : -2)) { e.dataset.lv = lv; e.style.setProperty("--big", big); } if (todo.length) raf = requestAnimationFrame(next); else l.dataset.lv = lv; };
     next(); return () => cancelAnimationFrame(raf);
   }, [z, f.steps.length]);
 

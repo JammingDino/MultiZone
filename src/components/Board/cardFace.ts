@@ -67,13 +67,13 @@ function marks(rows: NonNullable<FarWords["rows"]>): HTMLElement {
   return list;
 }
 const fars = new WeakMap<HTMLElement, HTMLElement>(); // the summary each thing has on now
-/** Puts summary `w` on `host`, `sw` by `sh` px on screen, over what it shows close up, which it fades in over; `null` takes it off. */
+/** Puts summary `w` on `host`, `sw` by `sh` px on screen, over what it shows close up; `null` takes it off. Its ground is there at once and its words come up on it, and going, only the ground fades: never an empty box, or two sets of words. */
 export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): void {
   const was = fars.get(host), calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!w) {
     if (!was) return;
     fars.delete(host); delete host.dataset.far;
-    if (calm() || !was.isConnected) was.remove(); else was.animate({ opacity: [1, 0] }, { duration: 160, easing: "ease-out" }).finished.then(() => was.remove(), () => was.remove());
+    if (calm() || !was.isConnected) was.remove(); else { was.replaceChildren(); was.animate({ opacity: [0.6, 0] }, { duration: 160, easing: "ease-out" }).finished.then(() => was.remove(), () => was.remove()); }
     return;
   }
   const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: !!w.now, sub: !!w.sub, rows: w.rows?.length });
@@ -106,7 +106,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   e.replaceChildren(top, foot);
   if (!was) {
     fars.set(host, e); host.dataset.far = "1"; host.append(e);
-    if (!calm()) e.animate({ opacity: [0, 1] }, { duration: 160, easing: "ease-out" });
+    if (!calm()) for (const part of [top, foot]) part.animate({ opacity: [0.4, 1] }, { duration: 160, easing: "ease-out" });
   }
 }
 
