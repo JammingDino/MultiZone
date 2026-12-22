@@ -123,7 +123,8 @@ async fn app_guest_tools(db: &SqlitePool) -> Value {
 
 pub async fn apply_guest_tools(db: &SqlitePool, chat_id: &str, zone_tool_config: &str, tools: &mut Vec<Tool>) {
     // A joined board's local chat too: the board's text comes from someone else.
-    if !is_shared(db, chat_id).await && super::joined::room(db, chat_id).await.is_none() {
+    // And a guest's turn still running when sharing stops.
+    if !is_shared(db, chat_id).await && !is_guest_turn(chat_id) && super::joined::room(db, chat_id).await.is_none() {
         return;
     }
     let mut allowed = guest_tool_set(&app_guest_tools(db).await, zone_tool_config);
@@ -224,7 +225,7 @@ pub fn over_cap(spent_micros: i64, cap_micros: i64) -> bool {
 
 fn usd_to_micros(usd: f64) -> AppResult<i64> {
     if !usd.is_finite() || usd < 0.0 {
-        return Err(AppError::Invalid("capUsd is dollars a day per guest, 0 or more".into()));
+        return Err(AppError::Invalid("capUsd is dollars a day for all guests together, 0 or more".into()));
     }
     Ok((usd * 1e6).round() as i64)
 }
@@ -581,16 +582,45 @@ async fn share_spent(db: &SqlitePool, share_id: &str, today: &str) -> AppResult<
     Ok(sqlx::query_scalar("SELECT COALESCE(SUM(spent_micros), 0) FROM chat_guests WHERE share_id = ?1 AND spent_day = ?2").bind(share_id).bind(today).fetch_one(db).await?)
 }
 
+/// Why the chat's running turn may take no further step: it is a guest's, on the host's key, and the share's day is spent.
+/// A turn is many paid requests, so what `say` checked before it began isn't enough.
+pub async fn turn_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    turn_of(chat_id).filter(|g| g.own_key.is_none())?;
+    let share = active(db, chat_id).await.ok().flatten()?;
+    let spent = share_spent(db, &share.id, &today()).await.ok()?;
+    over_cap(spent, share.daily_cap_micros).then(|| cap_message(share.daily_cap_micros))
+}
+
+/// The guest whose question the shared chat ends on, removed since or not: to answer it again is their turn, on the host's
+/// key and out of the share's limit, so refused with the same words once that is spent.
+pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<GuestRef>> {
+    let Some(share) = active(db, chat_id).await? else { return Ok(None) };
+    let last: Option<(Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT author_id, author, author_icon FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await?;
+    // A message from before ids were kept has only the name: still a guest's.
+    let Some((id, Some(name), icon)) = last else { return Ok(None) };
+    if over_cap(share_spent(db, &share.id, &today()).await?, share.daily_cap_micros) {
+        return Err(AppError::Other(cap_message(share.daily_cap_micros)));
+    }
+    Ok(Some(GuestRef { id: id.unwrap_or_default(), name, icon, own_key: None }))
+}
+
 fn unpriced(guest_id: &str) -> bool {
     UNPRICED.lock().ok().and_then(|u| u.as_ref().map(|s| s.contains(guest_id))).unwrap_or(false)
 }
 
 pub fn cap_message(cap_micros: i64) -> String {
     format!(
-        "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.",
+        "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow.{CAP_HINT}",
         cap_micros as f64 / 1e6
     )
 }
+
+/// Ends [`cap_message`], and like [`KEY_HINT`] marks an error every guest may read in full.
+const CAP_HINT: &str = " You can still read along, and the host can raise the limit.";
 
 // ─── Presence ───────────────────────────────────────────────────────────────
 
@@ -814,6 +844,10 @@ pub fn valid_key(key: &str) -> Result<&str, &'static str> {
 
 /// The provider this chat's turns run on: (id, name, host the key would go to).
 async fn key_target(db: &SqlitePool, chat_id: &str) -> Result<(crate::db::models::Provider, String, String), String> {
+    let smart: Option<bool> = sqlx::query_scalar("SELECT smart_routing FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.map_err(|e| e.to_string())?;
+    if smart == Some(true) {
+        return Err("this chat picks a zone for each message, and the next one may run on another provider, so it can't take your key".into());
+    }
     let (_, provider) = crate::commands::messages::effective_zone_and_provider(db, chat_id).await.map_err(|e| e.to_string())?;
     let host = key_host(&provider.base_url).map_err(str::to_string)?;
     let name = provider.name.clone();
@@ -1720,9 +1754,9 @@ fn guest_payload(payload: String, shown: &HashSet<String>) -> Option<String> {
             Some(v.to_string())
         }
         // A provider's error can name the host's account, address or files: the guest only learns that it failed.
-        // What became of a guest's own key is for them to know.
+        // What became of a guest's own key, and that the share's day is spent, is for them to know.
         Ok(mut v) if v.pointer("/event/type").is_some_and(|t| t == "error") => {
-            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT)).unwrap_or_default().to_string();
+            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || m.ends_with(CAP_HINT)).unwrap_or_default().to_string();
             v["event"] = json!({ "type": "error", "message": say });
             Some(v.to_string())
         }
@@ -1914,6 +1948,55 @@ mod tests {
         assert_eq!((host["spentUsd"].as_f64(), host["capped"].as_bool()), (Some(1.0), Some(true)));
     }
 
+    /// One question can take hundreds of steps, so the limit is asked at each.
+    #[tokio::test]
+    async fn a_guests_running_turn_stops_at_the_limit_and_the_guest_is_told_why() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-cap', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-cap", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let mut who = GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None, own_key: None };
+        let turn = GuestTurn::enter("c-cap", Some(&who));
+        charge(&db, "c-cap", "p", "m", 0, 0, (0, 0), 0, Some(0.99)).await;
+        assert_eq!(turn_over_cap(&db, "c-cap").await, None, "there is still some left");
+        charge(&db, "c-cap", "p", "m", 0, 0, (0, 0), 0, Some(0.01)).await;
+        let why = turn_over_cap(&db, "c-cap").await.expect("the next step is not taken");
+        let sent = guest_payload(json!({ "chatId": "c-cap", "event": { "type": "error", "message": why } }).to_string(), &HashSet::new()).unwrap();
+        assert!(sent.contains("today's limit of $1.00"), "{sent}");
+        drop(turn);
+        assert_eq!(turn_over_cap(&db, "c-cap").await, None, "the host's own turn goes on");
+        who.own_key = Some("p".into());
+        let _turn = GuestTurn::enter("c-cap", Some(&who));
+        assert_eq!(turn_over_cap(&db, "c-cap").await, None, "and so does one the guest pays");
+    }
+
+    #[tokio::test]
+    async fn answering_a_guests_question_again_is_the_guests_turn_and_counts_toward_the_limit() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-again', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-again", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let said = |id: &'static str, at: i64, guest: Option<String>| {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES (?1, 'c-again', 'user', '[]', ?2, ?3, ?4)")
+                .bind(id).bind(guest.as_ref().map(|_| "Ana")).bind(guest).bind(at).execute(&db)
+        };
+        said("m1", 1, None).await.unwrap();
+        assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "the host's own question");
+        said("m2", 2, Some(g.id.clone())).await.unwrap();
+        remove_guest(&db, "c-again", &g.id).await.unwrap();
+        let who = asked_again(&db, "c-again").await.unwrap().expect("a removed guest's question is still a guest's");
+        assert_eq!((who.id.as_str(), who.name.as_str(), who.own_key.as_deref()), (g.id.as_str(), "Ana", None));
+        let turn = GuestTurn::enter("c-again", Some(&who));
+        charge(&db, "c-again", "p", "m", 0, 0, (0, 0), 0, Some(1.0)).await;
+        drop(turn);
+        assert_eq!(asked_again(&db, "c-again").await.unwrap_err().to_string(), cap_message(1_000_000));
+        said("m3", 3, None).await.unwrap();
+        assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "the limit is the guests', not the host's");
+        end(&db, "c-again").await.unwrap();
+        sqlx::query("DELETE FROM messages WHERE id = 'm3'").execute(&db).await.unwrap();
+        assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "sharing stopped: nobody reads along");
+    }
+
     #[test]
     fn a_web_picture_from_a_guest_waits_for_the_host_and_the_mark_cannot_be_taken_off() {
         let web = |u: &str, at: &str| json!({ "t": "image", "u": u, "x": 0, "y": 0, "w": 9, "h": 9, "src": at });
@@ -1970,6 +2053,8 @@ mod tests {
             .execute(&db).await.unwrap();
         let (provider, name, host) = key_target(&db, "other").await.unwrap();
         assert_eq!((provider.id.as_str(), name.as_str(), host.as_str()), ("p", "Mock", "127.0.0.1"));
+        sqlx::query("UPDATE chats SET smart_routing = 1 WHERE id = 'c'").execute(&db).await.unwrap();
+        assert!(key_target(&db, "c").await.is_err(), "a Smart chat may pick another provider next time");
         let share = start(&db, "other", Some(1.0), None).await.unwrap();
         let (_, g, _) = join(&db, &share.code, "Kim", None, false).await.unwrap();
         assert!(join(&db, &share.code, "Web", None, true).await.is_err(), "a network-only share's code doesn't work on the public link");
