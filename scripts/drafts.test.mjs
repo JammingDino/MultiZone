@@ -26,6 +26,15 @@ test("a draft is on disk a moment after the last key, and gone the moment it is 
   assert.equal(disk.has("ui.draft.a"), false, "a save still waiting does not bring back what was sent");
 });
 
+test("a big file's words are only put together when they are stored", async () => {
+  let made = 0;
+  for (const n of [1, 2, 3]) keepDraft("file:a", () => { made++; return `v${n}`; });
+  assert.equal(made, 0);
+  await later();
+  assert.deepEqual([made, draftOf("file:a")], [1, "v3"]);
+  keepDraft("file:a", "");
+});
+
 test("typing without a pause is stored as it goes, and a reload stores the last keys", async () => {
   for (let i = 0; i < 12; i++) {
     keepDraft("fast", "w".repeat(i + 1));
