@@ -240,9 +240,16 @@ pub fn named_in(v: &Value) -> Option<String> {
 
 /// The file a `file:` address opens, `view-source:` or not.
 pub fn file_url(url: &str) -> Option<PathBuf> {
-    let url = url.trim();
-    let url = url.get(..12).filter(|p| p.eq_ignore_ascii_case("view-source:")).map_or(url, |_| &url[12..]);
-    reqwest::Url::parse(url).ok().filter(|u| u.scheme() == "file")?.to_file_path().ok()
+    let mut url = url.trim();
+    while let Some(rest) = url.get(..12).filter(|p| p.eq_ignore_ascii_case("view-source:")).map(|_| &url[12..]) {
+        url = rest;
+    }
+    let mut u = reqwest::Url::parse(url).ok().filter(|u| u.scheme() == "file")?;
+    // A host names a share on Windows. Elsewhere a browser refuses the address or drops the host, so it is read as dropped.
+    if !cfg!(windows) {
+        let _ = u.set_host(Some("localhost"));
+    }
+    u.to_file_path().ok()
 }
 
 /// Seatbelt rules denying the same files, to go after every `allow` in a profile (the last rule that matches wins).

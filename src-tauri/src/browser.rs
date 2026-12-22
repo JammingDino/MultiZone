@@ -1533,13 +1533,15 @@ pub const DOWNLOAD_CAP: u64 = 50 * 1024 * 1024;
 /// attachments (by file name), or a file inside the project folder (relative or
 /// absolute, symlinks resolved). Anything else is refused.
 pub fn upload_path(name: &str, attachments: &[(String, String)], project: Option<&Path>) -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    upload_path_in(name, attachments, project, home.as_deref(), ROOT.get().and_then(|r| r.parent()))
+    upload_path_in(name, attachments, project, Some(&crate::secret_places::home()), ROOT.get().and_then(|r| r.parent()))
 }
 
 fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<&Path>, home: Option<&Path>, data: Option<&Path>) -> Result<PathBuf, String> {
     if let Some((_, p)) = attachments.iter().rev().find(|(n, _)| n == name) {
         let p = PathBuf::from(p);
+        if home.is_some_and(|h| crate::key_guard::in_place(h, &p)) {
+            return Err(format!("`{name}` leads to {KEY_PLACE}, so it is never uploaded"));
+        }
         return if p.is_file() { Ok(p) } else { Err(format!("the attachment `{name}` is gone from disk")) };
     }
     let project = project
@@ -1562,15 +1564,16 @@ fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<
 fn closed_page(url: &str) -> Option<String> {
     let p = crate::own_data::file_url(url)?;
     crate::own_data::refuse(&p).or_else(|| {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        sensitive(&crate::own_data::real(&p), home.as_deref(), None).map(|why| format!("{} is {why}, so the browser doesn't open it", p.display()))
+        sensitive(&crate::own_data::real(&p), Some(&crate::secret_places::home()), None).map(|why| format!("{} is {why}, so the browser doesn't open it", p.display()))
     })
 }
 
+const KEY_PLACE: &str = "a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)";
+
 /// Why a resolved path must never be uploaded (credentials, keys, the app's own data), if it must not.
 fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'static str> {
-    if home.is_some_and(|h| crate::secret_places::names(h).holding(real).is_some()) {
-        return Some("a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)");
+    if home.is_some_and(|h| crate::key_guard::in_place(h, real)) {
+        return Some(KEY_PLACE);
     }
     if data.and_then(|d| d.canonicalize().ok()).is_some_and(|d| real.starts_with(d)) || crate::own_data::held().has(real) {
         return Some("inside MultiZone's own data folder");

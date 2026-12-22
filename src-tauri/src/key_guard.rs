@@ -157,6 +157,12 @@ pub fn shut(path: &Path) -> bool {
     guard.holding(path, false).is_some()
 }
 
+/// Is this in a place with saved keys, by any of its names? What is no secret there counts too, and nothing is allowed: for the browser,
+/// which sends what it opens.
+pub fn in_place(home: &Path, path: &Path) -> bool {
+    Guard::at(home.into(), &Value::Null).holding(path, true).is_some()
+}
+
 /// Why a whole folder may not be copied for agents to work in.
 pub fn copy_refused(dir: &Path) -> Option<String> {
     let g = Guard::new(&Value::Null);
