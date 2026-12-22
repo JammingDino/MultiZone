@@ -245,6 +245,9 @@ impl Cdp {
                 } else if v["method"] == "Target.attachedToTarget" && v["params"]["targetInfo"]["type"] == "iframe" {
                     let (sid, fid) = (v["params"]["sessionId"].as_str().unwrap_or(""), v["params"]["targetInfo"]["targetId"].as_str().unwrap_or(""));
                     at.lock().unwrap().push((sid.to_string(), fid.to_string()));
+                    // And the frames of other sites inside this one.
+                    let inside = json!({ "id": 0, "sessionId": sid, "method": "Target.setAutoAttach", "params": { "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true } });
+                    let _ = t.send(Message::text(inside.to_string()));
                     if Hands::on(&hd.shown) {
                         for (method, params) in window::feel() {
                             let _ = t.send(Message::text(json!({ "id": 0, "sessionId": sid, "method": method, "params": params }).to_string()));
@@ -1122,44 +1125,54 @@ impl Session {
         let Ok(t) = self.cdp.call("Page.getFrameTree", json!({})).await else { return vec![] };
         let attached = self.cdp.attached.lock().unwrap().clone();
         let mut out = vec![Frame { id: t["frameTree"]["frame"]["id"].as_str().unwrap_or("").into(), sess: None, ctx: None, off: (0.0, 0.0), url: t["frameTree"]["frame"]["url"].as_str().unwrap_or("").into() }];
-        let mut todo: Vec<(&Value, usize)> = vec![(&t["frameTree"], 0)];
-        while let Some((node, pi)) = todo.pop() {
-            let parent = out[pi].clone();
-            for child in node["childFrames"].as_array().into_iter().flatten().take(20) {
-                let id = child["frame"]["id"].as_str().unwrap_or("");
-                let psess = parent.sess.as_deref();
-                let Ok(owner) = self.cdp.call_in(psess, "DOM.getFrameOwner", json!({ "frameId": id })).await else { continue };
-                let Ok(bm) = self.cdp.call_in(psess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await else { continue };
-                let c = &bm["model"]["content"];
-                let off = (parent.off.0 + c[0].as_f64().unwrap_or(0.0), parent.off.1 + c[1].as_f64().unwrap_or(0.0));
-                let own = attached.iter().find(|(_, f)| f == id).map(|(sid, _)| sid.clone());
-                let (sess, ctx) = match own {
-                    Some(sid) => (Some(sid), None),
-                    None => {
-                        let Ok(w) = self.cdp.call_in(psess, "Page.createIsolatedWorld", json!({ "frameId": id, "worldName": "mz", "grantUniveralAccess": true })).await else { continue };
-                        (parent.sess.clone(), w["executionContextId"].as_i64())
+        // Each process's own tree, with the index of its root: box models are measured from that.
+        let mut roots: Vec<(Option<String>, usize, Value)> = vec![(None, 0, t)];
+        let mut next = 0;
+        while next < roots.len() {
+            let (sess, root, tree) = roots[next].clone();
+            next += 1;
+            let from = out[root].off;
+            let mut todo = vec![&tree["frameTree"]];
+            while let Some(node) = todo.pop() {
+                for child in node["childFrames"].as_array().into_iter().flatten().take(20) {
+                    let id = child["frame"]["id"].as_str().unwrap_or("");
+                    // One with a process of its own is taken up below.
+                    if attached.iter().any(|(_, f)| f == id) {
+                        continue;
                     }
-                };
-                out.push(Frame { id: id.into(), sess, ctx, off, url: child["frame"]["url"].as_str().unwrap_or("").into() });
-                todo.push((child, out.len() - 1));
+                    let Some(off) = self.frame_at(sess.as_deref(), id, from).await else { continue };
+                    let Ok(w) = self.cdp.call_in(sess.as_deref(), "Page.createIsolatedWorld", json!({ "frameId": id, "worldName": "mz", "grantUniveralAccess": true })).await else { continue };
+                    out.push(Frame { id: id.into(), sess: sess.clone(), ctx: w["executionContextId"].as_i64(), off, url: child["frame"]["url"].as_str().unwrap_or("").into() });
+                    todo.push(child);
+                }
             }
-        }
-        // A cross-site frame is not in the page's own frame tree; its target id is its frame id.
-        let local: Vec<String> = out.iter().map(|o| o.id.clone()).collect();
-        for (sid, fid) in attached.iter().filter(|(_, f)| !local.contains(f)) {
-            for pi in 0..local.len() {
-                let parent = out[pi].clone();
-                let psess = parent.sess.as_deref();
-                let Ok(owner) = self.cdp.call_in(psess, "DOM.getFrameOwner", json!({ "frameId": fid })).await else { continue };
-                let Ok(bm) = self.cdp.call_in(psess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await else { continue };
-                let c = &bm["model"]["content"];
-                let off = (parent.off.0 + c[0].as_f64().unwrap_or(0.0), parent.off.1 + c[1].as_f64().unwrap_or(0.0));
-                let url = self.cdp.eval_in(Some(sid), None, "location.href").await.ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
-                out.push(Frame { id: fid.clone(), sess: Some(sid.clone()), ctx: None, off, url });
-                break;
+            if next < roots.len() {
+                continue;
+            }
+            // A cross-site frame is in no tree of its parent's; its target id is its frame id.
+            for (sid, fid) in &attached {
+                if out.len() >= 60 || out.iter().any(|f| &f.id == fid) {
+                    continue;
+                }
+                for (psess, proot, _) in roots.clone() {
+                    let Some(off) = self.frame_at(psess.as_deref(), fid, out[proot].off).await else { continue };
+                    let url = self.cdp.eval_in(Some(sid), None, "location.href").await.ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+                    let inside = self.cdp.call_in(Some(sid), "Page.getFrameTree", json!({})).await.unwrap_or_default();
+                    roots.push((Some(sid.clone()), out.len(), inside));
+                    out.push(Frame { id: fid.clone(), sess: Some(sid.clone()), ctx: None, off, url });
+                    break;
+                }
             }
         }
         out
+    }
+
+    /// Where frame `id` sits, if its `<iframe>` is in the process of `sess`, whose root is at `from`.
+    async fn frame_at(&self, sess: Option<&str>, id: &str, from: (f64, f64)) -> Option<(f64, f64)> {
+        let owner = self.cdp.call_in(sess, "DOM.getFrameOwner", json!({ "frameId": id })).await.ok()?;
+        let bm = self.cdp.call_in(sess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await.ok()?;
+        let c = &bm["model"]["content"];
+        Some((from.0 + c[0].as_f64().unwrap_or(0.0), from.1 + c[1].as_f64().unwrap_or(0.0)))
     }
 
     async fn eval_frame(&self, f: &Frame, expr: &str) -> Result<Value, String> {
@@ -2486,7 +2499,7 @@ mod tests {
         let v = js("(()=>{const r=document.getElementById('nest').getBoundingClientRect();return [r.left+40,r.top+15]})()".into()).await;
         let xy = json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() });
         let a = ask("browser_click", xy.clone()).await.unwrap_or_default();
-        if !a.starts_with(&format!("On 127.0.0.1:{port}")) || !a.contains("localhost") || !a.contains("/inner") || !a.contains("can't read what this presses") {
+        if !a.starts_with(&format!("On 127.0.0.1:{port}")) || !a.contains("in a frame from localhost") || !a.contains("Pays “Pay now”") {
             wrong.push(format!("2: card: {a}"));
         }
         let r = act(&db, chat, "browser_click", &xy, &env).await;
@@ -2536,7 +2549,7 @@ mod tests {
     const SMOOTH: &str = r##"<!doctype html><style>html{scroll-behavior:smooth}</style><script>window.hits=[]</script>
 <div style="height:4000px"></div><button id=far onclick="hits.push('far')">Place order</button><div style="height:4000px"></div>"##;
     const DEEP: &str = r##"<!doctype html><style>iframe{width:240px;height:60px}</style><script>window.hits=[];addEventListener('message',e=>hits.push(e.data))</script>
-<iframe id=one></iframe><br><iframe id=two></iframe><script>const o=location.href.replace('127.0.0.1','localhost');one.src=o.replace('/deep','/nest');two.src=o.replace('/deep','/twice')</script>"##;
+<iframe id=one></iframe><br><iframe id=two></iframe><br><iframe id=three src="/nest"></iframe><script>const o=location.href.replace('127.0.0.1','localhost');one.src=o.replace('/deep','/nest');two.src=o.replace('/deep','/twice')</script>"##;
     const TWICE: &str = r##"<!doctype html><style>body{margin:0}iframe{border:0;width:230px;height:46px}</style>
 <iframe id=x></iframe><script>x.src=location.href.replace('localhost','127.0.0.1').replace('/twice','/inner')</script>"##;
 
@@ -2622,6 +2635,33 @@ mod tests {
             if !card.contains(want) || r.is_err() || hit_list(chat).await != hit {
                 wrong.push(format!("{path}: {card:?} {r:?} {:?}", hit_list(chat).await));
             }
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    async fn frames_inside_other_sites_frames_are_read() {
+        if test_browser().is_none() {
+            return eprintln!("skipped: no test Chromium");
+        }
+        let chat = "deep-test";
+        let (db, page) = on(chat, "/deep").await;
+        let mut wrong: Vec<String> = vec![];
+        for id in ["one", "two", "three"] {
+            visit(&db, chat, &page).await;
+            let args = point(chat, &format!("document.getElementById('{id}')")).await;
+            let card = submit_check(chat, "browser_click", &args.to_string()).await.unwrap_or_default();
+            let r = step(&db, chat, "browser_click", args).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if !card.contains("Pays “Pay now”") || (id == "one") != card.contains("in a frame from") || r.is_err() || hit_list(chat).await != "nested" {
+                wrong.push(format!("{id}: {card:?} {r:?} {:?}", hit_list(chat).await));
+            }
+        }
+        // And listed, so it can be named.
+        let look = step(&db, chat, "browser_look", json!({ "screenshot": false })).await.unwrap().to_string();
+        if look.matches("Pay now").count() != 3 {
+            wrong.push(format!("look: {look}"));
         }
         close(chat).await;
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
