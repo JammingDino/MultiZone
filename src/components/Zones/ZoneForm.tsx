@@ -992,7 +992,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                   title={o.title}
                   className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${
                     on
-                      ? "bg-[var(--color-accent)]/15 font-medium text-[var(--color-accent)]"
+                      ? "bg-[var(--color-accent)]/15 font-medium text-[color-mix(in_srgb,var(--color-accent-ink)_85%,var(--color-text))]"
                       : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                   }`}
                 >

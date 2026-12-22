@@ -11,12 +11,17 @@ import type { LibraryEntry, Provider, Zone } from "@/lib/types";
 import { ALL_TOOLS } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { inkMix } from "@/lib/color";
+import { BASE_PALETTE } from "@/lib/themes";
 import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { CODE_TEAM } from "@/lib/defaultZones";
 
-/** A zone's colour as text on the page, pulled toward the text colour where it would read under 4.5:1 (.mz-zone-ink).
- * shortcut: measured on the built-in panels (dark #14171c, light #fafafa); a custom theme's panel may read a little lower. */
-const nameInk = (accent: string) => ({ "--zone": accent, "--ink-dark": `${inkMix(accent, "#14171c", "#e4e6eb", 100)}%`, "--ink-light": `${inkMix(accent, "#fafafa", "#1f2329", 60)}%` }) as React.CSSProperties;
+/** A zone's colour as text on the page, pulled toward the text colour where it would read under 4.5:1 (.mz-zone-ink),
+ * measured on the theme's own surface: the panel on a dark theme, the page on a light one (the harder of the two). */
+function useNameInk() {
+  const theme = useApp((s) => s.theme);
+  const dark = { ...BASE_PALETTE.dark, ...theme.colorsDark }, light = { ...BASE_PALETTE.light, ...theme.colorsLight };
+  return (accent: string) => ({ "--zone": accent, "--ink-dark": `${inkMix(accent, dark.panel, dark.text, 100)}%`, "--ink-light": `${inkMix(accent, light.bg, light.text, 60)}%` }) as React.CSSProperties;
+}
 import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
@@ -773,6 +778,7 @@ function TeamCard({
   onOpenMember: (e: LibraryEntry) => void;
   isInstalled: (e: LibraryEntry) => boolean;
 }) {
+  const nameInk = useNameInk();
   const leader = team.members.find((m) => m.isLeader) ?? team.members[0];
   const accent = leader?.accentColor ?? "var(--color-accent)";
   const total = team.members.length;
@@ -853,6 +859,7 @@ function ZoneCard({
   onConfigure: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
+  const nameInk = useNameInk();
   const Icon = getZoneIcon(entry.icon);
   const accent = entry.accentColor ?? "var(--color-accent)";
   const tools = parseTools(entry.toolsEnabled).filter(toolOnThisDevice);
