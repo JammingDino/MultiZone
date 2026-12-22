@@ -13,7 +13,7 @@ import { TurnErrorNotice } from "@/components/Chat/TurnErrorNotice";
 import { groupThread } from "@/lib/grouping";
 import { KeptScope } from "@/lib/kept";
 import { CardDrawn, CardView, PaneChat } from "@/lib/paneChat";
-import { firstTurns, turnHeight } from "@/lib/threadWindow";
+import { firstTurns } from "@/lib/threadWindow";
 import type { Message } from "@/lib/types";
 import { useApp, type StreamingState } from "@/store/app";
 
@@ -41,7 +41,7 @@ export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: 
   const columns = useApp((s) => byId(s.chats, chatId)?.zoneLayout ?? s.appSettings.zoneLayout) === "columns";
   const units = useMemo(() => groupThread(rows, streaming, lanes, order), [rows, streaming, lanes, order]);
   const chars = lettersFor(w, h), view = useMemo(() => ({ chars, rows }), [chars, rows]);
-  const from = units.length - firstTurns(h, units.length, (i) => { const u = units[units.length - 1 - i]; return turnHeight(u.type === "user" ? u.message.content.length : u.blocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 200), 0)); });
+  const from = units.length - firstTurns(h, units.map((u) => (u.type === "user" ? u.message.content.length : u.blocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 200), 0))).reverse());
   const lastBot = units.map((u) => u.type).lastIndexOf("bot"), guests = rows.some((m) => m.author); // no picture is fetched for what a guest can steer (MessageThread)
   const wide = columns && units.some((u) => u.type === "bot" && u.perspectives.length > 0);
   return (

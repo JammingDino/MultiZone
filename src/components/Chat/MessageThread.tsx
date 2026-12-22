@@ -19,7 +19,7 @@ import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
 import { KeptScope } from "@/lib/kept";
-import { firstTurns, nextRange, rangeIn, spacers, textHeight, turnHeight, type Range } from "@/lib/threadWindow";
+import { firstTurns, nextRange, rangeIn, spacers, THREAD_PAGE, turnHeight, type Range } from "@/lib/threadWindow";
 import { zoneById } from "@/lib/zoneById";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
@@ -99,14 +99,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   useEffect(() => (messagesLoaded ? afterPaint(() => startTransition(() => setPageMounted(true))) : undefined), [messagesLoaded]);
   // `tail`: the range runs to the latest turn and grows with it, so a new turn is drawn in the frame it arrives in.
   const [range, setRange] = useState<(Range & { tail: boolean }) | null>(null);
-  const guessed = useMemo(() => {
-    if (range) return 0;
-    const text = (id: string) => { const m = messages.find((x) => x.id === id); return m ? textHeight(textOf(m)) : 0; };
-    return firstTurns(window.innerHeight, units.length, (i) => {
-      const u = units[units.length - 1 - i];
-      return u.type === "user" ? text(u.message.id) : u.messageIds.reduce((px, id) => px + text(id), 0);
-    });
-  }, [range, units, messages]);
+  const guessed = useMemo(() => (range ? 0 : firstTurns(window.innerHeight, lengths.slice(-THREAD_PAGE).reverse())), [range, lengths]);
   const n = units.length;
   const end = range ? (range.tail ? n : Math.min(range.end, n)) : n;
   const start = range ? Math.max(0, Math.min(range.start, end - 1)) : Math.max(0, n - guessed);
