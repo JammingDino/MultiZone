@@ -778,6 +778,10 @@ pub struct Facts {
     pub clickable: bool,
     /// Its form is sent as soon as its value changes.
     pub changes: bool,
+    /// A link to another page at an ordinary address, with no handler in the markup.
+    pub goes: bool,
+    /// The words of its form's own button, when the form names no method (a script likely sends it).
+    pub form_button: String,
     pub url: String,
 }
 
@@ -801,6 +805,9 @@ const ACT_LABELS: &[&str] = &[
     "complete purchase", "confirm purchase", "confirm payment", "confirm and pay", "donate now", "send", "send now", "send message", "send email", "send money",
     "delete", "delete account", "delete my account", "delete your account", "publish", "transfer", "transfer money",
 ];
+
+/// Cookie and basket buttons: they send a form, and nothing a person would be asked about.
+const HARMLESS: &[&str] = &["accept all", "accept all cookies", "accept cookies", "allow all", "allow all cookies", "reject all", "reject all cookies", "reject cookies", "add to cart", "add to basket", "add to bag"];
 
 fn words(label: &str) -> Vec<String> {
     let spaced: String = label.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
@@ -830,21 +837,26 @@ fn names_act(label: &str) -> bool {
 /// matters or says what it does ("Pay", "Log in", "Send"); a link or other
 /// clickable thing only when its whole label is one of [`ACT_LABELS`].
 pub fn classify(act: Act, f: &Facts) -> Option<&'static str> {
-    let sends = f.in_form && f.form_method != "get";
+    let sends = f.in_form && !matches!(f.form_method.as_str(), "get" | "dialog");
     let sensitive = f.has_password || f.has_card;
-    let marks = |phrases| says(&f.label, phrases) || says(&f.text, phrases);
     let input = f.tag == "input";
     let input_button = input && matches!(f.kind.as_str(), "submit" | "button" | "image" | "reset");
+    // Enter in a field presses the form's button, whatever the form says it does.
+    let by_button = act == Act::Enter && input && !input_button && f.in_form && [PAY, SIGN_IN, SUBMIT].iter().any(|p| says(&f.form_button, p));
+    let marks = |phrases| says(&f.label, phrases) || says(&f.text, phrases) || (by_button && says(&f.form_button, phrases));
+    let harmless = !sensitive && [&f.label, &f.text].iter().all(|n| n.is_empty() || HARMLESS.contains(&words(n).join(" ").as_str()));
     let pressed = if f.tag == "button" || f.role == "button" || input_button {
-        (f.submit_control && f.in_form && (sends || sensitive)) || marks(PAY) || marks(SIGN_IN) || marks(SUBMIT)
+        (f.submit_control && f.in_form && (sends || sensitive) && !harmless) || marks(PAY) || marks(SIGN_IN) || marks(SUBMIT)
     } else {
-        f.clickable && (names_act(&f.label) || names_act(&f.text))
+        // A "Buy", "Pay" or "Send" link to another page only opens it, as `browser_open` would.
+        let only_opens = |n: &str| f.goes && words(n).first().is_some_and(|w| matches!(w.as_str(), "buy" | "pay" | "send"));
+        f.clickable && [&f.label, &f.text].iter().any(|n| names_act(n) && !only_opens(n))
     };
     let tick = input && matches!(f.kind.as_str(), "checkbox" | "radio");
     let on_change = f.changes && (sends || sensitive);
     let fires = match act {
         Act::Click | Act::Space => pressed || (tick && on_change),
-        Act::Enter => pressed || (f.in_form && input && !input_button && f.kind != "file" && (sends || sensitive)),
+        Act::Enter => pressed || by_button || (f.in_form && input && !input_button && f.kind != "file" && (sends || sensitive)),
         Act::Arrow => on_change && (f.tag == "select" || tick),
     };
     if !fires {
@@ -943,7 +955,7 @@ const deep = (x, y) => { let el = document.elementFromPoint(x, y); while (el && 
 const byPoint = (x, y) => { const el = deep(x, y); for (let n = el; n; n = n.getRootNode().host) { const c = n.closest(SEL); if (c) return c; } return el; };
 const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el || document.documentElement; };
 const byRef = (r) => document.querySelector('[data-mz-ref="' + r + '"]');
-const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
+const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: (() => { if (!f || f.hasAttribute('method')) return ''; const b = [...document.querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')); return b ? String(b.innerText || b.value || label(b)).trim().replace(/\s+/g, ' ').slice(0, 80) : ''; })(), changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
 "#;
 
 fn script(body: &str) -> String {
