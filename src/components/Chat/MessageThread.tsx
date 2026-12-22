@@ -95,8 +95,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const sizesNow = useCallback(() => keys.map((k, i) => heightsRef.current.get(k) ?? guesses[i]), [keys, guesses]);
   // What is on screen first, the margin around it after: parsing 40 answers before drawing any was most of a chat switch.
   // After the first frame is out: a transition started from a click's effects was drawn before that frame.
-  const [pageMounted, setPageMounted] = useState(false);
-  useEffect(() => (messagesLoaded ? afterPaint(() => startTransition(() => setPageMounted(true))) : undefined), [messagesLoaded]);
+  // In quarters, a frame between them: a screen of maths drawn in one go held the page for 60 ms, a quarter second on a slow machine (T203).
+  const [margin, setMargin] = useState(0);
+  useEffect(() => (messagesLoaded && margin < 1 ? afterPaint(() => startTransition(() => setMargin(margin + 0.25))) : undefined), [messagesLoaded, margin]);
   // `tail`: the range runs to the latest turn and grows with it, so a new turn is drawn in the frame it arrives in.
   const [range, setRange] = useState<(Range & { tail: boolean }) | null>(null);
   const guessed = useMemo(() => (range ? 0 : firstTurns(window.innerHeight, lengths.slice(-THREAD_PAGE).reverse())), [range, lengths]);
@@ -111,8 +112,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const focusRef = useRef(-1);
   // A search jump has asked for its turn to be drawn: nothing else moves the range until it has landed.
   const jumpingRef = useRef(false);
-  const pageRef = useRef(false);
-  pageRef.current = pageMounted;
+  const marginRef = useRef(0);
+  marginRef.current = margin;
   const rowEls = () => Array.from(rowsRef.current?.children ?? []) as HTMLElement[];
   const recordAnchor = useCallback(() => {
     const c = containerRef.current;
@@ -186,7 +187,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     const rowsTop = rows.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
     const top = c.scrollTop - rowsTop;
     const cur = drawn.current;
-    const next = nextRange(cur, sizes, top, c.clientHeight, pageRef.current ? c.clientHeight : 0, focusRef.current);
+    const next = nextRange(cur, sizes, top, c.clientHeight, marginRef.current * c.clientHeight, focusRef.current);
     if (next === cur) return;
     const set = () => setRange({ ...next, tail: next.end >= sizes.length });
     const view = rangeIn(sizes, top, c.clientHeight, 0);
@@ -212,7 +213,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     });
     ro.observe(rows);
     return () => ro.disconnect();
-  }, [start, end, messagesLoaded, pageMounted]);
+  }, [start, end, messagesLoaded, margin]);
   useEffect(() => {
     const c = containerRef.current;
     if (!c) return;
@@ -627,7 +628,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           ref={innerRef}
         >
           <RemotePictures value={!guests}>
-          <ActionsReady value={pageMounted}>
+          <ActionsReady value={margin > 0}>
             {n > 0 && (
               <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
                 {units.slice(start, end).map((unit, j) => {
