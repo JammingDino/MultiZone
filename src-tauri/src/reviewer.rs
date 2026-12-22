@@ -512,7 +512,7 @@ pub(crate) async fn reviewer_chat(db: &SqlitePool, chat_id: &str, provider_id: &
         sqlx::query_as("SELECT zone_id, project_id FROM chats WHERE id = ?1").bind(chat_id).fetch_one(db).await?;
     let owner: Option<String> = match zone_id.clone() {
         Some(z) => Some(z),
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1").fetch_optional(db).await?,
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1").fetch_optional(db).await?,
     };
     let Some(owner) = owner else {
         return Err(AppError::Invalid("there is no zone to run the reviewer on".into()));

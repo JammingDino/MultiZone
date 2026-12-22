@@ -324,6 +324,7 @@ mod tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
             created_at: 0,
             updated_at: 0,
         }

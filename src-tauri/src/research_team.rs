@@ -96,7 +96,7 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, args: &Valu
         sqlx::query_as("SELECT zone_id, project_id FROM chats WHERE id = ?1").bind(&lead.chat_id).fetch_one(db).await?;
     let owner: Option<String> = match zone_id.clone() {
         Some(z) => Some(z),
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1").fetch_optional(db).await?,
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1").fetch_optional(db).await?,
     };
     let Some(owner) = owner else {
         return Err(AppError::Invalid("there is no zone to research the parts on".into()));

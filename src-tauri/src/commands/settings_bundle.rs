@@ -190,7 +190,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
     let providers: Vec<(String, String, String, Option<String>, Option<String>, Option<i64>)> =
         sqlx::query_as("SELECT id, name, base_url, api_key, default_model, max_parallel FROM providers ORDER BY name").fetch_all(db).await?;
     let zones: Vec<crate::db::models::Zone> =
-        sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
+        sqlx::query_as(&format!("SELECT {} FROM zones WHERE chat_id IS NULL ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let skills: Vec<(String, String, Option<String>, Option<String>, bool)> =
         sqlx::query_as("SELECT id, name, description, content, enabled FROM skills ORDER BY name").fetch_all(db).await?;
     let servers: Vec<crate::db::models::McpServer> =
@@ -376,7 +376,7 @@ pub(crate) async fn read_local(db: &SqlitePool) -> AppResult<Local> {
     let pairs = |sql: &'static str| async move { sqlx::query_as::<_, (String, String)>(sql).fetch_all(db).await };
     Ok(Local {
         providers: pairs("SELECT id, name FROM providers").await?,
-        zones: pairs("SELECT id, name FROM zones").await?,
+        zones: pairs("SELECT id, name FROM zones WHERE chat_id IS NULL").await?,
         skills: pairs("SELECT id, name FROM skills").await?,
         mcp_servers: pairs("SELECT id, name FROM mcp_servers").await?,
         memories: crate::commands::memory::list(db, None)

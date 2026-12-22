@@ -23,8 +23,8 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, type View } from "@/lib/board";
-import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, TriggerStep, WidgetFilter } from "@/lib/types";
-import { AUTO_HEAD, ChatReads, askReach, autoAnchor, autoLayout, autoLines, autoNodes, autoStates, type AutoState, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
+import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
+import { ChatReads, askReach, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -33,9 +33,11 @@ import { textOf } from "@/lib/grouping";
 import { appActivity, onAppActivity } from "@/lib/appActivity";
 import { drawChip, drawFace, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Act, type Ask, type Face, type WidgetFace, type WidgetWords } from "./cardFace";
 import { threadIn } from "./CardThread";
+import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
 import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
+import { zoneById } from "@/lib/zoneById";
 
 type Layer = { el: HTMLDivElement; S: View };
 interface Card extends Face {
@@ -74,9 +76,10 @@ export interface LiveCard { key: string; chat: string; tab?: string; body: HTMLD
  * sub-agents not started yet, and the end. Its cards are chat cards like any other, laid out from the goal. */
 interface GoalEl { key: string; it: BoardGoal; z: number; el: HTMLDivElement; L: Layer | null; drawn: string }
 type Box = { x: number; y: number; w: number; h: number };
-/** An automation frame over the board (step 8): its band, its nodes and the arrows between them. `run` is the run it
- * shows (null: the latest), `edit` the node being changed on it. */
-interface AutoEl { key: string; it: BoardAuto; z: number; el: HTMLDivElement; L: Layer | null; drawn: string; run: string | null; edit: string | null }
+/** An automation frame over the board (step 8): its name far out; nearer, the board puts the flow editor (flow/canvas.tsx)
+ * into `body`, which is scaled by `zoom.z` (told as the frame is laid out, never on the way there). */
+export interface FlowHost { key: string; it: BoardAuto; body: HTMLDivElement; zoom: { z: number; sub: (f: () => void) => () => void } }
+interface AutoEl { key: string; it: BoardAuto; z: number; el: HTMLDivElement; head: HTMLDivElement; L: Layer | null; drawn: string; on: boolean; host: FlowHost; told: Set<() => void> }
 /** A review card (step 5): what waits for your yes, beside the chat card or goal frame it belongs to (`of`), at `x, y, w, h`
  * on the board. Nothing of it is stored; it goes when it is answered. Drawn (`on`) only near the view and big enough on screen
  * to read; its body then holds the chat's own buttons (put in by the board through a portal). */
@@ -249,6 +252,9 @@ function weekFor(goal: string): WeekSummary | null {
   return weeks.get(goal)?.s ?? null;
 }
 
+/** How many rows of a flow's bar fit in a band `px` high on screen; with none, only the automation's name is shown. */
+export const flowRows = (px: number): 0 | 1 | 2 => (COARSE.matches ? (px >= 80 ? 2 : px >= 48 ? 1 : 0) : px >= 74 ? 2 : px >= 36 ? 1 : 0);
+
 // ── Automations on boards (step 8): every automation, read once for all boards, and each shown one's last runs ──
 const autos: { list: Trigger[] | null; runs: Map<string, TriggerRun[]> } = { list: null, runs: new Map() };
 export const autoWatch = new Set<() => void>();
@@ -267,16 +273,8 @@ export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: T
   return { t, gone: !!autos.list && !t, runs: autos.runs.get(id) ?? [] };
 }
 /** The automation as a write to it: the same, so a change on the board changes only what it names. */
-export const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled,
+export const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, runName: t.runName, config: t.config, steps: t.steps, enabled: t.enabled,
   maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
-/** A node's state as a card's colour: working, finished, failed, or waiting for you. */
-const AUTO_TONE: Record<AutoState, CardState> = { idle: "idle", working: "working", done: "finished", skipped: "finished", failed: "failed", waiting: "needs" };
-/** A node's state on its chip, and each kind's mark: what sets it off, a run, a tick to wait for, an "only if". */
-const NODE_WORD: Partial<Record<AutoState, string>> = { working: "Working", done: "Done", skipped: "Skipped", failed: "Failed", waiting: "Asks you" };
-const NODE_ICON: Record<string, string> = {
-  on: '<path d="M8 1.8v5.4M4.4 4.2a5.4 5.4 0 1 0 7.2 0"/>', run: '<path d="M8 2l1.4 4.1L13.5 8l-4.1 1.4L8 13.5l-1.4-4.1L2.5 8l4.1-1.9z"/>',
-  ok: '<circle cx="8" cy="8" r="5.8"/><path d="M5.4 8.2l1.8 1.8 3.4-3.8"/>', if: '<path d="M8 2v4M8 6 4 10v4M8 6l4 4v4"/>',
-};
 export const RUN_WORD: Record<string, string> = { running: "Running", waiting: "Waiting for you", done: "Done", failed: "Failed", rejected: "Turned down", skipped: "Skipped", stopped: "Stopped" };
 
 // ── Today's spend (step 7), read once for every board that shows it and again a moment after a chat stops writing ──
@@ -381,8 +379,8 @@ export class ChatCards {
     look?: (b: Box) => void;
     /** A widget's filter was changed on it: the board saves `filter` into item `it`. */
     widget?: (it: BoardWidget, filter: WidgetFilter) => void;
-    /** A node of automation frame `it` was moved to `at` (board units from the frame's corner): the board saves it into `it.np`. */
-    autoMove?: (it: BoardAuto, key: string, at: [number, number], af: [number, number]) => void;
+    /** The automation frames that have been near the view: the board puts a flow editor into each body. */
+    flows?: (hosts: FlowHost[]) => void;
     /** A window's "open beside the board": its tab in a pane (a workspace section about chat `chat`). */
     openTab?: (tab: string, chat: string) => void;
   }) {
@@ -535,13 +533,14 @@ export class ChatCards {
     const nth = new Map<string, number>(), keep = new Set<string>(), fresh: string[] = [];
     let moved = 0;
     const keepG = new Set<string>(), keepW = new Set<string>(), keepN = new Set<string>(), keepA = new Set<string>();
+    let flows = false;
     items.forEach((it, z) => {
       if (it.t === "auto") {
         const n = nth.get("a:" + it.trigger) ?? 0; nth.set("a:" + it.trigger, n + 1);
         const key = `a:${it.trigger}|${n}`;
         keepA.add(key);
-        const ae = this.autoEls.get(key) ?? { key, it, z, el: el("div", "mz-goal mz-auto"), L: null, drawn: "", run: null, edit: null };
-        if (ae.it !== it) { ae.it = it; ae.drawn = ""; }
+        const ae = this.autoEls.get(key) ?? this.makeAuto(key, it, z);
+        if (ae.it !== it) { ae.it = it; ae.drawn = ""; ae.host = { ...ae.host, it }; flows ||= ae.on; }
         ae.z = z; ae.el.style.zIndex = String(z);
         this.autoEls.set(key, ae);
         return;
@@ -594,7 +593,8 @@ export class ChatCards {
     });
     for (const [k, c] of this.cards) if (!keep.has(k)) { this.dropThread(c); c.el.remove(); this.cards.delete(k); this.dirty.delete(c); }
     for (const [k, g] of this.goalEls) if (!keepG.has(k)) { g.el.remove(); this.goalEls.delete(k); }
-    for (const [k, a] of this.autoEls) if (!keepA.has(k)) { a.el.remove(); this.autoEls.delete(k); }
+    for (const [k, a] of this.autoEls) if (!keepA.has(k)) { a.el.remove(); this.autoEls.delete(k); flows ||= a.on; }
+    if (flows) this.emitFlows();
     for (const [k, w] of this.widgets) if (!keepW.has(k)) { w.el.remove(); this.widgets.delete(k); }
     for (const [k, w] of this.wins) if (!keepN.has(k)) { w.el.remove(); this.wins.delete(k); if (this.camera?.l.key === k) this.stopCamera(); }
     if (this.goalEls.size) this.placeGoals();
@@ -897,7 +897,7 @@ export class ChatCards {
     // A goal's card: whose it is, its tries and what it has cost.
     const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
     if (sub) c.el.dataset.sub = sub.item ? "item" : "lead";
-    drawFace(c, lv, { title, state: c.state, word: away ? "On your computer" : word, zone: c.state === "locked" ? null : s.zones.find((z) => z.id === row?.zoneId)?.accentColor, at: c.state === "locked" || c.state === "gone" ? 0 : row?.updatedAt,
+    drawFace(c, lv, { title, state: c.state, word: away ? "On your computer" : word, zone: c.state === "locked" ? null : zoneById(s, row?.zoneId)?.accentColor, at: c.state === "locked" || c.state === "gone" ? 0 : row?.updatedAt,
       line: lv === 1 ? what || (c.state === "working" ? word : "") : "", meta });
     c.el.setAttribute("aria-label", `${title}: ${word}${meta ? `, ${meta}` : ""}`);
     let last: HTMLElement[] = [];
@@ -1078,10 +1078,18 @@ export class ChatCards {
 
   // ── Automation frames (step 8) ──
 
-  /** Each automation frame over the board in the current layer: its band, its nodes and the arrows between them. */
+  private makeAuto(key: string, it: BoardAuto, z: number): AutoEl {
+    const e = el("div", "mz-goal mz-auto"), head = el("div", "mz-goal-head"), body = el("div", "mz-auto-body"), told = new Set<() => void>();
+    e.append(head, body);
+    return { key, it, z, el: e, head, L: null, drawn: "", on: false, told, host: { key, it, body, zoom: { z: 0, sub: (f) => { told.add(f); return () => void told.delete(f); } } } };
+  }
+  private emitFlows() { this.opts.flows?.([...this.autoEls.values()].filter((a) => a.on).map((a) => a.host)); }
+
+  /** Each automation frame over the board in the current layer: its editor's size, and its name while that is too far out to read. */
   private placeAutos(where?: (it: BoardItem) => BoardItem) {
     const L = this.L;
     if (!L) return;
+    let fresh = false;
     for (const ae of this.autoEls.values()) {
       if (ae.L !== L) { L.el.append(ae.el); ae.L = L; }
       const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh, near, S, at } = this.spot(ae.el, f, !ae.drawn || st.display === "none");
@@ -1090,174 +1098,44 @@ export class ChatCards {
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${(Math.min(LOOK_RADIUS[wornLook] * 1.5, f.w / 6, f.h / 6) * S.z).toFixed(1)}px`;
-      const sig = `${autoVer}|${Math.round(sw)}|${Math.round(sh)}|${ae.run}|${ae.edit}`;
-      if (sig !== ae.drawn && !(ae.edit && ae.el.contains(document.activeElement))) { ae.drawn = sig; this.drawAuto(ae, f, S.z); } // never under the typing
+      const { t, gone } = this.away ? { t: null, gone: true } : autoFor(f.trigger);
+      if (t && !ae.on) ae.on = fresh = true;
+      const zoom = ae.host.zoom;
+      if (zoom.z !== S.z) { zoom.z = S.z; st.setProperty("--z", String(S.z)); ae.told.forEach((g) => g()); }
+      const sig = `${t ? t.name : gone}|${S.z}`;
+      if (sig !== ae.drawn) { ae.drawn = sig; this.autoHead(ae, t, gone, S.z); }
       this.probe.changed = true;
     }
+    if (fresh) this.emitFlows();
   }
 
-  private drawAuto(ae: AutoEl, f: BoardAuto, z: number) {
-    const { t, gone, runs } = this.away ? { t: null, gone: true, runs: [] } : autoFor(f.trigger), e = ae.el;
-    e.replaceChildren();
-    const { head, title } = this.bandOf(AUTO_HEAD * z, WINDOW_ICON.automations!, t?.name || (gone ? (this.away ? "An automation" : "Deleted automation") : "Automation"));
-    e.setAttribute("aria-label", `Automation: ${title.textContent}`);
-    e.dataset.tone = "idle";
-    if (!t) {
-      head.append(el("span", "mz-goal-meta", gone ? (this.away ? "On your computer" : "This automation was deleted") : "Reading the automation…"));
-      e.append(head);
-      return;
-    }
-    const btn = (cls: string, text: string, on: () => Promise<unknown> | void, label?: string, svg?: string) => {
-      const b = el("button", cls, text); b.type = "button"; if (label) b.setAttribute("aria-label", label);
-      if (svg) { b.innerHTML = svg; b.title = label!; }
-      b.addEventListener("click", (ev) => { ev.stopPropagation(); const p = on(); if (p) { b.disabled = true; p.catch((err) => { b.title = String(err instanceof Error ? err.message : err); }).finally(() => { b.disabled = false; }); } });
-      return b;
-    };
-    const chip = btn("mz-auto-on", t.enabled ? "On" : "Off", () => api.setTriggerEnabled(t.id, !t.enabled).then(() => readAutos([t.id])), t.enabled ? "On: press to pause it" : "Off: press to turn it on");
-    chip.dataset.tone = t.enabled ? "done" : "idle";
-    chip.setAttribute("aria-pressed", String(t.enabled));
-    const meta = el("span", "mz-goal-meta", `${money(t.spentTodayUsd)}${t.dailyCapUsd != null ? ` of ${money(t.dailyCapUsd)}` : ""} today, ${t.maxPerHour} runs an hour at most`);
-    // The last runs as dots, oldest on the left: one opens that run on the nodes, again the latest.
-    const shown = runs.find((r) => r.id === ae.run) ?? runs[0] ?? null;
-    e.dataset.tone = shown?.status === "waiting" ? "needs" : shown?.status === "running" ? "working" : "idle";
-    const dots = el("span", "mz-auto-dots");
-    for (const r of [...runs].reverse()) {
-      const when = new Date(r.firedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-      const d = btn("mz-auto-dot", "", () => { ae.run = r === shown && ae.run ? null : r.id; this.placeAutos(); }, `Run of ${when}: ${RUN_WORD[r.status] ?? r.status}${r === shown ? " (shown)" : ""}`);
-      d.title = d.getAttribute("aria-label")!;
-      d.dataset.s = r.status; if (r === shown) d.dataset.on = "1";
-      dots.append(d);
-    }
-    const run = btn("mz-goal-run", "Run now", () => api.fireTrigger(t.id).then(() => { ae.run = null; }));
-    const list = btn("mz-gc-open mz-goal-open", "", () => { useApp.setState({ settingsTab: "automations" }); useApp.getState().openSettings(); }, "Open Automations", OPEN_ICON);
-    head.append(chip, meta, dots, run, list);
-
-    const nodes = autoNodes(t), boxes = autoLayout(f, nodes), states = autoStates(nodes, shown);
-    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("class", "mz-goal-lines");
-    svg.setAttribute("viewBox", `${f.x} ${f.y} ${f.w} ${f.h}`);
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("aria-hidden", "true");
-    const path = (d: string, cls: string) => { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); p.setAttribute("class", cls); p.setAttribute("vector-effect", "non-scaling-stroke"); svg.append(p); };
-    const kindOf = (s: AutoState) => s === "working" ? "lit" : s === "done" ? "done" : s === "failed" ? "failed" : s === "skipped" ? "finished" : "waiting";
-    const lines = autoLines(boxes);
-    for (const l of lines) if (kindOf(states[l.into]!.state) !== "lit") path(l.d, kindOf(states[l.into]!.state));
-    for (const l of lines) if (kindOf(states[l.into]!.state) === "lit") path(l.d, "lit"); // over the rest
-    for (const l of lines) path(`M${l.head[0] - 10} ${l.head[1] - 6}L${l.head[0]} ${l.head[1]}L${l.head[0] - 10} ${l.head[1] + 6}`, `${kindOf(states[l.into]!.state)} head`);
-    e.append(svg, head);
-
-    const zones = useApp.getState().zones;
-    const save = (change: (x: TriggerInput) => void) => { const x = inputOf(t); change(x); return api.upsertTrigger(x).then(() => { ae.edit = null; readAutos([t.id]); }); };
-    const setStep = (i: number, step: TriggerStep | null) => save((x) => { const all = [...(x.steps ?? [])]; if (step) all[i] = step; else all.splice(i, 1); x.steps = all; });
-    nodes.forEach((n, k) => {
-      const b = boxes[k]!, s = states[n.key]!, sw = b.w * z, sh = b.h * z;
-      const box = el("div", "mz-gc mz-an");
-      Object.assign(box.style, { transform: `translate(${Math.round((b.x - f.x) * z)}px,${Math.round((b.y - f.y) * z)}px)`, width: `${Math.round(sw)}px`, height: `${Math.round(sh)}px`, borderRadius: `${Math.min(LOOK_RADIUS[wornLook] * z, sw / 4, sh / 4).toFixed(1)}px` });
-      box.dataset.state = box.dataset.tone = AUTO_TONE[s.state]; box.dataset.kind = n.kind; box.dataset.node = n.key;
-      const lv = sw < 110 || sh < 40 ? 0 : sw < 200 || sh < 110 ? 1 : 2;
-      box.dataset.lv = String(lv);
-      const zone = n.zoneId ? zones.find((x) => x.id === n.zoneId)?.name ?? "A deleted zone" : "";
-      box.setAttribute("aria-label", `${n.title}${zone ? `, ${zone}` : ""}: ${s.word || n.body}`);
-      if (lv === 0) { e.append(box); return; }
-      const grip = el("div", "mz-gc-head mz-an-grip"), icon = el("span", "mz-an-icon"), name = el("span", "mz-gc-title", n.title), word = NODE_WORD[s.state] ?? "", says = s.word.replace(/^✓ /, "").replace(/^./, (c) => c.toUpperCase());
-      icon.innerHTML = mark(NODE_ICON[n.kind] ?? "");
-      grip.append(icon, name);
-      if (word) { const c = el("span", "mz-gc-chip"); c.dataset.tone = AUTO_TONE[s.state]; drawChip(c, AUTO_TONE[s.state], n.kind === "if" && s.state === "done" ? "Yes" : word); grip.append(c); }
-      if (lv === 2 && n.i >= 0 && !ae.edit) grip.append(btn("mz-gc-open", "×", () => setStep(n.i, n.kind === "if" ? { ...t.steps[n.i]!, if: null } : null), `Take ${n.title.toLowerCase()} out`));
-      box.append(grip);
-      this.nodeDrag(ae, f, n.key, grip, box, b, z);
-      if (ae.edit === n.key && lv === 2 && (n.kind === "run" || n.kind === "ok" || n.kind === "if")) {
-        // Changed here, saved into the automation itself: the Automations list shows the same.
-        const step = n.i >= 0 ? t.steps[n.i]! : null;
-        const form = el("div", "mz-an-form");
-        let pick: HTMLSelectElement | null = null;
-        if (n.kind === "run") {
-          pick = el("select", "mz-an-zonepick"); pick.setAttribute("aria-label", "Zone");
-          for (const zz of zones) { const o = el("option", "", zz.name); o.value = zz.id; o.selected = zz.id === (n.zoneId ?? ""); pick.append(o); }
-        }
-        if (n.kind === "if") {
-          // An "only if" check: how it asks and what for; the step it looks at stays as it was.
-          const was = step!.if!;
-          const how = el("select", "mz-an-zonepick"); how.setAttribute("aria-label", "Only if");
-          for (const [v, w] of [["contains", "the answer contains"], ["notContains", "the answer doesn't contain"], ["model", "the model says yes to"]] as const) { const o = el("option", "", w); o.value = v; o.selected = v === was.type; how.append(o); }
-          const what = el("input", "mz-an-text") as HTMLInputElement; what.setAttribute("aria-label", "Text or question"); what.value = was.type === "model" ? was.question : was.text;
-          const keep = btn("mz-gc-btn yes", "Save", () => setStep(n.i, { ...step!, if: how.value === "model" ? { type: "model", question: what.value, ...(was.step ? { step: was.step } : {}) } : { type: how.value as "contains" | "notContains", text: what.value, ...(was.step ? { step: was.step } : {}) } } as TriggerStep));
-          const drop = btn("mz-gc-btn", "Cancel", () => { ae.edit = null; this.placeAutos(); });
-          for (const x of [how, what]) x.addEventListener("keydown", (ev) => { ev.stopPropagation(); if ((ev as KeyboardEvent).key === "Escape") { ae.edit = null; this.placeAutos(); } });
-          const r = el("div", "mz-gc-btns"); r.append(keep, drop);
-          form.append(how, what, r); box.append(form); e.append(box);
-          queueMicrotask(() => what.focus({ preventScroll: true }));
-          return;
-        }
-        const text = el("textarea", "mz-an-text"); text.value = n.body; text.setAttribute("aria-label", n.kind === "run" ? "Prompt" : "What it asks");
-        text.placeholder = n.kind === "run" ? "What this step does ({{previous}} is the last answer)" : "Approve to carry on: {{previous}}";
-        const ok = btn("mz-gc-btn yes", "Save", () => n.kind === "ok" ? setStep(n.i, { ...(step as TriggerStep), message: text.value } as TriggerStep)
-          : n.i < 0 ? save((x) => { x.prompt = text.value; x.zoneId = pick?.value || x.zoneId; })
-          : setStep(n.i, { ...(step as TriggerStep), type: "run", prompt: text.value, zoneId: pick?.value || null } as TriggerStep));
-        const no = btn("mz-gc-btn", "Cancel", () => { ae.edit = null; this.placeAutos(); });
-        for (const x of [pick, text]) x?.addEventListener("keydown", (ev) => { ev.stopPropagation(); if ((ev as KeyboardEvent).key === "Escape") { ae.edit = null; this.placeAutos(); } });
-        const row = el("div", "mz-gc-btns"); row.append(ok, no);
-        form.append(...(pick ? [pick] : []), text, row);
-        box.append(form);
-        e.append(box);
-        queueMicrotask(() => text.focus({ preventScroll: true }));
-        return;
-      }
-      if (lv === 2 && n.body) box.append(el("div", "mz-an-body", n.body));
-      if (says && says !== word && says !== "Yes" && s.state !== "idle" && !says.startsWith("Waiting for")) box.append(el("div", "mz-gc-word", says)); // more than its chip has: why it failed, what set it off
-      if (zone) box.append(el("div", "mz-an-zone", zone));
-      const row = el("div", "mz-gc-btns");
-      if (lv === 2 && shown && s.state === "failed" && shown.status === "failed") row.append(btn("mz-gc-btn yes", "Retry", () => api.retryTriggerRun(shown.id).then(() => { ae.run = null; readAutos([t.id]); })));
-      if (shown && s.state === "waiting" && shown.status === "waiting" && n.kind === "ok") row.append(btn("mz-gc-btn yes", "Tick", () => api.answerTriggerApproval(shown.id, true).then(() => readAutos([t.id]))), btn("mz-gc-btn", "Turn down", () => api.answerTriggerApproval(shown.id, false).then(() => readAutos([t.id]))));
-      if (lv === 2 && s.chat) row.append(btn("mz-gc-btn", "Open chat", () => { markSeen(s.chat!); this.opts.open(s.chat!); }));
-      if (lv === 2 && (n.kind === "run" || n.kind === "ok" || n.kind === "if") && !ae.edit) row.append(btn("mz-gc-btn", "Change", () => { ae.edit = n.key; this.placeAutos(); }));
-      if (row.childElementCount) box.append(row);
-      e.append(box);
-    });
-    // After the last node: another step, or a tick to wait for (at most 8 after the first run).
-    const last = boxes.at(-1);
-    if (last && t.steps.length < 8 && z * 260 >= 120 && !ae.edit) {
-      const add = el("div", "mz-an-add");
-      Object.assign(add.style, { left: `${(last.x + last.w + 24 - f.x) * z}px`, top: `${(last.y + last.h / 2 - f.y) * z}px` });
-      add.append(btn("mz-gc-btn", "+ Step", () => save((x) => { x.steps = [...(x.steps ?? []), { type: "run", zoneId: null, prompt: "Carry on from this: {{previous}}" }]; })),
-        btn("mz-gc-btn", "+ Tick", () => save((x) => { x.steps = [...(x.steps ?? []), { type: "approval", message: "" }]; })));
-      e.append(add);
-    }
+  private autoHead(ae: AutoEl, t: Trigger | null, gone: boolean, z: number) {
+    const hh = FLOW_HEAD * z, title = el("span", "mz-goal-title", t?.name || (t ? "Untitled automation" : gone ? (this.away ? "An automation" : "Deleted automation") : "Automation")), mark = el("span", "mz-goal-flag"), h = ae.head;
+    ae.el.setAttribute("aria-label", `Automation: ${title.textContent}`);
+    h.style.display = t && flowRows(hh) ? "none" : ""; // its editor's own bar is there
+    h.style.height = `${hh}px`; h.style.fontSize = `${Math.max(smallest(), Math.min(24, hh * 0.32)).toFixed(1)}px`;
+    h.dataset.lv = hh < 14 ? "0" : "2";
+    mark.innerHTML = '<svg viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"><path d="M9 1.8 3.5 9h4l-.8 5.2L12.5 7h-4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+    h.replaceChildren(mark, title);
+    if (!t) h.append(el("span", "mz-goal-meta", gone ? (this.away ? "On your computer" : "This automation was deleted") : "Reading the automation…"));
   }
 
-  /** The step node of automation frame `it` at board point (x, y), or the nearest within reach, and where on the frame an
-   * arrow from it starts (its right side, as fractions of the frame): where an arrow from the frame starts. */
-  autoNodeAt(it: BoardAuto, x: number, y: number): { key: string; af: [number, number] } | null {
+  /** The step of automation frame `it` whose answer an arrow from board point (x, y) hands on: the one there, or the nearest
+   * within reach, and where on the frame the arrow starts. */
+  autoNodeAt(it: BoardAuto, x: number, y: number): { key: string; name: string; af: [number, number] } | null {
     const { t } = autoFor(it.trigger);
     if (!t) return null;
-    let best: { key: string; af: [number, number] } | null = null, d = 40;
-    for (const b of autoLayout(it, autoNodes(t))) {
-      const dx = Math.max(b.x - x, 0, x - b.x - b.w), dy = Math.max(b.y - y, 0, y - b.y - b.h), dd = Math.hypot(dx, dy);
-      if (dd <= d && /^s\d+$/.test(b.key)) { d = dd; best = { key: b.key, af: autoAnchor(it, b) }; }
+    const f = fromTrigger(t, it.np), at = places(f);
+    let best: { key: string; name: string; af: [number, number] } | null = null, d = 40;
+    for (const s of f.steps) {
+      if (s.kind !== "run") continue;
+      const [bx, by] = at[s.id]!, dx = Math.max(it.x + bx - x, 0, x - it.x - bx - NODE.w), dy = Math.max(it.y + by - y, 0, y - it.y - by - NODE.h), dd = Math.hypot(dx, dy);
+      if (dd <= d) { d = dd; best = { key: s.id, name: nameOf(f, s), af: anchor(it, at[s.id]!) }; }
     }
     return best;
   }
   /** Whether automation `id` is on, as last read. */
   autoOn(id: string): boolean { return !!autoFor(id).t?.enabled; }
-
-  /** A node is moved by its head: where it is let go is stored on the frame (`np`), nothing in the automation. */
-  private nodeDrag(ae: AutoEl, f: BoardAuto, key: string, grip: HTMLElement, box: HTMLElement, b: Box, z: number) {
-    grip.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0 || (ev.target as HTMLElement).closest("button")) return;
-      ev.stopPropagation(); ev.preventDefault();
-      grip.setPointerCapture(ev.pointerId);
-      const x0 = ev.clientX, y0 = ev.clientY, base = box.style.transform;
-      let dx = 0, dy = 0;
-      const move = (m: PointerEvent) => { dx = m.clientX - x0; dy = m.clientY - y0; box.style.transform = `${base} translate(${dx}px,${dy}px)`; };
-      const up = () => {
-        grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); grip.removeEventListener("pointercancel", up);
-        if (Math.hypot(dx, dy) < 3) { box.style.transform = base; return; }
-        const at: [number, number] = [Math.round(b.x - f.x + dx / z), Math.round(b.y - f.y + dy / z)];
-        this.opts.autoMove?.(ae.it, key, at, autoAnchor(f, { x: f.x + at[0], y: f.y + at[1], w: b.w, h: b.h }));
-      };
-      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up);
-    });
-  }
 
   // ── Widgets (step 7) ──
 
@@ -1335,7 +1213,7 @@ export class ChatCards {
   /** Puts in what a widget shows now; the same as last time changes nothing on the page. */
   private drawWidget(w: WidgetEl) {
     const s = useApp.getState(), f = w.it.filter ?? {}, kind = w.it.kind, look = wornLook, touch = COARSE.matches;
-    const names = { zone: s.zones.find((z) => z.id === f.zone)?.name, project: s.projects.find((p) => p.id === f.project)?.name, goal: "" };
+    const names = { zone: zoneById(s, f.zone)?.name, project: s.projects.find((p) => p.id === f.project)?.name, goal: "" };
     let all: WidgetChat[] = [], count = "", lines: string[] = [], tone: CardState = "idle", empty = "", foot: Act | undefined;
     const face: Partial<WidgetWords> = {};
     const away = this.away && kind !== "spend";

@@ -50,6 +50,7 @@ import { segments, sentPaths } from "@/lib/promptTokens";
 import { withAgentsCommand } from "@/lib/agentsMode";
 import { redoneKeys } from "@/lib/stepSummary";
 import { byId, indexOfId } from "@/lib/byId";
+import { zoneById } from "@/lib/zoneById";
 
 const NO_MESSAGES: Message[] = [];
 
@@ -196,7 +197,7 @@ function UserMessageImpl({ message }: { message: Message }) {
   const subchatZone = useApp((s) => {
     const chat = byId(s.chats, message.chatId);
     if (!chat?.initiatedByZoneId) return null;
-    return s.zones.find((z) => z.id === chat.initiatedByZoneId) ?? null;
+    return zoneById(s, chat.initiatedByZoneId) ?? null;
   });
   const SenderIcon = subchatZone ? getZoneIcon(subchatZone.icon) : User;
   const senderBg = subchatZone?.accentColor ?? "var(--color-accent)";
@@ -669,8 +670,8 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
     turn.zoneId ??
     (routing && routing.status === "done" ? routing.zoneId : null) ??
     chatZoneId;
-  const zone = useApp((s) => s.zones.find((z) => z.id === resolvedZoneId));
-  const layout = useApp((s) => s.appSettings.zoneLayout);
+  const zone = useApp((s) => zoneById(s, resolvedZoneId));
+  const layout = useApp((s) => byId(s.chats, chatId)?.zoneLayout ?? s.appSettings.zoneLayout);
   // A turn written by another zone than the chat's own (a fallback standing
   // in, or the zone the chat had then) names it, as a zone card does.
   const otherZone = Boolean(turn.zoneId && chatZoneId && turn.zoneId !== chatZoneId);
@@ -987,8 +988,8 @@ function ParticipantCard({
   const [editing, setEditing] = useState(false);
   const editMessage = useApp((s) => s.editMessage);
   const edited = useRows(chatId, (rows) => (actionMessageId ? byId(rows, actionMessageId)?.edited ?? false : false));
-  const zone = useApp((s) => s.zones.find((z) => z.id === zoneId));
-  const asker = useApp((s) => (askedBy ? s.zones.find((z) => z.id === askedBy) : undefined));
+  const zone = useApp((s) => zoneById(s, zoneId));
+  const asker = useApp((s) => (askedBy ? zoneById(s, askedBy) : undefined));
   const ZoneIcon = getZoneIcon(zone?.icon);
   const color = zone?.accentColor ?? null;
   const hasContent = blocks.length > 0;
@@ -1037,7 +1038,8 @@ function ParticipantCard({
               <span className="font-medium" style={{ color: color ?? "var(--color-accent)" }}>
                 {zone?.name ?? fallbackName}
               </span>
-              {zoneModel(zone) && (
+              {/* A model asked side by side is named after itself. */}
+              {zoneModel(zone) && !zone?.chatId && (
                 <span className="truncate text-[var(--color-text-muted)]">{zoneModel(zone)}</span>
               )}
               {askedBy && (

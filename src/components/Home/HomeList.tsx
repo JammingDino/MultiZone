@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SquarePlus, Telescope } from "lucide-react";
+import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
+import { useZoneById } from "@/lib/zoneById";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 import { openEverything } from "@/lib/everything";
 import { openConnections } from "@/lib/connections";
@@ -95,6 +96,7 @@ export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {
 }
 
 const TRIES: Record<TryKind, { title: string; detail: string; Icon: typeof Flag }> = {
+  side: { title: "Ask two models the same thing", detail: "Both answer, side by side", Icon: SplitSquareHorizontal },
   file: { title: "Ask about a file", detail: "Drop a PDF, a photo or a spreadsheet on the box above", Icon: Paperclip },
   research: { title: "Research a question", detail: "Searches the web and answers with its sources", Icon: Telescope },
   board: { title: "Sketch on a board", detail: "Draw, plan a layout, or mark up a PDF", Icon: PenLine },
@@ -119,7 +121,6 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
   /** A key that is not for the list: give it back to the box. */
   onLeave: (key: string | null) => void;
 }) {
-  const zones = useApp((s) => s.zones);
   const [now, setNow] = useState(() => Date.now());
   // Times are read once per visit and when the rows change, not ticked.
   useEffect(() => setNow(Date.now()), [rows]);
@@ -163,7 +164,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
             <div className="group/row relative">
               <button type="button" data-home-row="" onClick={() => openRow(r)} onContextMenu={(e) => onMenu(e, r)} className={ROW}
                 aria-label={r.need ? `${r.title}: ${r.need.text}. ${r.need.action}` : undefined}>
-                <RowIcon row={r} zones={zones} />
+                <RowIcon row={r} />
                 <Text title={r.title} detail={r.need?.text ?? r.detail} need={!!r.need} />
                 {r.need ? (
                   <span className={NEED_BTN}>{r.need.action}</span>
@@ -250,11 +251,12 @@ function Text({ title, detail, need }: { title: string; detail: string | null; n
   );
 }
 
-function RowIcon({ row, zones }: { row: HomeRow; zones: { id: string; icon: string | null; accentColor: string | null }[] }) {
+function RowIcon({ row }: { row: HomeRow }) {
+  const zoneOf = useZoneById();
   if (row.kind === "goal") return <Tile>{row.progress?.[1] ? <Ring done={row.progress[0]} total={row.progress[1]} /> : <Flag size={17} className="text-[var(--color-accent)]" />}</Tile>;
   if (row.kind === "board") return <Tile><PenLine size={17} className="text-[var(--color-accent)]" /></Tile>;
   if (row.kind === "notebook") return <Tile><AudioLines size={18} className="text-[var(--color-accent)]" /></Tile>;
-  const z = zones.find((x) => x.id === row.zoneId);
+  const z = zoneOf(row.zoneId);
   if (!z) return <Tile><MessageSquare size={16} className="text-[var(--color-text-muted)]" /></Tile>;
   const Icon = getZoneIcon(z.icon);
   return <Tile color={z.accentColor ?? "var(--color-accent)"}><Icon size={17} style={{ color: z.accentColor ?? "var(--color-accent)" }} /></Tile>;

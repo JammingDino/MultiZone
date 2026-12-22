@@ -184,7 +184,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         }
     }
     let zones: Vec<crate::db::models::Zone> =
-        sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
+        sqlx::query_as(&format!("SELECT {} FROM zones WHERE chat_id IS NULL ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let zones: Vec<_> = zones.into_iter().filter(|z| zone_ids.contains(&z.id)).collect();
     let used: HashSet<String> = zones.iter().flat_map(|z| mcp_shorts(&z.tools_enabled)).collect();
     let servers: Vec<crate::db::models::McpServer> =
@@ -348,7 +348,7 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
     let mut skills = names("SELECT name FROM skills").await?;
     skills.extend(crate::skillpacks::discover(db).await.iter().map(|p| norm(&p.name)));
     Ok(Taken {
-        zones: names("SELECT name FROM zones").await?,
+        zones: names("SELECT name FROM zones WHERE chat_id IS NULL").await?,
         skills,
         mcp_servers: names("SELECT name FROM mcp_servers").await?,
         saved_runs: names("SELECT name FROM saved_runs").await?,

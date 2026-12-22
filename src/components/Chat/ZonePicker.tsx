@@ -6,6 +6,7 @@ import { CHROME_ACTIVE, CHROME_QUIET, HEADER_CHEVRON, HEADER_ICON } from "@/lib/
 import { Popover } from "@/components/common/Popover";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { agentsChipLabel, zoneAgentsMode } from "@/lib/agentsMode";
+import { useZoneById } from "@/lib/zoneById";
 
 type RoutingState =
   | { status: "routing" }
@@ -21,21 +22,21 @@ interface Props {
 
 export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }: Props) {
   const zoneModel = useZoneModel();
-  const zones = useApp((s) => s.zones);
+  const zones = useApp((s) => s.zones), zoneOf = useZoneById();
   const setChatZone = useApp((s) => s.setChatZone);
   const setChatSmart = useApp((s) => s.setChatSmart);
   const openZoneEditor = useApp((s) => s.openZoneEditor);
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
-  const current = zones.find((z) => z.id === currentZoneId) ?? null;
+  const current = zoneOf(currentZoneId) ?? null;
   const CurrentIcon = getZoneIcon(current?.icon);
   const currentColor = current?.accentColor ?? null;
 
   // The zone the router picked last turn (null while idle or routing).
   const routedZone =
     smartRouting && routingState?.status === "done"
-      ? (zones.find((z) => z.id === routingState.zoneId) ?? null)
+      ? (zoneOf(routingState.zoneId) ?? null)
       : null;
   const RoutedIcon = getZoneIcon(routedZone?.icon);
 

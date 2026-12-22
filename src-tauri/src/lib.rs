@@ -42,6 +42,7 @@ mod knowledge;
 mod brain;
 mod brain_mail;
 mod brain_people;
+mod brain_snippet;
 mod llm;
 // Fallback zones coming back on their own (0.22).
 mod fallback;
@@ -554,6 +555,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::providers::delete_provider,
         commands::providers::fetch_models,
         commands::zones::list_zones,
+        commands::zones::keep_zone,
         commands::zones::upsert_zone,
         commands::zones::delete_zone,
         commands::zones::list_zone_fallbacks,
@@ -593,6 +595,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::triggers::list_trigger_runs,
         commands::triggers::answer_trigger_approval,
         commands::triggers::retry_trigger_run,
+        commands::triggers::stop_trigger_run,
         commands::triggers::google_status,
         commands::triggers::google_connect,
         commands::triggers::google_disconnect,
@@ -651,6 +654,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::chats::set_chat_tag_context,
         commands::chats::get_chat_zones,
         commands::chats::add_perspective_zone,
+        commands::chats::set_chat_models,
         commands::chats::remove_perspective_zone,
         commands::chats::set_chat_perspective_mode,
         commands::chats::get_chat_subagents,

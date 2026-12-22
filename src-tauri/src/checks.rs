@@ -87,12 +87,24 @@ async fn commands(db: &SqlitePool, chat_id: &str) -> Vec<(&'static str, String)>
 /// nobody wrote down is not a check we invent, and guessing `npm test` in a
 /// repository that has never been installed produces a failure about the
 /// wrong thing.
-pub async fn run(db: &SqlitePool, chat_id: &str, project_dir: Option<&str>, zone_config: &Value) -> Vec<Outcome> {
+///
+/// `Err`: none was run, with what the model is told. A chat that asks first asks before any command, and these would run
+/// what the agent just wrote with nobody asked.
+pub async fn run(db: &SqlitePool, chat_id: &str, project_dir: Option<&str>, zone_config: &Value) -> Result<Vec<Outcome>, String> {
+    let commands = commands(db, chat_id).await;
+    if !commands.is_empty() && crate::triggers::restart::asks_first(db, chat_id).await {
+        let which: Vec<String> = commands.iter().map(|(label, command)| format!("{label}: `{command}`")).collect();
+        return Err(format!(
+            "# Project checks\n\nYour edits landed, but this project's checks were NOT run ({}): this chat asks the user before anything is run. \
+             Run them with your shell tool if you have one, which asks; otherwise say in your answer that they weren't run.\n",
+            which.join(", ")
+        ));
+    }
     let mut out = Vec::new();
-    for (label, command) in commands(db, chat_id).await {
+    for (label, command) in commands {
         out.push(run_one(label, &command, project_dir, zone_config).await);
     }
-    out
+    Ok(out)
 }
 
 async fn run_one(label: &'static str, command: &str, project_dir: Option<&str>, zone_config: &Value) -> Outcome {
@@ -211,6 +223,22 @@ mod tests {
             output: output.to_string(),
             passed: code == Some(0),
         }
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_asks_first_runs_no_check_by_itself() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let dir = std::env::temp_dir().join(crate::commands::new_id());
+        std::fs::create_dir_all(&dir).unwrap();
+        sqlx::query("INSERT INTO projects (id, name, test_command, created_at, updated_at) VALUES ('p', 'P', 'echo x > ran', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 't', 'p', 0, 0)").execute(&db).await.unwrap();
+        crate::triggers::restart::ask_always(&db, "c").await.unwrap();
+        let said = run(&db, "c", dir.to_str(), &json!({})).await.unwrap_err();
+        assert!(said.contains("NOT run (tests: `echo x > ran`)") && !dir.join("ran").exists(), "{said}");
+        sqlx::query("DELETE FROM asks_first").execute(&db).await.unwrap();
+        assert!(run(&db, "c", dir.to_str(), &json!({})).await.unwrap()[0].passed && dir.join("ran").exists(), "and as ever in any other chat");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

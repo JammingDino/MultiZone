@@ -735,13 +735,14 @@ export function AgentsTab() {
         </label>
       </section>
       <section>
-        <h3 className="mb-3 text-sm font-medium">Multi-zone run mode</h3>
+        <h3 className="mb-1 text-sm font-medium">Side by side</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">When several zones or models answer the same message.</p>
         <OptionCards
           value={appSettings.perspectiveMode}
           onChange={(perspectiveMode) => setAppSettings({ perspectiveMode })}
           options={[
-            ["parallel",   "Parallel",   "All zones at once — fastest."],
-            ["sequential", "Sequential", "One at a time — each zone sees the replies before it. Easier on local VRAM."],
+            ["parallel",   "All at once",   "Fastest."],
+            ["sequential", "One at a time", "Each sees the replies before it. Easier on local models' memory."],
           ]}
         />
       </section>

@@ -1,5 +1,5 @@
 import { useKept } from "./kept";
-import { meetStored, type EditForm } from "./rebase";
+import { meetStored, toSave, type EditForm } from "./rebase";
 
 /**
  * A form with a Save button, kept while Settings is closed. What it was opened on is kept with it: the stored item can
@@ -21,8 +21,7 @@ export function useEditForm<T extends { id?: string }>(slot: string) {
     edit: (f: (d: T) => T) => setForm((o) => o && { ...o, draft: f(o.draft) }),
     /** The item was deleted elsewhere: what is typed stays, and saving makes a new one only when that is asked for. */
     gone: !!form?.gone,
-    /** What to save: a deleted item's form has no id any more, so it makes a new one. */
-    toSave: form && (form.gone ? { ...form.draft, id: undefined } : form.draft),
+    toSave: form && toSave(form),
     /** Reads the item afresh (`read`: undefined when there is none). True to hold a save back: the form has news to show. */
     look: async (read: () => Promise<T | undefined>): Promise<boolean> => {
       const id = form?.draft.id;

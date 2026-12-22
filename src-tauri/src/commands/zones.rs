@@ -8,13 +8,27 @@ use tauri::State;
 use crate::db::models::ZONE_COLS;
 
 #[tauri::command]
-pub async fn list_zones(state: State<'_, AppState>) -> AppResult<Vec<Zone>> {
-    let rows = sqlx::query_as::<_, Zone>(&format!(
-        "SELECT {ZONE_COLS} FROM zones ORDER BY name"
-    ))
-    .fetch_all(&state.db)
-    .await?;
-    Ok(rows)
+pub async fn list_zones(state: State<'_, AppState>, all: Option<bool>) -> AppResult<Vec<Zone>> {
+    zones_in(&state.db, all.unwrap_or(false)).await
+}
+
+/// The user's zones; with `all`, also those that belong to one chat (`Zone::chat_id`).
+pub async fn zones_in(db: &sqlx::SqlitePool, all: bool) -> AppResult<Vec<Zone>> {
+    Ok(sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE ?1 OR chat_id IS NULL ORDER BY name")).bind(all).fetch_all(db).await?)
+}
+
+/// Keep a zone that belongs to one chat: it joins the user's own, and still answers there.
+#[tauri::command]
+pub async fn keep_zone(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    keep(&state.db, &id).await
+}
+
+pub async fn keep(db: &sqlx::SqlitePool, id: &str) -> AppResult<()> {
+    let done = sqlx::query("UPDATE zones SET chat_id = NULL, updated_at = ?1 WHERE id = ?2").bind(now_ts()).bind(id).execute(db).await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("zone {id}")));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]

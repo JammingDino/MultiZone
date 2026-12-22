@@ -127,7 +127,10 @@ export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
 
 // Zones
-export const listZones = () => invoke<Zone[]>("list_zones");
+/** The user's zones; with `all`, also those that belong to one chat (`Zone.chatId`). */
+export const listZones = (all = false) => invoke<Zone[]>("list_zones", { all });
+/** Makes a zone that belongs to one chat one of the user's own. */
+export const keepZone = (id: string) => invoke<void>("keep_zone", { id });
 export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
   invoke<Zone>("upsert_zone", { zone });
 export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
@@ -171,12 +174,14 @@ export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
 export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
 export const setTriggerEnabled = (id: string, enabled: boolean) =>
   invoke<import("./types").Trigger>("set_trigger_enabled", { id, enabled });
-export const fireTrigger = (id: string, event?: Record<string, unknown>) =>
-  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null });
+/** `ask`: Run once, which asks before anything that sends, writes or runs a command. */
+export const fireTrigger = (id: string, event?: Record<string, unknown>, ask = false) =>
+  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null, ask });
 export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
   invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
-export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean) =>
-  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false });
+/** `step`: which one this answers, by its number, when two paths wait at once. */
+export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean, step?: number) =>
+  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false, step: step ?? null });
 export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
 export const googleConnect = (services?: string[]) =>
   invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });
@@ -303,6 +308,9 @@ export const addPerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("add_perspective_zone", { chatId, zoneId });
 export const removePerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("remove_perspective_zone", { chatId, zoneId });
+/** Side by side: these models answer in this chat, each through a zone only it has. */
+export const setChatModels = (chatId: string, models: { providerId: string; model: string }[]) =>
+  invoke<Zone[]>("set_chat_models", { chatId, models });
 export const setChatPerspectiveMode = (
   chatId: string,
   mode: "sequential" | "parallel" | null,
@@ -474,6 +482,8 @@ export const makeTheGrid = () => invoke<{ board: Board; made: boolean }>("make_t
 /** Shows automation `triggerId` on a board as a frame of its nodes: on `boardId`, else ("new" or null) a new board named after it. */
 export const addBoardAuto = (triggerId: string, boardId: string | null, at: { x?: number; y?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardAuto }>("add_board_auto", { triggerId, boardId, x: at.x ?? null, y: at.y ?? null, page: at.page ?? null });
+/** Stop a run that is going, also while a step waits for its next try. */
+export const stopTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("stop_trigger_run", { id });
 /** Retry a run that failed, from the step that failed. */
 export const retryTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("retry_trigger_run", { id });
 export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });

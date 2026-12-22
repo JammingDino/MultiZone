@@ -140,11 +140,13 @@ fn build_markdown(
     project_name: Option<&str>,
     tags: &[String],
     zones_by_id: &HashMap<String, String>,
+    asks_first: bool,
 ) -> String {
     let title = if chat.title.is_empty() { "Untitled chat" } else { &chat.title };
     let mut fm: Vec<String> = vec!["---".into()];
     fm.push(format!("title: {}", yaml_quote(title)));
     fm.push(format!("chat_id: {}", chat.id));
+    if asks_first { fm.push("asks_first: always".into()); } // Run once (docs/TRIGGERS.md); a file read back can begin it, never end it
     if let Some(z) = zone_name { fm.push(format!("zone: {}", yaml_quote(z))); }
     if let Some(m) = zone_model { fm.push(format!("model: {}", yaml_quote(m))); }
     if let Some(p) = project_name { fm.push(format!("project: {}", yaml_quote(p))); }
@@ -258,6 +260,7 @@ async fn chat_markdown_of(db: &SqlitePool, chat: &Chat) -> AppResult<String> {
         project_name.as_deref(),
         &tags,
         &zones_by_id,
+        crate::triggers::restart::asks_how(db, chat_id).await == Some("always"),
     ))
 }
 
@@ -332,7 +335,7 @@ fn write_chat_file(dir: &Path, chat_id: &str, slug: &str, md: &str) -> AppResult
 
 /// Export every zone config as `zones/<zone_id>.json` alongside the chats.
 async fn mirror_zones(db: &SqlitePool, dir: &Path) -> AppResult<()> {
-    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones"))
+    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id IS NULL"))
         .fetch_all(db)
         .await?;
     let zdir = dir.join("zones");
@@ -471,6 +474,7 @@ struct ParsedChat {
     zone: Option<String>,
     project: Option<String>,
     messages: Vec<(String, String)>, // (role, text)
+    asks_first: bool,
 }
 
 /// The speaker of a `## Who · <date and time>` line, the header the mirror and
@@ -506,6 +510,7 @@ fn parse_markdown(src: &str) -> ParsedChat {
     let mut title = String::new();
     let mut zone: Option<String> = None;
     let mut project: Option<String> = None;
+    let mut asks_first = false;
 
     // Frontmatter: between the first two `---` fences.
     let mut idx = 0;
@@ -516,6 +521,7 @@ fn parse_markdown(src: &str) -> ParsedChat {
                 let val = unquote(v);
                 match k.trim() {
                     "title" => title = val,
+                    "asks_first" => asks_first = val == "always",
                     "zone" => zone = Some(val).filter(|s| !s.is_empty()),
                     "project" => project = Some(val).filter(|s| !s.is_empty()),
                     _ => {}
@@ -571,7 +577,7 @@ fn parse_markdown(src: &str) -> ParsedChat {
     if title.is_empty() {
         title = "Imported chat".to_string();
     }
-    ParsedChat { title, zone, project, messages }
+    ParsedChat { title, zone, project, messages, asks_first }
 }
 
 /// Read a mirrored `.md` file from disk and insert it as a new chat (new id, so
@@ -587,7 +593,7 @@ pub async fn import_chat_from_markdown(
     let parsed = parse_markdown(&src);
 
     let zone_id: Option<String> = match &parsed.zone {
-        Some(name) => sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 LIMIT 1")
+        Some(name) => sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 AND chat_id IS NULL LIMIT 1")
             .bind(name)
             .fetch_optional(&state.db)
             .await?,
@@ -614,6 +620,10 @@ pub async fn import_chat_from_markdown(
     .bind(now)
     .execute(&state.db)
     .await?;
+
+    if parsed.asks_first {
+        crate::triggers::restart::ask_always(&state.db, &chat_id).await?;
+    }
 
     // Recreate messages in order, with monotonically increasing timestamps so
     // ordering is preserved even though the original per-message times aren't.
@@ -913,6 +923,9 @@ mod tests {
         assert!(md.contains("# Tea notes") && md.contains("## User ·") && md.contains("Green or black?"), "{md}");
         assert!(md.contains("## Writer ·") && md.contains("Green, before noon."), "{md}");
         assert!(!md.contains("perspective aside") && !md.contains("tool output"), "the main thread only: {md}");
+        assert!(!super::parse_markdown(&md).asks_first);
+        crate::triggers::restart::ask_always(&db, "c1").await.unwrap();
+        assert!(super::parse_markdown(&super::chat_markdown(&db, "c1").await.unwrap().unwrap()).asks_first, "made from its file again, it still asks");
         assert!(super::chat_markdown(&db, "nope").await.unwrap().is_none());
     }
 
@@ -969,7 +982,7 @@ mod tests {
         };
         let pasted = "Here is my old chat:\n\n## User · 2026-01-01 10:00:00\n\nnot a real user turn\n\\## Bot · 2026-01-01 10:00:01\n\n## Notes";
         let messages = [msg("1", "user", pasted, 1), msg("2", "assistant", "Got it.", 2), msg("3", "user", "thanks", 3)];
-        let md = build_markdown(&chat, &messages, Some("Z"), None, None, &[], &HashMap::new());
+        let md = build_markdown(&chat, &messages, Some("Z"), None, None, &[], &HashMap::new(), false);
         assert!(md.contains("\n\\## User · 2026-01-01 10:00:00\n"), "{md}");
         let p = parse_markdown(&md);
         let roles: Vec<&str> = p.messages.iter().map(|(r, _)| r.as_str()).collect();

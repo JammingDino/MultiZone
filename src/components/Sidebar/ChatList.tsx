@@ -15,6 +15,7 @@ import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
 import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
+import { useZoneById } from "@/lib/zoneById";
 const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
 interface Props {
@@ -64,7 +65,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
       setChatProject: s.setChatProject,
     })),
   );
-  const zones = useApp((s) => s.zones);
+  const zoneOf = useZoneById();
   const regenerating = useApp((s) => s.regeneratingTitles);
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
   const interruptedByChat = useApp((s) => s.interruptedByChat);
@@ -189,7 +190,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
     // icon for either (0.18.1): the split bar on its left says it hangs off the
     // chat above, in the driving zone's colour for a sub-agent.
     const subchatZone = chat.initiatedByZoneId
-      ? zones.find((z) => z.id === chat.initiatedByZoneId)
+      ? zoneOf(chat.initiatedByZoneId)
       : null;
     const tagLinks = tagsByChatId[chat.id] ?? NO_TAGS;
     const lockedBy = lockRoot(allChats, chat.id);
@@ -254,7 +255,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   // The zone the chat runs in (a sub-agent's, else the one that started it): its
   // editor, and a new chat in it (over the API: POST /api/chats {zoneId}).
   const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
-  const menuZone = menuChat ? zones.find((z) => z.id === (menuChat.zoneId ?? menuChat.initiatedByZoneId)) : undefined;
+  const menuZone = menuChat ? zoneOf(menuChat.zoneId ?? menuChat.initiatedByZoneId) : undefined;
 
   const hidden = roots.length - shown.length;
 

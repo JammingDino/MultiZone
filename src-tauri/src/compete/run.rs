@@ -846,7 +846,11 @@ pub async fn wait_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id
             lead_stopped().lock().unwrap().insert((run.id.clone(), k));
             crate::commands::messages::cancel_chat(sink.app(), &ctx.active_streams, &ctx.tool_approvals, &c.subchat_id).await;
         } else if let Some(text) = args.get("message").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
-            crate::commands::pending::push(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer);
+            let asks = crate::triggers::restart::asks_first(db, chat_id).await;
+            if asks {
+                crate::triggers::restart::ask_for_now(db, &c.subchat_id).await?;
+            }
+            crate::commands::pending::push_as(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer, asks);
         } else {
             return refuse("With `candidate`, give `message` or `stop: true`.");
         }
@@ -887,7 +891,7 @@ async fn compete(
         sqlx::query_as("SELECT zone_id, project_id FROM chats WHERE id = ?1").bind(&run.chat_id).fetch_one(db).await?;
     let owner = match caller_zone_id.map(String::from).or(chat_zone.clone()) {
         Some(z) => z,
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1")
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1")
             .fetch_optional(db)
             .await?
             .ok_or_else(|| AppError::Invalid("there is no zone to run the candidates on".into()))?,

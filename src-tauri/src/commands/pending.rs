@@ -54,6 +54,9 @@ pub struct Pending {
     /// Left behind by a turn that failed or was stopped: shown as a chip with
     /// Send now / Discard, and never delivered by a later turn on its own.
     pub held: bool,
+    /// Run once's work (`triggers::restart::turn_asks`): the turn it starts asks before what has an effect.
+    #[serde(skip)]
+    pub asks_first: bool,
 }
 
 static QUEUES: OnceLock<Mutex<HashMap<String, Vec<Pending>>>> = OnceLock::new();
@@ -64,11 +67,16 @@ fn queues() -> &'static Mutex<HashMap<String, Vec<Pending>>> {
 
 /// Add a message to a chat's queue. Returns its id.
 pub fn push(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode) -> String {
+    push_as(chat_id, id, text, hidden, mode, false)
+}
+
+/// [`push`], saying whether it is Run once's work.
+pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode, asks_first: bool) -> String {
     let id = crate::commands::id_or_new(id);
     let mut map = queues().lock().unwrap();
     map.entry(chat_id.to_string())
         .or_default()
-        .push(Pending { id: id.clone(), text, hidden, mode, held: false });
+        .push(Pending { id: id.clone(), text, hidden, mode, held: false, asks_first });
     id
 }
 
@@ -99,7 +107,7 @@ pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
     let mode = if p.mode == Mode::Steer { "steer" } else { "next" };
     let hidden = serde_json::to_string(&p.hidden).unwrap_or_else(|_| "[]".into());
     let r = sqlx::query(
-        "INSERT OR REPLACE INTO pending_messages (id, chat_id, text, hidden, mode, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT OR REPLACE INTO pending_messages (id, chat_id, text, hidden, mode, state, asks_first) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(&p.id)
     .bind(chat_id)
@@ -107,6 +115,7 @@ pub async fn persist(db: &SqlitePool, chat_id: &str, id: &str) {
     .bind(hidden)
     .bind(mode)
     .bind(if p.held { "held" } else { "queued" })
+    .bind(p.asks_first)
     .execute(db)
     .await;
     if let Err(e) = r {
@@ -150,19 +159,19 @@ pub async fn mark_held(db: &SqlitePool, ids: &[String]) {
 pub async fn restore(db: &SqlitePool) {
     let _ = sqlx::query("DELETE FROM pending_messages WHERE chat_id NOT IN (SELECT id FROM chats)").execute(db).await;
     let _ = sqlx::query("UPDATE pending_messages SET state = 'held'").execute(db).await;
-    let rows: Vec<(String, String, String, String, String)> =
-        sqlx::query_as("SELECT id, chat_id, text, hidden, mode FROM pending_messages ORDER BY seq")
+    let rows: Vec<(String, String, String, String, String, bool)> =
+        sqlx::query_as("SELECT id, chat_id, text, hidden, mode, asks_first FROM pending_messages ORDER BY seq")
             .fetch_all(db)
             .await
             .unwrap_or_default();
     let mut map = queues().lock().unwrap();
-    for (id, chat, text, hidden, mode) in rows {
+    for (id, chat, text, hidden, mode, asks_first) in rows {
         let list = map.entry(chat).or_default();
         if list.iter().any(|p| p.id == id) {
             continue;
         }
         let mode = if mode == "steer" { Mode::Steer } else { Mode::Next };
-        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true });
+        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true, asks_first });
     }
 }
 
@@ -259,6 +268,11 @@ pub fn as_parts(queued: &[Pending]) -> Vec<InputPart> {
     std::iter::once(InputPart::Text { text }).chain(hidden).collect()
 }
 
+/// How the turn that sends them runs: as your own message, unless one of them is Run once's work.
+pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
+    crate::commands::messages::TurnOverride { asks_first: queued.iter().any(|p| p.asks_first), ..Default::default() }
+}
+
 /// Drop a queued message that hasn't been delivered yet.
 #[tauri::command]
 pub async fn cancel_pending_message(state: State<'_, AppState>, chat_id: String, message_id: String) -> AppResult<bool> {
@@ -291,9 +305,9 @@ pub async fn send_pending_message(app: AppHandle, state: State<'_, AppState>, ch
     let sink = StreamSink::tauri(app);
     sink.emit(&chat_id, StreamPayload::PendingCleared { ids: vec![pid] });
     let ctx = EngineCtx::from_state(&state);
-    let parts = as_parts(&[p]);
+    let (ov, parts) = (turn_of(std::slice::from_ref(&p)), as_parts(&[p]));
     tokio::spawn(crate::chat_lock::carry(async move {
-        if let Err(e) = crate::commands::messages::run_send_entry(&ctx, &sink, &chat_id, parts, Default::default()).await {
+        if let Err(e) = crate::commands::messages::run_send_entry(&ctx, &sink, &chat_id, parts, ov).await {
             tracing::warn!("held message for {chat_id} failed to send: {e}");
         }
     }));
@@ -349,8 +363,8 @@ mod tests {
     #[test]
     fn queued_messages_keep_their_hidden_skill_parts() {
         let q = vec![
-            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false },
-            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false },
+            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false, asks_first: false },
+            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false, asks_first: false },
         ];
         let parts = as_parts(&q);
         assert!(matches!(&parts[0], InputPart::Text { text } if text == "one /review\n\ntwo"));

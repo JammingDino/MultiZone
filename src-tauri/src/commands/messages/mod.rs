@@ -254,9 +254,20 @@ pub struct TurnOverride {
     /// An automation's handed-on turn: (this chat's cost before it, micros it may still spend today). The turn stops
     /// between steps once it has spent that (`triggers::over_budget`).
     pub cost_stop: Option<(i64, i64)>,
+    /// A Run once hands its answer to this chat: the turn asks before what has an effect (`triggers::restart::begin_turn`).
+    pub asks_first: bool,
+    /// Not the user's own message, though nothing else here says so: an agent sent it through the app's API. It leaves a
+    /// chat that asks first as it is.
+    pub not_yours: bool,
 }
 
 impl TurnOverride {
+    /// Marked when an agent's own call to the app sends it.
+    pub(crate) fn from_caller(mut self) -> Self {
+        self.not_yours |= crate::chat_lock::by_agent();
+        self
+    }
+
     fn is_active(&self) -> bool {
         self.zone_id.is_some() || self.model.is_some()
     }
@@ -1161,6 +1172,19 @@ pub(crate) async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()
     found.map(|_| ()).ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))
 }
 
+pub(crate) const BUSY: &str = "This chat is still working: stop it, or wait for it to finish, then try again.";
+
+/// Claim the chat for a new turn; None when one is running. Looked at and taken under one lock, so two can't both begin.
+async fn take_turn(streams: &RwLock<HashMap<String, Arc<AtomicBool>>>, chat_id: &str) -> Option<Arc<AtomicBool>> {
+    let mut held = streams.write().await;
+    if held.contains_key(chat_id) {
+        return None;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    held.insert(chat_id.to_string(), cancel.clone());
+    Some(cancel)
+}
+
 pub async fn run_regenerate_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -1170,11 +1194,7 @@ pub async fn run_regenerate_entry(
     // Every turn reads the transcript into a model, so a locked chat runs none
     // until the user opens it — whoever asks (window, API, scheduler).
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    ctx.active_streams
-        .write()
-        .await
-        .insert(chat_id.to_string(), cancel.clone());
+    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = run_regenerate(ctx, sink, chat_id, cancel.clone()).await;
@@ -1255,11 +1275,7 @@ pub async fn run_regenerate_participant_entry(
         require_participant(&ctx.db, chat_id, z).await?;
     }
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    ctx.active_streams
-        .write()
-        .await
-        .insert(chat_id.to_string(), cancel.clone());
+    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = match &zone_id {
@@ -1348,7 +1364,7 @@ pub async fn run_send_entry(
     crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     // The one-shot zone/model override belongs to the message it was set for.
     // A queued follow-up is a plain user turn against the chat's own zone.
-    let mut ov = ov;
+    let mut ov = ov.from_caller();
     // The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
     // (it has no board_read there: the board's text is someone else's).
     if ov.guest.is_none() {
@@ -1373,10 +1389,9 @@ pub async fn run_send_entry(
         // — the same thing the composer does on purpose — and delivered when
         // the turn ends. Only text can be held (the queue carries text and hidden
         // text), so a send with attachments is refused with a reason instead.
-        {
-            let held = ctx.active_streams.write().await;
-            if held.contains_key(chat_id) {
-                drop(held);
+        let cancel = match take_turn(&ctx.active_streams, chat_id).await {
+            Some(cancel) => cancel,
+            None => {
                 // A shared chat's guest message is not queued: it would run later as the host's own (no guest name, no
                 // cost to the guest) after the guest page was told "sent". Say so on the stream; the page shows it and frees Send.
                 if !queues_when_busy(&ov) {
@@ -1406,23 +1421,20 @@ pub async fn run_send_entry(
                 if text.trim().is_empty() {
                     return Ok(());
                 }
-                let id = crate::commands::pending::push(
+                let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
+                let id = crate::commands::pending::push_as(
                     chat_id,
                     None,
                     text.clone(),
                     hidden,
                     crate::commands::pending::Mode::Next,
+                    asks,
                 );
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
                 return Ok(());
             }
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        ctx.active_streams
-            .write()
-            .await
-            .insert(chat_id.to_string(), cancel.clone());
+        };
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
         // Held for this one turn: what it costs is the guest's (`share::charge`).
@@ -1464,7 +1476,7 @@ pub async fn run_send_entry(
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
         parts = crate::commands::pending::as_parts(&queued);
-        ov = TurnOverride::default();
+        ov = crate::commands::pending::turn_of(&queued);
     }
 }
 
@@ -1520,7 +1532,7 @@ async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, 
     crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
-    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride::default()).await {
+    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, crate::commands::pending::turn_of(&queued)).await {
         tracing::warn!("queued follow-up for {chat_id} failed: {e}");
     }
 }
@@ -1543,6 +1555,7 @@ async fn run_send(
     .fetch_optional(&ctx.db)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))?;
+    let shown = parts.iter().any(|p| !matches!(p, InputPart::HiddenText { .. } | InputPart::HiddenImage { .. }));
 
     // Resolve the mode now (honouring any override) so we fail fast before
     // persisting. Smart/Simple both just need a usable default provider+model
@@ -1630,6 +1643,8 @@ async fn run_send(
 
     let user_msg_id = new_id();
     let user_now = now_ts();
+    // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
+    crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
          VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
@@ -1861,7 +1876,12 @@ fn simple_zone(provider: &Provider) -> AppResult<Zone> {
         .ok_or_else(|| {
             AppError::Invalid("the quick-chat provider has no default model set".into())
         })?;
-    Ok(Zone {
+    Ok(quick_zone(provider, model))
+}
+
+/// Quick chat's role on this model: no prompt, and the safe tools.
+pub(crate) fn quick_zone(provider: &Provider, model: String) -> Zone {
+    Zone {
         id: SIMPLE_ZONE_ID.to_string(),
         name: "Quick chat".to_string(),
         provider_id: Some(provider.id.clone()),
@@ -1887,9 +1907,10 @@ fn simple_zone(provider: &Provider) -> AppResult<Zone> {
         // No overrides: quick chat answers under the global approval policy.
         approvals: None,
         library_entry_id: None,
+        chat_id: None,
         created_at: 0,
         updated_at: 0,
-    })
+    }
 }
 
 /// Resolve a chat's effective zone + provider. When the chat has a zone bound,
@@ -2054,7 +2075,7 @@ async fn route_zone_id(
     http: &reqwest::Client,
     chat_id: &str,
 ) -> AppResult<Option<String>> {
-    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones ORDER BY name"))
+    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id IS NULL ORDER BY name"))
         .fetch_all(db)
         .await?;
     if zones.is_empty() {
@@ -4112,8 +4133,14 @@ async fn run_participant_turn_inner(
             // repair is how thirty seconds of tests becomes the step budget.
             if stall == Stall::None && edits_landed && !checks_ran {
                 checks_ran = true;
-                let outcomes =
-                    crate::checks::run(&ctx.db, chat_id, project_dir.as_deref(), &zone_config).await;
+                let outcomes = match crate::checks::run(&ctx.db, chat_id, project_dir.as_deref(), &zone_config).await {
+                    Ok(outcomes) => outcomes,
+                    Err(note) => {
+                        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "checks_held", "Project checks not run: this chat asks first", None).await;
+                        push_system_note(&mut api_messages, note);
+                        continue;
+                    }
+                };
                 if let Some(note) = crate::checks::note(&outcomes) {
                     let passed = outcomes.iter().all(|o| o.passed);
                     crate::events::record(
@@ -4257,6 +4284,8 @@ async fn run_participant_turn_inner(
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
         policy.autonomous = crate::goals::is_goal_chat(&ctx.db, chat_id).await;
+        // What an automation you ran once by hand set going asks before it sends, writes or runs anything.
+        let asks_first = crate::triggers::restart::asks_first(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still
@@ -4398,7 +4427,8 @@ async fn run_participant_turn_inner(
             // request is the "needs you" it leaves (docs/BROWSER.md).
             let nobody_here = unattended || agent_driven || sandbox.unattended || sandbox.alone || policy.autonomous;
             let pops_up = tc.function.name == "browser_show" && crate::browser::asks_first(nobody_here, &zone_config);
-            let decision = if pops_up && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
+            let has_effect = asks_first && !crate::plans::allowed_in_plan_mode(&tc.function.name);
+            let decision = if (pops_up || has_effect) && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
             // Places with saved keys, and folders that would widen what agents reach, are the user's yes whatever the
             // categories say; a run with nobody at it is told no (`key_guard`).
             let call_args: Value = serde_json::from_str(&tc.function.arguments).unwrap_or(Value::Null);
@@ -4520,7 +4550,7 @@ async fn run_participant_turn_inner(
                 // client reads can never be missing a call the stream has
                 // already told it about.
                 // A scheduled run or a goal that wants its window waits however long the user is away.
-                let timeout_secs = if pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
+                let timeout_secs = if asks_first || pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
                 crate::browser::hold(chat_id, true).await;
                 ctx.tool_approvals.lock().await.insert(
                     approval_key.clone(),
@@ -4545,7 +4575,7 @@ async fn run_participant_turn_inner(
                 });
 
                 if let Some(run) = &journal {
-                    crate::triggers::restart::waits(&ctx.db, run, true).await?;
+                    crate::triggers::restart::waits(&ctx.db, run, chat_id, true).await?;
                 }
                 let result = match timeout_secs {
                     Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
@@ -4558,7 +4588,7 @@ async fn run_participant_turn_inner(
                 ctx.tool_approvals.lock().await.remove(&approval_key);
                 crate::browser::hold(chat_id, false).await;
                 if let Some(run) = &journal {
-                    crate::triggers::restart::waits(&ctx.db, run, false).await?;
+                    crate::triggers::restart::waits(&ctx.db, run, chat_id, false).await?;
                 }
                 result
             } else {
@@ -6102,6 +6132,7 @@ mod tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -6349,5 +6380,13 @@ mod guest_busy_tests {
         let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into(), icon: None }), ..TurnOverride::default() };
         assert!(!queues_when_busy(&guest));
         assert!(queues_when_busy(&TurnOverride::default()));
+    }
+
+    #[tokio::test]
+    async fn of_many_turns_that_begin_at_once_in_a_chat_one_does() {
+        let streams = Arc::new(RwLock::new(HashMap::new()));
+        let all = (0..32).map(|_| { let s = streams.clone(); tokio::spawn(async move { take_turn(&s, "c").await.is_some() }) });
+        assert_eq!(futures_util::future::join_all(all).await.into_iter().filter(|r| *r.as_ref().unwrap()).count(), 1);
+        assert!(take_turn(&streams, "c").await.is_none() && take_turn(&streams, "d").await.is_some());
     }
 }
