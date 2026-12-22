@@ -6110,6 +6110,29 @@ mod tests {
         assert!(!prompt.contains("enter_plan_mode"), "the offer gives way to the plan");
     }
 
+    /// Closed or stopped while it was still thinking: the row has no words. Sent on, it is an assistant message with
+    /// nothing in it, which some providers refuse, for every later message of the chat.
+    #[tokio::test]
+    async fn an_answer_that_never_got_to_a_word_is_not_sent() {
+        let pool = pool_with_long_chat().await;
+        sqlx::query(
+            "INSERT INTO messages (id, chat_id, role, content, reasoning, tool_calls, created_at) VALUES
+             ('q1', 'c1', 'user', '[{\"type\":\"text\",\"text\":\"one\"}]', NULL, NULL, 1),
+             ('a1', 'c1', 'assistant', '[]', 'let me think', NULL, 2),
+             ('a2', 'c1', 'assistant', '[{\"type\":\"text\",\"text\":\"<think>never closed\"}]', NULL, NULL, 3),
+             ('a3', 'c1', 'assistant', '[]', NULL, '[{\"id\":\"k\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]', 4),
+             ('t3', 'c1', 'tool', '[]', NULL, NULL, 5),
+             ('q2', 'c1', 'user', '[{\"type\":\"text\",\"text\":\"two\"}]', NULL, NULL, 6)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE messages SET tool_call_id = 'k' WHERE id = 't3'").execute(&pool).await.unwrap();
+        let sent = build_message_history(&pool, "c1", &zone_with_compact_tool(), None).await.unwrap();
+        let sent: Vec<&str> = sent.iter().map(|m| m.role.as_str()).filter(|r| *r != "system").collect();
+        assert_eq!(sent, ["user", "assistant", "tool", "user"], "only the assistant message with a call");
+    }
+
     // ── Zones talking to each other ──────────────────────────────────────────
 
     #[test]

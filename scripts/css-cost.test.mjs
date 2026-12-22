@@ -37,3 +37,18 @@ test("the chat thread is not a CSS container: WebKit restyles all of it at every
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /\.mz-thread\s*\{[^}]*container/);
 });
+
+// React 19 sets the HTML again whenever it is given a new object, the same text or not: a diagram (with a style sheet of its
+// own) was read again at every move of the pointer, and three times over each time a card showed it.
+test("raw HTML is handed over in an object that is kept", () => {
+  const dir = new URL("../src/", import.meta.url), fresh = readdirSync(dir, { recursive: true }).filter((f) => f.endsWith(".tsx") && /dangerouslySetInnerHTML=\{\{/.test(readFileSync(new URL(f.replaceAll("\\", "/"), dir), "utf8")));
+  assert.deepEqual(fresh, []);
+});
+
+// An element with a registered variable that isn't inherited (Tailwind's outline-none, ring-*, shadow-*) has everything in it
+// styled again when its own style changes: 37 ms for a board of 30 cards, each time the keys came or went.
+test("the board itself sets none of Tailwind's variables", () => {
+  const own = /className=\{`(overflow-clip [^`]*)`\}/.exec(readFileSync(new URL("../src/components/Board/BoardTab.tsx", import.meta.url), "utf8"))?.[1];
+  assert.ok(own);
+  assert.doesNotMatch(own, /(?:^|[\s:"])(?:outline-|ring|shadow|border-(?!0)|translate|scale|rotate|blur|leading-|tracking-|font-)/);
+});

@@ -223,13 +223,17 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
     .fetch_optional(db)
     .await
     .ok()??;
-    let events: Vec<(String, Option<String>)> = sqlx::query_as(
+    let mut events: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT kind, detail FROM session_events WHERE turn_id = ?1 ORDER BY created_at, rowid",
     )
     .bind(&turn_id)
     .fetch_all(db)
     .await
     .ok()?;
+    // The half answer was deleted since: what is left of the chat says whether anything is unfinished.
+    if events.iter().any(|(k, _)| k == CUT_OFF) && events_since(db, chat_id, at, "'messages_removed'").await {
+        events.retain(|(k, _)| k != CUT_OFF);
+    }
     let last: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT role, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -365,7 +369,7 @@ fn resume_note(i: &Interrupted) -> String {
         ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
         ("outage", None) => "the provider could not be reached".to_string(),
         ("failed", e) => format!("the last attempt failed ({})", crate::llm::repair::clip(first_line(e.as_deref().unwrap_or("no reason given")), 200)),
-        _ => "MultiZone closed while it was running (if your last message above is an answer, it stops part-way: go on from its last word)".to_string(),
+        _ => "MultiZone closed while it was running (if the last thing you wrote is an answer, it stops part-way: go on from its last word)".to_string(),
     };
     format!(
         "This run was interrupted before it finished: {why}. You are now resuming it. The \
@@ -373,6 +377,42 @@ fn resume_note(i: &Interrupted) -> String {
          stopped and do not redo steps that already succeeded. A tool call whose result says it \
          did not finish may or may not have taken effect: check before repeating it."
     )
+}
+
+/// [`resume_note`], with what the zone had done for this message where its request leaves that out: in a chat with
+/// several zones each is sent the round without its own part (`build_multi_model_history`).
+async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted) -> String {
+    let note = resume_note(i);
+    if !super::context::is_multi_model(db, chat_id).await {
+        return note;
+    }
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT role, content, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL AND role != 'user'
+            AND created_at >= (SELECT COALESCE(MAX(created_at), 0) FROM messages WHERE chat_id = ?1 AND role = 'user') ORDER BY created_at, rowid",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let mut own = String::new();
+    for (role, content, calls) in rows {
+        let text = super::context::assistant_text(&content);
+        if role == "tool" {
+            own.push_str(&format!("\n\n[Result]\n{}", crate::llm::repair::clip(&text, 2000)));
+            continue;
+        }
+        let text = crate::llm::thinking::strip_thinking_blocks(&text);
+        if !text.trim().is_empty() {
+            own.push_str(&format!("\n\n[You wrote]\n{text}"));
+        }
+        for c in calls.and_then(|c| serde_json::from_str::<Vec<crate::llm::types::ToolCall>>(&c).ok()).unwrap_or_default() {
+            own.push_str(&format!("\n\n[You called {}]\n{}", c.function.name, crate::llm::repair::clip(&c.function.arguments, 500)));
+        }
+    }
+    if own.is_empty() {
+        return note;
+    }
+    format!("{note}\n\nYour own part so far is not among the messages above; it is this, and the user sees it:{own}")
 }
 
 /// Resume the chat's interrupted run (window and `POST /api/chats/:id/resume`).
@@ -428,7 +468,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
     .await;
     // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
     crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
-    let ov = TurnOverride { note: Some(resume_note(&i)), ..ov };
+    let ov = TurnOverride { note: Some(note_for(&ctx.db, chat_id, &i).await), ..ov };
     let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await;
     super::end_turn(ctx, sink, chat_id, cancel.load(std::sync::atomic::Ordering::SeqCst)).await;
     if let Err(e) = &result {
@@ -511,6 +551,52 @@ mod tests {
         assert_eq!(failed_error(&e, None), None, "the message it answered is gone");
         let done = ev(&[("turn_start", None), ("turn_end", None)]);
         assert_eq!(failed_error(&done, Some(("user", false))), None);
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_answer_that_was_deleted_is_not_offered() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q', 'c', 'user', '[]', 1), ('a', 'c', 'assistant', '[]', 2)").execute(&db).await.unwrap();
+        crate::events::record(&db, "c", Some("t2"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t2"), None, CUT_OFF, "x", None).await;
+        assert!(interrupted_turn(&db, "c").await.is_some());
+        crate::events::record(&db, "c", None, None, "messages_removed", "x", None).await;
+        assert!(interrupted_turn(&db, "c").await.is_none(), "what is left is the exchange before, whole");
+        // Only the half was deleted: its question still waits for an answer.
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q2', 'c', 'user', '[]', 3)").execute(&db).await.unwrap();
+        assert!(interrupted_turn(&db, "c").await.is_some());
+    }
+
+    /// A chat with a panel sends each zone the round without its own part of it, so the note carries that part.
+    #[tokio::test]
+    async fn on_resume_a_panel_chats_zone_reads_its_own_half() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('za', 'A', 'm', 0, 0), ('zb', 'B', 'm', 0, 0)",
+            "INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 't', 'za', 0, 0)",
+            "INSERT INTO messages (id, chat_id, role, content, zone_id, tool_calls, tool_call_id, created_at) VALUES
+             ('a0', 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"An older answer\"}]', NULL, NULL, NULL, 1),
+             ('q', 'c', 'user', '[{\"type\":\"text\",\"text\":\"Question\"}]', NULL, NULL, NULL, 2),
+             ('s', 'c', 'assistant', '[]', NULL, '[{\"id\":\"k\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"make\\\"}\"}}]', NULL, 3),
+             ('r', 'c', 'tool', '[{\"type\":\"text\",\"text\":\"built\"}]', NULL, NULL, 'k', 4),
+             ('b', 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"B says\"}]', 'zb', NULL, NULL, 5),
+             ('a', 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"It starts with a\"}]', NULL, NULL, NULL, 6)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let i = Interrupted { chat_id: "c".into(), chat_title: "t".into(), turn_id: "t".into(), reason: "crash", error: None, at: 0 };
+        sqlx::query("UPDATE messages SET zone_id = NULL").execute(&db).await.unwrap();
+        assert_eq!(note_for(&db, "c", &i).await, resume_note(&i), "a chat with one zone has it in the messages above");
+        sqlx::query("UPDATE messages SET zone_id = 'zb' WHERE id = 'b'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('c', 'zb')").execute(&db).await.unwrap();
+        let note = note_for(&db, "c", &i).await;
+        for has in ["It starts with a", "bash", "make", "built"] {
+            assert!(note.contains(has), "{has}: {note}");
+        }
+        assert!(!note.contains("B says") && !note.contains("An older answer"), "{note}");
     }
 
     #[tokio::test]
