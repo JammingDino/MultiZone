@@ -1599,18 +1599,29 @@ pub async fn move_file(
             return Ok(json!({ "error": format!("failed to create destination directory: {e}") }).to_string());
         }
     }
+    // Onto itself ("Docs" to "docs" where the disk ignores case) nothing is in the way; into or over a folder that holds
+    // the other end, clearing the destination would take the source with it.
+    let (real_src, real_dst) = (src.canonicalize().ok(), dst.canonicalize().ok());
+    let same = real_src.is_some() && real_src == real_dst;
+    if same && src.is_symlink() {
+        return Ok(json!({ "error": "that is a link to the destination itself. Nothing was moved." }).to_string());
+    }
+    if let (Some(s), Some(d), false) = (&real_src, &real_dst, same) {
+        if s.starts_with(d) || d.starts_with(s) {
+            return Ok(json!({ "error": "one of these folders is inside the other, so one can't replace the other. Nothing was moved." }).to_string());
+        }
+    }
     // A rename replaces a file atomically (on Windows too), so only a folder on
-    // either end is cleared first: deleting a file destination up front lost it
-    // whenever the rename then failed, as it does across volumes.
-    if dst.exists() && overwrite && (dst.is_dir() || src.is_dir()) {
-        let cleared = if dst.is_dir() {
-            tokio::fs::remove_dir_all(&dst).await
-        } else {
-            tokio::fs::remove_file(&dst).await
-        };
-        if let Err(e) = cleared {
+    // either end has to go first: put aside, not deleted, until the move is made,
+    // or a move that then failed (a folder to another volume) had already lost it.
+    let mut aside = None;
+    if dst.exists() && overwrite && !same && (dst.is_dir() || src.is_dir()) {
+        let name = dst.file_name().unwrap_or_default().to_string_lossy();
+        let old = dst.with_file_name(format!(".{name}.mz-replaced-{}", crate::commands::new_id()));
+        if let Err(e) = tokio::fs::rename(&dst, &old).await {
             return Ok(json!({ "error": format!("failed to replace destination: {e}") }).to_string());
         }
+        aside = Some(old);
     }
     let mut moved = tokio::fs::rename(&src, &dst).await;
     if moved.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::CrossesDevices) && src.is_file() {
@@ -1619,6 +1630,17 @@ pub async fn move_file(
         moved = tokio::task::spawn_blocking(move || crate::util::atomic::copy(&s, &d).and_then(|_| std::fs::remove_file(&s)))
             .await
             .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    }
+    if let Some(old) = aside {
+        if moved.is_err() {
+            if let Err(e) = tokio::fs::rename(&old, &dst).await {
+                return Ok(json!({ "error": format!("the move failed, and what was at the destination is now at {}: {e}", old.to_string_lossy()) }).to_string());
+            }
+        } else if old.is_dir() {
+            let _ = tokio::fs::remove_dir_all(&old).await;
+        } else {
+            let _ = tokio::fs::remove_file(&old).await;
+        }
     }
     match moved {
         Ok(_) => Ok(json!({
@@ -3179,6 +3201,36 @@ mod tests {
         assert_eq!(std::fs::read_to_string(sb.root.join("b.txt")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(sb.root.join("c.txt/inner.txt")).unwrap(), "in");
         assert!(!sb.root.join("a.txt").exists() && !sb.root.join("d").exists());
+    }
+
+    /// The destination was deleted before the move was known to work: a folder moved onto itself, or over the folder that
+    /// holds it, was gone, and so was what a failed move was to replace.
+    #[tokio::test]
+    async fn move_file_with_overwrite_loses_nothing_when_it_cannot_move() {
+        let sb = Sandbox::new("mv_keep");
+        sb.write("a/b/keep.txt", "only copy");
+        sb.write("a/other.txt", "also");
+        for (from, to) in [("a", "a"), ("a/b", "a"), ("a", "a/b")] {
+            move_file(&json!({ "from": from, "to": to, "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+            assert_eq!(std::fs::read_to_string(sb.root.join("a/b/keep.txt")).unwrap(), "only copy", "{from} -> {to}");
+            assert_eq!(std::fs::read_to_string(sb.root.join("a/other.txt")).unwrap(), "also", "{from} -> {to}");
+        }
+        assert_eq!(std::fs::read_dir(sb.dir().unwrap()).unwrap().count(), 1, "nothing left beside it");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn move_file_puts_the_destination_back_when_the_move_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let sb = Sandbox::new("mv_back");
+        sb.write("shut/new/n.txt", "new");
+        sb.write("old/o.txt", "old");
+        let shut = sb.root.join("shut");
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap(); // nothing can be moved out of it
+        let out = move_file(&json!({ "from": "shut/new", "to": "old", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(out.contains("error"), "{out}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("old/o.txt")).unwrap(), "old");
     }
 
     #[tokio::test]
