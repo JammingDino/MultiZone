@@ -281,9 +281,6 @@ pub fn check_config(kind: &str, config: &Value) -> AppResult<Value> {
             if path.is_empty() {
                 return Err(bad("A folder trigger needs a folder (config.path)."));
             }
-            if !std::path::Path::new(&path).is_dir() {
-                return Err(bad(format!("{path} is not a folder on this computer.")));
-            }
             let globs: Vec<String> = o.get("globs").and_then(|g| g.as_array()).map(|a| a.iter().filter_map(|g| g.as_str()).map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect()).unwrap_or_default();
             for g in &globs {
                 globset::Glob::new(g).map_err(|e| bad(format!("\"{g}\" is not a file pattern: {e}")))?;
@@ -353,6 +350,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         Some(id) => get_row(db, id).await?,
         None => None,
     };
+    // Asked of a new folder only: the disk of the one it has may be away, or not answer.
+    if let Some(path) = config["path"].as_str().filter(|p| kind == "folder" && !input.unfinished && old.as_ref().is_none_or(|o| o.config()["path"] != **p)) {
+        if folder::is_dir(path).await == Some(false) {
+            return Err(bad(format!("{path} is not a folder on this computer.")));
+        }
+    }
     if old.is_none() && input.updated_at.is_some() {
         return Err(AppError::Conflict("stale: this automation was deleted meanwhile, so nothing was saved. Without updatedAt it is made again.".into()));
     }
@@ -1918,7 +1921,7 @@ pub fn start(app: AppHandle) {
             tracing::warn!("reading the runs cut off by the last close: {e}");
             vec![]
         });
-        // Looked at before any run goes on: what they write from here on is theirs.
+        // Its lists are of what was there now, before any run goes on, however late a drive answers.
         folder::sync(&app).await;
         let folders = app.clone();
         tauri::async_runtime::spawn(async move { folder::keep_trying(&folders).await });
@@ -2428,7 +2431,6 @@ mod tests {
         let dir = std::env::temp_dir();
         let f = check_config("folder", &json!({ "path": dir.to_string_lossy() })).unwrap();
         assert_eq!((f["globs"].clone(), f["debounceMs"].as_i64()), (json!(["*"]), Some(2000)));
-        assert!(check_config("folder", &json!({ "path": "/no/such/place" })).is_err());
         assert!(check_config("folder", &json!({ "path": dir.to_string_lossy(), "globs": ["[bad"] })).is_err());
         assert!(check_config("schedule", &json!({ "repeat": "daily" })).is_err());
         assert!(check_config("schedule", &json!({ "repeat": "interval", "intervalMinutes": 5 })).is_ok());
