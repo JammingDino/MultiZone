@@ -655,7 +655,7 @@ fn changed(app: &AppHandle, payload: Value) {
 }
 
 /// Runs of the last hour, for the cap an hour. Manual firings count but are never held.
-async fn last_hour(db: &SqlitePool, trigger_id: &str) -> AppResult<i64> {
+async fn last_hour(db: impl sqlx::SqliteExecutor<'_>, trigger_id: &str) -> AppResult<i64> {
     Ok(sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at > ?2")
         .bind(trigger_id)
         .bind(now_ts() - 3_600_000)
@@ -673,6 +673,8 @@ pub enum Mark {
     /// Merged into the trigger's state (a poller's bookmark, the next time on the clock).
     State(Value),
     Files(Vec<folder::Seen>),
+    /// A webhook's call, by the id its caller gave it: one made again starts nothing.
+    Call { delivery: String, body: String },
 }
 
 /// Record a firing and start it. `manual` is Run now (never capped). Returns
@@ -705,7 +707,14 @@ pub async fn fire_all(app: &AppHandle, trigger_id: &str, happened: Vec<Happened>
 
 /// The rows of [`fire_all`]: every run's id, and those to start.
 async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<(Happened, String)>, mark: Mark, broke: bool, manual: bool) -> AppResult<(Vec<String>, Vec<String>)> {
-    let mut room = if manual { i64::MAX } else { t.max_per_hour - last_hour(db, &t.id).await? };
+    // Counted with the write lock held: two that come at once must not both take the last place, nor both be the first.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if let Mark::Call { delivery, body } = &mark {
+        if let Some(run) = delivered(&mut *tx, &t.id, delivery, body).await? {
+            return Ok((vec![run], vec![]));
+        }
+    }
+    let mut room = if manual { i64::MAX } else { t.max_per_hour - last_hour(&mut *tx, &t.id).await? };
     let now = now_ts();
     let mut rows = vec![];
     let fired = !happened.is_empty();
@@ -719,7 +728,6 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
         rows.push((what, why));
     }
     rows.extend(skipped.into_iter().map(|(what, why)| (what, Some(why))));
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let (mut ids, mut start) = (vec![], vec![]);
     for ((source, mut event), why) in rows {
         if let Some(o) = event.as_object_mut() {
@@ -747,7 +755,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
         sqlx::query("UPDATE triggers SET last_fired_at = ?1 WHERE id = ?2").bind(now).bind(&t.id).execute(&mut *tx).await?;
     }
     match mark {
-        Mark::None => {}
+        Mark::None | Mark::Call { .. } => {}
         Mark::State(b) => {
             // Taken fresh: it may have moved on (nextPollAt) since the trigger was read.
             let state: String = sqlx::query_scalar("SELECT state FROM triggers WHERE id = ?1").bind(&t.id).fetch_one(&mut *tx).await?;
@@ -1694,13 +1702,13 @@ pub fn private_address(ip: std::net::IpAddr) -> bool {
 }
 
 /// The run this same call started before, when the caller never got the answer (a crash, a lost connection) and calls
-/// again. One that failed is not in the way of a new one.
-async fn delivered(db: &SqlitePool, id: &str, delivery: &str) -> AppResult<Option<String>> {
+/// again. One that failed is not in the way of a new one, nor is one that said something else under the same id.
+async fn delivered(db: impl sqlx::SqliteExecutor<'_>, id: &str, delivery: &str, body: &str) -> AppResult<Option<String>> {
     if delivery.is_empty() {
         return Ok(None);
     }
-    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND json_extract(event, '$.deliveryId') = ?3 LIMIT 1")
-        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).fetch_optional(db).await?)
+    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND json_extract(event, '$.deliveryId') = ?3 AND json_extract(event, '$.body') = ?4 LIMIT 1")
+        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).fetch_optional(db).await?)
 }
 
 /// A webhook arrived. Checks the token and where it came from, then fires.
@@ -1722,15 +1730,14 @@ pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::I
             "This webhook only answers this computer, the local network and Tailscale. Turn on its public link to call it from the internet.".into(),
         ));
     }
-    if let Some(run) = delivered(&db, id, delivery).await? {
-        return Ok(run);
-    }
     let text = String::from_utf8_lossy(body).into_owned();
     let cut: String = text.chars().take(100_000).collect();
     let parsed: Value = serde_json::from_str(&cut).unwrap_or(Value::Null);
     let event = json!({ "body": cut, "json": parsed, "contentType": content_type, "deliveryId": delivery });
     let source = format!("a webhook was called ({} bytes)", body.len());
-    fire(app, id, source, event, false).await
+    let mark = Mark::Call { delivery: delivery.to_string(), body: event["body"].as_str().unwrap_or("").to_string() };
+    let ids = fire_all(app, id, vec![(source, event)], vec![], mark, false).await?;
+    Ok(ids.into_iter().next().unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -1975,7 +1982,7 @@ mod tests {
         let found = poll_imap(&db, &row, coming_back(&row, now_ts())).await.unwrap();
         assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (0, 0, Some(40)));
         let issues = [json!({ "number": 1 }), json!({ "number": 2 })];
-        assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None).0.is_empty());
+        assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None, usize::MAX).0.is_empty());
     }
 
     /// A long time closed: only the newest few are run for, within the cap on runs an hour, and the rest are one line.
@@ -2063,12 +2070,39 @@ mod tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
         let row = get_row(&db, &t.id).await.unwrap().unwrap();
-        let call = vec![("a webhook was called".to_string(), json!({ "body": "", "deliveryId": "d1" }))];
-        let (ids, _) = record(&db, &row, call, vec![], Mark::None, false, false).await.unwrap();
-        assert_eq!(delivered(&db, &t.id, "d1").await.unwrap().as_ref(), Some(&ids[0]));
-        assert_eq!((delivered(&db, &t.id, "d2").await.unwrap(), delivered(&db, &t.id, "").await.unwrap()), (None, None));
+        let call = |delivery: &'static str, body: &'static str| {
+            let what = vec![("a webhook was called".to_string(), json!({ "body": body, "deliveryId": delivery }))];
+            let mark = Mark::Call { delivery: delivery.into(), body: body.into() };
+            let (db, row) = (&db, &row);
+            async move { record(db, row, what, vec![], mark, false, false).await.unwrap() }
+        };
+        let (ids, start) = call("d1", "a").await;
+        assert_eq!((ids.len(), start.len()), (1, 1));
+        assert_eq!(call("d1", "a").await, (ids, vec![]), "answered with the first one's run");
+        assert_eq!(call("d1", "b").await.1.len(), 1, "the same id on another message");
+        assert_eq!((call("d2", "a").await.1.len(), call("", "a").await.1.len(), call("", "a").await.1.len()), (1, 1, 1));
         sqlx::query("UPDATE trigger_runs SET status = 'failed'").execute(&db).await.unwrap();
-        assert_eq!(delivered(&db, &t.id, "d1").await.unwrap(), None, "the app closed on it: the second call runs");
+        assert_eq!(call("d1", "a").await.1.len(), 1, "the app closed on it: the second call runs");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calls_at_the_same_moment_share_the_hours_cap_and_the_first_ones_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), max_per_hour: Some(3), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let at_once = |same: bool| {
+            let calls = (0..12).map(|i| {
+                let (db, row, delivery) = (db.clone(), row.clone(), if same { "d".to_string() } else { format!("d{i}") });
+                tokio::spawn(async move {
+                    let what = vec![("called".to_string(), json!({ "body": "", "deliveryId": delivery }))];
+                    record(&db, &row, what, vec![], Mark::Call { delivery, body: String::new() }, false, false).await.unwrap().1.len()
+                })
+            });
+            futures_util::future::join_all(calls)
+        };
+        assert_eq!(at_once(true).await.into_iter().map(|n| n.unwrap()).sum::<usize>(), 1);
+        assert_eq!(at_once(false).await.into_iter().map(|n| n.unwrap()).sum::<usize>(), 2, "one of the three was taken");
     }
 
     /// A clock that moved, a computer that slept: one run, at the right time, and not the same time twice.

@@ -29,7 +29,7 @@
   - **Where they are**: `gmail_create_draft` is in the Gmail & Calendar group (`google`), the other two in a new group, **Comment on GitHub** (`github`). Both are held back as tools on demand until a run loads them. A guest in a shared chat never gets them.
   - Runs fired by email, Gmail, a webhook, the calendar or GitHub are told to call these tools rather than write the draft into their answer (the real-model check found drafts pasted into prose, where nothing could pick them out).
 - **Pause, resume, run now, edit, delete.** Run now fires with an empty event and is never capped.
-- **Guards.** At most N runs an hour per automation (default 20; firings past it are recorded as skipped). A file a run writes into its own folder doesn't start it again, so it can't fire itself for ever. A file you drop in while it runs does (T163). Where MultiZone can't tell the two apart (the run was in the middle of a command) the file is listed as skipped, with **Run it** beside it.
+- **Guards.** At most N runs an hour per automation (default 20; firings past it are recorded as skipped). A file a run writes into its own folder doesn't start it again, so it can't fire itself for ever. A file you drop in while it runs does (T163). Where MultiZone can't tell the two apart (the run was in the middle of a command) the file is listed as skipped, with **Run it** beside it. A file that keeps growing fires once it has been quiet, not while it is written.
 - **Run again.** In the run history a failed run has **Try again** (from the step that failed) and a skipped one has **Run it** (T163).
 - **If MultiZone closes** (16 Dec, w2): two settings per automation, both on for new automations since 22 Dec. See [below](#if-multizone-closes).
 - **Google.** In Automations → Google: paste your own OAuth client and press Connect; your browser opens Google's sign-in, and MultiZone is told the answer on a one-shot address on this computer (`127.0.0.1`, any port, two minutes). Read-only scopes only (`gmail.readonly`, `calendar.readonly`). Zones get three tools when you turn on **Gmail & Calendar** in their tools: `gmail_search`, `gmail_read_message` (both ask, as moderate), `calendar_list_events` (safe). Disconnect revokes the sign-in at Google and forgets it.
@@ -67,11 +67,11 @@ The run goes on from its last finished step, in the same chat and the same try; 
 
 | Kind | While MultiZone is closed |
 |---|---|
-| Folder | Files that landed or changed, once they have stopped changing for the quiet time (at least 2 s). Each file once. Files there when the automation was made, resumed, or its folder or patterns changed are not news |
+| Folder | Files that landed or changed, once they have stopped changing for the quiet time (at least 2 s). Each file once. Files there when the automation was made, resumed, or its folder or patterns changed are not news. While MultiZone is open it also compares the folder with its list again, every 20 seconds or more (it may take 0.5% of the time, so less often for a very large folder): a folder moved in whole, or a disk that was away for a moment, is found then. What came while the folder itself was away (a disk unplugged) is caught up on the same way, or listed as not run |
 | IMAP, Gmail, GitHub, calendar "added" | What came since the last check. Without it, the usual check after a start still finds the recent ones (IMAP 20 a check; Gmail and GitHub pass over what is beyond 10 and 20) |
 | Schedule | No setting: a time that passed runs **once** when MultiZone starts again, however many were missed, and the history says how many. With Carry on it waits for a run that is being carried on |
 | Calendar "before an event" | Events that have started are passed over |
-| Webhook | Calls are lost: the caller gets no answer and has to try again. A caller that sends an `Idempotency-Key` (or `webhook-id`) header can always try again safely: the same key within a day answers the run it started before, unless that failed |
+| Webhook | Calls are lost: the caller gets no answer and has to try again. A caller that sends an `Idempotency-Key` (or `webhook-id`) header can always try again safely: the same key with the same body within a day answers the run it started before, unless that failed |
 
 The newest ones run first, up to the number you set. The rest don't run; one line in the history says how many and names them. The cap on runs an hour holds. A file that the automation's own cut-off run may have made is listed, not run, so that it can't set itself off.
 
