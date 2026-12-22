@@ -473,6 +473,18 @@ function Out({ href, children }: { href: string; children: React.ReactNode }) {
   return <a href={href} target="_blank" rel="noreferrer" className="text-[var(--color-accent)] hover:underline">{children}</a>;
 }
 
+/** Its children under a line to press, `when` there is a reason to put them away; `open` is how it starts. */
+function Fold({ when, open: start, label, children }: { when: boolean; open: boolean; label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(start);
+  if (!when) return <>{children}</>;
+  return (
+    <details className="rounded border border-[var(--color-border)] px-3 py-2" open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
+      <summary className="cursor-pointer text-xs coarse:py-2">{label}</summary>
+      <div className="pt-3">{children}</div>
+    </details>
+  );
+}
+
 /** Gmail and Calendar: your own OAuth client, then one Connect (docs/GOOGLE.md). */
 export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: string; onConnected?: (on: boolean) => void; /** In Connections, which has its own heading. */ embedded?: boolean } = {}) {
   const client = useApp((s) => s.appSettings.googleOAuthClient ?? "");
@@ -488,10 +500,13 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
   // A sign-in finishes in the browser; look again until it does.
   usePoll(load, 3000, !!status?.signingIn); // only while a sign-in is open: polling a Google that is simply not connected woke the page every 3 s
 
-  // Folded until wanted; open once a client is saved, where the one thing left is to connect.
-  const [unfolded, setUnfolded] = useState(!!client);
-  const setup = (
-    <>
+  return (
+    <section data-search="oauth|compose|send|draft|read-only">
+      {!embedded && <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>}
+      <p className="mb-2 text-xs text-[var(--color-text-muted)]">
+        Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
+      </p>
+      <Fold when={!embedded && !status?.connected} open={!!client} label={client ? "Your Google client, ready to connect" : "Set up Google"}>
       {!status?.connected && <>
       <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={!!status && !status.configured && !pasted}>
         <summary className="cursor-pointer coarse:py-2">First, make a Google client (5 minutes, once)</summary>
@@ -540,21 +555,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
           {status?.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
         </div>
       )}
-    </>
-  );
-
-  return (
-    <section data-search="oauth|compose|send|draft|read-only">
-      {!embedded && <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>}
-      <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
-      </p>
-      {embedded || status?.connected ? setup : (
-        <details className="rounded border border-[var(--color-border)] px-3 py-2" open={unfolded} onToggle={(e) => { if (e.target === e.currentTarget) setUnfolded(e.currentTarget.open); }}>
-          <summary className="cursor-pointer text-xs coarse:py-2">{client ? "Your Google client, ready to connect" : "Set up Google"}</summary>
-          <div className="pt-3">{setup}</div>
-        </details>
-      )}
+      </Fold>
     </section>
   );
 }
