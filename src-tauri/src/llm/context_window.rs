@@ -76,6 +76,24 @@ impl Cached {
     }
 }
 
+/// What one provider's model list said, for every model at once.
+#[derive(Serialize, Deserialize, Clone)]
+struct Listing {
+    at: u64,
+    answered: bool,
+    sizes: HashMap<String, i64>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Lookups {
+    models: HashMap<String, Cached>,
+    providers: HashMap<String, Listing>,
+}
+
+fn sizes_of<'a>(entries: impl Iterator<Item = (&'a str, &'a Value)>) -> HashMap<String, i64> {
+    entries.filter_map(|(id, e)| Some((id.to_string(), window_field(e)?))).collect()
+}
+
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -102,8 +120,8 @@ pub async fn lookup_default(
 }
 
 /// The last answers, kept on disk so a restart doesn't ask every provider again.
-fn lookup_cache(dir: &Path) -> std::sync::MutexGuard<'static, HashMap<String, Cached>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Cached>>> = OnceLock::new();
+fn lookup_cache(dir: &Path) -> std::sync::MutexGuard<'static, Lookups> {
+    static CACHE: OnceLock<Mutex<Lookups>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
             let kept = std::fs::read(dir.join(LOOKUP_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
@@ -113,11 +131,33 @@ fn lookup_cache(dir: &Path) -> std::sync::MutexGuard<'static, HashMap<String, Ca
         .unwrap_or_else(|e| e.into_inner())
 }
 
-fn save_lookups(dir: &Path, cache: &HashMap<String, Cached>) {
-    let kept: HashMap<&String, &Cached> = cache.iter().filter(|(_, c)| c.kept).collect();
-    if let Ok(json) = serde_json::to_vec(&kept) {
-        let _ = std::fs::write(dir.join(LOOKUP_FILE), json);
+fn save_lookups(dir: &Path, cache: &Lookups) {
+    let kept = serde_json::json!({
+        "models": cache.models.iter().filter(|(_, c)| c.kept).collect::<HashMap<_, _>>(),
+        "providers": cache.providers.iter().filter(|(_, l)| l.answered).collect::<HashMap<_, _>>(),
+    });
+    let _ = std::fs::write(dir.join(LOOKUP_FILE), kept.to_string());
+}
+
+/// The provider's list, asked at most once a day however many chats and models want a size.
+async fn provider_listing(http: &reqwest::Client, dir: &Path, base: &str, api_key: Option<&str>) -> Listing {
+    static ASKING: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let one = ASKING.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(base.to_string()).or_default().clone();
+    let _one = one.lock().await;
+    if let Some(l) = lookup_cache(dir).providers.get(base).filter(|l| unix_now().saturating_sub(l.at) < LOOKUP_TTL) {
+        return l.clone();
     }
+    let list = models_listed(http, base, api_key).await;
+    let data = list.as_ref().and_then(|l| l.get("data")?.as_array());
+    let listing = Listing {
+        at: if list.is_some() { unix_now() } else { unix_now().saturating_sub(LOOKUP_TTL - RETRY_AFTER) },
+        answered: list.is_some(),
+        sizes: sizes_of(data.into_iter().flatten().filter_map(|e| Some((e.get("id")?.as_str()?, e)))),
+    };
+    let mut cache = lookup_cache(dir);
+    cache.providers.insert(base.to_string(), listing.clone());
+    save_lookups(dir, &cache);
+    listing
 }
 
 fn cache_key(base: &str, model: &str) -> String {
@@ -134,7 +174,7 @@ pub async fn lookup(
     model: &str,
 ) -> Option<ContextWindow> {
     let key = cache_key(&provider.base_url, model);
-    let hit = lookup_cache(app_data_dir).get(&key).filter(|c| unix_now().saturating_sub(c.at) < LOOKUP_TTL).cloned();
+    let hit = lookup_cache(app_data_dir).models.get(&key).filter(|c| unix_now().saturating_sub(c.at) < LOOKUP_TTL).cloned();
     if let Some(hit) = hit {
         return hit.value();
     }
@@ -146,7 +186,7 @@ pub async fn lookup(
         kept: answered,
     };
     let mut cache = lookup_cache(app_data_dir);
-    cache.insert(key, entry);
+    cache.models.insert(key, entry);
     save_lookups(app_data_dir, &cache);
     value
 }
@@ -154,19 +194,22 @@ pub async fn lookup(
 /// The user was just shown this provider's model list: take the sizes it states, and for a
 /// server of their own that states none, ask again next time (its settings may have changed).
 pub fn listed(app_data_dir: &Path, base: &str, models: &[crate::llm::types::ModelEntry]) {
+    let values: Vec<(&str, Value)> = models.iter().map(|m| (m.id.as_str(), Value::Object(m.extra.clone()))).collect();
+    let sizes = sizes_of(values.iter().map(|(id, v)| (*id, v)));
     let mut cache = lookup_cache(app_data_dir);
     for m in models {
         let key = cache_key(base, &m.id);
-        match window_field(&Value::Object(m.extra.clone())) {
-            Some(tokens) => {
-                cache.insert(key, Cached { at: unix_now(), tokens: Some(tokens), source: "provider".into(), kept: true });
+        match sizes.get(&m.id) {
+            Some(&tokens) => {
+                cache.models.insert(key, Cached { at: unix_now(), tokens: Some(tokens), source: "provider".into(), kept: true });
             }
             None if is_private_host(base) => {
-                cache.remove(&key);
+                cache.models.remove(&key);
             }
             None => {}
         }
     }
+    cache.providers.insert(base.trim_end_matches('/').to_string(), Listing { at: unix_now(), answered: true, sizes });
     save_lookups(app_data_dir, &cache);
 }
 
@@ -178,10 +221,10 @@ async fn resolve(
     model: &str,
 ) -> (Option<ContextWindow>, bool) {
     let base = provider.base_url.trim_end_matches('/');
-    let list = models_listed(http, base, provider.api_key.as_deref()).await;
-    let answered = list.is_some();
+    let listing = provider_listing(http, app_data_dir, base, provider.api_key.as_deref()).await;
+    let answered = listing.answered;
     let found = |tokens, source| (Some(ContextWindow { tokens, source }), answered);
-    if let Some(t) = list.and_then(|l| find_model(&l, model)).as_ref().and_then(window_field) {
+    if let Some(&t) = listing.sizes.get(model) {
         return found(t, "provider");
     }
     if is_private_host(base) {
@@ -641,9 +684,40 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let m: crate::llm::types::ModelEntry = serde_json::from_value(json!({ "id": "listed-model", "context_length": 9000 })).unwrap();
         listed(&dir, "https://listed.example/v1/", &[m]);
-        let kept = lookup_cache(&dir)[&cache_key("https://listed.example/v1", "listed-model")].clone();
+        let kept = lookup_cache(&dir).models[&cache_key("https://listed.example/v1", "listed-model")].clone();
         assert_eq!(kept.value(), Some(ContextWindow { tokens: 9000, source: "provider" }));
         assert!(std::fs::read_to_string(dir.join(LOOKUP_FILE)).unwrap().contains("listed-model"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn chats_opened_together_ask_a_provider_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let list = buf[..n].starts_with(b"GET /v1/models");
+                if list {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let body = if list { r#"{"data":[{"id":"a","context_length":1000}]}"# } else { "{}" };
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("mz-windows-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = Provider { id: "p".into(), name: "p".into(), base_url: base, api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let http = reqwest::Client::new();
+        let ask = |m| lookup(&http, &dir, &p, m);
+        let (a, b, c, d, e) = tokio::join!(ask("a"), ask("a"), ask("b"), ask("c"), ask("d"));
+        assert_eq!((a.map(|w| w.tokens), b.map(|w| w.tokens), c, d, e), (Some(1000), Some(1000), None, None, None));
+        ask("e").await;
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 
