@@ -41,7 +41,7 @@ import {
   rulePrefixes,
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
-import { askedOf } from "@/components/Message/visuals/families";
+import { askedOf, variablesOf } from "@/components/Message/visuals/families";
 import { ScrollBox } from "@/components/Message/visuals/WholeText";
 import { HomeScreen } from "./HomeScreen";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -970,6 +970,7 @@ function ToolApprovalBanner({
   // nobody makes — so the rule gets written where the question is asked.
   const command = shellCommandOf(toolName, parsedArgs);
   const editPath = command ? null : editPathOf(toolName, parsedArgs);
+  const setVars = command ? variablesOf(command, parsedArgs?.env).ask : [];
   const prefixes = command
     ? rulePrefixes(command)
     : editPath
@@ -1142,6 +1143,11 @@ function ToolApprovalBanner({
               </button>
               <span className="text-[var(--color-text-muted)] narrow:hidden">— saved to Settings → Approvals</span>
             </div>
+          )}
+          {setVars.length > 0 && (
+            <p data-testid="asks-anyway" className="mt-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+              A command that sets <code>{setVars.join(", ")}</code> asks every time, whatever you allow: {setVars.length > 1 ? "they" : "it"} can change what the command runs.
+            </p>
           )}
           {mcpServer && (
             <div data-testid="mcp-server-rule" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/50 px-3 py-2.5 text-xs">

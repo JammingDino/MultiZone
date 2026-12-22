@@ -162,8 +162,10 @@ export function plainly(text: string): string {
  *  of it can pass for another field. */
 export function fieldLines(args: Record<string, unknown>, shown: readonly string[] = []): string {
   return Object.entries(args)
-    .filter(([k, v]) => !shown.includes(k) && v !== undefined && v !== null && v !== "")
+    .filter(([k, v]) => !shown.includes(k) && v !== undefined)
     .map(([k, v]) => {
+      // Said, not left out: a write with nothing in it empties the file.
+      if (v === null || v === "") return `${k}: ${v === null ? "(none)" : "(empty)"}`;
       const text = plainly(typeof v === "string" ? v : JSON.stringify(v));
       return /[\r\n]/.test(text) ? `${k}:\n${text.replace(/^/gm, "  ")}` : `${k}: ${text}`;
     })
@@ -174,6 +176,30 @@ export function fieldLines(args: Record<string, unknown>, shown: readonly string
 /** The field a shell-ish call's command is in. */
 export const commandKey = (tool: string, args: Record<string, unknown>): string | undefined =>
   (tool === "execute_code" ? ["code", "input"] : ["command", "code", "input"]).find((k) => typeof args[k] === "string" && args[k]);
+
+/** Variables no rule needs to speak for, as they only change how a program talks (Rust `approvals::harmless_variable`, the same list). */
+const HARMLESS = [
+  "CI", "DEBUG", "VERBOSE", "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TERM", "COLUMNS", "LINES", "TZ", "LANG", "LANGUAGE", "NODE_ENV",
+  "RUST_LOG", "RUST_BACKTRACE", "RUST_TEST_THREADS", "CARGO_TERM_COLOR", "CARGO_INCREMENTAL", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PORT",
+  "SQLX_OFFLINE", "GIT_TERMINAL_PROMPT",
+];
+const harmless = (set: string) => HARMLESS.includes(set.split("=")[0]!) || set.startsWith("LC_") || set === "PAGER=cat" || set === "GIT_PAGER=cat";
+const SET = /^[A-Za-z_]\w*=(?:"(?:\\[^]|[^"\\])*"|'[^']*'|\\[^]|[^\s"'\\;&|<>()])*(?:\s+|$)/;
+
+/** A command without the variables written before it, and the names of those (and of the call's own `env`) that make it ask whatever rule
+ *  there is: each can change what the command runs. */
+export function variablesOf(command: string, env?: unknown): { rest: string; ask: string[] } {
+  let rest = command.trim().replace(/^env\s+(?=[A-Za-z_]\w*=)/, "");
+  const set = env && typeof env === "object" ? Object.entries(env).map(([k, v]) => `${k}=${v}`) : [];
+  for (let m = SET.exec(rest); m; m = SET.exec(rest)) {
+    set.push(m[0].trim().replace(/["'\\]/g, ""));
+    rest = rest.slice(m[0].length);
+  }
+  // One on its own (`PATH=./x; git status`), or too tangled to take off.
+  const left = /^([A-Za-z_]\w*)=/.exec(rest);
+  if (left) set.push(`${left[1]}=?`);
+  return { rest, ask: [...new Set(set.filter((s) => !harmless(s)).map((s) => s.split("=")[0]!))] };
+}
 
 /** The files an `edit` changes: a block's own path beats the one at the top (Rust `filesystem::edit_groups`). */
 export function pathsOf(args: Record<string, unknown>): string[] {

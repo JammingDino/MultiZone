@@ -1,5 +1,5 @@
 import { Terminal, FileText, FolderTree, Search, Globe, Send, Users, Plug, Wrench } from "lucide-react";
-import { commandKey, familyOf, fieldLines, pathsOf, plainly } from "./families";
+import { commandKey, familyOf, fieldLines, pathsOf, plainly, variablesOf } from "./families";
 import { WholeText } from "./WholeText";
 import { humanizeTool, useToolName } from "@/lib/useToolName";
 
@@ -174,9 +174,12 @@ export function shellCommandOf(name: string, args: any): string | null {
  * Three at most. A rule is a standing decision about every future command that
  * starts this way, and a list of eight candidates invites picking one without
  * reading it — which is the failure this whole prompt is trying to avoid.
+ *
+ * Without the variables set before it: a rule that starts with one matches nothing.
  */
 export function rulePrefixes(command: string): string[] {
-  const words = command.split(/\s+/).filter(Boolean);
+  const words = variablesOf(command).rest.split(/\s+/).filter(Boolean);
+  if (/^\w+=/.test(words[0] ?? "")) return [];
   // Flags are not a category of command: "git --version" as a rule would allow
   // exactly one invocation and read as though it allowed a family.
   const meaningful = words.filter((w) => !w.startsWith("-"));

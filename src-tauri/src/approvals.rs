@@ -852,10 +852,11 @@ fn shell_command(arguments: &str) -> Option<String> {
     (!cmd.is_empty()).then(|| cmd.to_string())
 }
 
-/// Does the call set variables for its command, apart from the command's own text?
+/// Does the call set variables for its command, apart from the command's own text, that no rule for it speaks for ([`harmless_variable`])?
 fn sets_variables(arguments: &str) -> bool {
     let v: Value = serde_json::from_str(arguments).unwrap_or_default();
-    v.get("env").is_some_and(|e| !e.is_null() && e.as_object().is_none_or(|o| !o.is_empty()))
+    let set = |(k, v): (&String, &Value)| format!("{k}={}", v.as_str().map_or_else(|| v.to_string(), String::from));
+    v.get("env").is_some_and(|e| !e.is_null() && e.as_object().is_none_or(|o| !o.iter().map(set).all(|w| harmless_variable(&w))))
 }
 
 /// Allow (`Some(true)`), deny (`Some(false)`), or no rule (`None`).
@@ -1392,14 +1393,15 @@ fn is_assignment(word: &str) -> bool {
 }
 
 /// Variables that change how a program talks, not what it runs. Any other (`GIT_SSH_COMMAND`, `PATH`, `RUSTC_WRAPPER`, `NODE_OPTIONS`, …)
-/// may name something to run, which no rule for the command itself speaks for.
+/// may name something to run, which no rule for the command itself speaks for. `HARMLESS` in families.ts is the same list.
 fn harmless_variable(word: &str) -> bool {
     const NAMES: &[&str] = &[
         "CI", "DEBUG", "VERBOSE", "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TERM", "COLUMNS", "LINES", "TZ", "LANG", "LANGUAGE", "NODE_ENV",
         "RUST_LOG", "RUST_BACKTRACE", "RUST_TEST_THREADS", "CARGO_TERM_COLOR", "CARGO_INCREMENTAL", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PORT",
+        "SQLX_OFFLINE", "GIT_TERMINAL_PROMPT",
     ];
     let name = word.split('=').next().unwrap_or("");
-    NAMES.contains(&name) || name.starts_with("LC_")
+    NAMES.contains(&name) || name.starts_with("LC_") || matches!(word, "PAGER=cat" | "GIT_PAGER=cat")
 }
 
 /// One command against the lists: longest match wins, a tie goes to deny.
@@ -2203,11 +2205,12 @@ mod tests {
     fn an_allowed_command_with_variables_set_for_it_is_asked_about() {
         let p = policy(&[("shell", false)], &["git", "env"], &["rm"]);
         let call = |v: Value| p.decide("bash", &v.to_string(), 2, None);
-        for env in [json!({ "GIT_SSH_COMMAND": "sh -c x" }), json!({ "A": "b" }), json!("A=b")] {
+        for env in [json!({ "GIT_SSH_COMMAND": "sh -c x" }), json!({ "A": "b" }), json!("A=b"), json!({ "CI": "1", "A": "b" }), json!({ "PAGER": "cat x" }), json!({ "PAGER": "sh -c x" })] {
             assert_eq!(call(json!({ "command": "git fetch", "env": env })), Decision::Ask, "{env}");
         }
         assert!(matches!(call(json!({ "command": "rm x", "env": { "A": "b" } })), Decision::Deny { .. }));
-        for v in [json!({ "command": "git fetch" }), json!({ "command": "git fetch", "env": {} }), json!({ "command": "git fetch", "env": null }), json!({ "command": "LC_ALL=C git fetch" })] {
+        for v in [json!({ "command": "git fetch" }), json!({ "command": "git fetch", "env": {} }), json!({ "command": "git fetch", "env": null }), json!({ "command": "LC_ALL=C git fetch" }),
+                  json!({ "command": "git fetch", "env": { "CI": "1", "GIT_TERMINAL_PROMPT": 0, "PAGER": "cat" } }), json!({ "command": "GIT_PAGER=cat git log" })] {
             assert_eq!(call(v.clone()), Decision::Auto, "{v}");
         }
         for c in ["GIT_SSH_COMMAND='sh -c x' git fetch", "env GIT_SSH_COMMAND=x git fetch", "CI=1 PATH=/x git fetch",

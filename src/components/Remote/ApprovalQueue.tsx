@@ -23,7 +23,7 @@ import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
 import { askedOf, OUTWARD } from "@/components/Message/visuals/families";
-import { WholeText } from "@/components/Message/visuals/WholeText";
+import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
@@ -221,7 +221,7 @@ function Asked({ item }: { item: PendingApproval }) {
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[13px] [overflow-wrap:anywhere]">{said}</div>}
       <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>
-      {extra && <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {extra}</div>}
+      {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
     </>
   );
 }
