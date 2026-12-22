@@ -62,7 +62,9 @@ createServer((req, res) => {
     open++;
     most = Math.max(most, open);
     let gone = false;
-    res.on("close", () => { if (!gone) open--; gone = true; });
+    // Answered in full counts as over: the app's next request can be here before this one's socket says "close".
+    const over = () => { if (!gone) open--; gone = true; };
+    res.on("close", over);
     await sleep(250 + (requests % 5) * 120);
     if (gone) return;
     if (step.refuse) return res.writeHead(403, { "content-type": "application/json" }).end('{"error":{"message":"mock: refused this once"}}');
@@ -75,6 +77,7 @@ createServer((req, res) => {
       streaming--;
     }
     send({}, step.bash ? "tool_calls" : "stop", { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.001 } });
+    over();
     res.end("data: [DONE]\n\n");
   });
 }).listen(PORT, "127.0.0.1");

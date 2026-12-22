@@ -220,7 +220,7 @@ impl Quiet {
 
     /// Reads as an outage (`transient_message`).
     pub fn message(&self) -> String {
-        let minutes = self.most.map_or(0, |m| m.as_secs().div_ceil(60));
+        let minutes = self.most.map_or(0, |m| ((m.as_secs() + 30) / 60).max(1));
         format!("timed out: nothing arrived for {minutes} minute{}", if minutes == 1 { "" } else { "s" })
     }
 }

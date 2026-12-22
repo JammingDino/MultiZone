@@ -2832,9 +2832,21 @@ async fn run_participant_turn(
         crate::compete::run::announce(sink.app(), &run);
     }
     // What the ending is, as owned values, for the work that may outlive this call.
-    let failure = result.as_ref().err().map(|e| (e.to_string(), resume::is_transient(e)));
     let stopped = cancel.load(Ordering::Relaxed);
     let finished = result.is_ok() && !stopped;
+    // Before this returns, never in the detached work below: an automation reads how its turn ended from this line.
+    if !resume::turn_ended(&ctx.db, &turn_id).await {
+        let (kind, label, detail) = match result.as_ref().err() {
+            Some(e) => (
+                "turn_error",
+                format!("The turn failed: {}", crate::llm::repair::clip(first_line(&e.to_string()), 160)),
+                Some(serde_json::json!({ "error": e.to_string(), "transient": resume::is_transient(e) })),
+            ),
+            None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
+            None => ("turn_end", "Turn finished".to_string(), None),
+        };
+        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
+    }
     // The changed-files diff walks the working folder, which can take seconds on a big one. The chat is "answering" until
     // this returns, and a shared chat's next question is refused meanwhile: past 200 ms the rest carries on detached.
     let (ctx, sink, chat_id, turn_id) = (ctx.clone(), sink.clone(), chat_id.to_string(), turn_id.clone());
@@ -2853,18 +2865,6 @@ async fn run_participant_turn(
             changed_files: changed.len(),
         };
         crate::reviewer::after_turn(ctx, sink, chat_id, &turn_id, review_turn);
-        if !resume::turn_ended(&ctx.db, &turn_id).await {
-            let (kind, label, detail) = match &failure {
-                Some((error, transient)) => (
-                    "turn_error",
-                    format!("The turn failed: {}", crate::llm::repair::clip(first_line(error), 160)),
-                    Some(serde_json::json!({ "error": error, "transient": transient })),
-                ),
-                None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
-                None => ("turn_end", "Turn finished".to_string(), None),
-            };
-            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
-        }
     }));
     let _ = tokio::time::timeout(std::time::Duration::from_millis(200), tail).await;
     result
