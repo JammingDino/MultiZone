@@ -293,7 +293,8 @@ pub async fn ask_for_now(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     mark(db, chat_id, false).await
 }
 
-async fn mark(db: &SqlitePool, chat_id: &str, lasts: bool) -> AppResult<()> {
+/// `lasts` is only ever raised here: what [`ask_always`] marked stays so.
+pub async fn mark(db: impl sqlx::SqliteExecutor<'_>, chat_id: &str, lasts: bool) -> AppResult<()> {
     sqlx::query("INSERT INTO asks_first (chat_id, lasts) VALUES (?1, ?2) ON CONFLICT(chat_id) DO UPDATE SET lasts = MAX(lasts, excluded.lasts)").bind(chat_id).bind(lasts).execute(db).await?;
     Ok(())
 }
