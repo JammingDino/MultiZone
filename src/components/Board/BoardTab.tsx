@@ -2197,10 +2197,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0, revs = cards.current?.reviewItems() ?? [], fit = (l: BoardItem[]) => fitClear([...strokes.current, ...l], w, h, clear.current(), margin, cap);
     return [revs, revs.slice(0, 1)].map(fit).find((v) => cards.current?.reviewItems(v.z).length) ?? fit([]);
   };
-  const fitNow = () => { // as the original's Shift+1: the selection if there is one, else everything, clear of the bars, at most 200%; an empty page goes to 100% where it is
-    const w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0, these = sel.current.length ? chosen() : strokes.current;
+  const fitNow = () => fitTo(sel.current.length > 0);
+  const fitTo = (picked: boolean) => { // as the original's Shift+1: the selection if there is one, else everything, clear of the bars, at most 200%; an empty page goes to 100% where it is
+    const w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0, these = picked ? chosen() : strokes.current;
     const margin = Math.min(48, w / 16);
-    go(sel.current.length ? fitClear(these, w, h, clear.current(), margin, 2) : these.length ? fitAll(margin, 2) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
+    go(picked ? fitClear(these, w, h, clear.current(), margin, 2) : these.length ? fitAll(margin, 2) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
   };
   /** A colour for the next note, and for the notes selected now. */
   const pickNoteColour = (bg: string) => {
@@ -4324,7 +4325,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               <button type="button" aria-label="More tools" aria-expanded={!!moreOpen} onClick={() => setMoreOpen((m) => (m ? false : "bottom"))}><MoreHorizontal size={20} /></button>
             </> : (
               <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} list={chatList} more={!!moreOpen}
-                onHop={(d) => { setChatList(false); hopTo((hop + d + places.length) % places.length); }} onList={() => { setMoreOpen(false); setChatList((o) => !o); }} onAll={fitNow}
+                onHop={(d) => { setChatList(false); hopTo((hop + d + places.length) % places.length); }} onList={() => { setMoreOpen(false); setChatList((o) => !o); }} onAll={() => fitTo(false)}
                 onDraw={() => setTool(lastDraw.current)} onAdd={() => showAdd(true)} onMore={() => { setChatList(false); setMoreOpen((m) => (m ? false : "bottom")); }} />
             )}
           </div>
