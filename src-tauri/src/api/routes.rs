@@ -78,8 +78,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/zones/:id/sandbox-allow", "Allow a folder for this zone's sandboxed shell runs (bash, execute_code, terminal_*; wsl_exec on Windows) to write in: {path (absolute; not the home folder or wider), remove?: true to take it back} → {zoneId, allowed: [paths]}. Stored as toolConfig `shell_sandbox_allow`, so POST /api/zones with the zone's toolConfig can set the same list. From an agent a new folder needs the user's yes on a card, and is refused in a sandboxed or unattended run. A sandboxed result whose write was refused names the folder (`sandbox_allow_folder`)"),
     r("POST", "/api/zones/:id/probe", "Ask a down zone's provider now rather than at the next scheduled probe → {zoneId, back}"),
     r("POST", "/api/zones/:id/return", "Stop answering with a zone's fallback without asking its provider first; its next turn tries it again → {zoneId, wasDown}"),
-    r("GET", "/api/zone-library", "Zone library entries, curated and saved"),
-    r("POST", "/api/zone-library", "Create or update a library entry"),
+    r("GET", "/api/zone-library", "Zone library entries, curated and saved. One that came from a file or a link (no savedHere) is given as it would install: without the approval rules and shell_sandbox that are looser than the user's, and runsCode says what was left out and that it has tools that run commands or change files, as POST /api/packs/preview does"),
+    r("POST", "/api/zone-library", "Create or update a library entry. savedHere: true marks one saved from a zone on this computer, which keeps its rules; not through app_control → the entry as GET gives it"),
     r("DELETE", "/api/zone-library/:id", "Delete a library entry"),
 
     // Projects & tags
@@ -1363,8 +1363,13 @@ pub async fn list_library(State(st): State<ApiState>) -> ApiResult<Response> {
 
 pub async fn upsert_library(
     State(st): State<ApiState>,
-    Json(entry): Json<commands::library::LibraryEntry>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(mut entry): Json<commands::library::LibraryEntry>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        // Only the user's own zones, saved by them, keep looser rules.
+        (entry.saved_here, entry.curated) = (false, false);
+    }
     Ok(Json(commands::library::upsert_library_entry(app_state(&st), entry).await?).into_response())
 }
 
@@ -5354,7 +5359,7 @@ mod tests {
             ("patch_setting", "agent_settings_check(&st, &patch).await?"), ("set_setting", "agent_settings_check(&st, &incoming).await?"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
             ("create_goal", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
-            ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
+            ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
             ("start_board_share", "agent_share_check(&st.db, &id, &b).await?"), ("set_chat_guest_access", "if can_edit && agent.is_some()"),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {

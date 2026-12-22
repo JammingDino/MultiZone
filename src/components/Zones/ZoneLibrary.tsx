@@ -27,7 +27,8 @@ import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
 import { openPacks, packFromText } from "@/lib/packs";
-import { PackLibrary } from "./PackLibrary";
+import { PackLibrary, Warn } from "./PackLibrary";
+import { updatedToolConfig } from "@/lib/zoneFile";
 import { InstalledZones, useZoneActions } from "./InstalledZones";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { Popover } from "@/components/common/Popover";
@@ -219,8 +220,15 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     }
   }, [view, editorZoneId, editorZone]);
 
+  function openDetail(e: LibraryEntry) {
+    setSelectedId(e.id);
+    setView("detail");
+  }
+
   async function onInstall(e: LibraryEntry) {
     if (!quickProvider || busy) return;
+    // One from elsewhere with something to say is read on its page first, as a pack's preview is.
+    if (e.runsCode?.length && view !== "detail") return openDetail(e);
     setBusy(true);
     try {
       await installEntry(e, zones.map((z) => z.name));
@@ -236,13 +244,15 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
 
   async function onInstallTeam(team: { name: string; members: LibraryEntry[] }) {
     if (!quickProvider || busy) return;
-    const missing = team.members.filter((e) => !isInstalled(e));
-    if (missing.length === 0) return;
+    // One from elsewhere with something to say isn't swept in with the team: its page comes first.
+    const [missing, unread] = [false, true].map((asks) => team.members.filter((e) => !isInstalled(e) && !!e.runsCode?.length === asks));
+    if (missing.length === 0) return unread[0] && openDetail(unread[0]);
     setBusy(true);
     try {
       const res = await installTeam(missing, zones.map((z) => z.name));
       await refreshZones();
       const parts = [`Installed ${res.installed.length} zone${res.installed.length === 1 ? "" : "s"} — “${team.name}”`];
+      if (unread.length > 0) parts.push(`read first, then install: ${unread.map((e) => e.name).join(", ")}`);
       if (res.failures.length > 0) {
         parts.push(`${res.failures.length} failed: ${res.failures.map((f) => f.name).join(", ")}`);
         console.error("team install failures", res.failures);
@@ -286,7 +296,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
         maxTokens: e.maxTokens,
         topP: e.topP,
         toolsEnabled: e.toolsEnabled,
-        toolConfig: e.toolConfig,
+        toolConfig: updatedToolConfig(z.toolConfig, e.toolConfig),
         thinkingEnabled: e.thinkingEnabled,
         thinkingEffort: e.thinkingEffort ?? "medium",
         includeThinkingInContext: e.includeThinkingInContext,
@@ -353,6 +363,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       const e = await importEntryFromJson(text, name);
       await load();
       setAddOpen(false);
+      if (e.runsCode?.length) openDetail(e);
       flash(`Added “${e.name}” to library`);
     } catch (err) {
       flash(`Import failed: ${(err as Error).message}`, false);
@@ -374,6 +385,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       const e = await importEntryFromJson(text, name);
       await load();
       setAddOpen(false);
+      if (e.runsCode?.length) openDetail(e);
       setUrlValue("");
       flash(`Added “${e.name}” to library`);
     } catch (err) {
@@ -465,7 +477,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
                 isInstalled={isInstalled}
                 hasUpdate={hasUpdate}
                 onInstallTeam={onInstallTeam}
-                onOpen={(e) => { setSelectedId(e.id); setView("detail"); }}
+                onOpen={openDetail}
                 onInstall={onInstall}
                 onConfigure={onConfigure}
                 onCardContextMenu={(e, ev) => {
@@ -1034,6 +1046,7 @@ function DetailView({
           </div>
         </div>
 
+        {!!entry.runsCode?.length && <div className="mb-4 max-w-[40rem] text-xs"><Warn lines={entry.runsCode} /></div>}
         <div className="max-w-[40rem] text-[0.875rem] leading-relaxed text-[var(--color-text)]">{entry.description || "—"}</div>
 
         {tools.length > 0 && (

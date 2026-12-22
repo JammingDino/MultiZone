@@ -401,18 +401,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
         let asks = crate::secrets::allowed(&serde_json::from_str(str_of(&z, "toolConfig")).unwrap_or_default());
         if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
-        let has = |ids: &[&str]| groups.iter().any(|g| ids.contains(&g.as_str()));
-        let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files")]
-            .into_iter()
-            .filter_map(|(on, what)| on.then_some(what))
-            .collect();
-        if !does.is_empty() {
-            runs_code.push(format!("Zone \"{name}\" has tools that {} on this computer", does.join(" and ")));
-        }
-        let left_out = zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out;
-        if !left_out.is_empty() {
-            runs_code.push(format!("Zone \"{name}\" wanted to {}. That was left out: you can switch it on in the zone", short(&left_out.join(", "), 300)));
-        }
+        runs_code.extend(zone_warnings(&z, &zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out));
         let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
         items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
     }
@@ -563,6 +552,25 @@ pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&(Option<Stri
         tool_config = Some(Value::Object(cfg).to_string());
     }
     ZoneRules { approvals, tool_config, left_out }
+}
+
+/// What to say before a zone from someone else is installed: tools that run commands or change files, and what [`zone_rules`] left out.
+pub(super) fn zone_warnings(z: &Value, left_out: &[String]) -> Vec<String> {
+    let name = str_of(z, "name");
+    let groups = serde_json::from_str::<Vec<String>>(str_of(z, "toolsEnabled")).unwrap_or_default();
+    let has = |ids: &[&str]| groups.iter().any(|g| ids.contains(&g.as_str()));
+    let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files")]
+        .into_iter()
+        .filter_map(|(on, what)| on.then_some(what))
+        .collect();
+    let mut out = Vec::new();
+    if !does.is_empty() {
+        out.push(format!("Zone \"{name}\" has tools that {} on this computer", does.join(" and ")));
+    }
+    if !left_out.is_empty() {
+        out.push(format!("Zone \"{name}\" wanted to {}. That was left out: you can switch it on in the zone", short(&left_out.join(", "), 300)));
+    }
+    out
 }
 
 pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&(Option<String>, String)>) -> super::zones::ZoneInput {
