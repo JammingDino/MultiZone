@@ -868,7 +868,7 @@ export class ChatCards {
       drawChip(r.word, "needs", word);
       r.el.setAttribute("aria-label", `${word}: ${title}`);
     });
-    for (const [k, r] of this.revs) if (!keep.has(k)) { r.el.remove(); this.revs.delete(k); }
+    for (const [k, r] of this.revs) if (!keep.has(k)) { this.revs.delete(k); r.el.remove(); } // off the list first: the box being typed in loses focus as it goes, which comes back here
     this.placeReviews();
     this.emitReviews();
   }

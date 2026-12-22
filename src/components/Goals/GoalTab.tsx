@@ -7,6 +7,7 @@ import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
+import { isModEnter } from "@/lib/keyboard";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
@@ -482,7 +483,8 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
               className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
           </div>
           <div className="flex gap-1.5">
-            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
+            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment"
+              onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); if (comment !== (card.comment ?? "")) answer({ comment }); } }} />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
           </div>
           {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}
