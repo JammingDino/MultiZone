@@ -65,12 +65,16 @@ impl Guard {
     }
 
     fn at(home: PathBuf, zone_config: &Value) -> Self {
-        // A file the user handed the chat is their yes to that file; a folder is not one to every key in it.
-        let handed = listed(zone_config.pointer("/file_system/granted_roots")).into_iter().filter(|p| p.is_file());
         let allowed = secret_places::resolved(&secret_places::allowed(zone_config, &home), &home).into_iter().map(|(_, to)| to);
-        let allow = allowed.chain(listed(zone_config.get(APPROVED_KEY)).into_iter().chain(handed).map(|p| real(&p))).collect();
+        let allow = allowed.chain(listed(zone_config.get(APPROVED_KEY)).iter().map(|p| real(p))).collect();
         let places = secret_places::places(&home).into_iter().map(|p| Place { real: real(&p), id: id(&p), links: links(&p, &home), name: p }).collect();
-        Self { home, places, allow, files: OnceLock::new() }
+        let mut g = Self { home, places, allow, files: OnceLock::new() };
+        // A file the user handed the chat is their yes to that file (not to a key put there since as a hard link); a folder is not
+        // one to every key in it.
+        let same = |p: &PathBuf| p.is_file() && g.linked(p).is_none_or(|place| p.starts_with(real(place)));
+        let handed: Vec<PathBuf> = crate::grants::handed(zone_config).into_iter().filter(same).collect();
+        g.allow.extend(handed.iter().map(|p| real(p)));
+        g
     }
 
     fn open(&self, at: &Path) -> bool {

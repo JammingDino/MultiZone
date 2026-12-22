@@ -187,14 +187,10 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String,
     if let Some(why) = crate::own_data::refuse_sandbox().or_else(|| shut.refuse(&own)) {
         return Err(json!({ "error": why, "error_kind": "denied" }).to_string());
     }
-    let granted: Vec<String> = zone_config
-        .pointer("/file_system/granted_roots")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_default();
+    let granted = crate::grants::handed(zone_config).into_iter().map(|p| p.to_string_lossy().into_owned());
     let allowed = allowed_folders(zone_config);
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"));
-    let granted: Vec<String> = granted.into_iter().chain(allowed).collect();
+    let granted: Vec<String> = granted.chain(allowed).collect();
     Ok(profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()), &shut))
 }
 

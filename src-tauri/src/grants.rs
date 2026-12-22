@@ -59,6 +59,13 @@ pub fn strip_verbatim(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
+/// The paths the user handed this chat that are still what they handed over. A grant is stored as its real path, so one that now
+/// leads elsewhere was swapped for a link, which a sandboxed command that may write beside it can do: it opens nothing.
+pub fn handed(zone_config: &serde_json::Value) -> Vec<PathBuf> {
+    let all = zone_config.pointer("/file_system/granted_roots").and_then(serde_json::Value::as_array);
+    all.into_iter().flatten().filter_map(|v| v.as_str().map(PathBuf::from)).filter(|p| strip_verbatim(&crate::own_data::real(p)) == *p).collect()
+}
+
 /// A pasted path as people actually copy them: Explorer's "Copy as path" wraps
 /// it in double quotes, a terminal may use single ones, and a stray newline
 /// rides along.

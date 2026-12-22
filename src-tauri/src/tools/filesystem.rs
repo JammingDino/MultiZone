@@ -736,13 +736,7 @@ pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> V
     // the zone's own `allowed_roots`, and written per turn rather than stored,
     // so a zone config that is exported or copied never carries one chat's
     // grants into another.
-    if let Some(arr) = zone_config
-        .get("file_system")
-        .and_then(|v| v.get("granted_roots"))
-        .and_then(|v| v.as_array())
-    {
-        roots.extend(arr.iter().filter_map(|v| v.as_str().map(PathBuf::from)));
-    }
+    roots.extend(crate::grants::handed(zone_config));
     if let Some(dir) = project_dir {
         if !dir.trim().is_empty() {
             roots.push(PathBuf::from(dir));
