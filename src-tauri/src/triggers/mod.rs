@@ -914,7 +914,7 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
                     .bind(&run_id)
                     .execute(&db)
                     .await;
-                false
+                at_cap(&db, &run_id).await // it may have spent the last of it, or have been refused for that
             }
         };
         go(&app, &run_id, capped).await;
@@ -971,6 +971,15 @@ async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
     match t.daily_cap_micros {
         Some(cap) => spent_today(db, &t.id).await >= cap,
         None => false,
+    }
+}
+
+/// Does its automation's cap keep this run from starting another step?
+async fn at_cap(db: &SqlitePool, run_id: &str) -> bool {
+    let Ok(run) = run_row(db, run_id).await else { return true };
+    match get_row(db, &run.trigger_id).await {
+        Ok(Some(t)) => !run.by_hand() && cap_reached(db, &t).await,
+        _ => true,
     }
 }
 

@@ -316,6 +316,21 @@ async fn saving_a_schedule_leaves_its_clock_alone_unless_the_times_changed() {
     assert!(due(db.clone(), t.id.clone()).await > now_ts() + 30 * 60_000, "switched on: from now");
 }
 
+/// One path ends in an error once the day's cap is reached: the other path's next step waits too.
+#[tokio::test]
+async fn a_path_that_errs_at_the_cap_lets_nothing_else_start() {
+    let db = db().await;
+    let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: Some(0.5), steps: Some(vec![json!({ "type": "run", "prompt": "p" })]), ..Default::default() }).await.unwrap();
+    for (source, held) in [("s", true), (ONCE, false)] {
+        let run = fire_at(&db, &t.id, source).await;
+        sqlx::query("UPDATE trigger_runs SET cost_micros = 600000, fired_at = ?1 WHERE id = ?2").bind(now_ts()).bind(&run).execute(&db).await.unwrap();
+        claim(&db, &run, false).await.unwrap();
+        set(&db, &run, 0, "done", "a").await;
+        let capped = at_cap(&db, &run).await;
+        assert_eq!((capped, claim(&db, &run, capped).await.unwrap().1.len()), (held, !held as usize), "{source}");
+    }
+}
+
 /// The database of an app that already had 440 when 430 and 460 came.
 #[tokio::test]
 async fn a_database_that_is_ahead_gets_what_it_lacks() {
