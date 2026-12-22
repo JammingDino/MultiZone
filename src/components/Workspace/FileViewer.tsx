@@ -1,4 +1,4 @@
-import { mayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
+import { pageMayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
 import { HeldBack } from "@/components/Renderers/WebPicture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -301,7 +301,7 @@ function Preview({
   const rules = usePictureRules();
   const key = `${path}\n${content}`;
   if (kind === "html") {
-    if (rules.mode !== "show" && !wasShown(key) && (mayReachWeb(content) || /<(script|link|meta|iframe|frame|object|embed)\b/i.test(content)))
+    if (rules.mode !== "show" && !wasShown(key) && pageMayReachWeb(content))
       return (
         <div className="p-4">
           <HeldBack what="This page can load things from the web" onShow={rules.mode === "ask" ? () => showOnce(key) : undefined} />

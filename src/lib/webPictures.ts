@@ -59,7 +59,7 @@ export const wasShown = (key: string) => rules.mode === "ask" && shown.has(key);
 
 /**
  * Whether a diagram's source or a page could fetch anything: it isn't parsed, so this errs towards yes. Mermaid
- * reads `#58;`, `&#x3a;`, `&colon;` and CSS escapes as the characters they stand for.
+ * reads `#58;`, `&#x3a;`, `&colon;` and CSS escapes as the characters they stand for, and a tab inside an address (`&Tab;`) is dropped.
  */
 export function mayReachWeb(text: string): boolean {
   const plain = text
@@ -70,5 +70,8 @@ export function mayReachWeb(text: string): boolean {
       return code > 0 && code < 128 ? String.fromCharCode(code) : m;
     })
     .replace(/[\t\r\n]/g, "");
-  return /https?:|\/\/|\\|url\s*\(|@import|image-set|[#&](colon|sol|bsol);/i.test(plain);
+  return /https?:|\/\/|\\|url\s*\(|@import|image-set|[#&](colon|sol|bsol|tab|newline);/i.test(plain);
 }
+
+/** The same for an HTML page, which runs what it holds: any script can put an address together. */
+export const pageMayReachWeb = (html: string) => mayReachWeb(html) || /<(script|link|meta|iframe|frame|object|embed)\b|\bon[a-z]+\s*=|javascript:/i.test(html);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mayLoad, mayReachWeb, setPictureRules, showOnce, webSite } from "../src/lib/webPictures.ts";
+import { mayLoad, mayReachWeb, pageMayReachWeb, setPictureRules, showOnce, webSite } from "../src/lib/webPictures.ts";
 
 test("what counts as the web", () => {
   for (const url of ["https://evil.example/p.png?q=secret", "HTTP://Evil.example/", "//evil.example/p.png", "\\\\evil.example\\p.png", "http://192.168.1.9/x", "http://localhost.evil.example/", "http://127.0.0.1.evil.example/", "http://user@evil.example/", "https:evil.example/p.png"])
@@ -33,7 +33,15 @@ test("a diagram that could fetch is held, however the address is written", () =>
     '%%{init: {"themeCSS": "a{b:\\u0075rl(x)}"}}%%\nflowchart TD',
     'flowchart TD\n A["<img src=\'ht\ntps:e.example\'>"]',
     'flowchart TD\n click A "x" "y"<img src="https://e.example">',
+    'flowchart TD\n A["<img src=\'ht&Tab;tps:e.example/x\'>"]',
+    'flowchart TD\n A["<img src=\'ht#NewLine;tps:e.example/x\'>"]',
   ]) assert.ok(mayReachWeb(s), s);
   for (const s of ["flowchart TD\n A-->B", 'flowchart TD\n A-->B\n click A "https://docs.example" "Docs" _blank', "sequenceDiagram\n A->>B: GET /users"])
     assert.ok(!mayReachWeb(s), s);
+});
+
+test("a page that runs anything is held, a plain one is not", () => {
+  for (const s of ["<script>1</script>", `<img src=x onerror="location='ht'+'tps:'+'/'+'/e.example'">`, `<body onload="eval(atob('x'))">`, "<img/onerror = x>", '<a href="javascript:x">', "<p>https://e.example</p>"])
+    assert.ok(pageMayReachWeb(s), s);
+  assert.ok(!pageMayReachWeb('<h1>Report</h1><p style="color:red">Based on 12 readings</p><img src="chart.png">'));
 });

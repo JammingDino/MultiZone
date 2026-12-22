@@ -67,8 +67,9 @@ computer (127.0.0.1), and stops once a model is connected. The phone app does no
 look.
 
 **Opening a chat** may ask that chat's provider for its list of models, to learn
-how much the model can hold: at most once a day, and the answer is kept. For a provider on the internet, if neither it nor the app's copy knows the
-size, the app downloads a public list from `models.dev`, at most once a week.
+how much the model can hold, and keeps the answer: at most once a day, or once an
+hour for a server on this computer or your local network. For a provider on the
+internet, if neither it nor the app's copy knows the size, the app downloads a public list from `models.dev`, at most once a week.
 It never does that for a provider on this computer or your local network.
 Nothing from your chats is in either request. There is no switch for this; with
 no provider set up, neither happens.
