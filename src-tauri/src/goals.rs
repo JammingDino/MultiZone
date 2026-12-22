@@ -971,7 +971,7 @@ async fn check_zones(db: &SqlitePool, lead: &str, worker: Option<&str>) -> AppRe
     for z in [Some(lead), worker].into_iter().flatten().filter(|z| !z.is_empty()) {
         let found: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1").bind(z).fetch_optional(db).await?;
         found.ok_or_else(|| AppError::NotFound(format!("zone {z}")))?;
-        crate::commands::zones::none_of_a_chat(db, [z]).await?;
+        crate::commands::zones::none_of_a_chat(db, &[z]).await?;
     }
     Ok(())
 }

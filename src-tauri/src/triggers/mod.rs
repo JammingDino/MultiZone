@@ -378,7 +378,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
             return Err(bad(format!("There is no {what} {id}.")));
         }
     }
-    crate::commands::zones::none_of_a_chat(db, input.zone_id.as_deref().into_iter().chain(steps.iter().filter_map(|s| s["zoneId"].as_str()))).await?;
+    let zones: Vec<&str> = input.zone_id.as_deref().into_iter().chain(steps.iter().filter_map(|s| s["zoneId"].as_str())).collect();
+    crate::commands::zones::none_of_a_chat(db, &zones).await?;
     if old.as_ref().is_some_and(|o| o.kind != kind) {
         return Err(bad("A trigger's kind can't change; make a new one."));
     }
