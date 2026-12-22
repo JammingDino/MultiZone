@@ -13,7 +13,7 @@ const store = new Map();
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k), key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } } });
 globalThis.window = globalThis;
 globalThis.location = new URL("http://localhost/");
-globalThis.document = { visibilityState: "visible", hasFocus: () => true, addEventListener() {}, documentElement: { toggleAttribute() {}, setAttribute() {} } };
+globalThis.document = { visibilityState: "visible", hasFocus: () => true, addEventListener() {}, documentElement: { toggleAttribute() {}, setAttribute() {}, style: {} } };
 globalThis.addEventListener ??= () => {}; globalThis.removeEventListener ??= () => {};
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const { useApp, getUi, setUi } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
