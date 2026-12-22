@@ -111,10 +111,13 @@
 .fe-port:not([data-used]) i { width: 20px; height: 20px; border-width: 1.5px; background: var(--color-panel); }
 .fe-port:hover i, .fe-port[data-over] i { border-color: var(--color-accent); background: var(--color-accent-fill); color: var(--color-on-accent); }
 .fe-port[data-used]:hover i { width: 15px; height: 15px; }
-.fe-port span { position: absolute; right: 27px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 550; color: var(--color-text-muted); pointer-events: none; }
+.fe-port span { position: absolute; right: calc(27px / var(--big, 1)); top: 50%; transform: translateY(-50%); font-size: 12px; line-height: 1.15; font-weight: 550; color: var(--color-text-muted); pointer-events: none; }
 [data-phone] .fe-port { margin: 0 0 -22px -22px; width: 44px; height: 44px; }
 [data-phone] .fe-port span { right: auto; left: 50%; top: -1px; transform: translateX(-50%); }
 .fe-node[data-kind="split"]:not([data-open]) .fe-card { padding-right: 46px !important; }
+/* Yes and No start under its header, which has the card's whole width. */
+.fe-node[data-kind="split"][data-lv="2"]:not([data-open]) .fe-tile > .fe-head { margin-right: calc((11px - 46px) / var(--big, 1)); }
+html:not([data-cards="glance"], [data-cards="colour"]) .fe-node[data-kind="split"][data-lv="2"]:not([data-open]) .fe-tile > .fe-head { margin-right: calc(-46px / var(--big, 1)); }
 [data-phone] .fe-node[data-kind="split"]:not([data-open]) .fe-card { padding-right: 11px !important; padding-bottom: 24px !important; }
 .fe-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .fe .mz-gc-chip, .fe-now { color: color-mix(in srgb, var(--gc-word) 55%, var(--color-text)); }
@@ -324,8 +327,7 @@
 /* ── In the look picked for the Grid's cards (Appearance; html[data-cards]): Chat when none is picked ── */
 /* A. Chat: a step has the chat card's frame and header strip */
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile { background: var(--color-bg); }
-html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile > .fe-head { margin: -9px -11px 3px; padding: 0 9px 0 11px; min-height: 33px; border-radius: 11px 11px 0 0; background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
-html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-node[data-kind="split"][data-lv="2"]:not([data-open]) .fe-tile > .fe-head { margin-right: -46px; }
+html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile > .fe-head { margin: calc(-9px / var(--big, 1)) calc(-11px / var(--big, 1)) 3px; padding: 0 9px 0 11px; min-height: 33px; border-radius: 11px 11px 0 0; background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile:is([data-tone="done"], [data-tone="idle"], [data-tone="finished"]) { border-color: var(--color-border); }
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-tile:is([data-tone="done"], [data-tone="idle"]) > .fe-head { background: var(--color-panel); border-color: var(--color-border); }
 /* B. Glance: no outline, the step's name first, a thick line */
@@ -351,7 +353,7 @@ html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .f
 [data-cards="ledger"] .fe { --rule: color-mix(in srgb, var(--color-text) 20%, var(--color-bg)); }
 [data-cards="ledger"] :is(.fe-tile) { border: 1px solid var(--rule); border-radius: 4px; background: var(--color-bg); box-shadow: none; }
 [data-cards="ledger"] .fe-card:is([data-tone="needs"], [data-tone="working"], [data-tone="failed"]) { border-color: var(--gc-edge); }
-[data-cards="ledger"] .fe-tile > .fe-head { margin: -9px -11px 2px; padding: 0 9px 0 11px; min-height: 31px; border-bottom: 1px solid var(--rule); }
+[data-cards="ledger"] .fe-tile > .fe-head { margin: calc(-9px / var(--big, 1)) calc(-11px / var(--big, 1)) 2px; padding: 0 9px 0 11px; min-height: 31px; border-bottom: 1px solid var(--rule); }
 [data-cards="ledger"] .fe-card .mz-gc-chip { background: none; padding: 0; }
 [data-cards="ledger"] .fe-card .mz-gc-chip-i { display: none; }
 [data-cards="ledger"] .fe-node[data-lv="1"]:not([data-open]) .mz-gc-chip-i { display: inline-flex; } /* no room for the word there */
