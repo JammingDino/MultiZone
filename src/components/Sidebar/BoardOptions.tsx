@@ -54,7 +54,7 @@ export function BoardOptionsHost() {
   const close = () => useBoardOptions.setState({ ask: null });
   const { id, title } = board;
   if (ask.mode === "delete") {
-    return <ConfirmDelete name={title} detail="The drawing is deleted with it." onCancel={close}
+    return <ConfirmDelete name={title} detail="Everything on it is deleted: the drawing, its recording, and any meeting notes and their reminders." onCancel={close}
       onConfirm={() => { close(); void api.deleteBoard(id).catch(reportError("Couldn't delete the board")); }} />;
   }
   if (ask.mode === "rename") return <RenameBoard key={id} id={id} title={title} onClose={close} />;

@@ -84,7 +84,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
     }
   };
   const remove = async (id: string, title: string) => {
-    if (!(await ask({ name: title, detail: "The drawing is deleted with it." }))) return;
+    if (!(await ask({ name: title, detail: "Everything on it is deleted: the drawing, its recording, and any meeting notes and their reminders." }))) return;
     try {
       await api.deleteBoard(id);
     } catch (e) {

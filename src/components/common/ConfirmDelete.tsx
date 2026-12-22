@@ -68,6 +68,7 @@ export function DeleteProjectDialog({
           {chatCount === 0
             ? "This project has no chats."
             : `This project has ${chatLabel}. Choose what to do with ${them}.`}
+          {project.studyMode && " Its study sets go with it either way: their cards, notes and your answers."}
         </p>
         <div className="flex flex-col gap-2">
           {chatCount > 0 && (
