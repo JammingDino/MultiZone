@@ -34,7 +34,7 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 pub const BUNDLE_VERSION: i64 = 2;
 
 /// App-settings keys an export never writes and an import never takes.
-pub const LOCAL_ONLY_SETTINGS: [&str; 26] = [
+pub const LOCAL_ONLY_SETTINGS: [&str; 27] = [
     // How this machine is reached and opened (5 Dec): an import must not turn
     // its API off, change its token or move it to another port or address.
     "apiEnabled",
@@ -57,6 +57,8 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 26] = [
     "searxngUrl",
     // Extra skill folders: paths on this machine.
     "skillPackDirs",
+    // Keys on this machine its owner lets sandboxed commands read: never a file's choice.
+    "sandboxReadAllow",
     "sttInputDevice",
     "seededStarterZones",
     "seededLibrary",
@@ -188,7 +190,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
     let providers: Vec<(String, String, String, Option<String>, Option<String>, Option<i64>)> =
         sqlx::query_as("SELECT id, name, base_url, api_key, default_model, max_parallel FROM providers ORDER BY name").fetch_all(db).await?;
     let zones: Vec<crate::db::models::Zone> =
-        sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
+        sqlx::query_as(&format!("SELECT {} FROM zones WHERE chat_id IS NULL ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let skills: Vec<(String, String, Option<String>, Option<String>, bool)> =
         sqlx::query_as("SELECT id, name, description, content, enabled FROM skills ORDER BY name").fetch_all(db).await?;
     let servers: Vec<crate::db::models::McpServer> =
@@ -374,7 +376,7 @@ pub(crate) async fn read_local(db: &SqlitePool) -> AppResult<Local> {
     let pairs = |sql: &'static str| async move { sqlx::query_as::<_, (String, String)>(sql).fetch_all(db).await };
     Ok(Local {
         providers: pairs("SELECT id, name FROM providers").await?,
-        zones: pairs("SELECT id, name FROM zones").await?,
+        zones: pairs("SELECT id, name FROM zones WHERE chat_id IS NULL").await?,
         skills: pairs("SELECT id, name FROM skills").await?,
         mcp_servers: pairs("SELECT id, name FROM mcp_servers").await?,
         memories: crate::commands::memory::list(db, None)
@@ -807,11 +809,11 @@ mod tests {
     #[test]
     fn an_import_keeps_this_machines_api_and_window_and_says_so() {
         let b = parse(json!({ "kind": BUNDLE_KIND, "version": 2, "appVersion": env!("CARGO_PKG_VERSION"),
-            "appSettings": { "apiEnabled": false, "apiToken": "", "apiPort": 9, "openIn": "window", "fontSize": 15, "skillPackDirs": ["/Users/x/skills"] } }))
+            "appSettings": { "apiEnabled": false, "apiToken": "", "apiPort": 9, "openIn": "window", "fontSize": 15, "skillPackDirs": ["/Users/x/skills"], "sandboxReadAllow": ["~/.ssh"] } }))
         .unwrap();
         let plan = plan_against(&b, &Local::default());
         assert_eq!(plan.app_settings, json!({ "fontSize": 15 }));
-        assert_eq!(plan.kept_local, ["apiEnabled", "apiToken", "apiPort", "openIn", "skillPackDirs"]);
+        assert_eq!(plan.kept_local, ["apiEnabled", "apiToken", "apiPort", "openIn", "skillPackDirs", "sandboxReadAllow"]);
     }
 
     #[test]

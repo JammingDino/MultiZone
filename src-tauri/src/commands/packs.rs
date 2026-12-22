@@ -184,7 +184,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         }
     }
     let zones: Vec<crate::db::models::Zone> =
-        sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
+        sqlx::query_as(&format!("SELECT {} FROM zones WHERE chat_id IS NULL ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let zones: Vec<_> = zones.into_iter().filter(|z| zone_ids.contains(&z.id)).collect();
     let used: HashSet<String> = zones.iter().flat_map(|z| mcp_shorts(&z.tools_enabled)).collect();
     let servers: Vec<crate::db::models::McpServer> =
@@ -348,7 +348,7 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
     let mut skills = names("SELECT name FROM skills").await?;
     skills.extend(crate::skillpacks::discover(db).await.iter().map(|p| norm(&p.name)));
     Ok(Taken {
-        zones: names("SELECT name FROM zones").await?,
+        zones: names("SELECT name FROM zones WHERE chat_id IS NULL").await?,
         skills,
         mcp_servers: names("SELECT name FROM mcp_servers").await?,
         saved_runs: names("SELECT name FROM saved_runs").await?,
@@ -492,12 +492,15 @@ fn renamed_skill_md(raw: &str, name: &str) -> String {
 /// writable folders, keeping a browser profile, opening its window unattended and the saved secrets it may use. A pack neither carries nor sets them.
 pub(super) const MACHINE_KEYS: [&str; 4] = ["shell_sandbox_allow", "browser_profile", "browser_show_unattended", "secrets"];
 
-/// `toolConfig` text without [`MACHINE_KEYS`]; anything that isn't a JSON object stays as it is.
+/// `toolConfig` text without [`MACHINE_KEYS`] and the folders of this machine its file tools may reach; anything that isn't a JSON object stays as it is.
 pub(super) fn without_machine_keys(tool_config: &str) -> String {
     match serde_json::from_str::<Value>(tool_config) {
-        Ok(Value::Object(mut m)) if MACHINE_KEYS.iter().any(|k| m.contains_key(*k)) => {
+        Ok(Value::Object(mut m)) if MACHINE_KEYS.iter().any(|k| m.contains_key(*k)) || m.get("file_system").is_some_and(|f| f.get("allowed_roots").is_some()) => {
             for k in MACHINE_KEYS {
                 m.remove(k);
+            }
+            if let Some(f) = m.get_mut("file_system").and_then(Value::as_object_mut) {
+                f.remove("allowed_roots");
             }
             Value::Object(m).to_string()
         }

@@ -4,7 +4,7 @@ import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Mini
 import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
-import { draftOf, keepDraft, watchDraft } from "@/lib/drafts";
+import { draftOf, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
 import { lockRoot } from "@/lib/chatLock";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
@@ -47,6 +47,7 @@ import {
   type OfferAction,
   type PathOffer,
 } from "@/components/Chat/GrantChip";
+import { useZoneById } from "@/lib/zoneById";
 
 /** Shared empty result for store selectors. A selector that builds its own `[]`
  *  hands `useSyncExternalStore` a new snapshot on every read, which re-renders
@@ -144,7 +145,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const refreshChats = useApp((s) => s.refreshChats);
   const sendKey = useApp((s) => s.appSettings.sendKey);
   const chat = useApp((s) => byId(s.chats, chatId) ?? null);
-  const zones = useApp((s) => s.zones);
+  const zones = useApp((s) => s.zones), zoneOf = useZoneById();
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
   const visionOverrides = useApp((s) => s.appSettings.visionOverrides);
@@ -272,7 +273,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     if (ovZone === null) return quickProviderId;
     const zid = ovZone === undefined ? chat?.zoneId ?? null : ovZone;
     if (zid === null) return quickProviderId;
-    const z = zones.find((x) => x.id === zid);
+    const z = zoneOf(zid);
     return z ? resolveZoneRun(z, providers, zones, baseZoneId).provider?.id ?? null : null;
   })();
 
@@ -287,7 +288,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     if (useQuick) return quickModel;
     const zid = ovZone === undefined ? chat?.zoneId ?? null : ovZone;
     if (zid === null) return quickModel;
-    const z = zones.find((x) => x.id === zid);
+    const z = zoneOf(zid);
     return z ? resolveZoneRun(z, providers, zones, baseZoneId).model || null : null;
   })();
   // True when the chosen model can't see images, so any image/PDF attachment
@@ -328,7 +329,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     const parts: string[] = [];
     if (ovZone === null) parts.push("Quick chat");
     else if (ovZone === SMART_ZONE_ID) parts.push("Smart chat");
-    else if (typeof ovZone === "string") parts.push(zones.find((z) => z.id === ovZone)?.name ?? "zone");
+    else if (typeof ovZone === "string") parts.push(zoneOf(ovZone)?.name ?? "zone");
     if (ovModel.trim()) parts.push(ovModel.trim());
     if (ovAgents) parts.push(ovCompete ? "compete" : "sub-agents allowed");
     return parts.join(" · ");
@@ -522,6 +523,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       // putting it back in the box would send it twice. Retry on the card resumes.
       if (down?.kind === "model") return;
       setText((cur) => (cur.trim() ? cur : savedText));
+      if (!lockRoot(useApp.getState().chats, chatId)) returnDraft(chatId, savedText); // the box may be gone by now
       tray.setPending((cur) => (cur.length ? cur : savedPending));
     }
   }
@@ -658,7 +660,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                 }
               >
                 {q.mode === "steer" ? <CornerDownRight size={11} /> : <Clock size={11} />}
-                <span className="max-w-[280px] truncate">{q.text}</span>
+                <span className="max-w-[17.5rem] truncate">{q.text}</span>
                 {q.held && (
                   <button onClick={() => sendHeld(q.id, q.text)} className="shrink-0 font-medium underline hover:text-[var(--color-text)]">
                     Send now
@@ -814,6 +816,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     : "Say what to change in the plan…"
                   : "Send a message…"
             }
+            aria-label="Message"
             className={`relative block w-full resize-none overflow-y-auto bg-transparent px-1 py-1 coarse:py-2.5 text-sm leading-relaxed outline-none ${
               tokens.textClass
             }`}

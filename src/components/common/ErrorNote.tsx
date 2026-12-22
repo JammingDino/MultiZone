@@ -13,7 +13,7 @@ import { friendlyError } from "@/lib/errors";
 export function ErrorNote({
   error,
   context,
-  className = "text-xs text-[var(--color-danger)]",
+  className = "text-xs text-[var(--color-danger-ink)]",
 }: {
   error: unknown;
   context?: string;

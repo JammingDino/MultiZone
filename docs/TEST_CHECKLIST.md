@@ -51,7 +51,7 @@ Test on a machine (or VM/fresh user profile) that has never run MultiZone.
 - [ ] Edit a user message; edit an assistant message; both persist across reload
 - [ ] Copy-as-markdown yields source, not rendered HTML
 - [ ] Branch from a message — history up to that point is copied
-- [ ] Branch from a *perspective* card, not just the primary
+- [ ] Branch from a *side by side* answer, not just the first zone's
 - [ ] Auto-title fires while the answer streams and produces a noun phrase
 - [ ] 🔁 **Chat crossover**: two chats each with ≥1 answer, neither streaming — switch A→B→A repeatedly. Each chat shows *its own* answer text every time. (Was: B rendered A's answer; the prompt updated but the body did not.)
 - [ ] 🔁 Switching chats does not carry over scroll position, expanded step rails, or an open edit box

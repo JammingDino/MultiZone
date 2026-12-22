@@ -103,13 +103,13 @@ export function ImportSettingsDialog() {
       onClose={busy ? () => {} : close}
       header={<ModalTitle>{result ? "Import complete" : "Import settings"}</ModalTitle>}
       size="dialog"
-      className="w-[560px]"
+      className="w-[35rem]"
     >
       <div className="overflow-y-auto px-5 py-4">
         {result ? (
           <ImportOutcome result={result} />
         ) : planError ? (
-          <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3 text-xs text-[var(--color-danger)]">
+          <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3 text-xs text-[var(--color-danger-ink)]">
             {planError}
           </div>
         ) : !plan || !summary ? (
@@ -290,7 +290,7 @@ function ConflictList({ plan }: { plan: ImportPlan }) {
       <div className="flex flex-col gap-1">
         {rows.slice(0, 8).map((r, i) => (
           <div key={i} className="flex gap-1.5 text-xs">
-            <span className="w-[76px] shrink-0 text-[var(--color-text-muted)]">{r.kind}</span>
+            <span className="w-[4.75rem] shrink-0 text-[var(--color-text-muted)]">{r.kind}</span>
             <span className="truncate">{r.name}</span>
           </div>
         ))}
@@ -333,7 +333,7 @@ function ImportOutcome({ result }: { result: ImportResult }) {
         </div>
       )}
       {result.failures.length > 0 && (
-        <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger)]">
+        <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger-ink)]">
           <div className="font-medium">{result.failures.length} item(s) not fully imported</div>
           <ul className="mt-1 list-inside list-disc">
             {result.failures.slice(0, 5).map((f, i) => <li key={i} className="break-words">{f}</li>)}
@@ -350,6 +350,7 @@ function keptWords(keys: string[]): string {
     k.startsWith("api") ? "its API settings"
     : k === "openIn" || k === "restoreWindow" ? "how the app opens"
     : k === "defaultDirectory" || k === "markdownMirrorDir" || k === "skillPackDirs" ? "its folders"
+    : k === "sandboxReadAllow" ? "the places agents may open keys from"
     : k === "browserPath" ? "the agent's browser"
     : k === "searxngUrl" ? "its SearXNG address"
     : k;

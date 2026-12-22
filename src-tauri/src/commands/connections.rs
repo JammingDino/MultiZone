@@ -2,7 +2,8 @@
 //! sign-in before it is saved. Everything else the page shows comes from the
 //! providers, MCP, Google and trigger commands.
 //!
-//! Both are the user's own button: `app_control` refuses the routes
+//! Finding is also what the first-run screen does by itself, on a computer.
+//! Neither is a model's to call: `app_control` refuses the routes
 //! (`tools::app_control::refusal`), since an agent could use them to look
 //! around the machine or to send a password somewhere.
 
@@ -40,10 +41,16 @@ pub struct LocalService {
     pub needs_key: bool,
 }
 
-/// `MULTIZONE_FIND_PORTS="18901,18904"` replaces the list, so a test never knocks on a real server's port.
+/// `MULTIZONE_FIND_PORTS="18901=Ollama,18904"` replaces the list, so a test never knocks on a real server's port.
 fn ports(over: Option<&str>) -> Vec<(u16, String)> {
     match over {
-        Some(list) => list.split(',').filter_map(|p| p.trim().parse().ok()).map(|p| (p, "Local models".to_string())).collect(),
+        Some(list) => list
+            .split(',')
+            .filter_map(|e| {
+                let (port, name) = e.split_once('=').unwrap_or((e, "Local models"));
+                Some((port.trim().parse().ok()?, name.trim().to_string()))
+            })
+            .collect(),
         None => USUAL.iter().map(|(p, n)| (*p, n.to_string())).collect(),
     }
 }
@@ -53,9 +60,22 @@ fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_millis(1500))
+        // Long enough for a server that is busy or just waking; a port nobody listens on answers at once.
+        .timeout(Duration::from_secs(3))
         .build()
         .unwrap_or_default()
+}
+
+/// The answer as JSON, if it is that and no bigger than a list of models can be.
+async fn small_json(mut resp: reqwest::Response) -> Option<Value> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        body.extend_from_slice(&chunk);
+        if body.len() > 4 << 20 {
+            return None;
+        }
+    }
+    serde_json::from_slice(&body).ok()
 }
 
 async fn probe(http: &reqwest::Client, port: u16, name: String) -> Option<LocalService> {
@@ -63,10 +83,13 @@ async fn probe(http: &reqwest::Client, port: u16, name: String) -> Option<LocalS
     // Nothing listening is an answer within a millisecond, so one request decides.
     let resp = http.get(format!("{root}/v1/models")).send().await.ok()?;
     let status = resp.status();
-    let body: Option<Value> = resp.json().await.ok();
+    let body = small_json(resp).await;
     let found = |name: String, models: Vec<String>, needs_key| LocalService { kind: "models", name, url: format!("{root}/v1"), models, needs_key };
     if status.is_success() {
-        if let Some(list) = body.as_ref().and_then(|b| b["data"].as_array()) {
+        // Ollama with nothing downloaded answers `"data": null`.
+        let none = vec![];
+        let list = body.as_ref().and_then(|b| b["data"].as_array().or_else(|| (b["object"] == "list" && b["data"].is_null()).then_some(&none)));
+        if let Some(list) = list {
             let ids = list.iter().filter_map(|m| m["id"].as_str()).map(String::from).collect();
             return Some(found(name, ids, false));
         }
@@ -74,7 +97,7 @@ async fn probe(http: &reqwest::Client, port: u16, name: String) -> Option<LocalS
     if matches!(status.as_u16(), 401 | 403) && body.is_some() {
         return Some(found(name, vec![], true));
     }
-    let config: Value = http.get(format!("{root}/config")).send().await.ok()?.json().await.ok()?;
+    let config = small_json(http.get(format!("{root}/config")).send().await.ok()?).await?;
     config["engines"].is_array().then(|| LocalService { kind: "search", name: "SearXNG".into(), url: root, models: vec![], needs_key: false })
 }
 
@@ -146,6 +169,7 @@ mod tests {
     #[test]
     fn a_test_replaces_the_port_list_and_never_adds_to_it() {
         assert_eq!(ports(Some("18901, 18904,x")).iter().map(|p| p.0).collect::<Vec<_>>(), [18901, 18904]);
+        assert_eq!(ports(Some("18901=Ollama")), [(18901, "Ollama".to_string())]);
         assert!(ports(Some("")).is_empty(), "an empty list looks nowhere");
         assert!(ports(None).iter().any(|p| p.0 == 11434));
     }
@@ -157,6 +181,17 @@ mod tests {
         let got = probe(&http, m, "Ollama".into()).await.unwrap();
         assert_eq!((got.kind, got.name.as_str(), got.models.len(), got.needs_key), ("models", "Ollama", 2, false));
         assert_eq!(got.url, format!("http://127.0.0.1:{m}/v1"));
+
+        // Running, with nothing downloaded: Ollama says null, others an empty list.
+        for none in [r#"{"object":"list","data":null}"#, r#"{"object":"list","data":[]}"#] {
+            let port = fake(Box::leak(Box::new([("/v1/models", "200 OK", none)]))).await;
+            let got = probe(&http, port, "Ollama".into()).await.unwrap();
+            assert!(got.models.is_empty() && !got.needs_key);
+        }
+        for rubbish in ["<html>hello</html>", "null", r#"{"data":"soon"}"#, ""] {
+            let port = fake(Box::leak(Box::new([("/v1/models", "200 OK", rubbish)]))).await;
+            assert!(probe(&http, port, "x".into()).await.is_none(), "{rubbish:?} is not a list of models");
+        }
 
         let k = fake(&[("/v1/models", "401 Unauthorized", r#"{"error":"key"}"#)]).await;
         assert!(probe(&http, k, "x".into()).await.unwrap().needs_key);

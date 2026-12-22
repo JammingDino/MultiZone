@@ -18,8 +18,8 @@ export interface Link { from: string; port: Port; to: string | null; keys: boole
 export interface Adding { spot: Spot; x: number; y: number; at?: [number, number] }
 /** What the board does for the flow on it. None: a phone's list. */
 export interface FlowBoard {
-  /** The places put by hand and how big the frame is: saved on it, with the arrows that start from a step (all of them at `pos`). */
-  fit: (np: Record<string, [number, number]>, size: [number, number], pos: Record<string, [number, number]>) => void;
+  /** The places put by hand and how big the frame is: saved on it, with the arrows that start from a step (all of them at `pos`). `grow`: it is not made smaller. */
+  fit: (np: Record<string, [number, number]>, size: [number, number], pos: Record<string, [number, number]>, grow: boolean) => void;
   /** A chat gets step `id`'s answer: chat `chat`'s card (`null`: the one at screen point `at`), put on the board if it isn't there. */
   hand: (id: string, chat: string) => void;
   chatAt: (x: number, y: number) => { id: string; title: string } | null;
@@ -65,6 +65,8 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   /** What isn't saved yet, on this device: for when the page goes, or a save fails. shortcut: one copy for each automation, so of two windows that both close unsaved the last one's stays; a key for each window, as boards have, when that is met. */
   const KEPT = `mz.flow.unsaved.${id}`;
   let kept = false;
+  /** The flow as it was here when its frame came from elsewhere at another size. */
+  let older: Flow | null = null;
   const keep = () => {
     const want = dirty || saving > 0;
     if (!want && !kept) return;
@@ -253,14 +255,23 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     say, change, undo, redo, setStep, join, hand, addStep, moveStep, takeOut, cut, asNew, turn, runOnce, retry, answer, stop, shownRun, wrong, save,
     fit(np: Record<string, [number, number]>, size: [number, number], pos: Record<string, [number, number]>) {
       if (!get().t) return;
-      const now = JSON.stringify(np); if (now !== sent.at(-1)) sent.push(now);
-      board?.fit(np, size, pos);
+      const now = keyOf(np); if (now !== sent.at(-1)) sent.push(now);
+      board?.fit(np, size, pos, older === get().flow);
     },
     /** The frame says where the steps are: what was put there from here, or (another window, the board's own undo) somewhere new. */
     placed(at: Record<string, [number, number]>) {
-      const now = JSON.stringify(at), i = sent.indexOf(now);
+      const now = keyOf(at), i = sent.indexOf(now); // told by what it says: the app gives the steps back in another order
       if (i >= 0) { sent.splice(0, i); return; }
-      if (now !== JSON.stringify(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
+      if (now !== keyOf(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
+    },
+    /** Another window changed the frame. Its places hold here at once: a window out of sight draws nothing, so `placed` never comes,
+     * and its next `fit` would put the old ones back. It may know steps that this one doesn't yet: until they come, or something
+     * is changed here, the frame may only grow. */
+    elsewhere(at: Record<string, [number, number]>) {
+      const now = keyOf(at);
+      sent.splice(0, sent.length, ...sent.filter((x) => x !== now), now);
+      if (now !== keyOf(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
+      older = get().flow;
     },
     /** On screen: follows the automation until what it gives back is called. */
     live() {

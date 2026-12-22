@@ -83,15 +83,42 @@ export function fromDocument(doc: LayoutDocument, focused: string): TabLayout {
   return l;
 }
 
+/** A share scaled there and back (`scaleSides`) is off in its last digit, which is not a change. */
+const rounded = (k: string, v: unknown) => (k === "sizes" ? (v as number[]).map((x) => Math.round(x * 1e4)) : v);
+
 /**
  * Whether two layouts have the same panes in the same places, whatever their tabs. Trellis animates every document it is
  * handed, so picking another tab ran a pane animation with nothing to move: a quarter of a second of frames, each placing,
  * styling and laying out every pane.
  */
 export function samePanes(a: TabLayout, b: TabLayout): boolean {
-  const bare = (l: TabLayout) => JSON.stringify([l.root, l.floating ?? []], (k, v) => (k === "tabs" || k === "active" ? undefined : v));
+  const bare = (l: TabLayout) => JSON.stringify([l.root, l.floating ?? []], (k, v) => (k === "tabs" || k === "active" ? undefined : rounded(k, v)));
   return bare(a) === bare(b);
 }
+
+/**
+ * How much of its share a side column (the sidebar, the workspace sections) keeps in a window this wide (T179). Its
+ * share is what it takes of a window up to 120 rem; past that it grows no wider, and the chats and boards have the rest: an
+ * empty Files pane was 1000 px of a 4K screen.
+ */
+export const sideFactor = (windowPx: number, rootPx: number): number => Math.min(1, (120 * (rootPx || 16)) / windowPx);
+
+/** The layout with its side columns' shares times `by`: `sideFactor` to draw it, one over that to keep what was drawn. */
+export function scaleSides(l: TabLayout, by: number): TabLayout {
+  const r = l.root;
+  if (by === 1 || r.kind !== "split" || r.dir !== "row") return l;
+  const side = r.children.map((c) => tabsOf(c).length > 0 && tabsOf(c).every(isPanelTab));
+  if (!side.includes(true) || !side.includes(false)) return l;
+  const sum = (w: number[], sides: boolean) => w.reduce((a, x, i) => (side[i] === sides ? a + x : a), 0);
+  const total = r.sizes.reduce((a, b) => a + b, 0);
+  const was = sum(r.sizes, true) / total;
+  const now = Math.min(was * by, Math.max(0.8, was)); // the chats keep a fifth
+  const sizes = r.sizes.map((x, i) => (x / total) * (side[i] ? now / was : (1 - now) / (1 - was)));
+  return { ...l, root: { ...r, sizes } };
+}
+
+/** Two layouts that differ only by the rounding of their shares, or not at all. */
+export const sameLayout = (a: TabLayout, b: TabLayout): boolean => JSON.stringify(a, rounded) === JSON.stringify(b, rounded);
 
 const tabsGroups = (n: TabNode): string[] => (n.kind === "group" ? [n.id] : n.children.flatMap(tabsGroups));
 

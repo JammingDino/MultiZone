@@ -905,7 +905,7 @@ pub enum Merge {
 
 /// Merge `branch` into the branch checked out in `goal_dir`, gated by `test_command`.
 /// The goal worktree is the engine's: anything left in it is discarded first.
-pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str>, limit: Duration) -> AppResult<Merge> {
+pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str>, limit: Duration, zone_config: &Value) -> AppResult<Merge> {
     git(goal_dir, &["reset", "-q", "--hard"]).await?;
     git(goal_dir, &["clean", "-fdq"]).await?;
     let ahead = git(goal_dir, &["rev-list", "--count", &format!("HEAD..{branch}")]).await?;
@@ -926,7 +926,7 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
         return Ok(Merge::Conflict(files.split_whitespace().collect::<Vec<_>>().join(", ")));
     }
     if let Some(cmd) = test_command.map(str::trim).filter(|c| !c.is_empty()) {
-        let run = crate::compete::run_tests(goal_dir, cmd, limit).await;
+        let run = crate::compete::run_tests(goal_dir, cmd, limit, zone_config).await;
         if !run.passed() {
             git(goal_dir, &["reset", "-q", "--hard"]).await?;
             return Ok(Merge::TestsFailed(run.tail));
@@ -965,6 +965,15 @@ fn folder_problem(raw: &str) -> Option<String> {
         return Some("give `folder`: a git folder on this computer (for a goal that isn't code, pick “Research, writing or planning”, or `kind: \"general\"` over the API)".into());
     }
     (!Path::new(raw).is_dir()).then(|| format!("{raw} isn't a folder on this computer: check the path"))
+}
+
+async fn check_zones(db: &SqlitePool, lead: &str, worker: Option<&str>) -> AppResult<()> {
+    for z in [Some(lead), worker].into_iter().flatten().filter(|z| !z.is_empty()) {
+        let found: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1").bind(z).fetch_optional(db).await?;
+        found.ok_or_else(|| AppError::NotFound(format!("zone {z}")))?;
+        crate::commands::zones::none_of_a_chat(db, &[z]).await?;
+    }
+    Ok(())
 }
 
 pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
@@ -1032,15 +1041,12 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         .unwrap_or_else(|| clip(description.lines().next().unwrap_or("Goal"), 60));
     let lead_zone = match input.lead_zone_id.clone().filter(|z| !z.is_empty()) {
         Some(z) => z,
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1")
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1")
             .fetch_optional(db)
             .await?
             .ok_or_else(|| bad("there is no zone to lead the goal; make one first"))?,
     };
-    for z in [Some(&lead_zone), input.worker_zone_id.as_ref()].into_iter().flatten().filter(|z| !z.is_empty()) {
-        let found: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1").bind(z).fetch_optional(db).await?;
-        found.ok_or_else(|| AppError::NotFound(format!("zone {z}")))?;
-    }
+    check_zones(db, &lead_zone, input.worker_zone_id.as_deref()).await?;
 
     let id = new_id();
     let dir = goal_root(app, &id)?.join("goal");
@@ -1490,7 +1496,11 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     }
     let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
     let gdir = goal_dir(app, &goal).await?;
-    let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT).await?;
+    // The tests are code the workers wrote: sandboxed as the goal's turns are.
+    let ov = goal_turn(&goal);
+    let run = crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.unattended, ..Default::default() };
+    let fence = crate::sandbox::own_run(&db, goal.lead_chat_id.as_deref().unwrap_or(""), run).await;
+    let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT, &fence).await?;
     let back = match outcome {
         Merge::Merged(stat) => {
             let now = now_ts();
@@ -2095,6 +2105,21 @@ async fn unlock(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_zone_that_goes_with_its_chat_is_refused() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, chat_id, created_at, updated_at) VALUES ('mine', 'Mine', 'm', NULL, 0, 0), ('its', 'qwen', 'm', 'c', 0, 0)").execute(&db).await.unwrap();
+        assert!(check_zones(&db, "mine", Some("")).await.is_ok());
+        for (lead, worker) in [("its", None), ("mine", Some("its"))] {
+            let e = check_zones(&db, lead, worker).await.unwrap_err();
+            assert!(matches!(&e, AppError::Invalid(m) if m.contains("\"qwen\" belongs to one")), "{e}");
+        }
+        crate::commands::zones::keep(&db, "its").await.unwrap();
+        assert!(check_zones(&db, "its", None).await.is_ok(), "kept, it is the user's own");
+    }
+
     #[test]
     fn a_goal_folder_that_is_wrong_says_how() {
         assert!(folder_problem("  ").unwrap().starts_with("give `folder`"));
@@ -2258,10 +2283,10 @@ mod tests {
     fn goal_turns_are_autonomous_for_the_sandbox() {
         let on = goal_turn(&goal());
         assert!(on.autonomous && on.sandbox.is_none(), "the zone's or app's setting decides");
-        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous }));
+        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous, ..Default::default() }));
         let off = goal_turn(&Goal { sandboxed: false, ..goal() });
         assert_eq!(off.sandbox, Some(false), "a goal that turned it off beats \"always\"");
-        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true }));
+        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true, ..Default::default() }));
     }
 
     #[test]
@@ -2344,21 +2369,21 @@ mod tests {
         sh(&gdir, "git add -A");
 
         sh(&repo, "git branch empty goal/x");
-        assert_eq!(merge_item(&gdir, "empty", check, limit).await.unwrap(), Merge::NoChange);
+        assert_eq!(merge_item(&gdir, "empty", check, limit, &Value::Null).await.unwrap(), Merge::NoChange);
 
         item("good", "a.txt", "ok\\n");
         item("bad", "a.txt", "broken\\n");
-        assert!(matches!(merge_item(&gdir, "good", check, limit).await.unwrap(), Merge::Merged(s) if s.contains("1 file changed")));
+        assert!(matches!(merge_item(&gdir, "good", check, limit, &Value::Null).await.unwrap(), Merge::Merged(s) if s.contains("1 file changed")));
         assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
 
         let head = |d: &Path| String::from_utf8(std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(d).output().unwrap().stdout).unwrap();
         let before = head(&gdir);
         // "bad" branched before "good" merged, so it conflicts on a.txt.
-        assert_eq!(merge_item(&gdir, "bad", check, limit).await.unwrap(), Merge::Conflict("a.txt".into()));
+        assert_eq!(merge_item(&gdir, "bad", check, limit, &Value::Null).await.unwrap(), Merge::Conflict("a.txt".into()));
         assert_eq!(head(&gdir), before, "a conflict leaves the goal branch as it was");
 
         sh(&repo, "git checkout -q -b breaks goal/x && printf 'nope\\n' > a.txt && git commit -qam breaks && git checkout -q main");
-        assert!(matches!(merge_item(&gdir, "breaks", check, limit).await.unwrap(), Merge::TestsFailed(_)));
+        assert!(matches!(merge_item(&gdir, "breaks", check, limit, &Value::Null).await.unwrap(), Merge::TestsFailed(_)));
         assert_eq!(head(&gdir), before, "a failed check undoes the merge");
         assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
 
@@ -2366,16 +2391,16 @@ mod tests {
         item("slow", "c.txt", "c\\n");
         let unmoved = format!("test -f c.txt && test \"$(git rev-parse HEAD)\" = {}", head(&gdir).trim());
         sh(&gdir, "git merge -q --no-ff --no-commit slow"); // as a kill mid-check leaves it
-        let Merge::Merged(stat) = merge_item(&gdir, "slow", Some(&unmoved), limit).await.unwrap() else { panic!("picked up again") };
+        let Merge::Merged(stat) = merge_item(&gdir, "slow", Some(&unmoved), limit, &Value::Null).await.unwrap() else { panic!("picked up again") };
         // … and one merged just before the close is known as merged, not as a worker that did nothing.
         let after = head(&gdir);
-        assert_eq!(merge_item(&gdir, "slow", check, limit).await.unwrap(), Merge::Merged(stat));
+        assert_eq!(merge_item(&gdir, "slow", check, limit, &Value::Null).await.unwrap(), Merge::Merged(stat));
         assert_eq!(head(&gdir), after);
 
         // Junk left in the goal worktree doesn't block the next merge.
         std::fs::write(gdir.join("junk.txt"), "x").unwrap();
         item("more", "b.txt", "b\\n");
-        assert!(matches!(merge_item(&gdir, "more", check, limit).await.unwrap(), Merge::Merged(_)));
+        assert!(matches!(merge_item(&gdir, "more", check, limit, &Value::Null).await.unwrap(), Merge::Merged(_)));
         assert!(!gdir.join("junk.txt").exists());
     }
 

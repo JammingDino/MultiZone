@@ -1094,7 +1094,7 @@ fn truncate(s: &str, max: usize) -> String {
 /// no unambiguous match.
 async fn resolve_zone(db: &SqlitePool, query: &str) -> AppResult<Option<(String, String)>> {
     let matches: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, name FROM zones WHERE id = ?1 OR lower(name) = lower(?1)",
+        "SELECT id, name FROM zones WHERE id = ?1 OR (chat_id IS NULL AND lower(name) = lower(?1))",
     )
     .bind(query)
     .fetch_all(db)

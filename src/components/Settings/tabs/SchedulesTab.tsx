@@ -143,7 +143,7 @@ export function SchedulesTab() {
           </Field>
           <Field label="Prompt">
             <textarea
-              className={`${INPUT} min-h-[90px]`}
+              className={`${INPUT} min-h-[5.625rem]`}
               value={draft.prompt}
               onChange={(e) => set({ prompt: e.target.value })}
               placeholder="Check my inbox for anything that needs a reply today and summarise it."
@@ -283,7 +283,7 @@ export function SchedulesTab() {
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{r.prompt}</div>
                     {r.lastRunAt && (
                       <div
-                        className={`mt-1 text-2xs ${r.lastError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}
+                        className={`mt-1 text-2xs ${r.lastError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`}
                         title={r.lastError ?? undefined}
                       >
                         Last ran {when(r.lastRunAt)}{r.lastError ? ` — failed: ${friendlyError(r.lastError).headline}` : ""}

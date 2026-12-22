@@ -316,7 +316,7 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     if num("gridLiveWindows").is_some_and(|n| n.fract() != 0.0 || !(1.0..=8.0).contains(&n)) { bad.push("gridLiveWindows is a whole number from 1 to 8".into()); }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
     if num("boardHoldDelay").is_some_and(|n| !(200.0..=1500.0).contains(&n)) { bad.push("boardHoldDelay is between 200 and 1500".into()); }
-    if num("boardControlSize").is_some_and(|n| n != 0.0 && !(1.0..=2.0).contains(&n)) { bad.push("boardControlSize is 1 to 2, or 0 to follow the board's size".into()); }
+    if num("boardControlSize").is_some_and(|n| n != 0.0 && !(1.0..=2.0).contains(&n)) { bad.push("boardControlSize is 1 to 2, or 0 for the same size as the rest of the app".into()); }
     for (k, empty) in [("boardColour", false), ("boardPaperColor", true)] {
         if let Some(c) = fields.get(k).and_then(|v| v.as_str()) {
             let hex = c.strip_prefix('#').is_some_and(|h| [3, 4, 6, 8].contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -351,6 +351,15 @@ async fn merge_row(
             )))
         }
     };
+    if let Some(new) = patch.get(crate::secret_places::SETTING).filter(|_| key == "app_settings") {
+        crate::secret_places::check_new(new, merged.get(crate::secret_places::SETTING), &crate::secret_places::home())
+            .map_err(|e| crate::error::AppError::Invalid(format!("nothing was saved: {e}")))?;
+    }
+    // A size sent on its own is meant to be used, not held under "to suit the screen".
+    let sized = ["uiFontSize", "fontSize", "fontSizeLinked"].iter().any(|k| patch.get(*k).is_some_and(|v| !v.is_null()));
+    if key == "app_settings" && sized && !patch.contains_key("uiSizeAuto") {
+        merged.insert("uiSizeAuto".into(), false.into());
+    }
     for (k, v) in patch {
         merged.insert(k, v);
     }
@@ -375,7 +384,7 @@ pub async fn get_db_stats(state: State<'_, AppState>) -> AppResult<DbStats> {
         .fetch_one(&state.db).await?;
     let (messages,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM messages")
         .fetch_one(&state.db).await?;
-    let (zones,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM zones")
+    let (zones,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM zones WHERE chat_id IS NULL")
         .fetch_one(&state.db).await?;
     let (projects,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM projects WHERE id != ?1 AND id != ?2")
         .bind(crate::knowledge::GLOBAL_KB_ID)
@@ -523,6 +532,21 @@ mod merge_tests {
         write_row(&db, "app_settings", &json!({"autoTitle": true, "researchSearches": 23}).to_string()).await.unwrap();
         merge_row(&db, "app_settings", obj(json!({"autoTitle": false}))).await.unwrap();
         assert_eq!(row(&db).await, json!({"autoTitle": false, "researchSearches": 23}));
+    }
+
+    #[tokio::test]
+    async fn a_size_sent_on_its_own_is_used() {
+        let db = pool().await;
+        let auto = |v: &serde_json::Value| v["uiSizeAuto"].clone();
+        let row = merge_row(&db, "app_settings", obj(json!({"uiSizeAuto": true}))).await.unwrap();
+        assert_eq!(auto(&row), true);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"autoTitle": false}))).await.unwrap()), true);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"uiFontSize": null}))).await.unwrap()), true);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"uiFontSize": 20}))).await.unwrap()), false);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"uiFontSize": 20, "uiSizeAuto": true}))).await.unwrap()), true);
+        assert!(check_kinds("app_settings", &obj(json!({"sideColumns": "wide"}))).is_err());
+        assert!(check_kinds("app_settings", &obj(json!({"uiSizeAuto": 1}))).is_err());
+        assert!(check_kinds("app_settings", &obj(json!({"sideColumns": "share"}))).is_ok());
     }
 
     #[tokio::test]

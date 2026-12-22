@@ -1575,8 +1575,8 @@ pub async fn typing(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
 
 /// The stream events the guest pages draw (src/guest/chat.tsx, src/lib/hostAsk.ts). Everything else about the
 /// host's turn stays here: their queued and held messages, approvals, questions, tool results.
-const GUEST_STREAM: [&str; 8] =
-    ["user_message_saved", "assistant_start", "token", "tool_call_start", "assistant_saved", "done", "cancelled", "error"];
+const GUEST_STREAM: [&str; 9] =
+    ["user_message_saved", "assistant_start", "token", "tool_call_start", "assistant_saved", "answer_removed", "done", "cancelled", "error"];
 
 /// Is this bus event about the guest's chat? Only its own turn, title and room.
 fn for_chat(name: &str, payload: &str, chat_id: &str, board_id: Option<&str>) -> bool {
@@ -1901,7 +1901,7 @@ mod tests {
         assert!(!sent(P::PendingCleared { ids: vec!["p".into()] }));
         // What the pages draw, by the names the engine really sends.
         for e in [P::AssistantStart { message_id: "m".into(), draft: false }, P::Token { delta: "x".into() },
-                  P::ToolCallStart { index: 0, id: "t".into(), name: "read".into() }, P::Done, P::Cancelled, P::Error { message: "x".into() }] {
+                  P::ToolCallStart { index: 0, id: "t".into(), name: "read".into() }, P::AnswerRemoved { ids: vec!["m".into()] }, P::Done, P::Cancelled, P::Error { message: "x".into() }] {
             assert!(sent(e.clone()), "{e:?}");
         }
     }

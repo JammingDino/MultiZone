@@ -595,3 +595,75 @@ async fn a_mail_automation_without_its_password_stays_off() {
     let (one, both) = (crate::commands::boards::auto_size(true, &two[..1]), crate::commands::boards::auto_size(true, &two));
     assert_eq!((one.0, both.1 - one.1), (both.0, 142.0));
 }
+
+/// A schedule's time that comes while a run is still going leaves one line, however often it comes round.
+#[tokio::test]
+async fn a_time_that_passes_while_a_run_is_going_is_said_once() {
+    let db = db().await;
+    let t = upsert(&db, TriggerInput { kind: "schedule".into(), prompt: "p".into(), config: Some(json!({ "repeat": "interval", "intervalMinutes": 1 })), ..Default::default() }).await.unwrap();
+    let asks = ["sub".to_string()];
+    assert_eq!(skipped_for(&db, &t.id, &asks).await.unwrap(), None, "nothing goes");
+    chat(&db, "step", None).await;
+    chat(&db, "sub", Some("step")).await;
+    chat(&db, "else", None).await;
+    let begin = |status: &'static str| {
+        let (db, id) = (db.clone(), t.id.clone());
+        async move {
+            let run = fire_at(&db, &id, ONCE).await;
+            lay(&db, &run, 0, &json!({ "type": "run", "status": status, "chatId": "step" })).await.unwrap();
+            sqlx::query("UPDATE trigger_runs SET fired_at = ?1 WHERE id = ?2").bind(now_ts()).bind(&run).execute(&db).await.unwrap();
+            run
+        }
+    };
+    // One from long ago that only waits at an approval step holds nothing up.
+    let parked = begin("waiting").await;
+    sqlx::query("UPDATE trigger_runs SET status = 'waiting', fired_at = 1 WHERE id = ?1").bind(&parked).execute(&db).await.unwrap();
+    assert_eq!(skipped_for(&db, &t.id, &asks).await.unwrap(), None);
+
+    let row = get_row(&db, &t.id).await.unwrap().unwrap();
+    for (asking, why) in [(&asks[..], STILL_ASKS), (&["else".to_string()][..], STILL_GOES)] {
+        let run = begin("running").await;
+        for _ in 0..3 {
+            let skipped = skipped_for(&db, &t.id, asking).await.unwrap().map(|w| (("its time".to_string(), json!({})), w.to_string()));
+            record(&db, &row, vec![], skipped.into_iter().collect(), Mark::State(json!({ "nextRunAt": 7 })), false, false).await.unwrap();
+        }
+        let said: Vec<Option<String>> = sqlx::query_scalar("SELECT error FROM trigger_runs WHERE status = 'skipped' AND error = ?1").bind(why).fetch_all(&db).await.unwrap();
+        assert_eq!(said.len(), 1, "{why}");
+        assert_eq!(get_row(&db, &t.id).await.unwrap().unwrap().state()["nextRunAt"], 7);
+        sqlx::query("UPDATE trigger_runs SET status = 'done' WHERE id = ?1").bind(&run).execute(&db).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await; // the next run begins after the line about this one
+    }
+}
+
+/// The answer was taken but couldn't be passed on to the step: it asks again.
+#[tokio::test]
+async fn an_answer_that_cannot_be_passed_on_leaves_the_question() {
+    let db = db().await;
+    let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), carry_on: Some(true), ..Default::default() }).await.unwrap();
+    let run = fire_at(&db, &t.id, "s").await;
+    chat(&db, "c", None).await;
+    let before = json!({ "type": "run", "status": "cut_off", "message": "Check", "canRepeat": true, "chatId": "c" });
+    lay(&db, &run, 0, &before).await.unwrap();
+    sqlx::query("UPDATE trigger_runs SET status = 'waiting', resumes = 2, in_call = '{\"c\":{}}' WHERE id = ?1").bind(&run).execute(&db).await.unwrap();
+    sqlx::query("CREATE TRIGGER no BEFORE UPDATE OF in_call ON trigger_runs BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
+    let (was, at, status, chat) = take_answer(&db, &run, true, Some("It went"), false, None).await.unwrap();
+    assert_eq!((status, stands(&db, &run).await.0.as_str()), ("running", "running"));
+    assert!(tell_cut_off(&db, &was, at, &chat.unwrap(), false, Some("It went")).await.is_err());
+    let now = run_row(&db, &run).await.unwrap();
+    assert_eq!((now.status.as_str(), now.resumes, &now.log()[0]), ("waiting", 2, &before));
+    assert!(take_answer(&db, &run, true, None, false, None).await.is_ok(), "and can be answered");
+}
+
+#[tokio::test]
+async fn an_automation_on_a_zone_that_goes_with_its_chat_is_refused() {
+    let db = db().await;
+    chat(&db, "c", None).await;
+    sqlx::query("INSERT INTO zones (id, name, model, chat_id, created_at, updated_at) VALUES ('its', 'qwen', 'm', 'c', 0, 0)").execute(&db).await.unwrap();
+    let on = |zone: Option<&str>, step: Value| TriggerInput { kind: "webhook".into(), prompt: "p".into(), zone_id: zone.map(String::from), steps: Some(vec![step]), ..Default::default() };
+    let run = |z: Value| json!({ "type": "run", "prompt": "p", "zoneId": z });
+    for input in [on(Some("its"), run(json!(null))), on(None, run(json!("its")))] {
+        let e = upsert(&db, input).await.unwrap_err();
+        assert!(matches!(&e, AppError::Invalid(m) if m.contains("\"qwen\" belongs to one")), "{e}");
+    }
+    assert!(upsert(&db, on(None, run(json!(null)))).await.is_ok());
+}

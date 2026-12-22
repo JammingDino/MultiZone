@@ -10,7 +10,7 @@ globalThis.localStorage = {
 let heard;
 globalThis.addEventListener = (_, f) => { heard = f; };
 globalThis.removeEventListener = () => { heard = undefined; };
-const { draftOf, keepDraft, pruneDrafts, watchDraft } = await import("../src/lib/drafts.ts");
+const { draftOf, keepDraft, pruneDrafts, returnDraft, watchDraft } = await import("../src/lib/drafts.ts");
 const later = () => new Promise((r) => setTimeout(r, 450));
 
 test("a draft is on disk a moment after the last key, and gone the moment it is sent", async () => {
@@ -86,4 +86,18 @@ test("an editor in Settings with a Save button keeps what was typed when Setting
   assert.match(src("Settings/tabs/SkillsTab.tsx"), /useKept<SkillSeed \| null>/);
   assert.match(src("Settings/tabs/MemoryTab.tsx"), /useEditForm<.*>\("memory"\)/);
   assert.match(src("Zones/ZoneForm.tsx"), /useKept<.*>\("zone\.new"/);
+});
+
+test("a message that was refused is back in its chat, also when the box was closed meanwhile, never over newer words", async () => {
+  keepDraft("refused", "my message");
+  keepDraft("refused", ""); // sent
+  returnDraft("refused", "my message");
+  assert.equal(draftOf("refused"), "my message");
+  await later();
+  assert.equal(JSON.parse(disk.get("ui.draft.refused")), "my message");
+  keepDraft("refused", "newer words");
+  returnDraft("refused", "my message");
+  assert.equal(draftOf("refused"), "newer words");
+  // The box does so when a send fails, for a chat that is not under a lock.
+  assert.match(readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8"), /cur : savedText\)\);\s+if \(!lockRoot\(useApp\.getState\(\)\.chats, chatId\)\) returnDraft\(chatId, savedText\)/);
 });

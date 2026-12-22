@@ -79,6 +79,7 @@ function SpeechSynthesisSettings() {
           <div className="flex flex-col gap-2">
             <p className="text-xs text-[var(--color-text-muted)]">Provider</p>
             <SettingSelect
+              label="Speech provider"
               value={appSettings.ttsProviderId ?? ""}
               onChange={(v) => setAppSettings({ ttsProviderId: v || null, ttsModel: "" })}
             >
@@ -89,6 +90,7 @@ function SpeechSynthesisSettings() {
             </SettingSelect>
             <p className="mt-1 text-xs text-[var(--color-text-muted)]">Model</p>
             <ModelCombobox
+              label="Speech model"
               value={appSettings.ttsModel}
               onChange={(v) => setAppSettings({ ttsModel: v })}
               options={providerModels}
@@ -99,6 +101,7 @@ function SpeechSynthesisSettings() {
             <input
               type="text"
               list="tts-voice-options"
+              aria-label="Voice"
               value={appSettings.ttsVoice}
               onChange={(e) => setAppSettings({ ttsVoice: e.target.value.trim() })}
               placeholder="e.g. alloy"

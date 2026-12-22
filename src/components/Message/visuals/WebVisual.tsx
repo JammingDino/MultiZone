@@ -47,7 +47,7 @@ function SearchResults({ args, result }: { args: any; result: Record<string, unk
           {failed.map((f: any, i) => (
             <span
               key={i}
-              className="rounded bg-[var(--color-danger)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-danger)]"
+              className="rounded bg-[var(--color-danger)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-danger-ink)]"
               title={typeof f === "string" ? f : JSON.stringify(f)}
             >
               {engineName(f)} failed
@@ -132,7 +132,7 @@ function Page({ page }: { page: any }) {
     <div className="border-b border-[var(--color-border)]/40 px-2 py-1.5 last:border-0">
       <div className="flex items-center gap-1.5">
         {error ? (
-          <AlertCircle size={11} className="shrink-0 text-[var(--color-danger)]" />
+          <AlertCircle size={11} className="shrink-0 text-[var(--color-danger-ink)]" />
         ) : (
           <FileText size={11} className="shrink-0 text-[var(--color-text-muted)]" />
         )}
@@ -144,7 +144,7 @@ function Page({ page }: { page: any }) {
         )}
       </div>
       {error ? (
-        <div className="mt-0.5 pl-4 text-2xs text-[var(--color-danger)]">{error}</div>
+        <div className="mt-0.5 pl-4 text-2xs text-[var(--color-danger-ink)]">{error}</div>
       ) : (
         content && (
           <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap pl-4 text-2xs leading-relaxed text-[var(--color-text-muted)]">
@@ -174,7 +174,7 @@ function Frame({
         </span>
         <span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
-      <div className="max-h-[320px] overflow-auto">{children}</div>
+      <div className="max-h-[20rem] overflow-auto">{children}</div>
     </div>
   );
 }

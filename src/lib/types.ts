@@ -49,6 +49,8 @@ export interface Zone {
   approvals: string | null;
   /** The library entry it was installed from (0.23.2); null for older or hand-made zones. */
   libraryEntryId?: string | null;
+  /** The one chat it belongs to (a model asked side by side), in no list of zones until kept; null for your own. */
+  chatId?: string | null;
   /**
    * Zone to answer with when this one's provider will not serve the request —
    * rate limited past its cooldown, host down, key rejected (0.14.1). Null for
@@ -69,6 +71,8 @@ export interface Chat {
   knowledgeEnabled: boolean;
   /** Per-chat override for perspective execution; null = inherit global setting. */
   perspectiveMode: "sequential" | "parallel" | null;
+  /** "columns" lays this chat's answers out side by side whatever `zoneLayout` says; null follows the setting. */
+  zoneLayout?: "columns" | null;
   /** When true, the router picks the best zone per turn (Smart chat). */
   smartRouting: boolean;
   /** Set on chats created via "Branch from here" — the chat this forked from. */
@@ -1140,6 +1144,8 @@ export type StreamEvent =
   | { type: "tool_call_result"; index: number; name: string; result: string }
   | { type: "tool_message_saved"; message: Message }
   | { type: "assistant_saved"; message: Message }
+  /** An answer is made again and its turn has begun: the old one is gone. */
+  | { type: "answer_removed"; ids: string[] }
   | { type: "steer_delivered"; id: string; message: Message }
   | { type: "pending_cleared"; ids: string[] }
   | { type: "pending_queued"; id: string; text: string }
@@ -1330,6 +1336,8 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
+  /** In a very wide window the sidebar and the workspace stop growing ("steady"), or keep their share of it ("share"). */
+  sideColumns: "steady" | "share";
   /**
    * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
    * at the end of the turn, or under the tool call that made each change (a
@@ -1383,6 +1391,13 @@ export interface AppSettings {
    * with it.
    */
   uiFontSize: number;
+  /**
+   * The interface and message text at the size that suits the screen the
+   * window is on (lib/uiScale.ts), whatever the two sizes say. Off: the two
+   * sizes. A stored row without it follows the screen unless it holds a size
+   * other than 16 or 14.
+   */
+  uiSizeAuto: boolean;
   /** When true, the interface size follows the message size. */
   fontSizeLinked: boolean;
   /** Font family for message text. Empty string = Inter (default). */
@@ -1471,6 +1486,10 @@ export interface AppSettings {
    * say and with or without a project. Anything but false reads as on.
    */
   protectGit: boolean;
+  /** Pictures linked from the web in answers, diagrams, boards and exports (lib/webPictures). Never an agent's to change. */
+  webPictures: "show" | "ask" | "never";
+  /** Sites whose pictures show without asking while `webPictures` is "ask". */
+  webPictureSites: string[];
   /**
    * Notify when a run stops and waits for you — a tool approval or an
    * `ask_user` (0.14.3). The taskbar entry is highlighted, and an OS
@@ -1553,7 +1572,7 @@ export interface AppSettings {
   boardPaperColor: string;
   /** What one finger does on every board, at once: "auto" draws until a pen has been used on this device, then pans. */
   boardTouch: "auto" | "draw" | "pan";
-  /** How big a board's controls and handles are: 1 to 2, or 0 to follow the board's size on screen. */
+  /** How big a board's controls and handles are: 1 to 2, or 0 for the same size as the rest of the app. */
   boardControlSize: number;
   /** A board's panels, each folded away by its own handle: the tools on the left, the style panel on the right, the actions along the top, the zoom bar and pages along the bottom. */
   boardToolsShown: boolean;
@@ -1669,6 +1688,13 @@ export interface AppSettings {
    * a minute more for each 3,000 tokens of prompt. Chats and CLI agents wait on. 0: never gives up; at most 240.
    */
   unattendedSilenceMinutes: number;
+  /**
+   * Places with saved keys and passwords agents may open without asking, and
+   * sandboxed commands may read (`~/.aws`, `~/.ssh/id_ed25519`). The rest of the built-in list
+   * (secret_places.rs) stays shut. An agent can't add to it, and it is never
+   * exported or imported.
+   */
+  sandboxReadAllow: string[];
   /**
    * Your own Google OAuth client (docs/GOOGLE.md): the JSON file Google's
    * console downloads for a "Desktop app" client, or just its client ID.
@@ -2226,7 +2252,7 @@ export interface AppSettings {
   whatsNewSeenVersion: string;
 }
 
-// A 2560 px or wider screen at 1x starts at 125% (16 -> 20 px); anyone's saved choice replaces it.
+// Sizes set by hand start from 125% on a 2560 px or wider screen at 1x (16 -> 20 px).
 const BIG_SCREEN_UI_FONT_SIZE =
   typeof window !== "undefined" && window.devicePixelRatio === 1 && window.screen?.width >= 2560 ? 20 : 16;
 
@@ -2235,6 +2261,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatClickOpens: "tab",
   searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
+  sideColumns: "steady",
   changedFilesShow: "dropdown",
   quickAssistant: true,
   quickShortcut: "CmdOrCtrl+Shift+Space",
@@ -2249,6 +2276,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   compactSteps: true,
   fontSize: 14,
   uiFontSize: BIG_SCREEN_UI_FONT_SIZE,
+  uiSizeAuto: true,
   fontSizeLinked: false,
   fontFamily: "",
   defaultDirectory: "",
@@ -2268,6 +2296,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
   protectGit: true,
+  webPictures: "show",
+  webPictureSites: [],
   notifyWhenWaiting: true,
   notifyWhenFinished: true,
   notifyPreview: true,
@@ -2306,7 +2336,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardControlSize: 0,
   boardToolsShown: true,
   boardStyleShown: true,
-  boardStyleMore: true,
+  boardStyleMore: false,
   boardTopShown: true,
   boardBottomShown: true,
   boardNotebookShown: false,
@@ -2342,6 +2372,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   toolsOnDemand: true,
   shellSandbox: "unattended",
   unattendedSilenceMinutes: 10,
+  sandboxReadAllow: [],
   googleOAuthClient: "",
   googleDrafts: false,
   browserPath: "",

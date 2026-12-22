@@ -16,6 +16,8 @@ const { outputFiles } = await build({
 
 console.error = () => {}; // reportError also logs what it shows, here with the whole module in the stack
 let opened = 0;
+/** What the board was told of a frame's size. */
+const sized = [];
 /** A flow on automation `on`/off, the app refusing the commands in `refuses`; `calls` is what the app was told to do. `kept`: what this device holds. */
 async function open(on, refuses, kept = new Map()) {
   const calls = [], handed = [], hears = {}, renewed = [];
@@ -37,7 +39,7 @@ async function open(on, refuses, kept = new Map()) {
   };
   globalThis.cards = { autoFor: () => ({ t: dead ? null : t, gone: dead, runs: [{ id: "r", status: "failed", steps: [] }] }), autoWatch: new Set(), readAutos() {} };
   const { makeFlow } = await import("data:text/javascript;base64," + Buffer.from(`${outputFiles[0].text}\n//${++opened}`).toString("base64")); // a module of its own: it keeps the app it was loaded with
-  const f = makeFlow("t", { hand: (...a) => handed.push(a) }, () => {}, (...a) => renewed.push(a));
+  const f = makeFlow("t", { hand: (...a) => handed.push(a), fit: (np, size, _, grow) => sized.push({ np, size, grow }) }, () => {}, (...a) => renewed.push(a));
   const said = async () => { await new Promise((r) => setTimeout(r, 5)); return f.get().note?.text; };
   const elsewhere = (x) => { t = { ...t, ...x, updatedAt: t.updatedAt + 1 }; }; // another window's change, or the app's own
   return { f, calls, handed, renewed, drop: () => { dead = true; }, said, refuses, kept, hears, elsewhere, now: () => t, read: () => globalThis.cards.autoWatch.forEach((w) => w()), name: () => f.get().flow.name };
@@ -161,4 +163,50 @@ test("one deleted elsewhere is never made again unasked; asked, it is a new one,
     const [from, to] = renewed[0];
     assert.deepEqual([from, to.id, to.name, to.enabled, to.updatedAt], ["t", "new", "Mine", false, undefined]);
   }
+});
+test("a frame another window sized only grows here until its automation comes, or something is changed here", async () => {
+  const { f, elsewhere, read, now } = await open(false, []), pos = {}, off = f.live();
+  const grow = () => { f.fit(f.get().flow.at, [600, 200], pos); return sized.at(-1).grow; };
+  assert.equal(grow(), false, "opened: as big as its steps need");
+  f.elsewhere({ s2: [700, 40] });
+  assert.equal(grow(), true);
+  assert.deepEqual(sized.at(-1).np, { s2: [700, 40] }, "with the places that came with it");
+  f.placed({ s2: [700, 40] });
+  assert.equal(grow(), true, "the board tells it again");
+  elsewhere({ maxPerHour: 9 }); read();
+  assert.equal(f.get().t, now());
+  assert.equal(grow(), true, "the same steps with another cap");
+  elsewhere({ steps: [{ id: "s2", prompt: "more" }] }); read();
+  assert.equal(grow(), false, "the new steps are here");
+  f.elsewhere({}); f.change((x) => ({ ...x, at: { s1: [400, 40] } }));
+  assert.equal(grow(), false, "a step dragged here");
+  off();
+});
+test("steps placed in one window stay where they are when another, out of sight, gets the new steps", async () => {
+  const { f, elsewhere, read } = await open(false, []), off = f.live(), fit = () => { f.fit(f.get().flow.at, [600, 200], {}); return sized.at(-1).np; };
+  // Opened, then out of sight: nothing is drawn there, so the frame never tells it (placed) where the steps are.
+  f.placed({}); assert.deepEqual(fit(), {});
+  const at = { on: [24, 104], s1: [344, 344], s2: [900, 456] };
+  f.elsewhere(at); // the board, 40 ms after the step was placed
+  elsewhere({ steps: [{ id: "s2", prompt: "more" }] }); read(); // the automation, after 500
+  assert.deepEqual(fit(), at);
+  // Tidied there, back to the places this window had first: those hold too.
+  f.elsewhere({}); assert.deepEqual(fit(), {});
+  off();
+});
+test("an older word of the frame, its steps in another order, never moves a step that was dragged since", async () => {
+  const { f } = await open(false, []), off = f.live(), fit = () => f.fit(f.get().flow.at, [600, 200], {});
+  const put = (at) => { f.change((x) => ({ ...x, at })); fit(); };
+  f.placed({}); fit();
+  put({ on: [24, 104], a1: [344, 344] });
+  put({ on: [24, 104], a1: [344, 500] });
+  f.placed({ a1: [344, 344], on: [24, 104] }); // the first of the two, as the app gives it back
+  assert.deepEqual(f.get().flow.at.a1, [344, 500]);
+  f.placed({ a1: [344, 500], on: [24, 104] });
+  put({ on: [24, 104], a1: [344, 700] });
+  f.elsewhere({ a1: [8, 8], on: [24, 104] }); // from another window
+  put({ on: [24, 104], a1: [344, 900] });
+  f.placed({ a1: [344, 700], on: [24, 104] }); f.placed({ a1: [8, 8], on: [24, 104] }); // both told late
+  assert.deepEqual(f.get().flow.at.a1, [344, 900]);
+  off();
 });

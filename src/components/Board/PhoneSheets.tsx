@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, ChevronsLeft, Maximize2 } from "lucide-react";
+import { ChevronsLeft } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useBackDismiss } from "@/lib/useBackDismiss";
@@ -8,18 +8,6 @@ import { finishedStatus, subState, type ItemStatus } from "@/lib/gridCards";
 import { CardView } from "@/components/Goals/GoalTab";
 import { ReviewBody } from "./ReviewCards";
 import type { CardRow } from "./chatCards";
-
-/** Phone only: hop between the board's chats, goals and widgets one at a time, or back to all of it. Every button 44 px. */
-export function PlaceBar({ i, n, name, onHop, onAll }: { i: number; n: number; name: string; onHop: (d: number) => void; onAll: () => void }) {
-  return (
-    <div role="group" aria-label="Move between the things on this board" className="mz-pb pointer-events-auto">
-      <button type="button" aria-label="Previous" onClick={() => onHop(-1)}><ChevronLeft size={20} /></button>
-      <span className="mz-pb-name" aria-live="polite"><b>{name}</b><i>{i + 1} of {n}</i></span>
-      <button type="button" aria-label="Next" onClick={() => onHop(1)}><ChevronRight size={20} /></button>
-      <button type="button" aria-label="Show the whole board" className="mz-pb-all" onClick={onAll}><Maximize2 size={16} />All</button>
-    </div>
-  );
-}
 
 /** A screen over the board with a clear way back. */
 export function Sheet({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {

@@ -69,14 +69,14 @@ export function TerminalVisual({
             className={`${sandbox ? "" : "ml-auto "} rounded px-1.5 py-0.5 text-2xs font-medium tabular-nums ${
               exit === 0
                 ? "bg-emerald-500/10 text-emerald-400"
-                : "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
+                : "bg-[var(--color-danger)]/10 text-[var(--color-danger-ink)]"
             }`}
           >
             exit {exit}
           </span>
         )}
       </div>
-      <div className="max-h-[320px] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed">
+      <div className="max-h-[20rem] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed">
         {command && (
           <div className="flex gap-1.5">
             <span className="select-none text-[var(--color-accent)]">$</span>
@@ -84,17 +84,23 @@ export function TerminalVisual({
           </div>
         )}
         <Stream text={out} />
-        <Stream text={stderr} tone="text-[var(--color-danger)]" />
+        <Stream text={stderr} tone="text-[var(--color-danger-ink)]" />
         {!out && !stderr && (
           <div className="text-[var(--color-text-muted)]">(no output)</div>
         )}
         {typeof result.sandbox_blocked === "string" && (
           <div className="mt-1 font-sans text-sky-400" data-testid="sandbox-blocked">
-            Blocked by the sandbox
-            {typeof result.sandbox_blocked_path === "string" ? `: could not write to ${result.sandbox_blocked_path}` : ""}.
-            {typeof result.sandbox_allow_folder === "string"
-              ? ` To allow it, allow ${result.sandbox_allow_folder} for this zone (POST /api/zones/:id/sandbox-allow), add it to this chat, or turn the sandbox off for this zone.`
-              : " To allow it, add the folder to this chat or turn the sandbox off for this zone."}
+            {typeof result.sandbox_allow_place === "string" ? (
+              `${typeof result.sandbox_blocked_path === "string" ? `Blocked by the sandbox: could not read ${result.sandbox_blocked_path}` : "This may be the sandbox"}. Commands can't read places with saved keys. To allow this one, add ${result.sandbox_allow_place} in Settings, Runs, Shell sandbox.`
+            ) : (
+              <>
+                Blocked by the sandbox
+                {typeof result.sandbox_blocked_path === "string" ? `: could not write to ${result.sandbox_blocked_path}` : ""}.
+                {typeof result.sandbox_allow_folder === "string"
+                  ? ` To allow it, add ${result.sandbox_allow_folder} to this zone (Zones, Behaviour, Folders sandboxed commands may write in), add it to this chat, or turn the sandbox off for this zone.`
+                  : " To allow it, add the folder to this chat or turn the sandbox off for this zone."}
+              </>
+            )}
           </div>
         )}
       </div>

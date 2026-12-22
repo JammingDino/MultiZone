@@ -79,7 +79,7 @@ export function BoardOptionsHost() {
 function RenameBoard({ id, title, onClose }: { id: string; title: string; onClose: () => void }) {
   const [value, setValue] = useState(title);
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Rename board</ModalTitle>} size="dialog" className="w-[380px]">
+    <Modal onClose={onClose} header={<ModalTitle>Rename board</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form className="flex gap-2 p-4" onSubmit={(e) => {
         e.preventDefault();
         onClose();

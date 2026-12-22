@@ -157,7 +157,7 @@ export function SkillsTab() {
                 <div className="mz-fold-acts">
                   <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
                   <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
-                  <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete" aria-label={`Delete ${s.name}`}>
+                  <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete" aria-label={`Delete ${s.name}`}>
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -314,7 +314,7 @@ function SkillPacksSection() {
               <MiddlePath path={dir} className="flex-1" />
               <button
                 onClick={() => removeFolder(dir)}
-                className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger)]"
+                className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger-ink)]"
                 title="Stop scanning this folder"
               >
                 <Trash2 size={11} />
@@ -493,9 +493,9 @@ function SkillEditor({
           <>
             {!name.trim() ? (
               // Autosave skips a blank name, so say so rather than claim it saved.
-              <span className="text-2xs text-[var(--color-danger)]">Not saved: a skill needs a name</span>
+              <span className="text-2xs text-[var(--color-danger-ink)]">Not saved: a skill needs a name</span>
             ) : saveError ? (
-              <ErrorNote error={saveError} context="Not saved" className="text-2xs text-[var(--color-danger)]" />
+              <ErrorNote error={saveError} context="Not saved" className="text-2xs text-[var(--color-danger-ink)]" />
             ) : (
               <span className="text-2xs text-[var(--color-text-muted)]">
                 {saving ? "Saving…" : "Changes save as you make them"}
@@ -505,7 +505,7 @@ function SkillEditor({
           </>
         ) : (
           <>
-            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-2xs text-[var(--color-danger)]" /> : null}
+            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-2xs text-[var(--color-danger-ink)]" /> : null}
             <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
             <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
               Create skill

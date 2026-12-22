@@ -49,7 +49,7 @@ export function PickList({
           <button onClick={() => onAll(false)} className="text-[var(--color-accent)] hover:underline">None</button>
         </div>
       </div>
-      <div className="flex max-h-[120px] flex-col gap-0.5 overflow-y-auto">
+      <div className="flex max-h-[7.5rem] flex-col gap-0.5 overflow-y-auto">
         {rows.map((r) => (
           <label key={r.id} className="flex cursor-pointer items-center gap-2 text-xs">
             <input type="checkbox" checked={isOn(r.id)} onChange={() => onToggle(r.id)} />
@@ -349,7 +349,7 @@ export function NumberField({
         }`}
       />
       {invalid && (
-        <p className="mt-1 text-2xs text-[var(--color-danger)]">
+        <p className="mt-1 text-2xs text-[var(--color-danger-ink)]">
           Enter a whole number {max !== undefined ? `between ${min} and ${max}` : `${min} or greater`}.
         </p>
       )}

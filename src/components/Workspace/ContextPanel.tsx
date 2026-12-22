@@ -34,8 +34,8 @@ export function ContextPanel({ chatId }: { chatId: string }) {
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><Gauge size={18} /></span>
           <div>
-            <div className="text-[15px] font-semibold leading-snug">Nothing sent yet</div>
-            <div className="text-[13px] leading-snug text-[var(--color-text-muted)]">The context fills in after the first message.</div>
+            <div className="text-[0.9375rem] font-semibold leading-snug">Nothing sent yet</div>
+            <div className="text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">The context fills in after the first message.</div>
           </div>
         </div>
         <FirstRequestButton chatId={chatId} />
@@ -77,7 +77,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
         {win ? (
           <>
             {/* The one bar with an end: the composition below, on the model's scale. */}
-            <div className="flex h-2.5 w-full gap-[2px] overflow-hidden rounded-[4px] bg-[var(--color-border)]" role="img" aria-label="Share of the model's context window in use">
+            <div className="flex h-2.5 w-full gap-[2px] overflow-hidden rounded-[0.25rem] bg-[var(--color-border)]" role="img" aria-label="Share of the model's context window in use">
               {composition
                 .filter((s) => s.value > 0)
                 .map((s) => (
@@ -194,7 +194,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
               <span
                 className={`font-mono ${
                   u.limitState === "over"
-                    ? "text-[var(--color-danger)]"
+                    ? "text-[var(--color-danger-ink)]"
                     : u.limitState === "near"
                       ? "text-amber-400"
                       : "text-[var(--color-text)]"
@@ -205,9 +205,9 @@ export function ContextPanel({ chatId }: { chatId: string }) {
             }
             sub={u.ownLimit !== null ? "this chat's own" : "default from Settings"}
           />
-          <div className="h-2 w-full overflow-hidden rounded-[4px] bg-[var(--color-border)]">
+          <div className="h-2 w-full overflow-hidden rounded-[0.25rem] bg-[var(--color-border)]">
             <div
-              className={`h-full rounded-[4px] transition-all ${
+              className={`h-full rounded-[0.25rem] transition-all ${
                 u.limitState === "over"
                   ? "bg-[var(--color-danger)]"
                   : u.limitState === "near"
@@ -222,7 +222,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
             <span>{formatTokens(u.spendLimit)} limit</span>
           </div>
           {u.limitState === "over" && (
-            <p className="mt-1 text-2xs text-[var(--color-danger)]">
+            <p className="mt-1 text-2xs text-[var(--color-danger-ink)]">
               Reached. Nothing runs until the limit is raised.
             </p>
           )}
@@ -353,8 +353,8 @@ function PlanUseSection({ chatId }: { chatId: string }) {
                   {w.pct}% · resets {resetAt(w.resetsAt)}
                 </span>
               </div>
-              <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-[4px] bg-[var(--color-border)]" role="img" aria-label={`${w.label} plan use: ${w.pct}%`}>
-                <div className="h-full rounded-[4px]" style={{ width: `${Math.min(100, w.pct)}%`, background: tone }} />
+              <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-[0.25rem] bg-[var(--color-border)]" role="img" aria-label={`${w.label} plan use: ${w.pct}%`}>
+                <div className="h-full rounded-[0.25rem]" style={{ width: `${Math.min(100, w.pct)}%`, background: tone }} />
               </div>
             </div>
           );
@@ -369,7 +369,7 @@ const CARD = "rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)
 function Heading({ title, right, sub }: { title: string; right?: React.ReactNode; sub?: string }) {
   return (
     <div className="mb-2 flex items-baseline gap-2">
-      <span className="text-[13px] font-semibold text-[var(--color-text)]">{title}</span>
+      <span className="text-[0.8125rem] font-semibold text-[var(--color-text)]">{title}</span>
       {sub && <span className="text-2xs text-[var(--color-text-muted)]">{sub}</span>}
       <span className="ml-auto">{right}</span>
     </div>
@@ -382,7 +382,7 @@ type Segment = { key: string; label: string; value: number; color: string };
 function StackedBar({ segments, total }: { segments: Segment[]; total: number }) {
   const t = Math.max(total, 1);
   return (
-    <div className="flex h-2.5 w-full gap-[2px] overflow-hidden rounded-[4px]" role="img" aria-label="Composition of the next request">
+    <div className="flex h-2.5 w-full gap-[2px] overflow-hidden rounded-[0.25rem]" role="img" aria-label="Composition of the next request">
       {segments
         .filter((s) => s.value > 0)
         .map((s) => (
@@ -437,11 +437,11 @@ function MiniBar({
         <span className="truncate text-[var(--color-text-muted)]">{label}</span>
         <span className="shrink-0 font-mono text-[var(--color-text)]">{formatTokens(value)}</span>
       </div>
-      <div className="relative mt-0.5 h-1.5 w-full overflow-hidden rounded-[3px] bg-[var(--color-border)]">
-        <div className="h-full rounded-[3px]" style={{ width: `${pct}%`, background: color, opacity: fillLabel ? 0.45 : 1 }} />
+      <div className="relative mt-0.5 h-1.5 w-full overflow-hidden rounded-[0.1875rem] bg-[var(--color-border)]">
+        <div className="h-full rounded-[0.1875rem]" style={{ width: `${pct}%`, background: color, opacity: fillLabel ? 0.45 : 1 }} />
         {fillLabel && (
           <div
-            className="absolute inset-y-0 left-0 rounded-[3px]"
+            className="absolute inset-y-0 left-0 rounded-[0.1875rem]"
             title="cached"
             style={{ width: `${pct * Math.min(1, fillLabel.fraction)}%`, background: color }}
           />

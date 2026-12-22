@@ -16,7 +16,7 @@ import { Shaped } from "./Shaped";
 
 const KIND_TONE: Record<string, string> = {
   decision: "text-violet-400",
-  blocked: "text-[var(--color-danger)]",
+  blocked: "text-[var(--color-danger-ink)]",
   done: "text-emerald-400",
   conflict: "text-amber-400",
   rebased: "text-[var(--color-text-muted)]",
@@ -98,7 +98,7 @@ export function BoardVisual({
       )}
 
       {board.length > 0 && (
-        <div className="max-h-[220px] overflow-auto px-2 py-1.5">
+        <div className="max-h-[13.75rem] overflow-auto px-2 py-1.5">
           <Label>Board</Label>
           {board.map((n, i) => (
             <div key={i} className="py-0.5 text-2xs">
@@ -133,7 +133,7 @@ export function ConflictRefusal({ record }: { record: Record<string, unknown> })
       {theirs && (
         <div className="px-2 pb-1.5">
           <Label>Their change</Label>
-          <DiffView diff={theirs} maxHeight="max-h-[220px]" />
+          <DiffView diff={theirs} maxHeight="max-h-[13.75rem]" />
         </div>
       )}
       {str(record.next) && (
@@ -163,7 +163,7 @@ function Frame({
         <span className="text-[var(--color-text)]">{title}</span>
         <span className="ml-auto text-2xs text-[var(--color-text-muted)]">{count}</span>
       </div>
-      <div className="max-h-[320px] overflow-auto">{children}</div>
+      <div className="max-h-[20rem] overflow-auto">{children}</div>
     </div>
   );
 }

@@ -77,7 +77,7 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
         <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="zone-sandbox-add" onClick={() => add(path)}>Add</button>
         {!phoneStandalone() && <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" onClick={() => void browse()}>Browse</button>}
       </div>
-      {err && <div className="mt-1 text-2xs text-[var(--color-danger,#c44)]">{err}</div>}
+      {err && <div className="mt-1 text-2xs text-[var(--color-danger-ink,#c44)]">{err}</div>}
     </div>
   );
 }

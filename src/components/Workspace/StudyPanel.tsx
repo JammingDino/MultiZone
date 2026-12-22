@@ -142,7 +142,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     };
   }, [load]);
 
-  if (error) return <p className="text-2xs text-[var(--color-danger)]">{error}</p>;
+  if (error) return <p className="text-2xs text-[var(--color-danger-ink)]">{error}</p>;
   if (!overview) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
 
   if (reviewing) {
@@ -452,7 +452,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
           ))}
         </ul>
       )}
-      {error && <p role="alert" className="mt-1 text-2xs text-[var(--color-danger)]">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-2xs text-[var(--color-danger-ink)]">{error}</p>}
     </div>
   );
 }
@@ -543,7 +543,7 @@ function SetRow({ set }: { set: StudySet }) {
             <button
               type="button"
               onClick={() => api.deleteStudySet(set.id)}
-              className="text-[var(--color-danger)] hover:underline coarse:min-h-11 coarse:px-2"
+              className="text-[var(--color-danger-ink)] hover:underline coarse:min-h-11 coarse:px-2"
             >
               Delete
             </button>
@@ -556,7 +556,7 @@ function SetRow({ set }: { set: StudySet }) {
             type="button"
             onClick={() => setConfirming(true)}
             title="Delete this set and its review history"
-            className="flex shrink-0 items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger)] coarse:size-11"
+            className="flex shrink-0 items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)] coarse:size-11"
           >
             <Trash2 size={11} />
           </button>

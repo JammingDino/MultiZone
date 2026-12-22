@@ -319,7 +319,7 @@ function LayoutMenu({ open, setOpen }: { open: boolean; setOpen: (v: boolean) =>
         onClose={() => setOpen(false)}
         anchorRef={anchor}
         align="end"
-        className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 text-xs shadow-lg"
+        className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 text-xs shadow-lg"
       >
         <div>
           {items.map((i) => (

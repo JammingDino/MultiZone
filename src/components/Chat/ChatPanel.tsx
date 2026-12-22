@@ -41,6 +41,8 @@ import {
   rulePrefixes,
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
+import { askedOf, variablesOf } from "@/components/Message/visuals/families";
+import { ScrollBox } from "@/components/Message/visuals/WholeText";
 import { HomeScreen } from "./HomeScreen";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
@@ -445,7 +447,8 @@ function ChatPane({ chatId }: { chatId: string }) {
     void loadChatZones(chatId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
-  const activeZone = activeChat ? zones.find((z) => z.id === activeChat.zoneId) : null;
+  const zoneOf = useZoneById();
+  const activeZone = activeChat ? zoneOf(activeChat.zoneId) ?? null : null;
 
   // A subchat is a conversation another zone started. It used to be read-only
   // on the theory that it belongs to its owner, but that made the sub-agent's
@@ -456,7 +459,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   const isSubchat = !!activeChat?.initiatedByZoneId;
   const subchatZone =
     isSubchat && activeChat
-      ? zones.find((z) => z.id === activeChat.initiatedByZoneId) ?? null
+      ? zoneOf(activeChat.initiatedByZoneId) ?? null
       : null;
 
   // Approvals waiting in a chat the user is *not* looking at — almost always a
@@ -833,6 +836,7 @@ function ChatPane({ chatId }: { chatId: string }) {
 import type { Zone } from "@/lib/types";
 import { claimSettingsDrop, isSettingsFileName } from "@/lib/importSettings";
 import { laneZone } from "@/lib/grouping";
+import { useZoneById } from "@/lib/zoneById";
 
 /**
  * Notice above the composer in a subchat, naming the zone that started it.
@@ -873,7 +877,7 @@ function SubchatBanner({ zone }: { zone: Zone | null }) {
 
 /** A chat's tool approvals, each with the chat's own buttons: in the chat, and on its review card on a board (The Grid, step 5). */
 export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inChat?: boolean }) {
-  const zones = useApp((s) => s.zones), respondApproval = useApp((s) => s.respondApproval);
+  const zoneOf = useZoneById(), respondApproval = useApp((s) => s.respondApproval);
   const pendingApprovals = useApp((s) => s.pendingApprovalByChat[chatId]) ?? NO_APPROVALS;
   return (
     <>
@@ -886,7 +890,7 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
           toolName={pa.name}
           toolArguments={pa.arguments}
           diff={pa.diff}
-          zoneName={pa.zoneId ? zones.find((z) => z.id === laneZone(pa.zoneId!))?.name ?? "Zone" : null}
+          zoneName={pa.zoneId ? zoneOf(laneZone(pa.zoneId!))?.name ?? "Zone" : null}
           onApprove={(hunks) => respondApproval(chatId, pa.zoneId, true, hunks)}
           onDeny={() => respondApproval(chatId, pa.zoneId, false)}
         />
@@ -956,6 +960,7 @@ function ToolApprovalBanner({
     argsDisplay = JSON.stringify(parsedArgs, null, 2);
   } catch { /* leave as-is */ }
 
+  const asked = askedOf(toolName, toolArguments);
   const hunkCount = diff?.hunks.length ?? 0;
   const partial = hunkCount > 0 && taken.size < hunkCount;
 
@@ -965,6 +970,7 @@ function ToolApprovalBanner({
   // nobody makes — so the rule gets written where the question is asked.
   const command = shellCommandOf(toolName, parsedArgs);
   const editPath = command ? null : editPathOf(toolName, parsedArgs);
+  const setVars = command ? variablesOf(command, parsedArgs?.env).ask : [];
   const prefixes = command
     ? rulePrefixes(command)
     : editPath
@@ -1019,8 +1025,8 @@ function ToolApprovalBanner({
           <div className="mb-3 flex items-center gap-3 narrow:mb-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
             <div className="min-w-0 flex-1 leading-snug">
-              <div className="truncate text-[15px] font-semibold">Allow {shownTool.label}?</div>
-              <div className="text-[13px] text-[var(--color-text-muted)]">
+              <div className="truncate text-[0.9375rem] font-semibold">Allow {shownTool.label}?</div>
+              <div className="text-[0.8125rem] text-[var(--color-text-muted)]">
                 <ApprovalWait clockKey={clockKey} zoneName={zoneName} />
               </div>
             </div>
@@ -1030,14 +1036,16 @@ function ToolApprovalBanner({
               already the best possible answer to "what will this do"; anything
               else gets the intent visual. Raw JSON stays available, one click
               down, for the times the shaped view is not enough. */}
-          {typeof parsedArgs?.submits === "string" && (
-            // The agent's browser is about to submit, sign in or pay (docs/BROWSER.md).
-            <p className="mb-2 text-sm font-medium text-[var(--color-text)]" data-testid="browser-submit">
-              {parsedArgs.submits}
+          {asked.said && (
+            // The agent's browser is about to submit, sign in or pay (docs/BROWSER.md), or a tool to open a place with saved keys (docs/SANDBOX.md).
+            <p className="mb-2 text-sm font-medium text-[var(--color-text)] [overflow-wrap:anywhere]" data-testid="browser-submit">
+              {asked.said}
             </p>
           )}
-          <div className="mb-3 narrow:max-h-[30vh] narrow:overflow-y-auto">
-            {diff ? (
+          {asked.extra && <p className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {asked.extra}</p>}
+          <div className="mb-3">
+          <ScrollBox className="narrow:max-h-[30vh]">
+            {hunkCount > 0 && diff ? (
               <>
                 <DiffView
                   diff={diff}
@@ -1051,8 +1059,13 @@ function ToolApprovalBanner({
                 )}
               </>
             ) : (
-              <IntentVisual name={toolName} args={parsedArgs} />
+              <>
+              {/* No changed lines to show (too big, binary, or an edit that will not match): the reason, then the call itself. */}
+              {diff && <DiffView diff={diff} />}
+              <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />
+              </>
             )}
+          </ScrollBox>
           </div>
           {showArgs && (
             <pre className="mb-3 overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs font-mono leading-relaxed text-[var(--color-text-muted)]">
@@ -1065,13 +1078,13 @@ function ToolApprovalBanner({
               // nothing, so the call runs exactly as the model wrote it.
               onClick={() => onApprove(partial ? [...taken].sort((a, b) => a - b) : undefined)}
               disabled={partial && taken.size === 0}
-              className={`rounded-lg px-5 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}
+              className={`rounded-lg px-5 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}
             >
               {partial ? `Apply ${taken.size} of ${hunkCount} hunks` : "Approve"}
             </button>
             <button
               onClick={onDeny}
-              className="rounded-lg border border-[var(--color-border)] px-5 py-2 text-[13px] coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+              className="rounded-lg border border-[var(--color-border)] px-5 py-2 text-[0.8125rem] coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
             >
               Deny
             </button>
@@ -1124,12 +1137,17 @@ function ToolApprovalBanner({
                     ? `Refuse every edit inside "${chosenPrefix}", from now on`
                     : `Refuse anything starting with "${chosenPrefix}", from now on`
                 }
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
               >
                 Never allow
               </button>
               <span className="text-[var(--color-text-muted)] narrow:hidden">— saved to Settings → Approvals</span>
             </div>
+          )}
+          {setVars.length > 0 && (
+            <p data-testid="asks-anyway" className="mt-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+              A command that sets <code>{setVars.join(", ")}</code> asks every time, whatever you allow: {setVars.length > 1 ? "they" : "it"} can change what the command runs.
+            </p>
           )}
           {mcpServer && (
             <div data-testid="mcp-server-rule" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)]/50 px-3 py-2.5 text-xs">
@@ -1144,7 +1162,7 @@ function ToolApprovalBanner({
               <button
                 onClick={() => addServerRule("deny")}
                 title={`Refuse every one of ${mcpServer.name}'s tools, from now on`}
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
               >
                 Never allow
               </button>

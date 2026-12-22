@@ -53,9 +53,9 @@ function Card({ i, lv }: { i: number; lv: 0 | 1 | 2 }) {
   const at = useRef<HTMLDivElement>(null), [w, h] = SIZE[lv];
   useEffect(() => {
     const f = makeFace(), c = CHATS[i]!;
-    Object.assign(f.el.dataset, { lv, room: "2", state: c.state, tone: c.state });
+    Object.assign(f.el.dataset, { lv, state: c.state, tone: c.state });
     f.el.style.cssText = `width:${w}px;height:${h}px;border-radius:12px`;
-    drawFace(f, lv, c); at.current!.replaceChildren(f.el);
+    drawFace(f, lv, c, w, h); at.current!.replaceChildren(f.el);
     if (lv < 2) return;
     f.el.dataset.deep = "1"; const body = document.createElement("div"); body.className = "mz-gc-thread"; f.head.after(body);
     const t = threadIn(body); t.draw({ chatId: `c${i}`, rows: THREADS[i]!, w, h: h - 34, at: now });

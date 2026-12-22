@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { mayLoad, webSite } from "./webPictures";
 import {
   AlertCircle,
   Brain,
@@ -655,7 +656,10 @@ function escapeHtml(s: string): string {
  *  source is not rendered, so the output is safe to inline. */
 function renderMarkdown(text: string): string {
   try {
-    return renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm] }, text));
+    // Opening the file would fetch its pictures, so a held one is a link.
+    const img = ({ src, alt }: { src?: string; alt?: string }) =>
+      !src || mayLoad(src) ? createElement("img", { src, alt }) : createElement("a", { href: src }, `Picture from ${webSite(src)}${alt ? `: ${alt}` : ""}`);
+    return renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm], components: { img } }, text));
   } catch {
     return `<p>${escapeHtml(text)}</p>`;
   }

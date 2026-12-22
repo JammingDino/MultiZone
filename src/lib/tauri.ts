@@ -127,7 +127,10 @@ export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
 
 // Zones
-export const listZones = () => invoke<Zone[]>("list_zones");
+/** The user's zones; with `all`, also those that belong to one chat (`Zone.chatId`). */
+export const listZones = (all = false) => invoke<Zone[]>("list_zones", { all });
+/** Makes a zone that belongs to one chat one of the user's own. */
+export const keepZone = (id: string) => invoke<void>("keep_zone", { id });
 export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
   invoke<Zone>("upsert_zone", { zone });
 export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
@@ -305,6 +308,9 @@ export const addPerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("add_perspective_zone", { chatId, zoneId });
 export const removePerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("remove_perspective_zone", { chatId, zoneId });
+/** Side by side: these models answer in this chat, each through a zone only it has. */
+export const setChatModels = (chatId: string, models: { providerId: string; model: string }[]) =>
+  invoke<Zone[]>("set_chat_models", { chatId, models });
 export const setChatPerspectiveMode = (
   chatId: string,
   mode: "sequential" | "parallel" | null,
@@ -958,9 +964,6 @@ export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */
 export const regenerateParticipant = (chatId: string, zoneId: string | null) =>
   invoke<void>("regenerate_participant", { chatId, zoneId });
-/** Delete one participant's latest-round messages (null = primary, otherwise a perspective zone). */
-export const deleteParticipantMessages = (chatId: string, zoneId: string | null) =>
-  invoke<void>("delete_participant_messages", { chatId, zoneId });
 /** Compact a chat's context (0.18): `smart` is free, `summary` is a model call. */
 export const compactChat = (chatId: string, method: "smart" | "summary") =>
   invoke<{ method: string; messages: number; note?: string }>("compact_chat", { chatId, method });

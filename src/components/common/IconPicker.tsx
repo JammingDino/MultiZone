@@ -111,11 +111,11 @@ export function IconPicker({
           onClick={() => setOpen((v) => !v)}
           title="Change icon and colour"
           aria-label="Change icon and colour"
-          className="group relative flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-lg ring-offset-2 ring-offset-[var(--color-panel)] transition hover:ring-2 hover:ring-[var(--color-text-muted)] hover:brightness-110 focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+          className="group relative flex h-[2.625rem] w-[2.625rem] shrink-0 cursor-pointer items-center justify-center rounded-lg ring-offset-2 ring-offset-[var(--color-panel)] transition hover:ring-2 hover:ring-[var(--color-text-muted)] hover:brightness-110 focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
           style={{ background: activeColor }}
         >
           <SelectedIcon size={20} color="white" />
-          <span className="absolute -bottom-1.5 -right-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm transition group-hover:scale-110 group-hover:text-[var(--color-text)]">
+          <span className="absolute -bottom-1.5 -right-1.5 flex h-[1.125rem] w-[1.125rem] items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm transition group-hover:scale-110 group-hover:text-[var(--color-text)]">
             <Pencil size={9} />
           </span>
         </button>
@@ -132,7 +132,7 @@ export function IconPicker({
         className="flex w-full items-center gap-2 rounded border border-[var(--color-border)] px-2 py-1 text-left hover:border-[var(--color-accent)]"
       >
         <span
-          className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md"
+          className="flex h-[1.625rem] w-[1.625rem] shrink-0 items-center justify-center rounded-md"
           style={{ background: activeColor }}
         >
           <SelectedIcon size={15} color="white" />
@@ -153,7 +153,7 @@ export function IconPicker({
         anchorRef={buttonRef}
         matchAnchorWidth={!tile}
         zIndex={90}
-        className="w-[320px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-xl"
+        className="w-[20rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-xl"
       >
           <div className={`mz-fields ${tile ? "mz-fields-zone" : "mz-fields-project"}`}>
             {tile && (

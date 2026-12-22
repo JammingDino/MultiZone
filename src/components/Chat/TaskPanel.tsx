@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "@/store/app";
+import { useZoneById } from "@/lib/zoneById";
 import type { Plan, PlanStep, Zone } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -55,7 +56,7 @@ export function TaskPanel({
   compact?: boolean;
 }) {
   const plans = useApp((s) => s.planTreeByChat[chatId]);
-  const zones = useApp((s) => s.zones);
+  const zoneOf = useZoneById();
   const setPlanSteps = useApp((s) => s.setPlanSteps);
   const requestPlanStop = useApp((s) => s.requestPlanStop);
   const [collapsed, setCollapsed] = useState(false);
@@ -141,7 +142,7 @@ export function TaskPanel({
           <div key={child.id} className="border-t border-[var(--color-border)] pl-4">
             <PlanRows
               plan={child}
-              zone={zones.find((z) => z.id === child.zoneId) ?? null}
+              zone={zoneOf(child.zoneId) ?? null}
               collapsed={false}
               streaming={streaming}
               onStrike={strike}
@@ -336,7 +337,7 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
                   : step.status === "in_progress"
                     ? "font-medium text-[var(--color-text)]"
                     : step.status === "failed"
-                      ? "text-[var(--color-danger)]"
+                      ? "text-[var(--color-danger-ink)]"
                       : "text-[var(--color-text-muted)]"
             }
           >
@@ -391,7 +392,7 @@ function StatusIcon({ status }: { status: PlanStep["status"] }) {
     case "skipped":
       return <Minus className={`${cls} text-[var(--color-text-muted)]`} />;
     case "failed":
-      return <AlertTriangle className={`${cls} text-[var(--color-danger)]`} />;
+      return <AlertTriangle className={`${cls} text-[var(--color-danger-ink)]`} />;
     default:
       return <Circle className={`${cls} text-[var(--color-text-muted)]`} />;
   }

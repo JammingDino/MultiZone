@@ -368,7 +368,7 @@ function FileRow({
             // The file was edited after this turn: the diff runs to how it is now, so its counts can differ from the row's.
             <DiffView diff={diff} label={checkpoint?.diverged ? "showing the file as it is now, including later turns" : undefined} />
           ) : diffError ? (
-            <p className="text-[var(--color-danger)]">{diffError}</p>
+            <p className="text-[var(--color-danger-ink)]">{diffError}</p>
           ) : (
             <Loader2 size={12} className="animate-spin text-[var(--color-text-muted)]" />
           )}

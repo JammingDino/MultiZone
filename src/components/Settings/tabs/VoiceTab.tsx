@@ -67,6 +67,7 @@ export function VoiceTab() {
           <div className="flex flex-col gap-2">
             <p className="text-xs text-[var(--color-text-muted)]">Provider</p>
             <SettingSelect
+              label="Dictation provider"
               value={appSettings.sttProviderId ?? ""}
               onChange={(v) => setAppSettings({ sttProviderId: v || null, sttModel: "" })}
             >
@@ -77,6 +78,7 @@ export function VoiceTab() {
             </SettingSelect>
             <p className="mt-1 text-xs text-[var(--color-text-muted)]">Model</p>
             <ModelCombobox
+              label="Dictation model"
               value={appSettings.sttModel}
               onChange={(v) => setAppSettings({ sttModel: v })}
               options={providerModels}
@@ -94,6 +96,7 @@ export function VoiceTab() {
         </p>
         <div className="flex flex-col gap-2">
           <SettingSelect
+            label="Notebook transcription provider"
             value={appSettings.notebookSttProviderId ?? ""}
             onChange={(v) => setAppSettings({ notebookSttProviderId: v || null, notebookSttModel: "" })}
           >
@@ -104,6 +107,7 @@ export function VoiceTab() {
           </SettingSelect>
           {appSettings.notebookSttProviderId && (
             <ModelCombobox
+              label="Notebook transcription model"
               value={appSettings.notebookSttModel}
               onChange={(v) => setAppSettings({ notebookSttModel: v })}
               options={[]}
@@ -135,6 +139,7 @@ export function VoiceTab() {
         </p>
         <div className="flex flex-col gap-2">
           <SettingSelect
+            label="Photo reading provider"
             value={appSettings.notebookVisionProviderId ?? ""}
             onChange={(v) => setAppSettings({ notebookVisionProviderId: v || null, notebookVisionModel: "" })}
           >
@@ -225,6 +230,7 @@ export function VoiceTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">e.g. <span className="font-mono">en</span>. Empty auto-detects.</p>
         <input
           type="text"
+          aria-label="Dictation language"
           value={appSettings.sttLanguage}
           onChange={(e) => setAppSettings({ sttLanguage: e.target.value.trim() })}
           placeholder="auto-detect"
@@ -249,6 +255,7 @@ export function VoiceTab() {
               Microphone used for dictation.
             </p>
             <SettingSelect
+              label="Microphone"
               value={appSettings.sttInputDevice ?? ""}
               onChange={(v) => setAppSettings({ sttInputDevice: v || null })}
             >

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { backToComposer } from "@/lib/keyboard";
 import { KeptScope, useKept } from "@/lib/kept";
 import {
   ChevronRight,
@@ -127,7 +128,7 @@ function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }
       </button>
       {open && (
         <div className="border-t border-[var(--color-border)] p-3">
-          <div className="max-h-[280px] overflow-y-auto pr-1">
+          <div className="max-h-[17.5rem] overflow-y-auto pr-1">
             <pre className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--color-text-muted)]">
               {text}
               {step.streaming && (
@@ -208,7 +209,7 @@ function ToolStepView({
         <Redo2 size={12} /> redone
       </span>
     ) : status === "error" ? (
-      <AlertCircle size={12} className="text-[var(--color-danger)]" />
+      <AlertCircle size={12} className="text-[var(--color-danger-ink)]" />
     ) : status === "warning" ? (
       <AlertTriangle size={12} className="text-amber-400" />
     ) : status === "stopped" ? (
@@ -222,7 +223,7 @@ function ToolStepView({
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
+        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent)]/15">
           <StepIcon
@@ -271,7 +272,7 @@ function ToolStepView({
           <div className="mb-1 text-2xs text-[var(--color-text-muted)]">
             Building arguments…
           </div>
-          <pre className="max-h-[150px] overflow-y-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
+          <pre className="max-h-[9.375rem] overflow-y-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
             {toolCall.function.arguments || ""}
             <span className="animate-pulse text-[var(--color-accent)]">▌</span>
           </pre>
@@ -385,15 +386,15 @@ function ToolTabs({
       <div className="p-2">
         {active === "visual" && visual}
         {active === "input" && (
-          <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
+          <pre className="max-h-[20rem] overflow-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
             {argumentsText ? prettyJson(argumentsText) : "(none)"}
           </pre>
         )}
         {active === "output" && resultText !== null && (
           <pre
-            className={`max-h-[320px] overflow-auto whitespace-pre-wrap ${
+            className={`max-h-[20rem] overflow-auto whitespace-pre-wrap ${
               isError && !isSetupIssue
-                ? "text-[var(--color-danger)]"
+                ? "text-[var(--color-danger-ink)]"
                 : "text-[var(--color-text-muted)]"
             }`}
           >
@@ -661,6 +662,7 @@ export function AskUserCard({
   async function resume(final: (string | string[])[], skip = false) {
     setSubmitting(true);
     setSent(true);
+    backToComposer(chatId);
     try {
       await api.answerQuestion(questionId!, final, skip);
       useApp.setState((st) => ({ questionsByChat: { ...st.questionsByChat, [chatId]: (st.questionsByChat[chatId] ?? []).filter((x) => x.id !== questionId) } }));
@@ -791,6 +793,7 @@ export function AskUserCard({
                   else if (hasCurrent) setIdx((v) => v + 1);
                 }
               }}
+              aria-label="Your answer"
               placeholder={sent ? "Answer sent…" : opts.length ? "Or type your own answer…" : "Type your answer…"}
               disabled={sent || submitting || isStreaming}
               className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-50"

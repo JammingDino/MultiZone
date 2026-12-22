@@ -251,6 +251,7 @@
  "reviewDefault": "object",
  "reviewQueue": "boolean",
  "rollingContextTokens": "number",
+ "sandboxReadAllow": "array",
  "searchJumpOpens": [
   "tab",
   "click"
@@ -273,6 +274,10 @@
   "unattended",
   "always",
   "off"
+ ],
+ "sideColumns": [
+  "steady",
+  "share"
  ],
  "sidebarChatLimit": "number",
  "skillPackDirs": "array",
@@ -331,6 +336,7 @@
  "ttsSupportsCloning": "boolean",
  "ttsVoice": "string",
  "uiFontSize": "number",
+ "uiSizeAuto": "boolean",
  "unattendedSilenceMinutes": "number",
  "updateCheckOnLaunch": "boolean",
  "usageHistory": "boolean",
@@ -340,6 +346,12 @@
  "videoOverrides": "object",
  "visionOverrides": "object",
  "voiceConversationEnabled": "boolean",
+ "webPictureSites": "array",
+ "webPictures": [
+  "show",
+  "ask",
+  "never"
+ ],
  "whatsNew": "boolean",
  "whatsNewSeenVersion": "string",
  "zoneAsk": [

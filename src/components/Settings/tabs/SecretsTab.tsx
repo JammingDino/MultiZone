@@ -70,7 +70,7 @@ export function SecretsTab() {
                 <span className="text-[var(--color-text-muted)]">••••••</span>
                 <button type="button" aria-label={`Edit ${n}`} title="Rename or replace the value" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                   onClick={() => { setEditing(n); setRename(n); setNewValue(""); }}><Pencil size={12} /></button>
-                <button type="button" aria-label={`Delete ${n}`} title="Delete" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#c44)]"
+                <button type="button" aria-label={`Delete ${n}`} title="Delete" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink,#c44)]"
                   onClick={() => window.confirm(`Delete the secret ${n}? Zones that use it will be refused.`) && void run(api.deleteSecret(n))}><Trash2 size={12} /></button>
               </li>
             ),
@@ -85,7 +85,7 @@ export function SecretsTab() {
           <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="secret-add" disabled={!name.trim() || !value || tooShort(value)} onClick={() => void add()}>Add</button>
         </div>
         {hint(value) && <div className="mt-1 text-2xs text-[var(--color-text-muted)]" data-testid="secret-hint">{hint(value)}</div>}
-        {err && <div className="mt-1 text-2xs text-[var(--color-danger,#c44)]">{err}</div>}
+        {err && <div className="mt-1 text-2xs text-[var(--color-danger-ink,#c44)]">{err}</div>}
       </section>
     </div>
   );

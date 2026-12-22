@@ -12,9 +12,10 @@ import { CHROME_QUIET } from "@/lib/chrome";
  * the window's centre of gravity. It's the largest of the sizes they used to
  * be written at individually, so nothing reflows into less room than it had.
  * It grows with the window (polish round 1): a fixed 980×700 cut Settings' rail
- * on a laptop and was a postage stamp on a 4K screen at 100%.
+ * on a laptop and was a postage stamp on a 4K screen at 100%. The cap is in rem,
+ * so it grows with the interface too (T179).
  */
-const WORKSPACE_SIZE = "h-[clamp(700px,86vh,1100px)] w-[clamp(980px,72vw,1440px)] short:h-full short:max-h-full short:rounded-none short:border-y-0";
+const WORKSPACE_SIZE = "h-[clamp(700px,86vh,68.75rem)] w-[clamp(980px,72vw,90rem)] short:h-full short:max-h-full short:rounded-none short:border-y-0";
 
 /**
  * On a phone the workspace size is not a size, it is the screen (0.17.3).
@@ -28,7 +29,7 @@ const WORKSPACE_SIZE = "h-[clamp(700px,86vh,1100px)] w-[clamp(980px,72vw,1440px)
 const MOBILE_SIZE = "narrow:h-full narrow:max-h-full narrow:w-full narrow:max-w-full narrow:rounded-none narrow:border-0";
 
 /** A workspace as wide as the others but as tall as its content (a floor so it never looks like a strip); the phone keeps the full screen. */
-const FIT_SIZE = "h-auto min-h-[min(600px,94vh)] w-[clamp(980px,72vw,1440px)] short:max-h-full short:rounded-none short:border-y-0";
+const FIT_SIZE = "h-auto min-h-[min(600px,94vh)] w-[clamp(980px,72vw,90rem)] short:max-h-full short:rounded-none short:border-y-0";
 
 /**
  * A question-sized dialog on a phone is a bottom sheet: it sits on the bottom edge at the height of its
@@ -119,5 +120,5 @@ export function Modal({
 
 /** Standard modal title text, so headings match across modals. */
 export function ModalTitle({ children }: { children: ReactNode }) {
-  return <h2 className="truncate text-[15px] font-semibold">{children}</h2>;
+  return <h2 className="truncate text-[0.9375rem] font-semibold">{children}</h2>;
 }

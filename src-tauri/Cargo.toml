@@ -208,6 +208,8 @@ tauri-plugin-window-state = "~2.4"
 # The login keychain, for IMAP app passwords and the Google refresh token
 # (`secret_store`). Already in the tree under rustls-native-certs.
 security-framework = "3"
+# F_GETPATH (`own_data`). In the tree under nearly everything.
+libc = "0.2"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
 # Already in the build through tauri: its 2.11 clears window effects on Windows only.
@@ -215,6 +217,8 @@ window-vibrancy = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"
+# A file's volume and index (`own_data`). In the tree under walkdir.
+winapi-util = "0.1.11"
 windows-core = "0.61"
 # What the window's processes use (speed.rs) and whether anything of it shows (background.rs). In the tree under Tauri.
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Data_Xml_Dom", "UI_Notifications", "Win32_System_Power", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }

@@ -655,6 +655,13 @@ pub async fn dispatch(
     }
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
 
+    // Places with saved keys, and folders this run wasn't given (`key_guard`): the turn loop asked the user, or
+    // refused; whatever still needs their yes here has none.
+    let needs = crate::key_guard::needs(name, &args, zone_config, project_dir, db).await;
+    if !needs.is_empty() {
+        return Ok(crate::key_guard::refusal(&needs, zone_config));
+    }
+
     // Applies a compete winner as this turn's change: checkpointed by the run itself.
     if name == crate::compete::run::PICK {
         return crate::compete::run::pick_tool(&args, ctx, sink, caller_zone_id, chat_id, turn_id).await;
@@ -746,12 +753,14 @@ async fn dispatch_inner(
     // default, and one settings read decides, so an ordinary chat pays nothing.
     if crate::review::queue_enabled(db).await {
         if crate::review::is_reviewable(name) {
-            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, project_dir).await;
+            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, zone_config, project_dir).await;
         }
         if name == "read" {
             if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
-                let resolved = filesystem::resolve_path(path, project_dir);
-                if let Some(text) = crate::review::staged_content(db, chat_id, &resolved).await {
+                // Anything else is the tool's to refuse, below.
+                let resolved = filesystem::opens(name, path, zone_config, project_dir);
+                let staged = match &resolved { Some(p) => crate::review::staged_content(db, chat_id, p).await, None => None };
+                if let (Some(resolved), Some(text)) = (resolved, staged) {
                     return Ok(serde_json::json!({
                         "path": resolved.to_string_lossy(),
                         "content": text,
@@ -875,7 +884,7 @@ async fn dispatch_inner(
         "read_subchat" => subchat::read(args, db, chat_id).await,
         "ask_zone" => ask_zone::run(args, ctx, sink, chat_id, caller_zone_id).await,
         "terminal_start" => terminal::start(args, db, chat_id, project_dir, zone_config).await,
-        "terminal_write" => terminal::write(args, db, chat_id).await,
+        "terminal_write" => terminal::write(args, db, chat_id, zone_config).await,
         "terminal_read" => terminal::read(args, db, chat_id).await,
         "terminal_list" => terminal::list(db, chat_id).await,
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
@@ -899,7 +908,7 @@ async fn dispatch_inner(
             boards::write(&a, db, chat_id, sink.app()).await
         }
         "app_read" => app_control::read(args, ctx, sink).await,
-        "app_control" => app_control::control(args, ctx, sink, chat_id).await,
+        "app_control" => app_control::control(args, ctx, sink, chat_id, crate::key_guard::alone(zone_config)).await,
         n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id, project_dir, caller_zone_id).await,
         "team_status" => teamwork::status(db, chat_id).await,
         "claim_files" | "release_files" => Ok(teamwork::retired_claim()),

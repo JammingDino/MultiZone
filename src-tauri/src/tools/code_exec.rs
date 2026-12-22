@@ -232,6 +232,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn sandboxed_code_runs_in_the_project_and_cannot_write_home() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let proj = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-code-{}", std::process::id()));
         std::fs::create_dir_all(&proj).unwrap();
         let cfg = json!({ crate::sandbox::ACTIVE_KEY: true });

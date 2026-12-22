@@ -156,6 +156,7 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
 
     upgrade_copy::make(&pool, &db_path).await;
     MIGRATOR.run(&pool).await?;
+    crate::sandbox::store_real_folders(&pool).await?;
     upgrade_copy::finished(&db_path);
 
     Ok(pool)

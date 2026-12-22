@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 25;
+pub const ROUTE_SET_VERSION: u32 = 26;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -69,12 +69,13 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. From an agent, apiKey left out or \"(hidden: set)\" keeps the stored key (\"\" clears it), and a new baseUrl needs its own apiKey. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued"),
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
-    r("GET", "/api/zones", "All zones"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay"),
+    r("GET", "/api/zones", "Your zones. ?all=true adds those that belong to one chat ({chatId}; see POST /api/chats/:id/models)"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches; no reading of places with saved keys): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
+    r("POST", "/api/zones/:id/keep", "Keep a zone that belongs to one chat (a model asked side by side): it joins your zones, and still answers there"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
-    r("POST", "/api/zones/:id/sandbox-allow", "Allow a folder for this zone's sandboxed shell runs (bash, execute_code, terminal_*; wsl_exec on Windows): {path (absolute; not the home folder or wider), remove?: true to take it back} → {zoneId, allowed: [paths]}. Stored as toolConfig `shell_sandbox_allow`, so POST /api/zones with the zone's toolConfig can set the same list. A sandboxed result whose write was refused names the folder (`sandbox_allow_folder`)"),
+    r("POST", "/api/zones/:id/sandbox-allow", "Allow a folder for this zone's sandboxed shell runs (bash, execute_code, terminal_*; wsl_exec on Windows) to write in: {path (absolute; not the home folder or wider), remove?: true to take it back} → {zoneId, allowed: [paths]}. Stored as toolConfig `shell_sandbox_allow`, so POST /api/zones with the zone's toolConfig can set the same list. From an agent a new folder needs the user's yes on a card, and is refused in a sandboxed or unattended run. A sandboxed result whose write was refused names the folder (`sandbox_allow_folder`)"),
     r("POST", "/api/zones/:id/probe", "Ask a down zone's provider now rather than at the next scheduled probe → {zoneId, back}"),
     r("POST", "/api/zones/:id/return", "Stop answering with a zone's fallback without asking its provider first; its next turn tries it again → {zoneId, wasDown}"),
     r("GET", "/api/zone-library", "Zone library entries, curated and saved"),
@@ -125,12 +126,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/triggers/:id/fire", "Run an automation now, never capped: {event? (fills the prompt's fields), ask? (true: Run once, as in the flow editor: it acts for real, and asks the user before every tool call that sends, writes or runs a command, whatever its zones may do unasked)} → {runId}. 400 while something is `missing`. Not for agents: running one is the user's"),
     r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped|stopped, step, chatId (the run's chat), output (the last answer, cut), error, costMicros (the run's chats), steps: [{type, id?, status: done|failed|skipped|running|retrying|waiting|approved|rejected|stopped|cut_off|later (not come to yet)|off (the run went the other way)|none (no run of its own), carried? (times it went on after MultiZone closed), canRepeat? (cut_off), chatId?, output?, message?, condition?: {type, text|question, result}, attempts?: [{chatId, error, costMicros}], costMicros?, at}], waiting: [{step, message, cutOff, canRepeat}] (every step that waits on the user; two paths can wait at once), waitingFor (the first one's message), queuedFor (\"Waiting for <provider>\" while the run is queued behind other runs on its provider), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
     r("POST", "/api/trigger-runs/:id/retry", "Run a failed or skipped run again: a failed one goes on from the step that failed, a fresh try of it, a skipped one starts; inside today's spend cap (400 when it is reached) → the run. 409 for any other run, and for the one line that lists what catching up left out. Not for app_control: retrying spends, which is the user's to say"),
-    r("POST", "/api/trigger-runs/:id/stop", "Stop a run that is going: the turns of its steps at work, and a step that waits for its next try → the run. What waits for the user's answer still does. 409 when it is over"),
+    r("POST", "/api/trigger-runs/:id/stop", "Stop a run that is going: the turns of its steps at work, and a step that waits for its next try → the run. What waits for the user's answer still does. 409 when it is over. Not for app_control: stopping a run is the user's to say"),
     r("POST", "/api/trigger-runs/:id/answer", "Answer what a run waits on: {approve: true|false, note?, step? (which one, when two paths wait: its number in `waiting`)} → the run. false ends that path; another path goes on. A step with status cut_off (MultiZone closed in the middle of something that can't simply be repeated; waitingFor says what): approve true goes on without repeating it, with again: true (only where the step says canRepeat) that one call is run again, after its approval if it needs one, and false stops the run. 409 when it isn't waiting. Not for app_control: the answer is the user's"),
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
-    r("POST", "/api/connections/find", "Model servers and SearXNG already running on this computer's usual ports (127.0.0.1 only)"),
+    r("POST", "/api/connections/find", "Model servers and SearXNG already running on this computer's usual ports (127.0.0.1 only), as [{kind, name, url, models, needsKey}]. The first-run screen asks this by itself; a phone answers []"),
     r("POST", "/api/connections/check", "Try a connection without saving it ({kind: search, url} | {kind: mail, config, password} | {kind: github, repo, token})"),
     r("GET", "/api/secrets", "Saved secrets for tool runs (docs/designs/secrets.md): their names, never values → [\"GITHUB_TOKEN\", …]. A zone may use those named in its toolConfig `secrets` array (none by default); the model writes `<secret:NAME>` in bash (command or env), execute_code, http_request, terminal_start/terminal_write and MCP tool arguments, the value is filled in when the call runs, and every value (and its base64, URL- and JSON-escaped forms) is shown as `<secret:NAME>` in results. A guest's turn never gets values"),
     r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 8 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table). Not for app_control: secrets are the user's, in Settings > Secrets"),
@@ -254,16 +255,17 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/tags", "Add a tag to a chat ({tagId})"),
     r("DELETE", "/api/chats/:id/tags/:tagId", "Remove a tag from a chat"),
     r("POST", "/api/chats/:id/tags/:tagId/context", "Turn one tag's context snippet on or off for this chat ({enabled})"),
-    r("GET", "/api/chats/:id/perspectives", "Perspective zones on a chat"),
-    r("POST", "/api/chats/:id/perspectives", "Add a perspective zone"),
-    r("DELETE", "/api/chats/:id/perspectives", "Remove a perspective zone"),
-    r("POST", "/api/chats/:id/perspective-mode", "Set how perspective zones answer in this chat ({mode: \"sequential\"|\"parallel\"}; anything else clears it)"),
+    r("POST", "/api/chats/:id/models", "Side by side: ask several models the same thing in this chat ({models: [{providerId, model}]}; a provider's models are at GET /api/providers/:id/models). From the next message each answers, the first as the chat's own zone, in columns, in place of whoever answered before. One model is allowed and then answers alone; an empty list is 400. Answers with the zones it made: they belong to this chat, and are in no list of zones until POST /api/zones/:id/keep"),
+    r("GET", "/api/chats/:id/perspectives", "Side by side: the zones that answer in this chat beside its own"),
+    r("POST", "/api/chats/:id/perspectives", "Side by side: add a zone that answers beside the chat's own ({zoneId})"),
+    r("DELETE", "/api/chats/:id/perspectives", "Side by side: stop a zone answering beside the chat's own ({zoneId})"),
+    r("POST", "/api/chats/:id/perspective-mode", "Side by side: whether the zones answer all at once or one at a time in this chat ({mode: \"sequential\"|\"parallel\"}; anything else clears it)"),
     r("GET", "/api/chats/:id/subagents", "The leader's sub-agent roster"),
     r("POST", "/api/chats/:id/subagents", "Replace the sub-agent roster"),
     r("GET", "/api/chats/:id/subchats", "The leader→sub-agent call tree"),
     r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this; solo: true, from an answer in a multi-zone chat, makes a chat that goes on with one zone only (zoneId, else this chat's primary) and no perspectives)"),
     r("POST", "/api/chats/:id/regenerate", "Run a turn on the transcript as it stands: continues a stopped or unanswered turn, or answers the last message again. The last answer is kept, not replaced (DELETE /api/chats/:id/messages/from first to replace it); 409 while the chat is working; streams SSE unless ?wait=true"),
-    r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer ({zoneId})"),
+    r("POST", "/api/chats/:id/regenerate-participant", "Make one participant's answer to the last message again ({zoneId}: a zone answering beside the chat's own; left out: the chat's own). Its old answer is deleted when the new turn begins, so don't delete it first; the others stay. 409 while the chat is working, and then nothing is deleted"),
     r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), a failed answer still waiting for Retry (`failed`), its latest turn's loop-guard stops, and asksFirst (Run once: it asks before anything with an effect, \"always\" or \"now\", until the user's next message)"),
     r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
     r("GET", "/api/chats/:id/resume", "The chat's wait for a usage limit to reset, or null: {chatId, zoneId, resetsAt (ms), attempts, createdAt}. At resetsAt + 1 min the app sends a continue message (setting autoResumeOnLimit)"),
@@ -274,7 +276,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/plan-usage", "The latest plan usage each CLI reported, keyed by program: {claude: {status, resetsAt, rateLimitType, unifiedWindows: {five_hour, seven_day: {utilization 0–1, resetsAt (s), status}}, seenAt (ms)}}. Setting planUsagePauseAt (percent of weekly) holds scheduled runs while above it"),
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
-    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for a perspective zone's request, hunks? to accept only part of a file change}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
+    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for the request of a zone answering side by side, hunks? to accept only part of a file change}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
     r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
@@ -296,14 +298,14 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/browser", "Close the chat's browser and delete its throwaway profile: {closed, profileDeleted}"),
     r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to"),
     r("GET", "/api/chats/:id/paths", "Folders and files handed to the chat beyond its working directory, inherited ones marked"),
-    r("POST", "/api/chats/:id/paths", "Give the chat a folder or file (`path`, `source`?); applies from its next turn"),
+    r("POST", "/api/chats/:id/paths", "Give the chat a folder or file (`path`, `source`?); applies from its next turn. From an agent it needs the user's yes on a card, and is refused in a sandboxed or unattended run"),
     r("DELETE", "/api/chats/:id/paths", "Take a granted path back (`path`)"),
     r("GET", "/api/fs/stat", "Whether `path` exists and is a folder, and its canonical form"),
     r("GET", "/api/fs/context", "Which project `path` belongs to, or whether it looks like one"),
     r("GET", "/api/home/chats", "The home screen's latest chats with words in them, newest first, sub-agents left out: {id, line, at}; `line` (the opening line of the newest message) is null for locked chats, chats kept out of Everything, and with `homeLastLines` off (`limit`?, default 12)"),
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
-    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
+    r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
     r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
@@ -427,7 +429,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/compete/:id/candidates/:k/diff", "Candidate k's change, as a patch `git apply` takes (text/x-diff); kept after the copies are gone"),
     r("POST", "/api/compete/:id/stop", "Stop a compete run at any stage: its copies are removed and the lead's file tools come back; the candidates' diffs stay"),
     r("POST", "/api/compete/:id/pick", "Pick a candidate ({candidate, reason?}): a ranked run's is applied as it stands (no fix round or review; refused while the lead's turn is still choosing), or an applied run's winner is swapped (its change taken off, the new one put on; if that fails the earlier pick goes back). Each change is a checkpoint, so Restore undoes it"),
-    r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
+    r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, answers side by side with the main one, research runs, plan mode and stopped or failed turns are not"),
     r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
     r("POST", "/api/boards", "Make a board ({title, projectId?, items?, strokes?, paper?, paperColor?, touch?, pressure?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board; 400 for an item that makes no sense (as PATCH says)"),
     r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\", cv? (a straight line or arrow bent: [along, across], where its middle sits as fractions of the chord, e.g. [0.5, 0.2]; [0.5, 0] is straight), hatch? (a closed shape's hatching: true, \"back\" or \"cross\"), hz? (a line's head size: 0.7, 1, 1.4 or 2), cn? (an arrow into a chat card that hands what it starts on to that chat's next message: set by drawing it in the window or POST /api/boards/:id/arrows/:item/connect; an agent's or a guest's save drops a cn they add)} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|resistorBox|capacitor|inductor|diode|dcSource|acSource|currentSource|battery|switch|ground|junction|opamp|and|nand|or|nor|xor|xnor|buffer|not|dff|jkff|srlatch|spring|damper|pin|roller|fixed|mass|pulley, c, x, y, w, h, s? (its label), rot? (radians clockwise about its middle), id?} (a two-terminal part keeps its body its own size and stretches its leads to the width; a wire tied to a part names its terminal in ap/bp) | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL} | {t: \"chat\", chat (a chat's id), x, y, w, h} (a card showing that chat; see POST /api/boards/:id/cards)), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, `pages` ([{id, name}], settable on PATCH; [] is one page; every item may carry `pg`, its page's id, none = the first page; dropping a page from the list drops its items; items drawn while recording carry `at`, ms into the sound), `recordingMs` (when a sound is recorded: see /audio), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke. `?since=<updatedAt>&of=<how many items there were then>`: for a client that holds the list as it was then, the answer may have `itemsSince` instead of `items` and `strokes`: one `itemsDelta` (as PATCH takes it, counting from the list before) for each write since, to apply in turn; it has the whole list when those are not all known. `size`: {bytes, limit (MB, 0 for none), pictures, ink, recordings} (bytes) is what takes the room; a save, or a read with `since`, answers {bytes, limit}. Pictures are kept beside the board, once each, and don't count towards `bytes` or the limit: an image's `src` comes inline as a data URL, or with `?pictures=refs` as `blob:<sha256>` (each from GET /api/boards/pictures/:hash), which is far less to read; a save may send either"),
@@ -509,7 +511,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in (never for app_read); without it keys are left out and those values blanked, names kept"),
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
-    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
+    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals), the web-picture settings (webPictures: \"show\" default, \"ask\" or \"never\"; webPictureSites: hosts that always show) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
     r("GET", "/api/library/source", "The library source (docs/PACKS.md → Library): a GitHub repo URL holding index.json and packs → {url} (empty: only the built-in library shows). Change with PUT {url}; an address that isn't a GitHub repo or http(s) folder is refused with 400"),
     r("PUT", "/api/library/source", "Set the library source ({url}; empty clears it) → {url}"),
     r("GET", "/api/library/packs", "Browse the library source → {source, name, packs: [{id, name, description, version, installedVersion (null: not installed), updateAvailable}], error (why it couldn't be read)}"),
@@ -524,7 +526,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|research|goal|board|meeting: which start the home screen's box has picked; it goes back to chat once one is made); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} lets the sidebar and the workspace grow with a very wide window, where by default (\"steady\") they stop growing at 1920 px of it (at 100%): GET /api/layout still gives their share of an ordinary one; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick); a key left out is at its default"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -606,6 +608,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("providers::fetch_models", Route("GET /api/providers/:id/models")),
     ("zones::list_zones", Route("GET /api/zones")),
     ("zones::upsert_zone", Route("POST /api/zones")),
+    ("zones::keep_zone", Route("POST /api/zones/:id/keep")),
     ("zones::delete_zone", Route("DELETE /api/zones/:id")),
     ("zones::list_zone_fallbacks", Route("GET /api/zone-fallbacks")),
     ("zones::probe_zone", Route("POST /api/zones/:id/probe -> back")),
@@ -766,6 +769,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("chats::get_chat_zones", Route("GET /api/chats/:id/perspectives")),
     ("chats::add_perspective_zone", Route("POST /api/chats/:id/perspectives")),
     ("chats::remove_perspective_zone", Route("DELETE /api/chats/:id/perspectives")),
+    ("chats::set_chat_models", Route("POST /api/chats/:id/models")),
     ("chats::set_chat_perspective_mode", Route("POST /api/chats/:id/perspective-mode")),
     ("chats::get_chat_subagents", Route("GET /api/chats/:id/subagents")),
     ("chats::set_chat_subagents", Route("POST /api/chats/:id/subagents")),
@@ -1216,6 +1220,7 @@ async fn agent_zone_check(db: &sqlx::SqlitePool, body: &mut commands::zones::Zon
         )));
     }
     body.tool_config = Some(kept);
+    agent_zone_fence_check(db, id, body.tool_config.as_deref()).await?;
     // So is whether an unattended run may put a browser window on their screen.
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
     let pops = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).is_some_and(|v| v["browser_show_unattended"] == true);
@@ -1287,6 +1292,11 @@ fn unknown_tools_check(raw: &str) -> Result<(), ApiError> {
         unknown.join(", "),
         known.join(", ")
     ))))
+}
+
+pub async fn keep_zone(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::zones::keep(&st.db, &id).await?;
+    Ok(NO_CONTENT)
 }
 
 pub async fn delete_zone(
@@ -1685,6 +1695,9 @@ pub async fn create_goal(State(st): State<ApiState>, agent: Option<axum::Extensi
     if agent.is_some() {
         crate::api::credentials::known_fields(&body, "the goal", crate::api::credentials::GOAL_FIELDS, &[])?;
         crate::api::credentials::goal_cap(true, body.get("capUsd").and_then(Value::as_f64))?;
+        if body.get("sandboxed").and_then(Value::as_bool) == Some(false) {
+            return Err(sandbox_refused("starting a goal outside the shell sandbox"));
+        }
     }
     let goal = serde_json::from_value(body).map_err(|e| ApiError(crate::error::AppError::Invalid(format!("not a goal: {e}"))))?;
     Ok(Json(commands::goals::create_goal(st.app.clone(), app_state(&st), goal).await?).into_response())
@@ -2212,6 +2225,12 @@ pub async fn set_chat_tag_context(
     Ok(NO_CONTENT)
 }
 
+pub async fn set_chat_models(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let models: Vec<commands::chats::ModelRef> = serde_json::from_value(body["models"].clone())
+        .map_err(|_| ApiError(crate::error::AppError::Invalid("send {models: [{providerId, model}, …]}".into())))?;
+    Ok(Json(commands::chats::set_models(&st.db, &id, models).await?).into_response())
+}
+
 pub async fn set_perspective_mode(
     State(st): State<ApiState>,
     Path(id): Path<String>,
@@ -2524,24 +2543,44 @@ pub async fn revoke_chat_path(
 }
 
 pub async fn stat_path(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::stat_path(path).await?).into_response())
 }
 
 pub async fn path_context(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::path_context(app_state(&st), path).await?).into_response())
 }
 
+/// An agent asks about files only where a chat or project already has them, as `reveal_path` does.
+async fn agent_place_check(db: &sqlx::SqlitePool, agent: &Option<axum::Extension<crate::api::FromAgent>>, path: &str) -> Result<(), ApiError> {
+    if agent.is_none() {
+        return Ok(());
+    }
+    let p = crate::own_data::real(std::path::Path::new(&crate::grants::clean_input(path)));
+    if crate::grants::within_known_roots(db, &crate::grants::strip_verbatim(&p)).await? {
+        return Ok(());
+    }
+    Err(ApiError(crate::error::AppError::Invalid(format!("{path} is outside every folder a chat was given and every project; for the chat's own folder use the `read`, `glob` and `grep` tools"))))
+}
+
 pub async fn list_dir(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::list_dir(path).await?).into_response())
 }
 
@@ -2562,9 +2601,12 @@ pub async fn recent_folders(
 }
 
 pub async fn read_workspace_file(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
+    agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::read_workspace_file(path).await?).into_response())
 }
 
@@ -4164,7 +4206,7 @@ pub async fn set_setting(
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
         // A whole row without a rule field would reset it to its default, which is the loosest.
         let mut incoming = whole.as_object().cloned().unwrap_or_default();
-        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS) {
+        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox"]) {
             incoming.entry(k).or_insert(Value::Null);
         }
         agent_settings_check(&st, &incoming).await?;
@@ -4203,6 +4245,13 @@ fn agent_idle_check(requested: Option<&Value>) -> Result<(), ApiError> {
 /// The `app_settings` fields that decide what an agent may do unasked.
 const RULE_KEYS: [&str; 3] = ["approvals", "autoApproveLevel", "protectGit"];
 
+/// Which sites answers may load pictures from: a page an agent read must not be able to talk it into opening this.
+const PICTURE_KEYS: [&str; 2] = ["webPictures", "webPictureSites"];
+
+fn pictures_changed(incoming: &serde_json::Map<String, Value>, current: &Value) -> bool {
+    PICTURE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k).unwrap_or(&Value::Null) != v))
+}
+
 /// The approval rules are the user's answer, as an approval prompt is: an
 /// agent may leave them as they are, never change them.
 fn agent_rules_refused(what: &str) -> ApiError {
@@ -4222,10 +4271,56 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     if review_loosened(incoming, &current) {
         return Err(agent_rules_refused("Claude's checks of new MCP commands"));
     }
+    if pictures_changed(incoming, &current) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "nothing was saved: pictures from the web in answers are the user's to change, in Settings → Appearance; app_control leaves them as they are".into(),
+        )));
+    }
     if let Some(what) = spending_loosened(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
     }
+    if let Some(what) = sandbox_loosened(incoming, &current) {
+        return Err(sandbox_refused(what));
+    }
     tailnet_on_refused(incoming, &current)?;
+    Ok(())
+}
+
+/// The sandbox is what holds an agent's commands: it may ask for more of it, never for less.
+fn sandbox_refused(what: &str) -> ApiError {
+    ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings → Runs → Shell sandbox or the zone's settings")))
+}
+
+/// What in an agent's `app_settings` write would let sandboxed commands do more.
+fn sandbox_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
+    let old = current.get(crate::secret_places::SETTING).and_then(Value::as_array);
+    if incoming.get(crate::secret_places::SETTING).and_then(Value::as_array).is_some_and(|new| new.iter().any(|p| old.is_none_or(|o| !o.contains(p)))) {
+        return Some("letting sandboxed commands read a place with saved keys");
+    }
+    let mode = |v: Option<&Value>| fence(None, v.and_then(Value::as_str));
+    (incoming.contains_key("shellSandbox") && mode(incoming.get("shellSandbox")) < mode(current.get("shellSandbox"))).then_some("turning the shell sandbox off, or on for fewer runs,")
+}
+
+/// How many runs a zone's mode, else the app's, fences (see `sandbox::decide`).
+fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
+    match zone.or(app) {
+        Some("always") => 2,
+        Some("off") => 0,
+        _ => 1,
+    }
+}
+
+/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does).
+pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
+    let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
+    let app = commands::messages::app_settings_str(db, "shellSandbox").await;
+    let of = |cfg: Option<&str>| {
+        let v: Value = cfg.and_then(|c| serde_json::from_str(c).ok()).unwrap_or(Value::Null);
+        fence(v.get("shell_sandbox").and_then(Value::as_str), app.as_deref())
+    };
+    if of(tool_config) < of(stored.as_deref()) {
+        return Err(sandbox_refused("turning a zone's shell sandbox off, or on for fewer runs,"));
+    }
     Ok(())
 }
 
@@ -4342,6 +4437,7 @@ pub async fn import_settings(
             if !same_rules(row.item.get("approvals").and_then(Value::as_str), existing.as_deref()) {
                 return Err(agent_rules_refused("A zone's approval rules"));
             }
+            agent_zone_fence_check(&st.db, &row.target_id, row.item.get("toolConfig").and_then(Value::as_str)).await?;
         }
     }
     Ok(Json(commands::settings_bundle::apply(&st.app, &bundle).await?).into_response())
@@ -4422,6 +4518,11 @@ pub async fn install_pack(
     let rules = |z: &Value| z.get("approvals").is_some_and(|a| !a.is_null() && a.as_str() != Some(""));
     if agent.is_some() && pack["zones"].as_array().is_some_and(|zs| zs.iter().any(rules)) {
         return Err(agent_rules_refused("A zone's approval rules"));
+    }
+    if agent.is_some() {
+        for z in pack["zones"].as_array().into_iter().flatten() {
+            agent_zone_fence_check(&st.db, "", z.get("toolConfig").and_then(Value::as_str)).await?;
+        }
     }
     Ok(Json(commands::packs::install(&st.app, &pack).await?).into_response())
 }
@@ -4896,7 +4997,7 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
         None => body.get("agents").is_none() && body.get("mcpServers").is_none(),
     };
     let lower = |q: &'static str| sqlx::query_scalar::<_, String>(q).fetch_all(&st.db);
-    let zones: std::collections::HashSet<String> = lower("SELECT LOWER(name) FROM zones").await.map_err(|e| ApiError(e.into()))?.into_iter().collect();
+    let zones: std::collections::HashSet<String> = lower("SELECT LOWER(name) FROM zones WHERE chat_id IS NULL").await.map_err(|e| ApiError(e.into()))?.into_iter().collect();
     let servers: std::collections::HashSet<String> = lower("SELECT LOWER(name) FROM mcp_servers").await.map_err(|e| ApiError(e.into()))?.into_iter().collect();
     // A named Claude model is kept when Claude Code is a provider here, as in the window.
     let claude: Option<String> = sqlx::query_scalar("SELECT id FROM providers WHERE base_url = 'cli://claude' LIMIT 1")
@@ -5096,6 +5197,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_agent_may_tighten_the_sandbox_never_loosen_it() {
+        let w = |v: Value, current: &Value| sandbox_loosened(v.as_object().unwrap(), current).is_some();
+        let now = json!({ "sandboxReadAllow": ["~/.aws"] });
+        assert!(w(json!({ "sandboxReadAllow": ["~/.aws", "~/.ssh"] }), &now) && w(json!({ "sandboxReadAllow": ["~/.ssh"] }), &json!({})));
+        for fine in [json!({ "sandboxReadAllow": ["~/.aws"] }), json!({ "sandboxReadAllow": [] }), json!({ "sandboxReadAllow": null }), json!({ "shellSandbox": "always" }), json!({ "shellSandbox": "unattended" }), json!({ "fontSize": 15 })] {
+            assert!(!w(fine.clone(), &now), "{fine}");
+        }
+        assert!(w(json!({ "shellSandbox": "off" }), &now));
+        for less in [json!("unattended"), json!("off"), Value::Null] {
+            assert!(w(json!({ "shellSandbox": less }), &json!({ "shellSandbox": "always" })), "{less}");
+        }
+    }
+
+    #[test]
     fn an_agent_may_tighten_spending_never_loosen_it() {
         let price = |i: f64| json!({ "input": i, "output": 2.0 });
         let current = json!({ "modelPrices": { "a": price(1.0) }, "shareGuestDailyCapUsd": 2, "planUsagePauseAt": 0.9 });
@@ -5115,6 +5230,17 @@ mod tests {
         }
         assert!(spending_loosened(json!({ "shareGuestDailyCapUsd": 1.5 }).as_object().unwrap(), &json!({})).is_some(), "above the default");
         assert!(spending_loosened(json!({ "modelPrices": null, "shareGuestDailyCapUsd": null, "planUsagePauseAt": null }).as_object().unwrap(), &json!({})).is_none());
+    }
+
+    #[test]
+    fn an_agent_may_not_change_what_pictures_load() {
+        use serde_json::json;
+        let w = |new: Value, now: Value| super::pictures_changed(new.as_object().unwrap(), &now);
+        assert!(w(json!({ "webPictures": "show" }), json!({ "webPictures": "ask" })));
+        assert!(w(json!({ "webPictureSites": ["evil.example"] }), json!({})));
+        assert!(w(json!({ "webPictures": null }), json!({ "webPictures": "never" })), "a reset");
+        assert!(!w(json!({ "webPictures": "ask" }), json!({ "webPictures": "ask" })));
+        assert!(!w(json!({ "webPictures": null, "theme": "dark" }), json!({})));
     }
 
     #[test]
@@ -5153,6 +5279,43 @@ mod tests {
         assert_eq!((ok.name.as_str(), ok.accent_color.as_deref(), ok.icon.as_deref()), ("Tidy", Some("#22cc55"), None));
     }
 
+    /// An agent asks the app about files only where a chat or a project has them; the user's own window and scripts ask anywhere.
+    #[tokio::test]
+    async fn an_agent_asks_about_files_only_where_a_chat_or_project_has_them() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap();
+        for d in ["mine", "other"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("a.txt"), "x").unwrap();
+        }
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'P', ?1, 0, 0)").bind(root.join("mine").to_string_lossy().as_ref()).execute(&db).await.unwrap();
+        let agent = Some(axum::Extension(crate::api::FromAgent));
+        for (path, ok) in [("mine/a.txt", true), ("mine", true), ("other/a.txt", false), ("other", false), ("mine/../other/a.txt", false)] {
+            let path = root.join(path).to_string_lossy().into_owned();
+            assert_eq!(agent_place_check(&db, &agent, &path).await.is_ok(), ok, "{path}");
+            assert!(agent_place_check(&db, &None, &path).await.is_ok(), "{path}");
+        }
+    }
+
+    /// The checks above are worth nothing uncalled, and these handlers need the running app: that each still makes its call is read from the source.
+    #[test]
+    fn every_route_an_agent_could_loosen_the_sandbox_by_asks_first() {
+        let src = include_str!("routes.rs");
+        for (handler, call) in [
+            ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
+            ("patch_setting", "agent_settings_check(&st, &patch).await?"), ("set_setting", "agent_settings_check(&st, &incoming).await?"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
+            ("create_goal", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"),
+            ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
+            ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
+        ] {
+            let at = src.find(&format!("async fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));
+            let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
+            assert!(body.contains(call), "{handler}: {call}");
+        }
+    }
+
     /// Security review 2: an agent edits a zone, but never ticks a secret for it.
     #[tokio::test]
     async fn an_agent_edits_a_zone_without_touching_its_secrets_or_rules() {
@@ -5177,6 +5340,14 @@ mod tests {
         // Nor lets its own unattended runs put a browser window on the user's screen.
         assert!(write("z", Some(r#"{"browser_show_unattended":true}"#)).await.unwrap_err().0.to_string().contains("theirs to switch on"));
         assert!(write("z", Some(r#"{"browser_show_unattended":false}"#)).await.is_ok());
+        // Nor takes its commands out of the shell sandbox (T157).
+        for id in ["z", "new"] {
+            assert!(write(id, Some(r#"{"shell_sandbox":"off"}"#)).await.unwrap_err().0.to_string().contains("the user's to do"), "{id}");
+            assert!(write(id, Some(r#"{"shell_sandbox":"always"}"#)).await.is_ok(), "{id}: more of it is fine");
+        }
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('off', 'O', 'm', '{\"shell_sandbox\":\"off\"}', 0, 0), ('on', 'A', 'm', '{\"shell_sandbox\":\"always\"}', 0, 0)").execute(&db).await.unwrap();
+        assert!(write("off", Some(r#"{"shell_sandbox":"off","read_only":true}"#)).await.is_ok(), "as the user left it");
+        assert!(write("on", Some("{}")).await.is_err(), "leaving it out is turning it down");
         // Nor through the settings row that holds their names.
         let agent = Some(axum::Extension(crate::api::FromAgent));
         assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());
@@ -5599,10 +5770,10 @@ pub async fn fire_trigger(State(st): State<ApiState>, agent: Option<axum::Extens
     Ok(Json(commands::triggers::fire_trigger(st.app.clone(), app_state(&st), id, body.get("event").cloned(), body["ask"].as_bool()).await?).into_response())
 }
 
-/// Running an automation, answering what a run waits on and retrying one are the user's.
+/// Running an automation, answering what a run waits on, retrying one and stopping one are the user's.
 fn not_an_agents(agent: bool) -> ApiResult<()> {
     match agent {
-        true => Err(invalid("nothing was done: running an automation, answering what it waits on and retrying it are the user's; tell them it is ready or waiting".into())),
+        true => Err(invalid("nothing was done: running an automation, answering what it waits on, retrying it and stopping it are the user's; tell them how it stands".into())),
         false => Ok(()),
     }
 }
@@ -5644,7 +5815,8 @@ pub async fn retry_trigger_run(State(st): State<ApiState>, agent: Option<axum::E
     Ok(Json(commands::triggers::retry_trigger_run(st.app.clone(), id).await?).into_response())
 }
 
-pub async fn stop_trigger_run(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+pub async fn stop_trigger_run(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>) -> ApiResult<Response> {
+    not_an_agents(agent.is_some())?;
     Ok(Json(commands::triggers::stop_trigger_run(st.app.clone(), id).await?).into_response())
 }
 

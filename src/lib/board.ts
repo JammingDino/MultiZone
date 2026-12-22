@@ -104,6 +104,21 @@ export function wrapText(s: string, width: number, measure: (t: string) => numbe
   return out;
 }
 
+/** How many rows `s` takes in a box `width` wide that breaks a word only when a row can't hold it (`overflow-wrap: anywhere`); never too few. */
+export function rowsOf(s: string, width: number, measure: (t: string) => number): number {
+  let rows = 1, at = 0;
+  for (const word of s.split(/(?<= )/)) {
+    const w = measure(word.trimEnd());
+    if (at && at + w > width) { rows++; at = 0; }
+    if (w > width) {
+      // Each broken row may end up to a letter short.
+      rows += Math.ceil(w / Math.max(1, width - measure("W"))) - 1;
+      at = width;
+    } else at += measure(word);
+  }
+  return rows;
+}
+
 export const textSize = (s: string, size: number): [number, number] => {
   const lines = s.split("\n");
   return [Math.max(1, ...lines.map((l) => l.length)) * size * 0.6, lines.length * size * 1.25];
@@ -527,6 +542,15 @@ export function fitView(items: BoardItem[], w: number, h: number, margin = 40, c
   if (!b || w <= margin * 2 || h <= margin * 2) return { x: 0, y: 0, z: 1 };
   const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((w - margin * 2) / Math.max(1, b[2] - b[0]), (h - margin * 2) / Math.max(1, b[3] - b[1]), cap)));
   return { z, x: (w - (b[2] - b[0]) * z) / 2 - b[0] * z, y: (h - (b[3] - b[1]) * z) / 2 - b[1] * z };
+}
+
+/** How far the bars and panels over a board reach in from its edges, in px. */
+export interface Clear { l: number; t: number; r: number; b: number }
+/** The view that shows all of `items` in what the bars leave free of a `w` by `h` board. */
+export function fitClear(items: BoardItem[], w: number, h: number, c: Clear, margin = 24, cap = 1): View {
+  if (w - c.l - c.r <= margin * 2 + 60 || h - c.t - c.b <= margin * 2 + 60) return fitView(items, w, h, Math.min(margin, 24), cap); // nothing left between them
+  const v = fitView(items, w - c.l - c.r, h - c.t - c.b, margin, cap);
+  return { ...v, x: v.x + c.l, y: v.y + c.t };
 }
 
 const one = (s: string) => s.replace(/\n/g, " / ");

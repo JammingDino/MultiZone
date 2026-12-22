@@ -49,7 +49,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
       }`}
     >
       {asleep ? (
-        <CloudOff size={15} className="shrink-0 text-[var(--color-danger)]" />
+        <CloudOff size={15} className="shrink-0 text-[var(--color-danger-ink)]" />
       ) : (
         <Loader2 size={15} className="shrink-0 animate-spin text-[var(--color-accent)]" />
       )}

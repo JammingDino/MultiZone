@@ -8,7 +8,8 @@ import { useApp } from "@/store/app";
 import { flowRows, type FlowHost } from "../chatCards";
 import { Adder, Asks, FlowBar, Gone } from "./bar";
 import { LinkLayer, flowKeys, follow, nodeEl, pressPort, openAdd, spotAt, stepKeys, useOpenFocus } from "./link";
-import { HEAD, NODE, into, landing, nameOf, needs, outOf, places, portsOf, spotAfter, spotKey, spotOf, stepOf, type Port, type Step, TOKEN } from "./model";
+import { isFar } from "@/lib/gridCards";
+import { HEAD, NODE, into, landing, nameOf, needs, outOf, outY, places, portsOf, spotAfter, spotKey, spotOf, stepOf, type Port, type Step, TOKEN } from "./model";
 import { Acts, Badges, Chip, Pills, StepEditor, asking, iconOf, plain, sayStep, toneOf, useStepDid, useZoneColour } from "./parts";
 import { eventLine } from "./run";
 import { FlowCtx, didsOf, makeFlow, useF, useFlow, useRun, type FlowApi, type FlowBoard } from "./store";
@@ -51,7 +52,7 @@ const Node = memo(function Node({ s, b, open, sel, first, land, held, press, rev
       {portsOf(s).map((p) => {
         const used = wired.includes(`|${p}|`), split = s.kind === "split", key = spotKey(spotAfter(f, s.id, p));
         return <button key={p} type="button" tabIndex={-1} className="fe-port" data-port={`${s.id} ${p}`} data-p={p || undefined} data-used={used || undefined} data-over={drop === key || undefined} {...(used ? {} : { "data-spot": key })}
-          style={{ right: 0, top: split ? NODE.py + (p === "yes" ? -18 : 18) : NODE.py }}
+          style={{ right: 0, top: outY(p) }}
           aria-label={`${split ? `${p === "yes" ? "Yes" : "No"}, ` : ""}from ${name}: press to add a step, drag to connect`} title="Press to add a step, drag to connect" onPointerDown={(e) => pressPort(F, e, s.id, p)}><i>{!used && <Plus size={13} strokeWidth={2.4} />}</i>{split && <span>{p === "yes" ? "Yes" : "No"}</span>}</button>;
       })}
     </div>
@@ -102,11 +103,14 @@ function Canvas({ host }: { host: FlowHost }) {
     return () => { delete el.dataset.grown; e.minWidth = e.minHeight = ""; };
   }, [open, drag, boxes, z, host.body]);
 
-  // After a zoom the steps are laid out for the new size two a frame, as the Grid's cards are.
+  // After a zoom the steps are laid out for the new size two a frame, as the Grid's cards are; from far out, where only a summary stood, all at once.
+  const wasFar = useRef(false);
   useLayoutEffect(() => {
-    const l = root.current!, lv = z < 0.2 ? "far" : z < 0.36 ? "0" : z < 0.8 ? "1" : "2", big = String(Math.max(1, 1 / z));
+    if (isFar(NODE.w, z)) { wasFar.current = true; return; }
+    const every = wasFar.current; wasFar.current = false;
+    const l = root.current!, lv = z < 0.8 ? "1" : "2", big = String(Math.max(1, 1 / z));
     const todo = [...l.querySelectorAll<HTMLElement>("[data-node]")].filter((e) => e.dataset.lv !== lv || e.style.getPropertyValue("--big") !== big); let raf = 0;
-    const next = () => { for (const e of todo.splice(-2)) { e.dataset.lv = lv; e.style.setProperty("--big", big); } if (todo.length) raf = requestAnimationFrame(next); else { l.dataset.lv = lv; l.style.setProperty("--iz", String(1 / z)); } };
+    const next = () => { for (const e of todo.splice(every ? 0 : -2)) { e.dataset.lv = lv; e.style.setProperty("--big", big); } if (todo.length) raf = requestAnimationFrame(next); else l.dataset.lv = lv; };
     next(); return () => cancelAnimationFrame(raf);
   }, [z, f.steps.length]);
 
@@ -153,7 +157,7 @@ function Canvas({ host }: { host: FlowHost }) {
   }, [F]);
 
   // ── Where the lines go ──
-  const portAt = (id: string, p: Port): [number, number] => { const b = boxes[id]!; return [b.x + b.w, b.y + NODE.py + (p === "yes" ? -18 : p === "no" ? 18 : 0)]; };
+  const portAt = (id: string, p: Port): [number, number] => { const b = boxes[id]!; return [b.x + b.w, b.y + outY(p)]; };
   const inAt = (id: string): [number, number] => { const b = boxes[id]!; return [b.x, b.y + NODE.py]; };
   const lines = f.lines.map((l) => { const a = portAt(l.from, l.port), b = inAt(l.to); return { l, a, b, d: path(a, b), k: lineTone(dids, l), key: `line ${l.id}` }; });
   const at = open ?? sel, reads = at ? [...new Set([...(stepOf(f, at)?.prompt ?? "").matchAll(TOKEN)].filter((m) => m[1]![0] === "@").map((m) => m[1]!.slice(1)))].filter((r) => boxes[r] && !into(f, at).some((l) => l.from === r)) : [];

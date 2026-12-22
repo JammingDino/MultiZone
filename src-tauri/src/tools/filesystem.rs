@@ -721,7 +721,7 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
 ///     "allowed_roots": ["C:\\Users\\me\\project"]
 ///   }
 /// }
-fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
+pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = zone_config
         .get("file_system")
         .and_then(|v| v.get("allowed_roots"))
@@ -736,13 +736,7 @@ fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf>
     // the zone's own `allowed_roots`, and written per turn rather than stored,
     // so a zone config that is exported or copied never carries one chat's
     // grants into another.
-    if let Some(arr) = zone_config
-        .get("file_system")
-        .and_then(|v| v.get("granted_roots"))
-        .and_then(|v| v.as_array())
-    {
-        roots.extend(arr.iter().filter_map(|v| v.as_str().map(PathBuf::from)));
-    }
+    roots.extend(crate::grants::handed(zone_config));
     if let Some(dir) = project_dir {
         if !dir.trim().is_empty() {
             roots.push(PathBuf::from(dir));
@@ -1533,7 +1527,7 @@ pub(crate) async fn read_for_test(args: &Value, zone_config: &Value, project_dir
 /// Resolve a path and check it against the allowed roots, returning the error
 /// JSON the tools return verbatim when it fails. Shared by every file tool so
 /// the scoping rules can't drift between them.
-fn checked_path(
+pub(crate) fn checked_path(
     path: &str,
     zone_config: &Value,
     project_dir: Option<&str>,
@@ -1553,6 +1547,14 @@ fn checked_path(
         Some(why) => Err(json!({ "error": why }).to_string()),
         None => Ok(p),
     }
+}
+
+/// The path a call to `tool` would act on, for `key_guard`; none when the tool will refuse it anyway.
+pub(crate) fn opens(tool: &str, path: &str, zone_config: &Value, project_dir: Option<&str>) -> Option<PathBuf> {
+    if tool == "present_file" {
+        return path_candidates(path, project_dir).into_iter().map(|c| c.path).find(|c| c.is_file());
+    }
+    checked_path(path, zone_config, project_dir).ok()
 }
 
 /// [`checked_path`] for a call that moves or deletes whatever is at the path, a whole folder included.
@@ -1804,7 +1806,7 @@ fn walk_files(root: &Path) -> Vec<PathBuf> {
 
 /// Search root: the caller's `path` when given, else the project directory, else
 /// the first allowed root. Always scope-checked.
-fn search_root(
+pub(crate) fn search_root(
     args: &Value,
     zone_config: &Value,
     project_dir: Option<&str>,
@@ -1942,8 +1944,11 @@ pub async fn search_file_text(
 
     let root_for_walk = root.clone();
     let root_for_scan = root.clone();
+    let guard = crate::key_guard::Guard::new(zone_config);
     let scan = tokio::task::spawn_blocking(move || {
         let files = walk_files(&root_for_walk);
+        let shut = guard.passes_over(&root_for_walk);
+        let mut passed_over = 0usize;
         let mut hits: Vec<Value> = Vec::new();
         let mut truncated = false;
         let mut files_searched = 0usize;
@@ -1967,6 +1972,10 @@ pub async fn search_file_text(
                 .map(|m| m.len() > MAX_SEARCHABLE_BYTES)
                 .unwrap_or(true);
             if too_big || held.has_file(&f) {
+                continue;
+            }
+            if shut(&f) {
+                passed_over += 1;
                 continue;
             }
             let bytes = match std::fs::read(&f) {
@@ -1999,24 +2008,27 @@ pub async fn search_file_text(
                 }
             }
         }
-        (hits, truncated, files_searched)
+        (hits, truncated, files_searched, passed_over)
     })
     .await;
 
-    let (hits, truncated, files_searched) = match scan {
+    let (hits, truncated, files_searched, passed_over) = match scan {
         Ok(v) => v,
         Err(e) => return Ok(json!({ "error": format!("search task failed: {e}") }).to_string()),
     };
 
-    Ok(json!({
+    let mut out = json!({
         "root": root.to_string_lossy(),
         "query": query,
         "files_searched": files_searched,
         "count": hits.len(),
         "truncated": truncated,
         "matches": hits,
-    })
-    .to_string())
+    });
+    if passed_over > 0 {
+        out["not_searched"] = json!(format!("{passed_over} files in places where keys or passwords are saved were passed over. To search one, give its path as `path`: the user is asked first"));
+    }
+    Ok(out.to_string())
 }
 
 // ─── Editing (0.14.0) ────────────────────────────────────────────────────────
@@ -3890,6 +3902,27 @@ mod tests {
             assert!(create_file(&json!({ "path": f, "content": "x" }), &zc, p, CHAT).await.unwrap().contains("\"ok\":true"), "{f}");
             assert!(delete_file(&json!({ "path": f }), &zc, p).await.unwrap().contains("\"ok\":true"), "{f}");
         }
+    }
+
+    /// A search of the whole home folder passes over the places with saved keys and says so; one that was allowed is searched.
+    #[tokio::test]
+    async fn a_search_from_above_passes_over_places_with_saved_keys() {
+        let home = crate::secret_places::test_home();
+        let dir = home.to_string_lossy().into_owned();
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::fs::symlink(home.join(".aws/credentials"), home.join("code/notes-link.txt"));
+        }
+        let look = |zc: Value, path: &'static str| { let dir = dir.clone(); async move { search_file_text(&json!({ "query": "sk-made-up|^fine", "path": path, "max_results": 500 }), &zc, Some(&dir)).await.unwrap() } };
+        for path in [".", "code"] {
+            let out = look(json!({}), path).await;
+            assert!(!out.contains("sk-made-up\"") && out.contains("app/.env") && out.contains("passed over"), "{path}: {out}");
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert!(v["matches"].as_array().unwrap().iter().all(|m| !m["text"].as_str().unwrap().contains("sk-made-up")), "{path}: {out}");
+        }
+        let out = look(json!({ crate::secret_places::ALLOW_KEY: ["~/.aws"] }), ".").await;
+        assert!(out.contains(".aws/credentials") && !out.contains("\".netrc\""), "{out}");
+        let _ = std::fs::remove_file(home.join("code/notes-link.txt"));
     }
 
     /// `new/../../x`: the folder `new` is made before the write, and then the `..`s would have led out.

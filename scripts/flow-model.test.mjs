@@ -2,7 +2,7 @@
 // is still missing, and where the steps lie. The engine's half is in src-tauri/src/triggers/path_tests.rs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connect, fromTrigger, full, givable, landing, missing, move, needs, newId, NODE, order, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
+import { connect, fromTrigger, full, givable, landing, missing, move, needs, newId, NODE, order, outY, places, put, runId, take, toInput } from "../src/components/Board/flow/model.ts";
 
 const base = { id: "t", name: "Mail", kind: "imap", config: { host: "h", username: "u" }, prompt: "Sum up {{body}}", zoneId: "z1", projectId: null, retries: 1, steps: [], enabled: true, carryOn: false, catchUp: false, maxPerHour: null, backoffSeconds: null, dailyCapUsd: null };
 const again = (t) => { const i = toInput(fromTrigger(t), t); return { ...t, ...i, zoneId: i.zoneId, steps: i.steps }; };
@@ -71,4 +71,13 @@ test("laid out: no two steps on each other, inside the frame it asks for, and wh
   const f = fromTrigger(two, { b: [900, 700] }), at = places(f), all = Object.values(at), [w, h] = needs(at);
   assert.deepEqual(at.b, [900, 700]); assert.equal(all.length, f.steps.length);
   for (let i = 0; i < all.length; i++) { assert.ok(all[i][0] + NODE.w <= w && all[i][1] + NODE.h <= h); for (let j = 0; j < i; j++) assert.ok(Math.abs(all[i][0] - all[j][0]) >= NODE.w || Math.abs(all[i][1] - all[j][1]) >= NODE.h); }
+});
+
+test("a split's Yes and No stay under its header, and apart, at every zoom that shows them close up", () => {
+  for (const z of [1, 0.9, 0.86, 0.8]) { // flow.css: words are 1/z big, the header 33 px and a label 14 px of that
+    const big = Math.max(1, 1 / z), half = (14 * big) / 2;
+    assert.ok(outY("yes") - half >= 33 * big, `Yes at ${z}`);
+    assert.ok(outY("no") - outY("yes") >= 2 * half, `No at ${z}`);
+  }
+  assert.ok(outY("no") < NODE.h - 14 && outY("") === NODE.py);
 });

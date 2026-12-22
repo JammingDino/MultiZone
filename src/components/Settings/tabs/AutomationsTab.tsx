@@ -12,6 +12,9 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
+import { focusBack } from "@/lib/keyboard";
+import { rawError } from "@/lib/errors";
+import { ProblemNote } from "../ProblemNote";
 import { BTN, DAYS, INPUT, SourceFields, hookUrl, blankConfig } from "../AutomationSource";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { ChangedNote, GoneNote, Field, SettingSelect, radioKeys } from "../controls";
@@ -113,6 +116,7 @@ export function AutomationsTab() {
       if (await look(now)) return;
       await api.upsertTrigger(toSave!);
       setDraft(null);
+      focusBack("[data-new-automation]");
     } catch (e) {
       reportError("Couldn't save the automation")(e);
     }
@@ -195,7 +199,7 @@ export function AutomationsTab() {
         </p>
         {!draft && (
           <div className="flex gap-2">
-            <button onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
+            <button data-new-automation="" onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
             <button onClick={replyPreset} className={BTN} title="New Gmail gets a draft reply for you to approve">Reply to emails</button>
           </div>
         )}
@@ -211,6 +215,7 @@ export function AutomationsTab() {
                   type="button"
                   role="radio"
                   aria-checked={draft.kind === k.id}
+                  autoFocus={!draft.id && draft.kind === k.id}
                   tabIndex={rovingTab(draft.kind === k.id, i, true)}
                   title={k.label}
                   disabled={!!draft.id && draft.kind !== k.id}
@@ -244,7 +249,7 @@ export function AutomationsTab() {
             </SettingSelect>
           </Field>
           {(!!draft.prompt || !draft.steps?.length) && <Field label="Prompt">
-            <textarea className={`${INPUT} min-h-[90px]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+            <textarea className={`${INPUT} min-h-[5.625rem]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
           </Field>}
           <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {kind.fields} {"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
 
@@ -297,7 +302,7 @@ export function AutomationsTab() {
           <GoneNote show={gone} also={newAlso(draft.kind)} />
           <div className="mt-3 flex gap-2">
             <button onClick={save} disabled={!draft.prompt.trim() && !draft.steps?.length} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
-            <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
+            <button onClick={() => { setDraft(null); focusBack("[data-new-automation]"); }} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
           </div>
         </section>
       )}
@@ -325,7 +330,7 @@ export function AutomationsTab() {
                     )}
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt || t.steps.map((s) => s.name || (s.type === "run" ? s.prompt : s.type === "split" ? "Yes or no?" : "Ask you")).join(", ")}</div>
                     {t.missing && <div className="mt-1 text-2xs text-amber-500">Not finished: {t.missing}</div>}
-                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger)]">{t.lastError}</div>}
+                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
                   <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
@@ -344,12 +349,12 @@ export function AutomationsTab() {
                     {history.runs.map((r) => (
                       <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                         <div className="flex items-start gap-2">
-                          <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
+                          <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
                           <span className="min-w-0 flex-1">
                             <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
                             {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
                             {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
-                            {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger)]"}`}>{r.error}</span>}
+                            {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
                           </span>
                           {(r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
                             <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={() => api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
@@ -362,7 +367,7 @@ export function AutomationsTab() {
                           {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
                             <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
                               <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `step ${i + 1}`}</span>
-                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "not this way" : st.status.replace("_", " ")}</span>
+                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "not this way" : st.status.replace("_", " ")}</span>
                               <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
                                 {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
                                 {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
@@ -417,14 +422,14 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
             <button className={`${ICON} ml-auto`} title="Remove this step" onClick={() => onChange(steps.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
           </div>
           {s.type === "split" ? null : s.type === "approval" ? (
-            <textarea className={`${INPUT} min-h-[50px]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
+            <textarea className={`${INPUT} min-h-[3.125rem]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
           ) : (
             <>
               <SettingSelect value={s.zoneId ?? ""} onChange={(v) => patch(i, { zoneId: v || null })}>
                 <option value="">— the same zone —</option>
                 {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
               </SettingSelect>
-              <textarea className={`${INPUT} mt-1 min-h-[50px]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
+              <textarea className={`${INPUT} mt-1 min-h-[3.125rem]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
               {s.ask != null && <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Asks you first: "{s.ask}"</p>}
               <label className="mt-1 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
                 Retries for this step (empty: the automation's)
@@ -498,12 +503,12 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
       </details>
       <div className="mb-1 flex items-center justify-between gap-2">
         <span className="text-xs text-[var(--color-text-muted)]">Your Google client (the JSON file, or its client ID)</span>
-        <label className="cursor-pointer rounded text-xs text-[var(--color-accent)] hover:underline focus-within:underline coarse:py-2.5">
+        <label className="mz-focus-wrap cursor-pointer rounded text-xs text-[var(--color-accent)] hover:underline focus-within:underline coarse:py-2.5">
           Choose file
           <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} />
         </label>
       </div>
-      <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
+      <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[3.75rem] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
         onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
       </>}
       <label className="flex items-start gap-2 text-xs">
@@ -529,7 +534,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
             }}>
             {status?.signingIn ? "Waiting for the browser…" : status?.needsReconnect ? "Reconnect Google" : "Connect Google"}
           </button>
-          {status?.error && <span className="text-xs text-[var(--color-danger)]">{status.error}</span>}
+          {status?.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
         </div>
       )}
     </section>
@@ -555,7 +560,7 @@ function ShowOnBoard({ id }: { id: string }) {
   return (
     <>
       <button ref={btn} title="Show on a board" aria-label="Show on a board" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={ICON}><LayoutDashboard size={14} /></button>
-      <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className="min-w-[220px] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
+      <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className="min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
         <div role="menu" aria-label="Show on a board">
           <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its steps as nodes, lit while it runs</p>
           {boards.filter((b) => !b.joined).slice(0, 10).map((b) => (

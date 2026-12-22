@@ -61,7 +61,7 @@ export function ZonePick({ toolIds, provider }: { toolIds?: string[]; provider?:
                 aria-checked={s === "all" ? true : s === "some" ? "mixed" : false}
                 disabled={busy}
                 onClick={() => void give([z], s !== "all")}
-                className={`flex min-h-10 min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors ${
+                className={`flex min-h-10 min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[0.8125rem] transition-colors ${
                   s === "none" ? "border-[var(--color-border)] hover:border-[var(--color-accent)]" : "border-[var(--color-accent)] bg-[var(--color-accent)]/10"
                 }`}
               >
