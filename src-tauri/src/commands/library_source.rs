@@ -218,7 +218,10 @@ fn changed_part(old: &str, new: &str) -> (String, String) {
     let start = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
     let most = o.len().min(n.len()) - start;
     let end = o.iter().rev().zip(n.iter().rev()).take(most).take_while(|(a, b)| a == b).count();
-    let (from, to) = (if start > 40 { start - 30 } else { 0 }, if end > 40 { end - 30 } else { 0 });
+    // From a whole word on, where there is one near.
+    let near = |same: &[char]| same.iter().position(|c| c.is_whitespace()).map_or(0, |i| i + 1);
+    let from = if start > 40 { start - 30 + near(&o[start - 30..start]) } else { 0 };
+    let to = if end > 40 { end - 30 + near(&o[o.len() - end..].iter().take(30).rev().copied().collect::<Vec<_>>()) } else { 0 };
     let cut = |t: &[char]| {
         let part = &t[from..t.len() - to];
         let mut s = short(&part.iter().take(600).collect::<String>(), 600);
@@ -275,17 +278,27 @@ fn key_diffs(before: &str, o: &Value, n: &Value, skip: &[&str], out: &mut Vec<St
 fn describe_automation(old: &Value, new: &Value, pack: &Value) -> Vec<String> {
     let (o, n) = (Value::Object(norm("automation", old)), Value::Object(norm("automation", new)));
     let mut out = Vec::new();
+    let list = |v: &Value| v["steps"].as_array().cloned().unwrap_or_default();
+    let (os, ns) = (list(&o), list(&n));
+    let named = |s: &Value| Some(str_of(s, "name")).filter(|t| !t.trim().is_empty()).map(|t| format!(" “{}”", short(t, 80))).unwrap_or_default();
+    // First what it no longer waits for: that is what makes it do more by itself.
+    for (i, w) in os.iter().enumerate() {
+        let now = ns.iter().find(|s| s["id"] == w["id"]);
+        if w["type"] == "approval" && now.is_none_or(|s| s["type"] != "approval") {
+            out.push(format!("It no longer stops to ask you {}", changed_part("", str_of(w, "message")).1));
+        } else if !w["ask"].is_null() && now.is_some_and(|s| s["ask"].is_null()) {
+            out.push(format!("Step {}{} no longer asks you before it runs", i + 2, named(w)));
+        }
+    }
     key_diffs("", &o, &n, &["kind", "config", "steps"], &mut out);
     key_diffs("What sets it off: ", &o["config"], &n["config"], &[], &mut out);
     let empty = vec![];
-    let list = |v: &'_ Value| v["steps"].as_array().cloned().unwrap_or_default();
-    let (os, ns) = (list(&o), list(&n));
     let raw = new["steps"].as_array().unwrap_or(&empty);
     let zones = items_of(pack, "zones");
-    let named = |s: &Value| Some(str_of(s, "name")).filter(|t| !t.trim().is_empty()).map(|t| format!(" “{}”", short(t, 80))).unwrap_or_default();
     for (i, s) in ns.iter().enumerate() {
         let at = i + 2;
-        let Some(was) = os.iter().find(|w| w["id"] == s["id"]) else {
+        let next = |s: &Value, n: usize| s["after"] == json!([{ "step": n - 1 }]); // simply after the one before it
+        let Some((w, was)) = os.iter().enumerate().find(|(_, w)| w["id"] == s["id"]) else {
             let zone = raw.iter().filter(|r| r.is_object()).nth(i).and_then(|r| zones.get(str_of(r, "zoneId"))).map(|z| format!(" in the zone “{}”", short(&name_of(z), 80))).unwrap_or_default();
             let does = match str_of(s, "type") {
                 "approval" => format!("stops and asks you {}", changed_part("", str_of(s, "message")).1),
@@ -295,23 +308,17 @@ fn describe_automation(old: &Value, new: &Value, pack: &Value) -> Vec<String> {
             out.push(format!("New step {at}{}: {does}", named(s)));
             let told = |k: &str| match k {
                 "if" => s["type"] == "split",
-                "after" => s["after"] == json!([{ "step": at - 1 }]),
+                "after" => next(s, at),
                 _ => s[k].is_null(),
             };
             out.extend(["after", "if", "ask", "retries"].iter().filter(|k| !told(k) && !s[**k].is_null()).map(|k| format!("New step {at}: {}: {}", words(k), said(&s[*k]))));
             continue;
         };
-        if !was["ask"].is_null() && s["ask"].is_null() {
-            out.push(format!("Step {at}{} no longer asks you before it runs", named(s)));
-        }
-        let skip: &[&str] = if s["ask"].is_null() { &["id", "ask"] } else { &["id"] };
-        key_diffs(&format!("Step {at}{}: ", named(s)), was, s, skip, &mut out);
+        let skip = [Some("id"), s["ask"].is_null().then_some("ask"), (next(was, w + 2) && next(s, at)).then_some("after")];
+        key_diffs(&format!("Step {at}{}: ", named(s)), was, s, &skip.into_iter().flatten().collect::<Vec<_>>(), &mut out);
     }
-    for (i, w) in os.iter().enumerate().filter(|(_, w)| !ns.iter().any(|s| s["id"] == w["id"])) {
-        out.push(match str_of(w, "type") {
-            "approval" => format!("It no longer stops to ask you {}", changed_part("", str_of(w, "message")).1),
-            t => format!("Step {}{} is gone: {}", i + 2, named(w), if t == "split" { said(&w["if"]) } else { changed_part("", str_of(w, "prompt")).1 }),
-        });
+    for (i, w) in os.iter().enumerate().filter(|(_, w)| w["type"] != "approval" && !ns.iter().any(|s| s["id"] == w["id"])) {
+        out.push(format!("Step {}{} is gone: {}", i + 2, named(w), if w["type"] == "split" { said(&w["if"]) } else { changed_part("", str_of(w, "prompt")).1 }));
     }
     out
 }
@@ -326,7 +333,7 @@ fn describe_board(old: &Value, new: &Value) -> Vec<String> {
     let (gone, came) = left.values().fold((0, 0), |(g, c), n| (g + (*n).max(0), c + (-*n).max(0)));
     let mut out = Vec::new();
     if gone + came > 0 {
-        out.push(format!("{} items instead of {}: {came} new or changed, {gone} taken away or changed", now.len(), was.len()));
+        out.push(format!("{} items instead of {}: {came} new, {gone} of the old ones gone", now.len(), was.len()));
     } else if was != now {
         out.push("What lies on top of what changed".into());
     }
@@ -960,7 +967,7 @@ async fn put_board(db: &SqlitePool, id: &str, item: &Value, here: &str, version:
     if item_fp("board", &now) != here {
         return Err(changed_since());
     }
-    super::boards::save_version(db, id, &format!("Before the pack's update to {version}")).await?;
+    super::boards::save_version(db, id, &format!("Before update {version}")).await?;
     let mut body = Value::Object(norm("board", item));
     // All kinds that are on it: what the new version leaves out goes, it isn't something this app doesn't know.
     body["knows"] = now["items"].as_array().into_iter().flatten().filter_map(|i| i["t"].as_str()).collect::<HashSet<_>>().into_iter().collect();
@@ -1291,7 +1298,6 @@ mod tests {
         let db = db().await;
         let v1 = whole(&["one", "two"], auto("p", json!([])));
         let (rec, b, _) = put_in(&db, &v1, false).await;
-        // A chat card is a kind of item an older app wouldn't know: what the pack drops goes all the same.
         assert!(compare(&db, &rec, &v1).await.unwrap().is_empty(), "nothing new, nothing to say");
         sqlx::query("UPDATE boards SET title = 'My plan' WHERE id = ?1").bind(&b).execute(&db).await.unwrap();
 
@@ -1299,12 +1305,12 @@ mod tests {
         let d = compare(&db, &rec, &v2).await.unwrap();
         let bd = of(&d, "board");
         assert_eq!((d.len(), bd.edited, bd.unsure, &bd.name[..], what_to_do(bd, &HashMap::new())), (1, false, false, "My plan", Do::Replace));
-        assert_eq!(bd.lines, ["2 items instead of 2: 1 new or changed, 1 taken away or changed", "The board as it is now is kept in its History."]);
+        assert_eq!(bd.lines, ["2 items instead of 2: 1 new, 1 of the old ones gone", "The board as it is now is kept in its History."]);
         put_board(&db, &b, &v2["boards"][0], &bd.here, "1.1").await.unwrap();
         assert_eq!(notes_on(&db, &b).await, ["one", "three"]);
         assert_eq!(super::super::boards::get(&db, &b).await.unwrap().title, "My plan");
         let kept = super::super::boards::list_versions(&db, &b).await.unwrap();
-        assert_eq!(kept[0]["label"], "Before the pack's update to 1.1");
+        assert_eq!(kept[0]["label"], "Before update 1.1");
         super::super::boards::restore_version(&db, &b, str_of(&kept[0], "id")).await.unwrap();
         assert_eq!(notes_on(&db, &b).await, ["one", "two"]);
     }
@@ -1434,9 +1440,10 @@ mod tests {
         let v2 = whole(&["one"], next);
         let d = compare(&db, &rec, &v2).await.unwrap();
         let ad = of(&d, "automation");
+        let said = ad.lines.join("\n");
+        assert!(!said.contains("Comes after"), "still one line: {said}");
         assert!(refuse_running(&d, &HashMap::new()).is_err(), "not for an agent while it is on");
         assert!(ad.on && !ad.edited, "none of that is a change to what the pack brought: {ad:?}");
-        let said = ad.lines.join("\n");
         for want in ["It no longer stops to ask you “Send it?”", "New step 3: runs in the zone “Sender” “tell”", "What sets it off: Globs changed: “*” → “*.pdf”", "stays on", "“p” → “p, and more”"] {
             assert!(said.replace("Globs changed: * → *.pdf", "Globs changed: “*” → “*.pdf”").contains(want), "{want} in\n{said}");
         }
