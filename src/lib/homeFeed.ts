@@ -153,7 +153,19 @@ export function relTime(at: number, now: number): string {
   if (days === 0) return `${Math.round(min / 60)} h`;
   if (days === 1) return "Yesterday";
   if (days < 7) return d.toLocaleDateString(undefined, { weekday: "short" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() !== n.getFullYear() && { year: "numeric" }) });
+}
+
+/** The heading a time falls under in a long list: Today, Yesterday, This week, Last week, then its month. */
+export function timeGroup(at: number, now: number): string {
+  const d = new Date(at), n = new Date(now);
+  const days = Math.round((new Date(n.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const sinceMonday = (n.getDay() + 6) % 7;
+  if (days <= sinceMonday) return "This week";
+  if (days <= sinceMonday + 7) return "Last week";
+  return d.toLocaleDateString(undefined, { month: "long", ...(d.getFullYear() !== n.getFullYear() && { year: "numeric" }) });
 }
 
 export interface DayEvent {

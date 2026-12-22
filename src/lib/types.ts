@@ -2583,7 +2583,10 @@ export interface BrainHit {
   title: string;
   ref: string | null;
   at: number;
+  /** A line or two in plain words, from where it matches best. */
   text: string;
+  /** The words that matched, for highlighting. */
+  marks?: string[];
   projectId: string | null;
   path: string | null;
 }

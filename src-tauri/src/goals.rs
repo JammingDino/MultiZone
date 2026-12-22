@@ -52,6 +52,9 @@ pub const FINISH_TOOL: &str = "goal_finish";
 /// A general goal's lead judges the finish line this many times before it stops to ask the user.
 const MAX_FINISH_CHECKS: i64 = 3;
 
+/// Between the lead's instructions and the user's own words for the goal.
+pub(crate) const GOAL_MARK: &str = "\n\nThe goal:\n";
+
 const PLAN_PROMPT: &str = "You lead the goal below. Look at the project in your folder as much as you need, then call \
 goal_plan once with 2 to 8 items. Each item is one piece of work a worker can finish and commit on its own git branch: \
 a short `step` title and a `detail` the worker can follow without you. Don't edit files yourself; workers do the work, \
@@ -1257,7 +1260,7 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     let parts = vec![
         InputPart::HiddenText { text: note },
         // The goal last: what the lead acts on (and where a mock's script= rides).
-        InputPart::Text { text: format!("{prompt}\n\nThe goal:\n{}", goal.description) },
+        InputPart::Text { text: format!("{prompt}{GOAL_MARK}{}", goal.description) },
     ];
     let start = now_ts();
     run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;

@@ -564,6 +564,23 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    /// Made with nothing said about catching up, which is now on: what is already in the folder is still not news.
+    #[tokio::test]
+    async fn a_new_folder_automation_runs_on_nothing_already_there() {
+        let (db, dir) = (db().await, tempfile::tempdir().unwrap());
+        for i in 0..40 {
+            std::fs::write(dir.path().join(format!("old{i}.txt")), "x").unwrap();
+        }
+        let input = crate::triggers::TriggerInput { kind: "folder".into(), prompt: "p".into(), config: Some(json!({ "path": dir.path() })), ..Default::default() };
+        let t = crate::triggers::upsert(&db, input).await.unwrap();
+        let row = crate::triggers::get_row(&db, &t.id).await.unwrap().unwrap();
+        let w = Watch::new(&t.config.to_string(), row.catch_up).unwrap();
+        assert_eq!(w.most, 5);
+        assert!(!recall(&db, &t.id, &w).await.unwrap(), "a new one has no list yet");
+        list_anew(&db, &t.id, &w.scope, w.start_list()).await.unwrap();
+        assert!(w.differs().0.is_empty());
+    }
+
     /// Close the app on a folder, change it, and start again: every file counts once, the newest first.
     #[tokio::test]
     async fn what_came_while_closed_counts_once() {
