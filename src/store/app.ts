@@ -1634,6 +1634,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ pendingJump: null });
   },
   async setActiveChat(id, where = get().appSettings.chatClickOpens === "replace" ? "here" : "tab") {
+    if (id && get().chatsLoaded && !get().chats.some((c) => c.id === id)) { // new, or an old link: a goal's or a run's chat deleted since
+      const read = await get().refreshChats().then(() => true, () => false);
+      if (read && !get().chats.some((c) => c.id === id)) return reportError("Couldn't open it")("This chat was deleted.");
+    }
     const timed = !id ? "Open the new-chat screen" : get().messagesByChat[id] ? "Open a chat again" : "Open a chat";
     speed.begin(timed);
     batchUpdates(() => {
