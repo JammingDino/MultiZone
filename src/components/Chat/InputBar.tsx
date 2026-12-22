@@ -4,7 +4,7 @@ import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Mini
 import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
-import { draftOf, keepDraft, watchDraft } from "@/lib/drafts";
+import { draftOf, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
 import { lockRoot } from "@/lib/chatLock";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
@@ -523,6 +523,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       // putting it back in the box would send it twice. Retry on the card resumes.
       if (down?.kind === "model") return;
       setText((cur) => (cur.trim() ? cur : savedText));
+      if (!lockRoot(useApp.getState().chats, chatId)) returnDraft(chatId, savedText); // the box may be gone by now
       tray.setPending((cur) => (cur.length ? cur : savedPending));
     }
   }

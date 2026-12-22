@@ -409,7 +409,7 @@ export class ChatCards {
     wear(useApp.getState().theme);
     this.unsub.push(useApp.subscribe((s, p) => { if (s.theme === p.theme) return; wear(s.theme); if (lookOf(s.theme.gridCards) !== lookOf(p.theme.gridCards)) this.relook(); }));
     this.unsub.push(useApp.subscribe((s, p) => {
-      if (s.streamingByChat !== p.streamingByChat || s.pendingApprovalByChat !== p.pendingApprovalByChat || s.questionsByChat !== p.questionsByChat || s.chats !== p.chats) this.changed();
+      if (s.streamingByChat !== p.streamingByChat || s.pendingApprovalByChat !== p.pendingApprovalByChat || s.questionsByChat !== p.questionsByChat || s.chats !== p.chats || s.zones !== p.zones) this.changed();
       if (s.activeChatId !== p.activeChatId && s.activeChatId && this.has(s.activeChatId)) { markSeen(s.activeChatId); this.changed(); }
     }));
     this.unsub.push(useChatLocks.subscribe(() => this.changed()));
@@ -890,7 +890,7 @@ export class ChatCards {
     const s = useApp.getState(), chat = c.it.chat;
     const sub = c.it.sub, k = sub ? `${sub.status ?? "lead"}/${sub.attempts ?? 0}/${(sub.spent ?? 0).toFixed(2)}/${sub.title ?? ""}` : "";
     const lanes = c.lv === 2 ? Object.values(s.perspectiveStreamsByChat[chat] ?? {}) : [], live = c.lv === 2 ? [st, ...lanes].map((x) => (x ? `${x.content.length}/${x.reasoning.length}/${x.phase}/${x.runningTool ?? ""}/${x.pendingTools.reduce((n, t) => n + 1 + t.args.length, 0)}` : "")).join() + `/${s.messagesByChat[chat]?.length ?? 0}` : "";
-    return `${k}|${c.state}|${c.lv}|${row?.title ?? ""}|${row?.updatedAt ?? 0}|${row?.zoneId ?? ""}|${c.lv > 0 && st ? st.content.length + "/" + (st.runningTool ?? "") : ""}|${live}|${s.pendingApprovalByChat[chat]?.length ?? 0}/${staged.get(chat)?.n ?? 0}|${s.questionsByChat[chat]?.[0]?.id ?? ""}`;
+    return `${k}|${c.state}|${c.lv}|${row?.title ?? ""}|${row?.updatedAt ?? 0}|${row?.zoneId ?? ""}|${zoneById(s, row?.zoneId)?.accentColor ?? ""}|${c.lv > 0 && st ? st.content.length + "/" + (st.runningTool ?? "") : ""}|${live}|${s.pendingApprovalByChat[chat]?.length ?? 0}/${staged.get(chat)?.n ?? 0}|${s.questionsByChat[chat]?.[0]?.id ?? ""}`;
   }
 
   /** Puts the card's words in (`now`: all of it in this frame, not in slices): its name and state, and as its width allows, what it is doing and the end of the chat. */

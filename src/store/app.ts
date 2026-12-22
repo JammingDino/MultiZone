@@ -9,6 +9,7 @@ import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, lockRoot, useChatLocks } from "@/lib/chatLock";
 import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
+import { setUi } from "@/lib/uiState";
 import { whenAway } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
@@ -3001,13 +3002,17 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
   openProjectsPanel: (projectId?: string) => set({ projectsPanelOpen: true, projectsPanelInitId: projectId ?? null }),
   closeProjectsPanel: () => set({ projectsPanelOpen: false, projectsPanelInitId: null }),
-  triggerNewChat: (projectId, opts) => set((s) => ({
-    newChatProjectId: projectId ?? null,
-    newChatZoneId: opts?.zoneId ?? null,
-    ...(opts?.draft !== undefined ? { homeScreenDraft: opts.draft } : {}),
-    homeScreenAttachments: opts?.attachments ?? [],
-    newChatTimestamp: s.newChatTimestamp + 1,
-  })),
+  triggerNewChat: (projectId, opts) => {
+    // A zone or a prompt is for a chat, whatever the home screen started last.
+    if (opts?.zoneId || opts?.draft?.trim()) { set({ researchArmed: false }); setUi("home.start", "chat"); }
+    set((s) => ({
+      newChatProjectId: projectId ?? null,
+      newChatZoneId: opts?.zoneId ?? null,
+      ...(opts?.draft !== undefined ? { homeScreenDraft: opts.draft } : {}),
+      homeScreenAttachments: opts?.attachments ?? [],
+      newChatTimestamp: s.newChatTimestamp + 1,
+    }));
+  },
   setHomeScreenDraft: (text) => { keepDraft("home", text); set({ homeScreenDraft: text }); },
   setHomeScreenAttachments: (attachments) => set({ homeScreenAttachments: attachments }),
 

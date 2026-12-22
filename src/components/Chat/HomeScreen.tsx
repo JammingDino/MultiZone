@@ -661,7 +661,7 @@ export function HomeScreen() {
         }
       }
       if (currentSide) {
-        await api.setChatModels(chat.id, currentSide);
+        await api.setChatModels(chat.id, currentSide).catch(async (e) => { await api.deleteChat(chat.id).catch(console.error); throw e; }); // no empty chat left behind
         await refreshZones(); // the answers are named by these
       } else if (currentMode.type === "smart") {
         await setChatSmart(chat.id, true);
@@ -713,7 +713,7 @@ export function HomeScreen() {
       parts.push(...(await skillParts(commandsIn(currentText, skillNames), chat.id)));
       api.sendMessage(chat.id, parts).catch((e) => {
         console.error("first message failed:", e);
-        if (sentText.trim()) setComposerDraft(sentText, "append");
+        if (sentText.trim()) setComposerDraft(sentText, "append", chat.id);
       });
     } catch (e) {
       reportError("Couldn't start the chat")(e);

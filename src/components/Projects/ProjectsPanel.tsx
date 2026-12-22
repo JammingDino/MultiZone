@@ -170,6 +170,8 @@ function ProjectsTab({
     return own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${relTime(Math.max(...own.map((c) => c.updatedAt)), Date.now())}` : "No chats yet";
   };
   // A wide pane opens on the first project rather than an empty "pick one"; the phone keeps the list first.
+  // Picked for real: the list is by name, so renaming it would put another first, and the typing in that one.
+  useEffect(() => { if (!narrow && !isNew && !selectedId && projects[0]) setSelectedId(projects[0].id); }, [narrow, isNew, selectedId, projects]);
   const shownId = selectedId ?? (narrow || isNew ? null : projects[0]?.id ?? null);
   const selected = projects.find((p) => p.id === shownId) ?? null;
   const showForm = isNew || shownId !== null;
