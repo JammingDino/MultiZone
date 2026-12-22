@@ -30,6 +30,7 @@ A guest gives a name, picks an icon, and is in. They see the whole chat so far, 
 - **Remove a guest** (✕ beside their name): their page says sharing has stopped, their token stops working, and the code changes, so their link no longer lets anyone in. Send the new link to anyone else who still needs to join.
 - **New link**: a new code; people already in stay in.
 - **Stop sharing**: everyone is out at once and the link is dead.
+- **Agents can't share.** Starting a share, making one public, keeping its link working for longer, raising its cap or letting a view-only guest draw is yours to do; an agent that tries is told to ask you. It may stop a share or narrow one.
 - Locking a chat (or trying to share a locked one) shuts guests out: a guest would read it without the password.
 
 ## How it is kept apart

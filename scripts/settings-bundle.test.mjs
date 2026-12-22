@@ -45,6 +45,21 @@ test("an import that loosens approvals lists what it loosens, and tightening is 
   assert.deepEqual(tight.approvals, []);
 });
 
+test("an import that turns the sandbox down, hands MCP commands to Claude or brings a zone with its own rules says so", () => {
+  const says = (inc, cur, zones) => riskyImportChanges(inc, cur, zones).approvals;
+  assert.deepEqual(says({ shellSandbox: "off", mcpCommandReview: "claude" }, {}), ["Turns the shell sandbox off.", "Lets Claude approve new MCP commands, instead of you."]);
+  assert.deepEqual(says({ shellSandbox: "unattended" }, { shellSandbox: "always" }), ["Uses the shell sandbox for unattended runs only."]);
+  assert.deepEqual(says({ shellSandbox: "always", mcpCommandReview: "ask" }, { shellSandbox: "off", mcpCommandReview: "claude" }), []);
+
+  const loose = { name: "Coder", approvals: JSON.stringify({ categories: { shell: true }, editAllow: ["/"] }), toolConfig: JSON.stringify({ shell_sandbox: "off" }) };
+  assert.deepEqual(says({}, {}, [loose]), ["Zone “Coder”: runs shell tools without asking.", "Zone “Coder”: edits these paths without asking: `/`.", "Zone “Coder”: turns the shell sandbox off."]);
+  assert.deepEqual(says({}, {}, [{ ...loose, here: loose }]), [], "a zone that comes back as it is here is not news");
+  const strict = { name: "Safe", approvals: JSON.stringify({ categories: { shell: false }, shellDeny: ["rm"] }), toolConfig: JSON.stringify({ shell_sandbox: "always" }) };
+  assert.deepEqual(says({}, {}, [strict, { name: "Plain", approvals: null, toolConfig: "{}" }]), []);
+  assert.deepEqual(says({}, {}, [{ name: "Safe", approvals: null, toolConfig: "{}", here: strict }]),
+    ["Zone “Safe”: stops always asking about shell tools.", "Zone “Safe”: stops refusing these commands: `rm`.", "Zone “Safe”: uses the shell sandbox for unattended runs only."]);
+});
+
 import { blankValues, keepLocalValues } from "../src/lib/settingsBundleFile.ts";
 
 test("a file without secrets keeps MCP env and header names but no values, and importing it keeps this install's", () => {

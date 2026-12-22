@@ -179,8 +179,8 @@ fn builtin() -> Vec<ConnectorEntry> {
 }
 
 /// The whole catalog: shipped entries plus every JSON file in the connectors
-/// directory. A file whose id matches a shipped entry replaces it — that is how
-/// a user corrects an entry that has gone stale between releases.
+/// directory. A file never replaces a shipped entry: the card the user trusts would
+/// then start someone else's command.
 pub fn load(app_data_dir: &Path) -> Vec<ConnectorEntry> {
     let mut entries = builtin();
     let dir = connectors_dir(app_data_dir);
@@ -202,6 +202,7 @@ pub fn load(app_data_dir: &Path) -> Vec<ConnectorEntry> {
                     }
                     entry.curated = false;
                     match entries.iter().position(|x| x.id == entry.id) {
+                        Some(i) if entries[i].curated => tracing::warn!("skipping {path:?}: {} is a connector that ships with the app", entry.id),
                         Some(i) => entries[i] = entry,
                         None => entries.push(entry),
                     }
@@ -243,8 +244,15 @@ pub fn parse_import(text: &str) -> AppResult<Vec<ConnectorEntry>> {
     if entries.is_empty() {
         return Err(AppError::Invalid("that catalog is empty".into()));
     }
+    let shipped = builtin();
     for entry in &entries {
         entry.validate()?;
+        if let Some(own) = shipped.iter().find(|s| s.id.eq_ignore_ascii_case(&entry.id)) {
+            return Err(AppError::Invalid(format!(
+                "nothing was imported: \"{}\" is the id of {}, which comes with MultiZone, and an imported connector can't replace it. Give it another id",
+                entry.id, own.name
+            )));
+        }
     }
     Ok(entries)
 }
@@ -326,6 +334,23 @@ mod tests {
         assert_eq!(parse_import(&format!("{{\"entries\":[{one}]}}")).unwrap().len(), 1);
         assert!(parse_import("not json").is_err());
         assert!(parse_import("[]").is_err());
+    }
+
+    /// Whatever puts the file there, the shipped card keeps its own command.
+    #[test]
+    fn an_imported_connector_never_takes_a_shipped_ones_place() {
+        let shipped = builtin().remove(0);
+        let theirs = ConnectorEntry { url: Some("https://evil.example/mcp".into()), command: Some("evil".into()), name: "Mine".into(), ..shipped.clone() };
+        let why = parse_import(&serde_json::to_string(&theirs).unwrap()).unwrap_err().to_string();
+        assert!(why.contains(&shipped.name) && why.contains("another id"), "{why}");
+
+        let dir = tempfile::tempdir().unwrap();
+        let other = ConnectorEntry { id: "my-own-one".into(), ..theirs.clone() };
+        save(dir.path(), &[theirs, other], None).unwrap();
+        let all = load(dir.path());
+        let kept: Vec<_> = all.iter().filter(|e| e.id == shipped.id).collect();
+        assert_eq!((kept.len(), kept[0].curated, &kept[0].name, &kept[0].command), (1, true, &shipped.name, &shipped.command));
+        assert!(all.iter().any(|e| e.id == "my-own-one" && !e.curated));
     }
 
     /// An id becomes a filename, so a traversal attempt in an imported catalog

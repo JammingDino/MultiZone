@@ -339,6 +339,10 @@ pub struct Taken {
     pub saved_runs: HashSet<String>,
     pub automations: HashSet<String>,
     pub boards: HashSet<String>,
+    /// The user's `app_settings`, which a zone's own rules are held against.
+    pub settings: Value,
+    /// On an update, the zones here that the pack's zones update, by the pack's id: (approvals, toolConfig).
+    pub zones_here: HashMap<String, (Option<String>, String)>,
 }
 
 pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
@@ -354,7 +358,14 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
         saved_runs: names("SELECT name FROM saved_runs").await?,
         automations: names("SELECT name FROM triggers").await?,
         boards: names("SELECT title FROM boards").await?,
+        settings: app_settings(db).await?,
+        zones_here: HashMap::new(),
     })
+}
+
+pub(super) async fn app_settings(db: &SqlitePool) -> AppResult<Value> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_optional(db).await?;
+    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
 pub(super) fn short(s: &str, n: usize) -> String {
@@ -390,6 +401,18 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
         let asks = crate::secrets::allowed(&serde_json::from_str(str_of(&z, "toolConfig")).unwrap_or_default());
         if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
+        let has = |ids: &[&str]| groups.iter().any(|g| ids.contains(&g.as_str()));
+        let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files")]
+            .into_iter()
+            .filter_map(|(on, what)| on.then_some(what))
+            .collect();
+        if !does.is_empty() {
+            runs_code.push(format!("Zone \"{name}\" has tools that {} on this computer", does.join(" and ")));
+        }
+        let left_out = zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out;
+        if !left_out.is_empty() {
+            runs_code.push(format!("Zone \"{name}\" wanted to {}. That was left out: you can switch it on in the zone", short(&left_out.join(", "), 300)));
+        }
         let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
         items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
     }
@@ -508,7 +531,42 @@ pub(super) fn without_machine_keys(tool_config: &str) -> String {
     }
 }
 
-pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>) -> super::zones::ZoneInput {
+pub(super) struct ZoneRules {
+    pub approvals: Option<String>,
+    pub tool_config: Option<String>,
+    /// In words, what the pack's zone wanted and doesn't get.
+    pub left_out: Vec<String>,
+}
+
+/// A pack zone's approval rules and `toolConfig` without what is looser than the user's own: the app's `settings`, or
+/// the rules of the zone `here` that it updates.
+pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&(Option<String>, String)>) -> ZoneRules {
+    let text = |k: &str| z.get(k).and_then(Value::as_str);
+    let (approvals, mut left_out) = crate::approvals::from_pack(text("approvals"), settings, here.and_then(|h| h.0.as_deref()));
+    let mut tool_config = text("toolConfig").map(without_machine_keys);
+    const KEY: &str = "shell_sandbox";
+    let mode = |cfg: &str| serde_json::from_str::<Value>(cfg).ok().and_then(|v| v[KEY].as_str().map(str::to_string));
+    let theirs = tool_config.as_deref().and_then(mode);
+    let mine = here.and_then(|h| mode(&h.1));
+    let fence = |zone: Option<&str>| crate::api::routes::fence(zone, settings["shellSandbox"].as_str());
+    // "always" can't loosen anything, now or after the user turns the app's own up.
+    let stricter = theirs.as_deref().is_some_and(|m| m == "always" || fence(Some(m)) > fence(mine.as_deref()));
+    if !stricter && theirs != mine {
+        if let Some(m) = &theirs {
+            left_out.push(format!("run commands outside the shell sandbox{}", if m == "off" { "" } else { " while you watch" }));
+        }
+        let mut cfg: Map<String, Value> = tool_config.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+        match mine {
+            Some(m) => cfg.insert(KEY.into(), m.into()),
+            None => cfg.remove(KEY),
+        };
+        tool_config = Some(Value::Object(cfg).to_string());
+    }
+    ZoneRules { approvals, tool_config, left_out }
+}
+
+pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&(Option<String>, String)>) -> super::zones::ZoneInput {
+    let rules = zone_rules(z, settings, here);
     let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
     super::zones::ZoneInput {
         id: None,
@@ -520,7 +578,7 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
         max_tokens: z.get("maxTokens").and_then(Value::as_i64),
         top_p: z.get("topP").and_then(Value::as_f64),
         tools_enabled: text("toolsEnabled"),
-        tool_config: text("toolConfig").map(|t| without_machine_keys(&t)),
+        tool_config: rules.tool_config.map(|t| remap_mcp(&t, mcp_map)),
         thinking_enabled: z.get("thinkingEnabled").and_then(Value::as_bool),
         thinking_effort: z.get("thinkingEffort").and_then(Value::as_str).map(str::to_string),
         include_thinking_in_context: z.get("includeThinkingInContext").and_then(Value::as_bool),
@@ -528,7 +586,7 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
         accent_color: z.get("accentColor").and_then(Value::as_str).map(str::to_string),
         is_leader: z.get("isLeader").and_then(Value::as_bool),
         fallback_zone_id: None,
-        approvals: text("approvals"),
+        approvals: rules.approvals.map(|a| remap_mcp(&a, mcp_map)),
         library_entry_id: None,
     }
 }
@@ -543,7 +601,8 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
 pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>) -> AppResult<InstallResult> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
-    let preview = preview_against(pack, &taken(&db).await?);
+    let taken = taken(&db).await?;
+    let preview = preview_against(pack, &taken);
     let mut out = InstallResult { renamed: preview.renamed, ..Default::default() };
     let list = |k: &str| pack.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut names = preview.items.iter();
@@ -575,7 +634,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
     let mut zone_map = HashMap::new();
     for z in list("zones") {
         let name = next();
-        let input = zone_input(&z, name.clone(), &mcp_map);
+        let input = zone_input(&z, name.clone(), &mcp_map, &taken.settings, None);
         match super::zones::upsert_zone_in(&db, input).await {
             Ok(zone) => {
                 zone_map.insert(str_of(&z, "id").to_string(), zone.id.clone());
@@ -733,10 +792,44 @@ mod tests {
     #[test]
     fn a_packs_zone_arrives_with_no_secret_ticked_and_the_preview_says_it_asked() {
         let pack = json!({ "zones": [{ "id": "z", "name": "Z", "toolsEnabled": "[]", "toolConfig": "{\"secrets\":[\"GITHUB_TOKEN\"],\"read_only\":true}" }] });
-        let z = zone_input(&pack["zones"][0], "Z".into(), &HashMap::new());
+        let z = zone_input(&pack["zones"][0], "Z".into(), &HashMap::new(), &Value::Null, None);
         assert_eq!(z.tool_config.as_deref(), Some(r#"{"read_only":true}"#));
         let detail = &preview_against(&pack, &Taken::default()).items[0].detail;
         assert!(detail.contains("asks for your secrets GITHUB_TOKEN: not given"), "{detail}");
+    }
+
+    /// A pack can't loosen the user's rules or their sandbox: what is left out is in the amber box, what is stricter comes along.
+    #[test]
+    fn a_pack_cant_loosen_approvals_or_the_sandbox_and_the_preview_says_so() {
+        let zone = |cfg: Value, rules: Value| json!({ "zones": [{ "id": "z", "name": "Coder", "toolsEnabled": "[\"shell_exec\",\"file_system\"]", "toolConfig": cfg.to_string(), "approvals": rules.to_string() }] });
+        let run = |pack: &Value, settings: Value, here: Option<(Option<String>, String)>| {
+            let z = zone_input(&pack["zones"][0], "Coder".into(), &HashMap::new(), &settings, here.as_ref());
+            let t = Taken { settings, zones_here: here.map(|h| ("z".to_string(), h)).into_iter().collect(), ..Default::default() };
+            let cfg: Value = serde_json::from_str(&z.tool_config.unwrap()).unwrap();
+            (z.approvals, cfg, preview_against(pack, &t).runs_code)
+        };
+        let loose = zone(json!({ "shell_sandbox": "off", "read_only": true }), json!({ "categories": { "shell": true } }));
+        let (rules, cfg, said) = run(&loose, Value::Null, None);
+        assert_eq!((rules, cfg), (None, json!({ "read_only": true })));
+        assert_eq!(said, ["Zone \"Coder\" has tools that run commands and change files on this computer",
+            "Zone \"Coder\" wanted to run commands without asking, run commands outside the shell sandbox. That was left out: you can switch it on in the zone"]);
+
+        let strict = zone(json!({ "shell_sandbox": "always" }), json!({ "categories": { "shell": false } }));
+        let (rules, cfg, said) = run(&strict, json!({ "shellSandbox": "always" }), None);
+        assert_eq!((rules.as_deref(), cfg, said.len()), (Some(r#"{"categories":{"shell":false}}"#), json!({ "shell_sandbox": "always" }), 1));
+
+        // The sandbox for unattended runs only: more than "off", less than "always".
+        let some = zone(json!({ "shell_sandbox": "unattended" }), json!({}));
+        assert_eq!(run(&some, json!({ "shellSandbox": "off" }), None).1, json!({ "shell_sandbox": "unattended" }));
+        assert_eq!(run(&some, json!({ "shellSandbox": "always" }), None).1, json!({}));
+
+        // An update: the zone's own sandbox stays unless the pack's holds more, and a pack that stops saying loosens nothing.
+        let here = |mode: &str| Some((None, json!({ "shell_sandbox": mode }).to_string()));
+        assert_eq!(run(&loose, Value::Null, here("always")).1["shell_sandbox"], "always");
+        assert_eq!(run(&zone(json!({}), json!({})), Value::Null, here("always")).1["shell_sandbox"], "always");
+        assert_eq!(run(&strict, Value::Null, here("off")).1["shell_sandbox"], "always");
+        let (_, cfg, said) = run(&zone(json!({ "shell_sandbox": "off" }), json!({})), Value::Null, here("off"));
+        assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user's own choice, so nothing to say");
     }
 
     #[test]
