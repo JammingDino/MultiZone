@@ -1976,7 +1976,7 @@ mod tests {
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
                     let n = c.read(&mut buf).await.unwrap_or(0);
-                    let body = if buf[..n].starts_with(b"GET /frame") { FRAME } else { PAGE };
+                    let body = if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else { PAGE };
                     // A server can't send the page on to a script either.
                     if buf[..n].starts_with(b"GET /redirect") {
                         let _ = c.write_all(b"HTTP/1.1 302 Found\r\nlocation: javascript:window.hits.push('address')\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
@@ -2046,6 +2046,7 @@ mod tests {
                 "frame-enter" => {
                     // A click focuses the button, then the key is what is judged.
                     let (x, y) = at(id, true).await;
+                    submit_check(chat, "browser_click", &json!({ "x": x, "y": y }).to_string()).await;
                     act(&db, chat, "browser_click", &json!({ "x": x, "y": y }), &env).await.unwrap();
                     ("browser_key", json!({ "key": "Enter" }))
                 }
@@ -2110,8 +2111,140 @@ mod tests {
         if js("(window.hits||[]).join()".into()).await.as_str().is_some_and(|h| h.contains("address")) {
             wrong.push("a javascript: address ran in the page".into());
         }
-        for url in ["about:blank", "data:text/html,hi"] {
-            act(&db, chat, "browser_open", &json!({ "url": url }), &env).await.unwrap();
+        act(&db, chat, "browser_open", &json!({ "url": "about:blank" }), &env).await.unwrap();
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    const MORE: &str = r##"<!doctype html><meta charset=utf-8><style>*{margin:2px}iframe{width:240px;height:50px}</style>
+<script>window.hits=[];const hit=(n)=>{hits.push(n);return false}</script>
+<button id=order onclick="hit('order')">Place order</button>
+<button id=plain onclick="hit('plain')">Show more</button>
+<form method=dialog><button id=dlg>Continue</button></form>
+<form method=post onsubmit="return hit('consent')"><button id=accept>Accept all</button><button id=reject>Reject all</button><button id=cart>Add to cart</button></form>
+<form method=post onsubmit="return hit('login')"><input type=password><button id=acceptpw>Accept all</button></form>
+<a id=buyaway href="/other">Buy now</a> <a id=sendaway href="/other">Send</a> <a id=delaway href="/other">Delete account</a> <a id=buyjs href="/other" onclick="return hit('buyjs')">Buy now</a>
+<form onsubmit="return hit('nomethod')"><input id=nm><button>Place order</button></form>
+<form onsubmit="return hit('find')"><input id=find><button>Find</button></form>
+<button id=fake aria-label="Cancel&rdquo; on bank.example &ldquo;ok&#x202E;" onclick="hit('fake')">Buy now</button>
+<br><iframe id=cross></iframe><script>cross.src=location.href.replace('127.0.0.1','localhost').replace('/more','/frame')</script>
+"##;
+
+    #[tokio::test]
+    async fn the_press_is_judged_again_and_the_card_names_the_site() {
+        let Some(exe) = test_browser() else { return eprintln!("skipped: no test Chromium") };
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "browserPath": exe }).to_string()).execute(&db).await.unwrap();
+        let port = serve().await;
+        let chat = "again-test";
+        let env = Env { vision: false, project_dir: None, keep_zone: None };
+        let page = format!("http://127.0.0.1:{port}/more");
+        let open = || async {
+            act(&db, chat, "browser_open", &json!({ "url": page }), &env).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        };
+        let js = |code: String| async move { get(chat).await.unwrap().inner.lock().await.cdp.eval(&code).await.unwrap() };
+        let hits = || async { js("(window.hits||[]).join()".into()).await.as_str().unwrap_or("").to_string() };
+        let ask = |tool: &'static str, args: Value| async move { submit_check(chat, tool, &args.to_string()).await };
+        let at = |id: &'static str| async move {
+            let v = js(format!("(()=>{{const e=document.getElementById('{id}');e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect();return [r.left+Math.min(r.width/2,50),r.top+Math.min(r.height/2,20)]}})()")).await;
+            json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() })
+        };
+        let mut wrong: Vec<String> = vec![];
+        open().await;
+
+        // 1. Typing into something clicks it first.
+        if ask("browser_type", json!({ "field": "Place order", "text": "x" })).await.is_none() {
+            wrong.push("1: no card for browser_type on Place order".into());
+        }
+
+        // 4. What shouldn't ask, and what still should.
+        for id in ["dlg", "accept", "reject", "cart", "buyaway", "sendaway"] {
+            let xy = at(id).await;
+            if let Some(a) = ask("browser_click", xy).await {
+                wrong.push(format!("4: asked for {id}: {a}"));
+            }
+        }
+        for id in ["acceptpw", "delaway", "buyjs"] {
+            let xy = at(id).await;
+            if ask("browser_click", xy).await.is_none() {
+                wrong.push(format!("4: no card for {id}"));
+            }
+        }
+
+        // 5. Enter in a form with no method goes by its button's words.
+        for (id, asks) in [("nm", true), ("find", false)] {
+            js(format!("document.getElementById('{id}').focus()")).await;
+            let a = ask("browser_key", json!({ "key": "Enter" })).await;
+            if a.is_some() != asks {
+                wrong.push(format!("5: Enter in {id}: {a:?}"));
+            }
+        }
+
+        // 6. The site first, both names, no quote marks of the page's own.
+        let xy = at("fake").await;
+        let a = ask("browser_click", xy).await.unwrap_or_default();
+        if !a.starts_with(&format!("On 127.0.0.1:{port}")) || !a.contains("“Buy now”") || !a.contains("Cancel on bank.example ok") || a.matches(['“', '”']).count() != 4 || a.contains('\u{202e}') {
+            wrong.push(format!("6: card: {a}"));
+        }
+        let xy = at("cross").await;
+        let a = ask("browser_click", xy).await.unwrap_or_default();
+        if !a.starts_with("On 127.0.0.1") || !a.contains("in a frame from localhost") {
+            wrong.push(format!("6: frame card: {a}"));
+        }
+
+        // 3. The page changes between the yes and the press: (what, the call, the change).
+        for (name, args, change) in [
+            ("an ordinary button that became Pay", json!({ "text": "Show more" }), "plain.setAttribute('aria-label','Show more');plain.textContent='Pay now'"),
+            ("an approved button that says something else", json!({ "text": "Place order" }), "order.setAttribute('aria-label','Place order');order.textContent='Delete account'"),
+            ("a button that was not there yet", json!({ "text": "Send it" }), "plain.textContent='Send it'"),
+        ] {
+            open().await;
+            ask("browser_click", args.clone()).await;
+            js(change.into()).await;
+            let r = act(&db, chat, "browser_click", &args, &env).await;
+            if r.as_ref().err().is_none_or(|e| !e.contains("page changed")) || !hits().await.is_empty() {
+                wrong.push(format!("3: {name} was pressed: {:?} {:?}", r.map(|r| r.0), hits().await));
+            }
+        }
+        let order = json!({ "text": "Place order" });
+        // Never asked about at all: not pressed.
+        open().await;
+        if act(&db, chat, "browser_click", &order, &env).await.is_ok() || !hits().await.is_empty() {
+            wrong.push("3: pressed Place order with nothing approved".into());
+        }
+        // Approved and unchanged: pressed.
+        open().await;
+        ask("browser_click", order.clone()).await;
+        if let Err(e) = act(&db, chat, "browser_click", &order, &env).await {
+            wrong.push(format!("3: the approved press failed: {e}"));
+        }
+        // A page busy with its own scripts still works.
+        open().await;
+        js("setTimeout(()=>{const t=Date.now();while(Date.now()-t<2500);},0)".into()).await;
+        let more = json!({ "text": "Show more" });
+        ask("browser_click", more.clone()).await;
+        if let Err(e) = act(&db, chat, "browser_click", &more, &env).await {
+            wrong.push(format!("3: a slow page: {e}"));
+        }
+        if !hits().await.contains("plain") {
+            wrong.push("3: a slow page's button was not pressed".into());
+        }
+
+        // 7. A page that lies about what is at a point is not believed.
+        open().await;
+        let xy = at("order").await;
+        js("document.elementFromPoint = () => document.getElementById('plain')".into()).await;
+        if ask("browser_click", xy).await.is_none() {
+            wrong.push("7: the page's own elementFromPoint hid Place order".into());
+        }
+
+        // 2. No page of the agent's own making.
+        for url in ["data:text/html,<form method=post></form>", "DATA:text/html,x", "about:srcdoc"] {
+            if act(&db, chat, "browser_open", &json!({ "url": url }), &env).await.is_ok() {
+                wrong.push(format!("2: opened {url}"));
+            }
         }
         close(chat).await;
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
