@@ -629,28 +629,37 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
           <Disclosure open={branchesOpen} />
         </button>
       )}
-      {/* A touchscreen has no right-click, and a long-press is not something anyone finds: rename, move and delete get a visible button. */}
-      {!editing && (
-        <button
-          type="button"
-          aria-label={`More for ${chat.title}`}
-          onClick={(e) => { e.stopPropagation(); on.current.openMenu(e, chat.id, e.currentTarget); }}
-          className="hidden h-10 w-10 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] coarse:flex"
-        >
-          <MoreHorizontal size={16} />
-        </button>
-      )}
+      {!editing && <RowMore name={chat.title} onOpen={(e) => on.current.openMenu(e, chat.id, e.currentTarget)} />}
     </div>
   );
 });
 
-/** Renaming in place. `onDone(null)` is Escape. */
+/**
+ * A sidebar row's menu, for whoever doesn't try the right button: there under the pointer, always there on a
+ * touchscreen, which has no right button (and a long press is not something anyone finds).
+ */
+export function RowMore({ name, onOpen }: { name: string; onOpen: (e: React.MouseEvent<HTMLButtonElement>) => void }) {
+  return (
+    <button
+      type="button"
+      title="More"
+      aria-label={`More for ${name}`}
+      onClick={(e) => { e.stopPropagation(); onOpen(e); }}
+      className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] group-hover:flex group-focus-within:flex coarse:flex coarse:h-10 coarse:w-10"
+    >
+      <MoreHorizontal size={15} />
+    </button>
+  );
+}
+
+/** Renaming in place, the old name selected so typing replaces it. `onDone(null)` is Escape. */
 function TitleInput({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
   const [value, setValue] = useState(title);
   return (
     <input
       autoFocus
       value={value}
+      onFocus={(e) => e.target.select()}
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => onDone(value)}
       onKeyDown={(e) => {
@@ -658,7 +667,7 @@ function TitleInput({ title, onDone }: { title: string; onDone: (title: string |
         if (e.key === "Escape") { e.stopPropagation(); onDone(null); }
       }}
       onClick={(e) => e.stopPropagation()}
-      className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm"
+      className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm ring-1 ring-[var(--color-accent)]"
     />
   );
 }

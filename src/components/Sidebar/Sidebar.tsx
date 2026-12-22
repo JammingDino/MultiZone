@@ -1,13 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { CircleHelp, ChevronRight, FileDown, Flag, PenLine, NotebookPen, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, Flag, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openEverything } from "@/lib/everything";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
-import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
+import { ChatList, Disclosure, RowMore, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { BoardList, importWorkings, newBoard, newNotebook } from "./BoardList";
@@ -172,7 +172,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           />
           <RailButton icon={<SplitSquareHorizontal size={16} />} label="Side by side: ask two models the same thing" open={false} onClick={startSideBySide} />
           <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
-          <RailButton icon={<Search size={16} />} label="Search messages" open={false} onClick={focusChatSearch} />
+          <RailButton icon={<Search size={16} />} label="Search chats" open={false} onClick={focusChatSearch} />
         </div>
         {footer}
       </aside>
@@ -322,12 +322,15 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             </button>
           }
         />
+        {projects.length === 0 && !filtering && (
+          <EmptyLine text="Chats that share a folder and what they know." action="New project" onClick={() => openProjectsPanel("__new__")} />
+        )}
         {projects.map((project) => {
           const projectChats = chatsByProject.get(project.id) ?? NO_CHATS;
           // While a tag filter is active, hide projects with no matching chats.
           if (filtering && projectChats.length === 0) return null;
           const isOpen = !collapsed.has(project.id) || filtering;
-          const color = project.accentColor ?? "var(--color-text-muted)";
+          const color = project.accentColor ?? "var(--color-accent)";
           const ProjectIcon = getZoneIcon(project.icon);
           return (
             <div key={project.id}>
@@ -353,6 +356,9 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
                     limit={filtering ? undefined : 5}
                   />
                 </div>
+              )}
+              {isOpen && projectChats.length === 0 && (
+                <div className="pl-6"><EmptyLine text="No chats yet." action="New chat" onClick={() => void onNewChat(project.id)} /></div>
               )}
             </div>
           );
@@ -429,7 +435,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
               onClick={() => { const id = projectMenu.projectId; setProjectMenu(null); openProjectsPanel(id); }}
               className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
             >
-              <Pencil size={14} /> Edit project
+              <FolderOpen size={14} /> Open project
             </button>
             <div className="my-0.5 border-t border-[var(--color-border)]" />
             <button
@@ -510,6 +516,7 @@ function ProjectFolderHeader({
       >
         <Plus size={13} />
       </button>
+      <RowMore name={project.name} onOpen={onContextMenu} />
       <span className="text-[var(--color-text-muted)]">
         <Disclosure open={isOpen} />
       </span>
@@ -546,6 +553,16 @@ function listKeys(e: React.KeyboardEvent<HTMLElement>) {
     const r = row.getBoundingClientRect();
     row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 24, clientY: r.bottom }));
   }
+}
+
+/** What an empty part of the list is for, and the one thing to press. */
+function EmptyLine({ text, action, onClick }: { text: string; action: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="w-full px-2 py-1 coarse:min-h-11 text-left text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+      {text} <span className="text-[var(--color-accent)]">{action}</span>
+    </button>
+  );
 }
 
 /** A quiet heading over a part of the list, with an optional action on the right. */
