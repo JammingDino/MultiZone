@@ -552,6 +552,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB"),
     r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path})"),
+    r("GET", "/api/chats/:id/kept-edits", "Count your own versions of the chat's file kept in the mirror folder ({count}): locking or deleting the chat removes them (?branches=true counts its branches' too, as a lock does)"),
     r("GET", "/api/mirror/old", "Count the app's copies left in a folder the mirror used to write to (?dir=)"),
     r("DELETE", "/api/mirror/old", "Delete the app's copies from a folder the mirror used to write to (?dir=)"),
 ];
@@ -1010,6 +1011,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("packs::open_install_link", Route("POST /api/packs/link")),
     ("packs::install_pack", Route("POST /api/packs/install")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
+    ("mirror::kept_edits", Route("GET /api/chats/:id/kept-edits -> count")),
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
     ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
     ("chat_import::import_chats", Route("POST /api/import/chats")),
@@ -4703,6 +4705,16 @@ pub async fn patch_theme(
 pub async fn mirror_all(State(st): State<ApiState>) -> ApiResult<Response> {
     let n = commands::mirror::mirror_all_chats(app_state(&st)).await?;
     Ok(Json(json!({ "mirrored": n })).into_response())
+}
+
+/// `?branches=true` counts the branches' too.
+pub async fn kept_edits(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let n = commands::mirror::kept_edits(app_state(&st), id, Some(q.get("branches").is_some_and(|b| b == "true"))).await?;
+    Ok(Json(json!({ "count": n })).into_response())
 }
 
 /// `?dir=` — the app's copies left in a folder the mirror used to write to.

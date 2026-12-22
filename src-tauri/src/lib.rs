@@ -960,6 +960,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::settings::reset_database,
         commands::mirror::mirror_all_chats,
         commands::mirror::old_mirror_copies,
+        commands::mirror::kept_edits,
         commands::mirror::delete_old_mirror_copies,
         commands::mirror::import_chat_from_markdown,
         commands::chat_import::import_chats,

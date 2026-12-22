@@ -69,7 +69,7 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
   );
 }
 
-/** A message the phone could not hand to its computer, waiting for the connection (the store sends it, `sendHeld`). */
+/** A message the phone could not hand to its computer, waiting for the connection (the store sends it, `heldSender`). */
 function UnsentCard({ chatId }: { chatId: string }) {
   const unsent = useApp((s) => s.unsentByChat[chatId]);
   const flush = useApp((s) => s.flushUnsent);
@@ -90,7 +90,7 @@ function UnsentCard({ chatId }: { chatId: string }) {
         <div className="min-w-0 flex-1">
           <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{sending ? "Sending…" : old ? "Not sent" : "Will send when connected"}</div>
           <div className="mt-2 line-clamp-3 whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-[0.8125rem] leading-snug">{text || "(attachment)"}</div>
-          <div className="mt-2 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{why || (old ? `Written ${new Date(unsent[0].at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. It waits for you to send it.` : hint)}</div>
+          {!sending && <div className="mt-2 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{why || (old ? `Written ${new Date(unsent[0].at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. It waits for you to send it.` : hint)}</div>}
           {unsent.some((m) => m.filesGone) && <div className="mt-1 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">It is sent with its files. They couldn't be kept for editing, so Edit instead brings back only the words: attach them again.</div>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button onClick={send} disabled={sending} className={CARD_PRIMARY}><RotateCw size={12} className={sending ? "animate-spin" : ""} />{sending ? "Sending…" : "Send now"}</button>

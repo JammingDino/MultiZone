@@ -1287,6 +1287,8 @@ export const installPack = (pack: import("./packs").Pack) => invoke<import("./pa
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");
+/** Your own versions of a chat's file, kept in the mirror folder, that a lock or a delete takes along. */
+export const keptEdits = (chatId: string, branches: boolean) => invoke<number>("kept_edits", { chatId, branches });
 export const oldMirrorCopies = (dir: string) => invoke<number>("old_mirror_copies", { dir });
 export const deleteOldMirrorCopies = (dir: string) => invoke<number>("delete_old_mirror_copies", { dir });
 /** What an import of conversations from another app found and did (`POST /api/import/chats`). */

@@ -409,6 +409,27 @@ pub async fn unmirror_chat(db: &SqlitePool, chat_id: &str) -> Vec<String> {
     remove_chat_files(&cfg.dir, chat_id)
 }
 
+/// How many of the user's own versions of a chat's file (and with `branches` of its branches') are kept in the mirror
+/// folder: a lock or a delete takes them along, and its prompt says so.
+#[tauri::command]
+pub async fn kept_edits(state: State<'_, AppState>, chat_id: String, branches: Option<bool>) -> AppResult<usize> {
+    let Some(cfg) = read_config(&state.db).await else { return Ok(0) };
+    let ids: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE under(id) AS (SELECT ?1 UNION SELECT c.id FROM chats c JOIN under u ON c.parent_chat_id = u.id WHERE ?2) SELECT id FROM under",
+    )
+    .bind(&chat_id)
+    .bind(branches.unwrap_or(false))
+    .fetch_all(&state.db)
+    .await?;
+    Ok(count_kept(&cfg.dir, &ids))
+}
+
+fn count_kept(dir: &Path, ids: &[String]) -> usize {
+    let marks: Vec<String> = ids.iter().map(|id| format!("--{id}{KEPT}")).collect();
+    let names = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    names.filter(|n| marks.iter().any(|m| n.contains(m))).count()
+}
+
 fn remove_chat_files(dir: &Path, chat_id: &str) -> Vec<String> {
     let (suffix, kept) = (format!("--{chat_id}.md"), format!("--{chat_id}{KEPT}"));
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() }; // no folder, no copy
@@ -1242,7 +1263,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("t--c1.md"), "x").unwrap();
         std::fs::write(dir.path().join("t--c2.md"), "x").unwrap();
+        std::fs::write(dir.path().join("t--c1 (your edit 1a2b3c4d).md"), "x").unwrap();
+        assert_eq!([&["c1".into()][..], &["c2".into()], &["c2".into(), "c1".into()]].map(|ids| count_kept(dir.path(), ids)), [1, 0, 1]);
         assert!(remove_chat_files(dir.path(), "c1").is_empty());
+        assert_eq!(count_kept(dir.path(), &["c1".into()]), 0);
         assert!(!dir.path().join("t--c1.md").exists());
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
         let failed = remove_chat_files(dir.path(), "c2");

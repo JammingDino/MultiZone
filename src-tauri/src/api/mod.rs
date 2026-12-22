@@ -756,6 +756,7 @@ fn build_router(state: ApiState) -> Router {
         // The other half of the frontend's one seam: `listen`, as a stream.
         .route("/api/events", get(events::events))
         .route("/api/mirror", post(h::mirror_all))
+        .route("/api/chats/:id/kept-edits", get(h::kept_edits))
         .route("/api/mirror/old", get(h::old_mirror_copies).delete(h::delete_old_mirror_copies))
         .route("/api/import/chats", post(h::import_chats))
         .route("/api/import/chats/upload", post(h::import_chats_upload).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
