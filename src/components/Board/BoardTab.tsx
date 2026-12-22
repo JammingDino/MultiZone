@@ -3808,9 +3808,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const up = chrome && !present, phoneOn = up && phone && (shown.tools || shown.bottom), toolsOn = up && !phone && shown.tools, topOn = up && !phone && shown.top, bottomOn = up && !phone && shown.bottom;
   // The tool strip is at the bottom in the middle: between the zoom bar and the pages when the three fit on one line, else on a line of its own under them.
   // On a phone the pages go up under the top bar. `under` and `over`: how far the bars reach in from the bottom and the top.
+  const soundOut = sound.ms !== null || sound.mode === "recording"; // there is something to stop, play or delete
   const toolH = 56, rowNow = toolsOn && bottomOn && inRow && !compact;
   const barsH = bottomOn ? (compact && !narrow ? barH * 2 + 6 : barH) : 0;
-  const under = EDGE + (phoneOn ? toolH : rowNow ? Math.max(barsH, toolH) : barsH + (toolsOn ? toolH + (barsH ? 6 : 0) : 0)), over = phone ? EDGE : EDGE + barH + (narrow && bottomOn ? barH + 4 : 0);
+  const under = EDGE + (phoneOn ? toolH + (soundOut ? cell + 16 : 0) : rowNow ? Math.max(barsH, toolH) : barsH + (toolsOn ? toolH + (barsH ? 6 : 0) : 0)), over = phone ? EDGE : EDGE + barH + (narrow && bottomOn ? barH + 4 : 0);
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
@@ -4307,6 +4308,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {phoneOn && ( // a phone: one bar, for looking or for drawing
         <div className="pointer-events-none absolute inset-x-2 z-30 flex flex-col items-center gap-1.5" style={{ bottom: stripOn ? "calc(min(34%, 220px) + 16px)" : EDGE, visibility: underSheet }}>
           {roomBar}
+          {soundOut && <div role="toolbar" aria-label="Sound recording" className="mz-board-bar mz-ink pointer-events-auto flex items-center rounded-full bg-[var(--color-panel)]">{soundBit}</div>}
           <div role="toolbar" aria-label={drawing ? "Board tools" : "Board"} className="mz-ph mz-ink pointer-events-auto">
             {drawing ? <>
               <button type="button" className="mz-ph-done" onClick={() => { setTool("select"); setStyleHere(false); setDrawing(false); }}><Check size={18} aria-hidden />Done</button>
@@ -4381,7 +4383,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
           className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus /></button>
         {!phoneStandalone() && (joined ? <JoinedBadge boardId={boardId} joined={joined} /> : <BoardShareButton boardId={boardId} onShare={onShare} />)}
-        {fewActions && <>{sound.ms !== null || sound.mode === "recording" ? soundBit : null}{barMore("top", boardMore)}{foldTop}</>}
+        {fewActions && <>{soundOut && soundBit}{barMore("top", boardMore)}{foldTop}</>}
         {!fewActions && <>
         {!phoneStandalone() && <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
           className={`rounded ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText /></button>}
