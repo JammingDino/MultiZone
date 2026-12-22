@@ -318,7 +318,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const phone = narrow && window.matchMedia("(max-width: 640px)").matches;
   const [drawing, setDrawing] = useState(false), looking = useRef(false); looking.current = phone && !drawing;
   const lastDraw = useRef<Tool>("pen"), [detailsAway, setDetailsAway] = useState(false); // the style details, put away by a press on a board with little room
-  useEffect(() => { if (!["select", "lasso", "pan"].includes(tool)) { lastDraw.current = tool; setDrawing(true); } }, [tool]); // however it was picked: a key, the menu
+  useEffect(() => { if (!["select", "lasso", "pan"].includes(tool)) { if (tool === "pen" || tool === "highlighter") lastDraw.current = tool; setDrawing(true); } }, [tool]); // however it was picked: a key, the menu
   const clear = useRef<() => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
