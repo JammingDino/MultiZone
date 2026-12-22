@@ -18,6 +18,12 @@ export function updatedToolConfig(zone: string, preset: string): string {
   return JSON.stringify({ ...parse(zone), ...parse(preset) });
 }
 
+/** Who made an imported zone and where it came from. The file may name its author, never say it is yours or MultiZone's own. */
+export function importedFrom(raw: Record<string, unknown>): { author: string; source: string } {
+  const by = typeof raw.author === "string" ? raw.author.trim() : "";
+  return { author: !by || /^(you|multizone\b.*)$/i.test(by) ? "Imported" : by, source: "From a file or a link" };
+}
+
 /** Why `raw` isn't a zone, as a short message for the import toast, or null when it is one. */
 export function notAZone(raw: unknown): string | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "Not a zone file";

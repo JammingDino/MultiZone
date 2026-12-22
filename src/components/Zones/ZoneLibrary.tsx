@@ -173,7 +173,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
 
   // "Curated" = shipped presets, the ones not installed yet first; an installed
   // one stays here with its Installed/Update state (0.23.2: it used to move to
-  // "Saved by you", which is for the zones you made or imported).
+  // "Saved or added by you", which is for the zones you made or imported).
   const available = entries
     .filter((e) => e.curated && !e.team)
     .sort((a, b) => Number(isInstalled(a)) - Number(isInstalled(b)));
@@ -710,7 +710,7 @@ function LibraryView(props: {
 
         <PackLibrary />
 
-        <div className="mt-6"><SectionLabel>Saved by you</SectionLabel></div>
+        <div className="mt-6"><SectionLabel>Saved or added by you</SectionLabel></div>
         {p.yours.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[0.78125rem] text-[var(--color-text-muted)]">
             Nothing saved yet.

@@ -95,6 +95,23 @@ function looserRules(inc: Rules, cur: Rules): string[] {
   return out;
 }
 
+/** What a zone lets run that the user's own rules in Settings would ask about, or outside the sandbox they keep commands in: its page says so. */
+export function pastYourRules(zone: ZoneRules, app: Partial<AppSettings>): string[] {
+  const own = app.approvals ?? ({} as Rules);
+  const rules = (jsonObject(zone.approvals) ?? {}) as Rules;
+  // With no choice made for a kind of tool, the old level decides, and "all" already runs everything.
+  const undecided = (c: string) => (own.categories as Record<string, boolean | undefined> | undefined)?.[c] === undefined;
+  const categories = Object.fromEntries(Object.entries(rules.categories ?? {}).filter(([c, v]) => v === true && !(undecided(c) && (app.autoApproveLevel ?? "all") === "all")));
+  // A zone's lists add to the user's, so only what they allow counts.
+  const out = looserRules({ ...rules, categories } as Rules, {
+    planEntry: app.planEntry, competeAutoPick: app.competeAutoPick, ...own, shellDeny: [], editDeny: [], mcpDeny: [],
+    categories: Object.fromEntries(Object.entries(own.categories ?? {}).filter(([, v]) => v)),
+  } as Rules).filter((l) => !l.startsWith("Stops "));
+  const mode = jsonObject(zone.toolConfig)?.shell_sandbox;
+  if (mode !== undefined && fence(mode) < fence(app.shellSandbox)) out.push(`${SANDBOX_WORDS[fence(mode)]}.`);
+  return out;
+}
+
 const PLANS = "Lets the model start plan mode without asking.";
 const PICKS = "Applies a competition's winner without asking.";
 
