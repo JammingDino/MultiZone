@@ -66,6 +66,13 @@ const EDITS: [from: string, to: string][] = [
   }
   function mzRevealTab(list, tab) {\n`,
   ],
+  // A pane shown again gives the focus to its message box, not to the first button in it (a Copy, the home screen's Chat):
+  // typing went nowhere (T203). Not where a finger is the pointer, as the keyboard would come up over the chat.
+  [
+    `    const target = record?.content.querySelector(\n`,
+    `    if (record?.content.contains(document.activeElement)) return;
+    const target = matchMedia("(pointer: fine)").matches && record?.content.querySelector("textarea[data-composer]:not(:disabled)") || record?.content.querySelector(\n`,
+  ],
   // 3. Panes feel.
   [`  let tabbarHeight = 34;\n`, `  let tabbarHeight = 34;\n  let mzMin = { w: PANEL_MIN.w, h: 28 };\n`],
   [

@@ -11,6 +11,7 @@ test("the installed Trellis is the one the app's changes were written for", () =
   const out = patchTrellis(read("dist/index.js"));
   // Nothing else may hide a surface in the way every element inside inherits.
   assert.deepEqual(out.match(/set(Style|Attr)\([\w.]*shell, "(visibility|inert)"/g), ['setStyle(shell, "visibility"', 'setAttr(shell, "inert"']);
+  assert.match(out, /querySelector\("textarea\[data-composer\]/); // a pane shown again: its message box takes the focus
   assert.throws(() => patchTrellis(out), /is not the/);
 });
 

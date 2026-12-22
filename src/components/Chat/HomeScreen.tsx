@@ -865,6 +865,7 @@ export function HomeScreen() {
             onPaste={onPaste}
             rows={2}
             autoFocus
+            data-composer=""
             placeholder={PLACEHOLDER[startKind]}
             className={`relative block max-h-[40vh] min-h-[3.25rem] w-full resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none ${tokens.textClass}`}
             style={{ scrollbarGutter: "stable" }}
