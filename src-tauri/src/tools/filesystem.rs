@@ -1606,6 +1606,9 @@ pub async fn move_file(
     if same && src.is_symlink() {
         return Ok(json!({ "error": "that is a link to the destination itself. Nothing was moved." }).to_string());
     }
+    if same && dst.is_symlink() && src.is_dir() {
+        return Ok(json!({ "error": "the destination is a link to that folder. Nothing was moved." }).to_string());
+    }
     if let (Some(s), Some(d), false) = (&real_src, &real_dst, same) {
         if s.starts_with(d) || d.starts_with(s) {
             return Ok(json!({ "error": "one of these folders is inside the other, so one can't replace the other. Nothing was moved." }).to_string());
@@ -1617,7 +1620,8 @@ pub async fn move_file(
     let mut aside = None;
     if dst.exists() && overwrite && !same && (dst.is_dir() || src.is_dir()) {
         let name = dst.file_name().unwrap_or_default().to_string_lossy();
-        let old = dst.with_file_name(format!(".{name}.mz-replaced-{}", crate::commands::new_id()));
+        // A name the user can find and read: a crash before the move is made leaves it.
+        let old = dst.with_file_name(format!("{name} (replaced by MultiZone {})", &crate::commands::new_id()[..8]));
         if let Err(e) = tokio::fs::rename(&dst, &old).await {
             return Ok(json!({ "error": format!("failed to replace destination: {e}") }).to_string());
         }
@@ -1631,24 +1635,25 @@ pub async fn move_file(
             .await
             .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
     }
+    let mut left = None;
     if let Some(old) = aside {
         if moved.is_err() {
             if let Err(e) = tokio::fs::rename(&old, &dst).await {
                 return Ok(json!({ "error": format!("the move failed, and what was at the destination is now at {}: {e}", old.to_string_lossy()) }).to_string());
             }
-        } else if old.is_dir() {
-            let _ = tokio::fs::remove_dir_all(&old).await;
         } else {
-            let _ = tokio::fs::remove_file(&old).await;
+            let gone = if old.is_dir() { tokio::fs::remove_dir_all(&old).await } else { tokio::fs::remove_file(&old).await };
+            left = gone.err().map(|e| format!("what was at the destination could not be deleted ({e}); what is left of it is now at {}", old.to_string_lossy()));
         }
     }
     match moved {
-        Ok(_) => Ok(json!({
-            "ok": true,
-            "from": src.to_string_lossy(),
-            "to": dst.to_string_lossy(),
-        })
-        .to_string()),
+        Ok(_) => {
+            let mut said = json!({ "ok": true, "from": src.to_string_lossy(), "to": dst.to_string_lossy() });
+            if let Some(left) = left {
+                said["note"] = json!(left);
+            }
+            Ok(said.to_string())
+        }
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
 }
@@ -3231,6 +3236,34 @@ mod tests {
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(out.contains("error"), "{out}");
         assert_eq!(std::fs::read_to_string(sb.root.join("old/o.txt")).unwrap(), "old");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn move_file_says_where_a_replaced_folder_is_when_it_cannot_be_deleted() {
+        use std::os::unix::fs::PermissionsExt;
+        let sb = Sandbox::new("mv_left");
+        sb.write("new/n.txt", "new");
+        sb.write("old/shut/o.txt", "old");
+        std::fs::set_permissions(sb.root.join("old/shut"), std::fs::Permissions::from_mode(0o555)).unwrap(); // nothing in it can be deleted
+        let out = move_file(&json!({ "from": "new", "to": "old", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+        let left = std::fs::read_dir(&sb.root).unwrap().flatten().map(|e| e.path()).find(|p| p.join("shut").exists()).unwrap();
+        std::fs::set_permissions(left.join("shut"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(sb.root.join("old/n.txt").exists());
+        let name = left.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("old (replaced by MultiZone "), "a name the user can find and read: {name}");
+        assert!(out.contains("\"ok\":true") && out.contains(&name), "{out}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn move_file_refuses_a_folder_over_a_link_to_itself() {
+        let sb = Sandbox::new("mv_link");
+        sb.write("real/n.txt", "n");
+        std::os::unix::fs::symlink(sb.root.join("real"), sb.root.join("link")).unwrap();
+        let out = move_file(&json!({ "from": "real", "to": "link", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+        assert!(out.contains("a link to that folder"), "{out}");
+        assert!(sb.root.join("real/n.txt").exists() && sb.root.join("link").is_symlink());
     }
 
     #[tokio::test]
