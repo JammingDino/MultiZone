@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Terminal, FileText, Loader2, Sparkles, ClipboardList, Play } from "lucide-react";
 import { useSkillCommands } from "./PromptHighlight";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { runParams, type McpPrompt, type McpResource, type SavedRun } from "@/lib/types";
+import { skillLine } from "@/lib/skillFile";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 
@@ -49,6 +50,9 @@ function entryDetail(e: Entry): string | null {
   if (e.kind === "run") return e.run.description;
   return e.kind === "prompt" ? e.prompt.description : e.resource.description;
 }
+
+/** What a row says; the whole of a skill's model-facing description is its tooltip. */
+const entryLine = (e: Entry) => (e.kind === "skill" ? skillLine(e.description) : entryDetail(e));
 
 export function SlashMenu({
   query,
@@ -137,6 +141,9 @@ export function SlashMenu({
   }, [entries, skills, savedRuns, query, builtins]);
 
   useEffect(() => setCursor(0), [query]);
+  // The arrow keys walk past what is in sight: the list follows.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current?.querySelector("[data-selected]")?.scrollIntoView({ block: "nearest" }); }, [cursor]);
 
   async function choose(e: Entry, args?: Record<string, string>) {
     if (e.kind === "builtin" || e.kind === "skill") {
@@ -280,12 +287,12 @@ export function SlashMenu({
           /{query}
           <span>{results.length} {results.length === 1 ? "match" : "matches"}</span>
         </div>
-        <div role="listbox" aria-label="Commands and skills" className="min-h-0 overflow-y-auto">
+        <div ref={list} role="listbox" aria-label="Commands and skills" className="min-h-0 overflow-y-auto">
           {asking || results.map((e, i) => row(e, i, "mz-palette-row", (
             <>
               <span className="car" aria-hidden>›</span>
               <span className="nm"><Marked text={entryLabel(e)} query={query} /></span>
-              <span className="ds">{entryDetail(e)}</span>
+              <span className="ds">{entryLine(e)}</span>
               <span className="kind">{kindOf(e)}</span>
             </>
           )))}
@@ -301,12 +308,12 @@ export function SlashMenu({
 
   // Bubble: the selected row takes the message bubble's gradient.
   return (
-    <div role="listbox" aria-label="Commands and skills" className="mz-slash absolute bottom-full left-0 z-50 mb-2 max-h-72 w-full max-w-xl overflow-y-auto">
+    <div ref={list} role="listbox" aria-label="Commands and skills" className="mz-slash absolute bottom-full left-0 z-50 mb-2 max-h-72 w-full overflow-y-auto">
       {asking || results.map((e, i) => row(e, i, "mz-slash-row", (
         <>
           {e.kind === "builtin" ? <ClipboardList size={14} /> : e.kind === "skill" ? <Sparkles size={14} /> : e.kind === "run" ? <Play size={14} /> : e.kind === "prompt" ? <Terminal size={14} /> : <FileText size={14} />}
           <span className="nm">{slashed(e) ? "/" : ""}{entryLabel(e)}</span>
-          <span className="ds">{entryDetail(e)}</span>
+          <span className="ds">{entryLine(e)}</span>
           {!slashed(e) && <span className="src">{kindOf(e)}</span>}
           {i === cursor && <kbd className="enter" aria-hidden>↵</kbd>}
         </>

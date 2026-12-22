@@ -767,8 +767,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               onClose={tokens.dismiss}
               builtins={[
                 { name: "plan", description: planMode ? "Leave plan mode" : "Enter plan mode" },
-                { name: "research", description: "Research with sources (/research team: sub-agents)" },
-                { name: "agents", description: "Allow sub-agents for this message (/agents)" },
+                { name: "research", description: "Research the web, with sources" },
+                { name: "agents", description: "Allow sub-agents for this message" },
               ]}
             />
           )}

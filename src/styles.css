@@ -2320,11 +2320,11 @@ body,
 /* A narrow pane (BT 9 suggestion 5): the chat header keeps the meter's ring
    and the zone's icon, so the tab keeps its room. The number and the zone's
    name stay on the tooltips (the name also in the button's accessible name).
+   30rem: two panes beside the sidebar and Files on a laptop are ~27rem each,
+   where the title and the zone's name both ended in "…".
    Below 220 px the meter goes too; Context in the sections pane has it. */
-@container mz-tabbar (max-width: 22.5rem) {
-  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
-    flex-shrink: 0;
-  }
+@container mz-tabbar (max-width: 30rem) {
+  .mz-share-label,
   .mz-meter-num,
   .mz-zone-note,
   .mz-zone-chev {
@@ -2338,12 +2338,14 @@ body,
     clip-path: inset(50%);
   }
 }
-/* Polish round 14: at ~420 px the title, meter number, "Share" and zone fought and "Share" was cut to "Shar". */
-@container mz-tabbar (max-width: 30rem) {
-  .mz-share-label,
-  .mz-meter-num {
-    display: none;
+@container mz-tabbar (max-width: 22.5rem) {
+  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
+    flex-shrink: 0;
   }
+}
+/* The phone's row under the tabs: the ring says what the number is, and the zone's name fits. */
+.mz-phone-chatbar .mz-meter-num > :first-child:not(:only-child) {
+  display: none;
 }
 @container mz-tabbar (max-width: 13.75rem) {
   .mz-meter {
@@ -2496,9 +2498,9 @@ html.mz-editorial .mz-queue-chip {
   border-radius: 0.75rem;
   background: var(--color-panel);
   box-shadow: 0 18px 40px -14px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.2);
+  container-type: inline-size;
 }
-:root[data-big-screen] .mz-slash { max-width: none; max-height: min(28rem, 50vh); }
-:root[data-big-screen] .mz-slash-row .ds { -webkit-line-clamp: 1; }
+:root[data-big-screen] .mz-slash { max-height: min(28rem, 50vh); }
 .mz-slash-row {
   display: flex;
   align-items: center;
@@ -2509,11 +2511,18 @@ html.mz-editorial .mz-queue-chip {
   text-align: left;
 }
 .mz-slash-row > svg { flex: none; color: var(--color-text-muted); }
-.mz-slash-row .nm { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
-.mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 0.75rem; line-height: 1.35; color: var(--color-text-muted); }
+.mz-slash-row .nm { flex: none; width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
+.mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; line-height: 1.35; color: var(--color-text-muted); }
 .mz-slash-row .src { flex: none; font-size: var(--text-2xs); color: var(--color-text-muted); }
 .mz-slash-row .enter { flex: none; padding: 0 0.3125rem; border-radius: 0.25rem; font: var(--text-2xs) var(--mz-mono); background: rgb(255 255 255 / 0.2); }
 @media (pointer: coarse) { .mz-slash-row, .mz-palette-row { min-height: 44px; } }
+/* Too narrow for both side by side (a phone, a narrow pane): what it does goes under the name, so neither is cut short. */
+@container (max-width: 30rem) {
+  .mz-slash-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0 0.625rem; }
+  .mz-slash-row > svg, .mz-slash-row > .src, .mz-slash-row > .enter { grid-row: 1 / 3; }
+  .mz-slash-row .nm { width: auto; }
+  .mz-slash-row .ds { grid-row: 2; grid-column: 2; }
+}
 .mz-slash-row[data-selected] {
   color: #fff;
   background: linear-gradient(135deg, var(--mz-deep), var(--mz-deep2));
@@ -2874,25 +2883,25 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
 
 /* ── A row in a settings list: its words, then its actions (T176) ──
    The row measures itself, so a phone and a narrow pane fold alike: the words take the
-   whole width and the actions go on a line below. `mz-fold-words` names each icon there from its title. */
+   whole width and the actions go on a line below. `mz-fold-words` (several actions, no switch) is
+   there at any width, each icon named from its title: a row of six bare icons says nothing. */
 .mz-fold { container: mz-fold / inline-size; }
 .mz-fold-line { display: flex; align-items: flex-start; gap: 0.5rem 0.75rem; }
 /* A long name or address breaks instead of pushing the actions out. */
 .mz-fold-line > :not(.mz-fold-acts) { overflow-wrap: anywhere; }
 .mz-fold-acts { display: flex; flex-shrink: 0; align-items: center; gap: 0.25rem; }
-@media (pointer: coarse) {
-  .mz-fold-acts button:not([role="switch"]) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; }
-}
+.mz-fold-line:has(> .mz-fold-words) { flex-wrap: wrap; }
+.mz-fold-line > .mz-fold-words { flex: 1 0 calc(100% + 0.75rem); flex-wrap: wrap; gap: 0 0.25rem; margin: -0.125rem -0.375rem -0.375rem; }
+.mz-fold-words > button { display: inline-flex; min-height: 2rem; align-items: center; gap: 0.375rem; padding: 0 0.5rem; width: auto; font-size: 0.75rem; color: var(--color-text-muted); }
+.mz-fold-words > button:hover { color: var(--color-text); }
+.mz-fold-words > button::after { content: attr(title); }
 @container mz-fold (max-width: 34rem) {
   .mz-fold-line { flex-wrap: wrap; }
-  .mz-fold-line > .mz-fold-acts { flex: 1 0 100%; flex-wrap: wrap; }
-  .mz-fold-line > .mz-fold-words { flex-basis: calc(100% + 0.75rem); gap: 0 0.25rem; margin: -0.125rem -0.375rem -0.375rem; }
-  .mz-fold-words > button { display: inline-flex; min-height: 2rem; align-items: center; gap: 0.375rem; padding: 0 0.5rem; width: auto; font-size: 0.75rem; color: var(--color-text-muted); }
-  .mz-fold-words > button:hover { color: var(--color-text); }
-  .mz-fold-words > button::after { content: attr(title); }
+  .mz-fold-line > .mz-fold-acts:not(.mz-fold-words) { flex: 1 0 100%; flex-wrap: wrap; }
 }
 @media (pointer: coarse) {
-  @container mz-fold (max-width: 34rem) { .mz-fold-words > button { min-height: 2.75rem; padding: 0 0.625rem; font-size: 0.8125rem; } }
+  .mz-fold-acts button:not([role="switch"]) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; }
+  .mz-fold-words > button { padding: 0 0.625rem; font-size: 0.8125rem; }
 }
 /* ── end: settings rows ── */
 

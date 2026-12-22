@@ -3858,7 +3858,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     return () => ro.disconnect();
   }, [toolsOn, bottomOn, narrow, compact]);
   // The notebook takes a side of the board; on its own side the style panel stands beside it, or, with no room for both, waits behind its handle.
-  const notebookOut = up && !!notebookId && shown.notebook, notebookTakes = notebookOut && !compact, styleOver = notebookTakes && shown.notebookSide !== "left" ? NOTEBOOK_W : 0;
+  const notebookOut = up && !!notebookId && shown.notebook, notebookTakes = notebookOut && !compact, styleOver = notebookTakes && shown.notebookSide !== "left" ? NOTEBOOK_W : 0, notebookTop = topOn ? over + 8 : EDGE + 14 /* past the top bar's handle */;
   const panelOpen = up && styles && !(styleOver && tight) && (compact ? styleHere : shown.style) && !(phone && !drawing && !picked.length);
   const detailsOn = shown.more && !detailsAway;
   const foldPanel = (open: boolean) => (open && styleOver && tight ? setApp({ boardStyleShown: true, boardNotebookShown: false }) : compact ? setStyleHere(open) : setApp({ boardStyleShown: open }));
@@ -4102,12 +4102,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
           )}
         </div>
       )}
-      {up && styles && !phone && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} style={{ right: styleOver && styleOver - EDGE }} className="top-1/2 -mt-6" />}
+      {up && styles && !phone && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} icon={styleOver ? <SlidersHorizontal size={13} /> : undefined} style={styleOver ? { right: styleOver - EDGE, top: notebookTop + 12 /* on the notebook's own edge, however short it is */ } : undefined} className={styleOver ? "" : "right-0 top-1/2 -mt-6"} />}
       {panelOpen && (
-        <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
+        <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: styleOver ? notebookTop /* side by side with it */ : over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
           onClick={(e) => { if (e.detail && (e.target as HTMLElement).matches('input[type="range"], input[type="checkbox"]')) wrapRef.current?.focus({ preventScroll: true }); }} // set by hand: the board's own keys go on working
-          className="pointer-events-none flex h-full min-h-0 items-center gap-2 text-xs">
+          className={`pointer-events-none flex h-full min-h-0 ${styleOver ? "items-start" : "items-center"} gap-2 text-xs`}>
         {detailsOn && (
         <div role="group" aria-label="Style details" style={{ "--pop-from": "100% 50%" } as React.CSSProperties} className="mz-ink mz-ink-pop pointer-events-auto flex max-h-full w-56 flex-col overflow-y-auto rounded-2xl bg-[var(--color-panel)] p-3 coarse:w-64">
           <p className="mb-2 text-xs font-semibold text-[var(--color-text)]">{picked.length ? (picked.length === 1 ? "Selected" : `${picked.length} selected`) : ({ pen: "Pen", highlighter: "Highlighter", eraser: "Eraser", text: "Text", note: "Sticky note", select: "Select", lasso: "Lasso", laser: "Laser pointer", pan: "Pan", measure: "Measure" } as Record<string, string>)[tool] ?? (shapeCtx ? "Shape" : "Style")}</p>
@@ -4389,8 +4389,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {notebookId && (
         <NotebookPanel notebookId={notebookId} boardId={boardId} out={notebookOut} side={shown.notebookSide === "left" ? "left" : "right"} full={compact} chrome={up} say={setNote}
           onOut={(boardNotebookShown) => setApp({ boardNotebookShown })} onSide={(boardNotebookSide) => setApp({ boardNotebookSide })}
-          top={topOn ? over  + 8 : EDGE + 14 /* past the top bar's handle */} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={toolsOn && (compact || shown.notebookSide === "left") ? (compact ? 64 : 80) : EDGE /* a phone's full-width notebook stops short of the tool rail */}
-          handle={(open, onToggle, className) => (phone && !open ? null : <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />)} />
+          top={notebookTop} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={toolsOn && (compact || shown.notebookSide === "left") ? (compact ? 64 : 80) : EDGE /* a phone's full-width notebook stops short of the tool rail */}
+          handle={(open, onToggle, className) => (phone && !open ? null : <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={open ? <X size={15} /> : <NotebookPen size={13} />} inline what="notebook" hint="Hide the notebook; a recording goes on" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={className} />)} />
       )}
       {up && !phone && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
       <div className={`pointer-events-none absolute left-2 top-2 flex w-max max-w-[calc(100%-16px)] flex-col items-start gap-1${present ? " hidden" : ""}`}>
@@ -4687,7 +4687,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 let fingerSeen = false; // a finger has touched a board since the app opened
 let foldKeys: { id: string; board: HTMLElement | null } | null = null; // pressed from the keyboard: the tab that comes in its place takes it on (the setting is saved first, so it comes a moment later)
 /** The handle on a panel's inner edge: folds it away, and stays at the board's edge to bring it back. */
-function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon, inline }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode; /** open, it is the last button of its own bar rather than a tab on the bar's edge */ inline?: boolean }) {
+function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon, inline, hint }: { /** more than its name says, for its tooltip while open */ hint?: string; side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode; /** open, it is the last button of its own bar rather than a tab on the bar's edge */ inline?: boolean }) {
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
   const shape = { left: "rounded-r-xl", right: "rounded-l-xl", top: "rounded-b-xl", bottom: "rounded-t-xl" }[side];
@@ -4699,8 +4699,8 @@ function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon
     onToggle();
   };
   if (inline && open) return (
-    <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
-      className={`shrink-0 text-[var(--color-text-muted)] opacity-70 hover:text-[var(--color-text)] hover:opacity-100 ${className}`}><Icon size={14} /></button>
+    <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded aria-label={label} title={hint ?? label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
+      className={`shrink-0 text-[var(--color-text-muted)] opacity-70 hover:text-[var(--color-text)] hover:opacity-100 ${className}`}>{icon ?? <Icon size={14} />}</button>
   );
   return (
     <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}

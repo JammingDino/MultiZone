@@ -19,6 +19,7 @@ import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { formatBytes } from "@/lib/format";
 import type { DirEntry } from "@/lib/types";
+import { MiddlePath } from "@/components/common/MiddlePath";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { isShowing } from "@/lib/tabLayout";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -150,9 +151,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         <>
           <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] px-2.5 py-1.5">
             <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-            <span className="min-w-0 flex-1 truncate font-mono text-2xs text-[var(--color-text-muted)]" title={treeRoot}>
-              <RootLabel path={treeRoot} />
-            </span>
+            <MiddlePath path={treeRoot} className="flex-1 text-2xs text-[var(--color-text-muted)]" />
             <IconButton title="Re-read the tree" onClick={() => refresh("all")}>
               <RefreshCw size={11} />
             </IconButton>

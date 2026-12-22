@@ -843,7 +843,7 @@ export function HomeScreen() {
               onPick={tokens.pick}
               onClose={tokens.dismiss}
               home={selectedProjectId}
-              builtins={[{ name: "research", description: "Research the question on a search budget, with sources" }]}
+              builtins={[{ name: "research", description: "Research the web, with sources" }]}
             />
           )}
           {tokens.highlighted && (
