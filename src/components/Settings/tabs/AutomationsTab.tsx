@@ -12,6 +12,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
+import { focusBack } from "@/lib/keyboard";
 import { rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
@@ -151,6 +152,7 @@ export function AutomationsTab() {
       if (await look(now)) return;
       await api.upsertTrigger(toSave!);
       setDraft(null);
+      focusBack("[data-new-automation]");
     } catch (e) {
       reportError("Couldn't save the automation")(e);
     }
@@ -229,7 +231,7 @@ export function AutomationsTab() {
         </p>
         {!draft && (
           <div className="flex gap-2">
-            <button onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
+            <button data-new-automation="" onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
             <button onClick={replyPreset} className={BTN} title="New Gmail gets a draft reply for you to approve">Reply to emails</button>
           </div>
         )}
@@ -471,7 +473,7 @@ export function AutomationsTab() {
           <GoneNote show={gone} also={draft.kind === "webhook" ? "It gets a new web address." : draft.kind === "imap" || draft.kind === "github" ? `Type the ${draft.kind === "imap" ? "app password" : "token"} again.` : undefined} />
           <div className="mt-3 flex gap-2">
             <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
-            <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
+            <button onClick={() => { setDraft(null); focusBack("[data-new-automation]"); }} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
           </div>
         </section>
       )}
