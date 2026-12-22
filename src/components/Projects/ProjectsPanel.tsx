@@ -165,7 +165,7 @@ function ProjectsTab({
   const chats = useApp((s) => s.chats);
   /** "12 chats · 3 d": how much is in it, and when it was last used. */
   const since = (p: Project) => {
-    const own = chats.filter((c) => c.projectId === p.id);
+    const own = chats.filter((c) => c.projectId === p.id && !c.initiatedByZoneId);
     return own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${relTime(Math.max(...own.map((c) => c.updatedAt)), Date.now())}` : "No chats yet";
   };
   // A wide pane opens on the first project rather than an empty "pick one"; the phone keeps the list first.
@@ -454,7 +454,7 @@ function ProjectForm({
             )}
             {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-2xs text-[var(--color-danger)]" /> : null}
           </IconPicker>
-          <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
+          <input key={project ? "is" : "new"} value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
           {project && (
             <div className="mz-pj-acts">
               <button type="button" onClick={() => { closeProjectsPanel(); void newBoard(undefined, project.id).catch(reportError("Couldn't make a board")); }}><PenLine size={14} /> New board</button>
@@ -478,7 +478,7 @@ function ProjectForm({
         {project && <ProjectWork project={project} />}
 
         <div className="mz-pj-set">
-          <h3>Settings{project && !saveError && <span className="n">{saving ? "Saving…" : "Changes save as you make them"}</span>}</h3>
+          {project && <h3>Settings{!saveError && <span className="n">{saving ? "Saving…" : "Changes save as you make them"}</span>}</h3>}
 
           <Fold id="chats" title="New chats" open={!project} now={[
             zones.find((z) => z.id === defaultZoneId)?.name ?? "Your usual zone",

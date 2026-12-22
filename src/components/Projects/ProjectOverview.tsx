@@ -45,7 +45,6 @@ export function ProjectWork({ project }: { project: Project }) {
   const now = Date.now();
   const go = (f: () => void) => () => { close(); f(); };
   const settings = (tab: "automations" | "schedules") => go(() => { const s = useApp.getState(); s.setSettingsTab(tab); s.openSettings(); });
-  const leads = new Set(goals.map((g) => g.leadChatId));
   const inProject = new Set(chats.filter((c) => c.projectId === project.id).map((c) => c.id));
   const mine = goals.filter((g) => (g.leadChatId && inProject.has(g.leadChatId)) || (!!project.directory && g.folder === project.directory));
   const checkins = new Set(goals.map((g) => g.scheduleId));
@@ -53,7 +52,7 @@ export function ProjectWork({ project }: { project: Project }) {
   const newest = <T extends { updatedAt: number }>(l: T[]) => [...l].sort((a, b) => b.updatedAt - a.updatedAt);
   const icon = { size: 14, "aria-hidden": true } as const;
 
-  const chatRows = newest(chats.filter((c) => c.projectId === project.id && !c.initiatedByZoneId && !leads.has(c.id)))
+  const chatRows = newest(chats.filter((c) => c.projectId === project.id && !c.initiatedByZoneId))
     .map((c): Row => ({ key: c.id, icon: <MessageSquare {...icon} />, title: c.title, side: relTime(c.updatedAt, now), open: go(() => void useApp.getState().setActiveChat(c.id, "tab")) }));
   const boardRows = newest(boards.filter((b) => b.projectId === project.id && !goalBoards.has(b.id)))
     .map((b): Row => ({ key: b.id, icon: b.notebookId ? <AudioLines {...icon} /> : <PenLine {...icon} />, title: b.title, side: relTime(b.updatedAt, now), open: go(() => openBoard(b.id)), menu: (e) => openBoardMenu(e, b.id) }));
