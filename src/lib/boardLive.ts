@@ -169,6 +169,9 @@ export function oneOfEach(base: BoardItem[], mine: BoardItem[], theirs: BoardIte
   return both.size ? [out, theirs.map((it) => both.get(it) ?? it)] : [mine, theirs];
 }
 
+/** A card still where its frame's rule put it, not moved or sized by hand (grid.rs `untouched`). */
+const asPlaced = (c: BoardChat, f: BoardFrame) => !!c.rp && [c.x - f.x, c.y - f.y, c.w, c.h].every((v, i) => Math.abs(v - c.rp![i]!) < 0.5);
+
 /**
  * A step of undo or redo from `was` to `to`, on a board that is not shared and is `now` something else: only what that step
  * changed (`mergePlain`). What the app sized or filled since is no step, so it is taken as it is now on both sides, or the
@@ -189,7 +192,13 @@ export function mergeStep(was: BoardItem[], to: BoardItem[], now: BoardItem[]): 
     });
     was = was.map((it) => here.get(it) ?? it);
     // The cards such a frame was given since go with it.
-    const had = new Set(frames.size ? was.map(keyOf) : []), given = now.filter((it) => it.t === "chat" && !!it.rf && frames.has(it.rf) && !had.has(keyOf(it))) as BoardChat[];
+    const had = new Set(frames.size ? was.map(keyOf) : []);
+    let given = now.filter((it) => it.t === "chat" && !!it.rf && frames.has(it.rf) && !had.has(keyOf(it))) as BoardChat[];
+    // One the frame placed anew, of a chat the step brings back: the step's card is the one, or the chat would be there twice.
+    const back = new Set(given.length ? to.flatMap((it) => (it.t === "chat" && it.rf ? [`${it.rf} ${it.chat}`] : [])) : []);
+    const again = new Set<BoardItem>(given.filter((c) => back.has(`${c.rf} ${c.chat}`) && asPlaced(c, frames.get(c.rf!)![0])));
+    now = now.filter((it) => !again.has(it));
+    given = given.filter((c) => !again.has(c));
     was = [...was, ...given];
     to = relink([...to, ...given.flatMap((c) => { const [n, t] = frames.get(c.rf!)!; return t ? [{ ...c, x: c.x + t.x - n.x, y: c.y + t.y - n.y }] : []; })]);
   }
