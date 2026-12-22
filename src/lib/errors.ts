@@ -90,7 +90,7 @@ function classifyRest(s: string, body: string): Fallback | null {
     return rule("MultiZone isn't allowed to use that place", "Pick another folder, or give it access in the system's settings.");
   if (/os error (32|33)\)|being used by another process/.test(s))
     return rule("The file is open in another program", "Close it there and try again.", "retry");
-  if (/os error 112\)|not enough space|no space left/.test(s))
+  if (/os error 112\)|not enough space|no space left|disk is full/.test(s))
     return rule("The disk is full", "Free up some space and try again.", "retry");
   if (/os error 123\)|syntax is incorrect/.test(s))
     return rule("That name isn't valid on Windows", "File names can't contain \\ / : * ? \" < > |.");
@@ -146,6 +146,7 @@ export function friendlyError(e: unknown, fallback: Fallback = GENERIC): Friendl
  */
 export function plainError(e: unknown): string {
   const t = rawError(e).replace(PREFIX, "").trim();
+  if (/database or disk is full/i.test(t)) return "The disk is full. Free up some space."; // SQLite's own words mean nothing to a user
   return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
 }
 

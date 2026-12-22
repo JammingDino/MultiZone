@@ -142,7 +142,7 @@ export function MemoryTab() {
   };
 
   const factRow = (m: Memory, crumb?: string) => (
-    <div key={m.id} data-memory-id={m.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+    <div key={m.id} data-memory-id={m.id} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
       <div className="mb-1 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <select
@@ -164,7 +164,7 @@ export function MemoryTab() {
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="mz-fold-acts">
           {editButtons(m)}
           <button
             onClick={() => togglePin(m).catch(reportError("Couldn't pin the memory"))}
@@ -215,8 +215,8 @@ export function MemoryTab() {
     const t = n.topic;
     const open = !collapsed.has(t.id);
     return (
-      <div key={t.id} data-memory-topic={t.id} className="flex flex-col gap-2">
-        <div className="flex items-start justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5">
+      <div key={t.id} data-memory-topic={t.id} className="mz-fold flex flex-col gap-2">
+        <div className="mz-fold-line rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5">
           <button
             onClick={() => toggle(t.id)}
             aria-expanded={open}
@@ -261,7 +261,7 @@ export function MemoryTab() {
               </>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="mz-fold-acts">
             {topicSelect(t)}
             {editButtons(t)}
             {deleteButton(t)}

@@ -217,8 +217,8 @@ export function SavedRunsTab() {
               const params = runParams(r);
               const zone = zoneName(r.zoneId);
               return (
-                <li key={r.id} className="rounded border border-[var(--color-border)] p-2.5">
-                  <div className="flex items-start gap-2">
+                <li key={r.id} className="mz-fold rounded border border-[var(--color-border)] p-2.5">
+                  <div className="mz-fold-line">
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">{r.name}</div>
                       <div className="text-2xs text-[var(--color-text-muted)]">
@@ -228,6 +228,7 @@ export function SavedRunsTab() {
                       </div>
                       <div className="mt-1 line-clamp-2 font-mono text-2xs text-[var(--color-text-muted)]">{r.template}</div>
                     </div>
+                    <div className="mz-fold-acts mz-fold-words">
                     <button title="Export as a file" aria-label={`Export ${r.name}`} onClick={() => void exportRun(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                       <Download size={14} />
                     </button>
@@ -237,6 +238,7 @@ export function SavedRunsTab() {
                     <button title="Delete" aria-label={`Delete ${r.name}`} onClick={() => void remove(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                       <Trash2 size={14} />
                     </button>
+                    </div>
                   </div>
                 </li>
               );
