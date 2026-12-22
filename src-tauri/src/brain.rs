@@ -29,6 +29,7 @@ use crate::llm::client::LlmClient;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 
 /// The hidden project row the brain's documents live under.
 pub const BRAIN_ID: &str = "__brain__";
@@ -389,9 +390,20 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
     if existing.as_ref().is_some_and(|(_, h)| *h == hash || (emb.is_none() && h.trim_end_matches('~') == hash)) {
         return Ok(false);
     }
+    // A chat grows at its end: a chunk whose words are already here keeps its row and its vector, and only new words are embedded.
+    let old: Vec<(String, i64, Option<String>, Option<i64>, bool, String)> = match &existing {
+        Some((doc, _)) => sqlx::query_as("SELECT id, ordinal, ref, at, length(embedding) > 0, text FROM kb_chunks WHERE document_id = ?1").bind(doc).fetch_all(db).await?,
+        None => Vec::new(),
+    };
+    let mut by_text: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, o) in old.iter().enumerate().rev() {
+        by_text.entry(&o.5).or_default().push(i);
+    }
+    let kept: Vec<Option<usize>> = chunks.iter().map(|c| by_text.get_mut(c.text.as_str()).and_then(Vec::pop)).collect();
+    let bare: Vec<usize> = (0..chunks.len()).filter(|&i| !kept[i].is_some_and(|k| old[k].4)).collect();
     let vectors = match emb {
         Some((client, model)) => {
-            let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
+            let texts: Vec<String> = bare.iter().map(|&i| chunks[i].text.clone()).collect();
             match knowledge::embed_all(client, model, &texts).await {
                 Ok(v) if v.len() == texts.len() => Some(v),
                 Ok(_) => None,
@@ -418,10 +430,19 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
         }
     }
     let stored_hash = if emb.is_some() && vectors.is_none() { format!("{hash}~") } else { hash };
-    let doc_id = existing.map(|(id, _)| id).unwrap_or_else(new_id);
+    let (doc_id, was) = existing.map_or_else(|| (new_id(), None), |(id, hash)| (id, Some(hash)));
     let now = now_ts();
     let mut tx = db.begin().await?;
-    sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1").bind(&doc_id).execute(&mut *tx).await?;
+    // Opted out or in while its words were embedded: what that wrote stands.
+    if let Some(was) = was {
+        let now: Option<String> = sqlx::query_scalar("SELECT hash FROM kb_documents WHERE id = ?1").bind(&doc_id).fetch_optional(&mut *tx).await?;
+        if now != Some(was) {
+            return Ok(false);
+        }
+    }
+    for &gone in by_text.values().flatten() {
+        sqlx::query("DELETE FROM kb_chunks WHERE id = ?1").bind(&old[gone].0).execute(&mut *tx).await?;
+    }
     sqlx::query(
         "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at, kind, source_id, source_at, scope_project_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7, ?8, ?9, ?10, ?11)
@@ -443,7 +464,21 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
     .execute(&mut *tx)
     .await?;
     for (i, c) in chunks.iter().enumerate() {
-        let blob = vectors.as_ref().map(|v| knowledge::vec_to_blob(&v[i])).unwrap_or_default();
+        let reference = Some(&c.reference).filter(|r| !r.is_empty());
+        let blob = vectors.as_ref().zip(bare.binary_search(&i).ok()).map(|(v, n)| knowledge::vec_to_blob(&v[n]));
+        if let Some(o) = kept[i].map(|k| &old[k]) {
+            if blob.is_some() || (o.1, o.2.as_ref(), o.3) != (i as i64, reference, Some(c.at)) {
+                sqlx::query("UPDATE kb_chunks SET ordinal = ?1, ref = ?2, at = ?3, embedding = COALESCE(?4, embedding) WHERE id = ?5")
+                    .bind(i as i64)
+                    .bind(reference)
+                    .bind(c.at)
+                    .bind(blob)
+                    .bind(&o.0)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            continue;
+        }
         sqlx::query(
             "INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at, ref, at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -453,9 +488,9 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
         .bind(&doc_id)
         .bind(i as i64)
         .bind(&c.text)
-        .bind(blob)
+        .bind(blob.unwrap_or_default())
         .bind(now)
-        .bind(Some(&c.reference).filter(|r| !r.is_empty()))
+        .bind(reference)
         .bind(c.at)
         .execute(&mut *tx)
         .await?;
@@ -1455,6 +1490,57 @@ mod tests {
         sqlx::query("UPDATE kb_chunks_fts SET text = ?1").bind(format!("You: {lead}")).execute(&db).await.unwrap();
         assert_eq!(goal_prompts(&db).await.unwrap(), ["g"], "an index from before");
         assert_eq!(own_words(&sent("This message was sent by the goal \"T\"", "Judge them"), "Judge them".into()), "");
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_grew_keeps_the_passages_it_had_and_their_vectors() {
+        // An embedding server that says how many texts it was given.
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<usize>::new()));
+        let seen = asked.clone();
+        let app = axum::Router::new().route("/v1/embeddings", axum::routing::post(move |axum::Json(b): axum::Json<Value>| async move {
+            let n = b["input"].as_array().unwrap().len();
+            seen.lock().unwrap().push(n);
+            axum::Json(json!({ "data": (0..n).map(|i| json!({ "index": i, "embedding": [1.0, i as f32] })).collect::<Vec<_>>() }))
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let emb: Embedder = Some((LlmClient::new(&http, &base, None), "m".into()));
+
+        let (db, long) = (db().await, |w: &str| format!("{w} ").repeat(200));
+        chat(&db, "a", "Notes", None, &[("user", &long("zeolite")), ("assistant", &long("copper")), ("user", &long("zeolite"))]).await;
+        ensure_project(&db).await.unwrap();
+        assert!(index_one(&db, &emb, "chat", "a").await.unwrap());
+        let rows = || async { sqlx::query_as::<_, (String, i64, String, i64)>("SELECT id, ordinal, substr(text, 1, 12), length(embedding) FROM kb_chunks ORDER BY ordinal").fetch_all(&db).await.unwrap() };
+        let first = rows().await;
+        assert_eq!(asked.lock().unwrap().iter().sum::<usize>(), first.len());
+
+        let more = |id: &'static str, text: String| { let db = db.clone(); async move {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'a', 'user', ?2, 9000)").bind(id).bind(json!([{ "type": "text", "text": text }]).to_string()).execute(&db).await.unwrap();
+        } };
+        more("new", long("argon")).await;
+        asked.lock().unwrap().clear();
+        assert!(index_one(&db, &emb, "chat", "a").await.unwrap());
+        let then = rows().await;
+        assert_eq!(then[..first.len()], first[..], "the same rows, in their places, with their vectors");
+        assert_eq!(asked.lock().unwrap().iter().sum::<usize>(), then.len() - first.len(), "only the new words were embedded");
+        assert_eq!(find(&db, "argon").await.len(), then.len() - first.len());
+
+        // One taken out in the middle: the rest move up, and search no longer finds it.
+        sqlx::query("DELETE FROM messages WHERE id = 'a-m1'").execute(&db).await.unwrap();
+        asked.lock().unwrap().clear();
+        assert!(index_one(&db, &emb, "chat", "a").await.unwrap());
+        assert!(asked.lock().unwrap().is_empty() && find(&db, "copper").await.is_empty());
+        assert!(rows().await.iter().enumerate().all(|(i, r)| r.1 == i as i64 && r.3 > 0));
+
+        // The server away: what is new waits for its vector, what was there keeps its own.
+        more("last", long("xenon")).await;
+        let gone: Embedder = Some((LlmClient::new(&http, "http://127.0.0.1:9/v1", None), "m".into()));
+        assert!(index_one(&db, &gone, "chat", "a").await.unwrap());
+        assert!(rows().await.iter().all(|r| (r.3 == 0) == r.2.contains("xenon")));
+        assert!(index_one(&db, &emb, "chat", "a").await.unwrap(), "embedded once it is back");
+        assert!(rows().await.iter().all(|r| r.3 > 0));
     }
 
     async fn find(db: &SqlitePool, q: &str) -> Vec<Hit> {

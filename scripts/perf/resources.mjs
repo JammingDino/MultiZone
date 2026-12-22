@@ -157,6 +157,7 @@ const STATES = [
   ["home", () => open(["@home"])],
   ["long chat", () => open(["chat:rp-1"])],
   ["chat streaming", async () => { await open(["chat:rp-2"]); talk("rp-2"); }],
+  ["long chat streaming", async () => { await open(["chat:rp-1"]); talk("rp-1"); }],
   ["four panes, two streaming", async () => { await open(["chat:rp-2", "chat:rp-3"], ["chat:rp-4", "chat:rp-5"]); talk("rp-2", "rp-4"); }],
   ["side by side streaming", async () => { const id = await sideChat(); await open([`chat:${id}`]); talk(id); }],
   ["grid, still", () => open(["board:rp-b-grid"])],
