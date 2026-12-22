@@ -2140,6 +2140,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const pasteSpot = useRef<[number, number] | null>(null); // where Paste here was asked for, when only a Ctrl+V may read the clipboard
   const onPaste = (e: React.ClipboardEvent) => {
+    if (elsewhere(e)) return;
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .fe")) return; // into the chat in a card, or the Chat tool's box
     const words = e.clipboardData.getData("text/plain");
     if (isFlowchart(words) && !edit && !inField(e)) { e.preventDefault(); void addFlowchart(words); return; }
@@ -3571,7 +3572,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     api.updateBoard(boardId, patch, SOURCE).then(() => { if (unread) return takeRef.current(); }).catch((e) => setState(plainError(e)));
   };
 
+  /** From a dialog opened here but drawn over the whole app: its keys reach here through React, and are not the board's. */
+  const elsewhere = (e: React.SyntheticEvent) => !e.currentTarget.contains(e.target as Node);
   const onKey = (e: React.KeyboardEvent) => {
+    if (elsewhere(e)) return;
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .mz-rc, .fe")) return; // the chat in a card (or a review card) has the keys until Esc
     if (e.key !== "Escape" && inField(e)) return; // typed in a panel's field: its own, whatever is held with it
     if (presenting.current) {
@@ -3991,7 +3995,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     <div className="flex min-h-0 flex-1"> {/* the board, and the Add panel when it is docked beside it */}
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
       onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (moreOpen && !t.closest('[data-board-more], [aria-label="More"]')) setMoreOpen(false); if (tight && detailsOn && t === canvasRef.current) setDetailsAway(true); if (chatList && t === canvasRef.current) setChatList(false); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); if (addOpen && addMode === "pop" && !t.closest('[data-board-add], [aria-haspopup="dialog"]')) showAdd(false); }}
-      onKeyUp={(e) => { if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .fe")) return; if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
+      onKeyUp={(e) => { if (elsewhere(e) || (e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .fe")) return; if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { const t = e.dataTransfer.types; if (t.includes("text/plain") || t.includes("Files")) e.preventDefault(); }}
       onDrop={(e) => {
