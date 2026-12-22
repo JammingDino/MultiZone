@@ -572,7 +572,7 @@ impl Watch {
     fn start_list(&self) -> Result<Vec<Seen>, String> {
         let mut known = HashMap::new();
         for p in list_files(&self.root, self.recursive, &self.set).map_err(|e| format!("can't watch {}: {e}", self.root.display()))? {
-            if self.own_disk && touched(&p) > self.asked_for {
+            if self.own_disk && (self.asked_for + 1..=crate::commands::now_ts()).contains(&touched(&p)) {
                 continue;
             }
             let key = p.to_string_lossy().into_owned();
@@ -758,24 +758,25 @@ async fn say_if_silent(app: &AppHandle, id: &str, k: &Arc<Keeper>) {
         return;
     }
     k.silent.store(since.is_some(), Ordering::Relaxed);
-    say(app, id, since.map(no_answer)).await;
+    say(app, id, since.map(|t| no_answer(t, k.watch().is_some())), NO_ANSWER).await;
 }
 
-fn no_answer(since: i64) -> String {
+fn no_answer(since: i64, watched: bool) -> String {
     let at = chrono::DateTime::from_timestamp_millis(since).unwrap_or_default().with_timezone(&chrono::Local);
     let at = at.format(if at.date_naive() == chrono::Local::now().date_naive() { "%H:%M" } else { "%a %-d %b, %H:%M" });
-    format!("{NO_ANSWER}{at}. MultiZone keeps waiting for it, and what came meanwhile counts once it answers. Your other automations go on.")
+    let then = if watched { "What came meanwhile counts once it answers." } else { "Once it answers, what came since MultiZone last looked at it counts. If it has never looked at this folder, the files there then count as old." };
+    format!("{NO_ANSWER}{at}. MultiZone keeps waiting for it. {then} Your other automations go on.")
 }
 
-/// On the automation's page: what is wrong with its folder. None: nothing any more.
-async fn say(app: &AppHandle, id: &str, error: Option<String>) {
+/// On the automation's page: what is wrong with its folder. None: what begins with `over` is so no more.
+async fn say(app: &AppHandle, id: &str, error: Option<String>, over: &str) {
     let db = app.state::<AppState>().db.clone();
     if let Some(e) = &error {
         tracing::warn!("folder trigger {id}: {e}");
     }
     let said = match error {
         Some(e) => sqlx::query("UPDATE triggers SET last_error = ?1 WHERE id = ?2 AND last_error IS NOT ?1").bind(e).bind(id),
-        None => sqlx::query("UPDATE triggers SET last_error = NULL WHERE id = ?2 AND (last_error LIKE ?1 || '%' OR last_error LIKE 'can''t watch%')").bind(NO_ANSWER).bind(id),
+        None => sqlx::query("UPDATE triggers SET last_error = NULL WHERE id = ?2 AND last_error LIKE ?1 || '%'").bind(over).bind(id),
     };
     if said.execute(&db).await.is_ok_and(|r| r.rows_affected() > 0) {
         super::changed(app, json!({ "id": id }));
@@ -845,12 +846,13 @@ async fn tend_to(app: &AppHandle, id: &str, k: &Arc<Keeper>) {
     }
     match started {
         Ok(w) => {
-            say(app, id, None).await;
+            say(app, id, None, NO_ANSWER).await;
+            say(app, id, None, "can't watch").await;
             tauri::async_runtime::spawn(compare(app.clone(), id.to_string(), Arc::downgrade(&w)));
         }
         Err(e) => {
             not_watched(id, gap.unwrap_or(Gap::NONE));
-            say(app, id, Some(e)).await;
+            say(app, id, Some(e), "").await;
         }
     }
 }
@@ -1166,10 +1168,11 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, from: i64, to: i64, shut
             if crate::plans::allowed_in_plan_mode(&c.name) {
                 continue;
             }
-            // Without an answer when the app closed: cut off then, whatever was answered in its place since.
-            let end = answered.get(&(chat.as_str(), call.id.as_str())).copied().filter(|end| *end < shut.1 || *began > shut.0);
-            let end = end.or((shut.0 > 0 && *began <= shut.0).then_some(shut.0 + LEFT_GOING));
-            let over = |grace| end.is_some_and(|end| end + grace < from);
+            let end = answered.get(&(chat.as_str(), call.id.as_str())).copied();
+            // Without an answer when the app closed: cut off then. It may be made again since the start (allowed only now, or
+            // "Run it again"), as the same call with its old time, so it is over only for as long as the app was closed.
+            let cut_off = shut.0 > 0 && *began <= shut.0 && end.is_none_or(|end| end >= shut.1);
+            let over = |grace| end.is_some_and(|end| end + grace < from) || cut_off && shut.0 + LEFT_GOING + grace < from && to < shut.1;
             if matches!(c.name.as_str(), "write" | "edit" | "create_folder" | "delete_file") {
                 // A later save of the same file is somebody else's. A few seconds: another computer's clock on a network disk.
                 if over(5000) {
@@ -1716,6 +1719,17 @@ mod tests {
             assert_eq!((at(shut + 20_000, (shut, back)).await, at(shut - 5000, (shut, back)).await), (Whose::Unsure, Whose::Unsure));
             assert_eq!(at(shut + 14_400_000, (0, back)).await, Whose::Unsure, "not known when");
         }
+        // Made again after the start, under its old time: allowed only then, or told to run again.
+        for (tool, args, its) in [("bash", json!({ "command": "make" }), Whose::Unsure), ("write", json!({ "path": "/x/a.txt", "content": "" }), Whose::Own)] {
+            let calls = json!([{ "id": "k", "type": "function", "function": { "name": tool, "arguments": args.to_string() } }]);
+            sqlx::query("UPDATE messages SET tool_calls = ?1 WHERE id = 'm'").bind(calls.to_string()).execute(&db).await.unwrap();
+            sqlx::query("DELETE FROM messages WHERE id = 'm2'").execute(&db).await.unwrap();
+            assert_eq!(at(back + 600_000, (shut, back)).await, its, "{tool}: not answered yet");
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_call_id, created_at) VALUES ('m2', 'c', 'tool', '[]', 'k', ?1)").bind(back + 600_050).execute(&db).await.unwrap();
+            assert_eq!(at(back + 600_000, (shut, back)).await, its, "{tool}: made ten minutes after the start");
+            assert_eq!(at(back + 700_000, (shut, back)).await, Whose::Theirs, "{tool}: over");
+            assert_eq!(at(shut + 14_400_000, (shut, back)).await, Whose::Theirs, "{tool}: while closed");
+        }
     }
 
     fn hang(dir: &Path, on: bool) {
@@ -1750,7 +1764,7 @@ mod tests {
         // Its page says so after a while.
         assert_eq!(k.silent_since(), None);
         k.line.heard.fetch_sub(20_000, Ordering::Relaxed);
-        assert!(no_answer(k.silent_since().unwrap()).starts_with(NO_ANSWER) && new["good"].silent_since().is_none());
+        assert!(no_answer(k.silent_since().unwrap(), true).starts_with(NO_ANSWER) && new["good"].silent_since().is_none());
 
         // Paused and resumed: the same drive isn't asked a second time while the first still waits.
         assert!(follow(vec![row("good", good.path())]).is_empty() && !current("slow", &w) && !k.is_current("slow"));
