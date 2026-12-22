@@ -4,6 +4,10 @@ include!("keystream.rs");
 
 fn main() {
     emit_updater_token();
+    // Functions that compile to the same code are kept once in the phone's library, as the Windows linker already does.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--icf=all");
+    }
     tauri_build::build()
 }
 
