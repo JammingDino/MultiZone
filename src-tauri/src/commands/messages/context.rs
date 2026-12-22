@@ -1993,6 +1993,7 @@ async fn on_demand_search(db: &SqlitePool, chat_id: &str, zone: &Zone, mcp: &[To
     };
     tool_search::should_defer(mode, mcp, window)
         && !zone_is_cli(db, zone).await
+        && !crate::remote::share::is_guest_turn(chat_id)
         && !crate::remote::share::is_shared(db, chat_id).await
 }
 
@@ -2003,7 +2004,8 @@ pub(super) async fn build_tools_for_zone(db: &SqlitePool, chat_id: &str, zone: &
     // its MCP tool list is fixed when the CLI session starts.
     let on_demand = load_tools::on_demand(&zone.tool_config, super::app_flag(db, "toolsOnDemand", true).await)
         && !zone_is_cli(db, zone).await
-        // A shared chat keeps only the guest-safe tools, which would drop `load_tools` and with it every held-back one (charts).
+        // A shared chat and a guest's turn keep only the guest-safe tools, which would drop `load_tools` and with it every held-back one (charts).
+        && !crate::remote::share::is_guest_turn(chat_id)
         && !crate::remote::share::is_shared(db, chat_id).await;
     let mut tools = Vec::new();
     let mut deferred: Vec<ToolId> = Vec::new();
@@ -2359,6 +2361,22 @@ mod section_tests {
         let _turn = GuestTurn::enter("c-stopped", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));
         apply_guest_tools(&pool, "c-stopped", &z.tool_config, &mut tools).await;
         assert!(!has(&tools, "read"));
+    }
+
+    /// Resume and Regenerate on a guest's question, in a chat no longer shared.
+    #[tokio::test]
+    async fn a_guests_question_answered_again_after_sharing_gets_a_guests_tools_and_all_of_them() {
+        use crate::remote::share::{apply_guest_tools, asked_again, GuestTurn};
+        let pool = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-after', 't', 0, 0)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES ('q', 'c-after', 'user', '[]', 'Gina', 'g', 1)").execute(&pool).await.unwrap();
+        let mut z = zone();
+        z.tools_enabled = r#"["file_system","render_graph"]"#.into();
+        let _turn = GuestTurn::enter("c-after", asked_again(&pool, "c-after").await.unwrap().as_ref());
+        let mut tools = build_tools_for_zone(&pool, "c-after", &z, &ToolContext::default()).await;
+        apply_guest_tools(&pool, "c-after", &z.tool_config, &mut tools).await;
+        let names: Vec<&str> = tools.iter().map(|t| t.function.name.as_str()).collect();
+        assert!(!names.contains(&"read") && names.contains(&"render_chart"), "{names:?}");
     }
 
     fn ctx_browser_count() -> usize {
