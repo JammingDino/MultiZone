@@ -1,5 +1,5 @@
 import type { BoardItem } from "./types";
-import { fitView, type View } from "./board.ts";
+import { fitClear, type Clear, type View } from "./board.ts";
 
 /** A thing on a board worth stopping at on a phone: a chat card, a goal, a widget, a window or an automation. */
 export interface Place { item: BoardItem; kind: "chat" | "goal" | "widget" | "window" | "auto"; box: { x: number; y: number; w: number; h: number } }
@@ -20,9 +20,5 @@ export function placesOf(items: BoardItem[]): Place[] {
   return out;
 }
 
-/** The view that shows place `p` as large as the free part of a w × h screen allows (never past 120%): `top` and `bottom` are the bars over it. */
-export function placeView(p: Place, w: number, h: number, top = 0, bottom = 0): View {
-  if (p.kind === "auto") return { x: 12 - p.box.x, y: top + 12 - p.box.y, z: 1 }; // nodes and their buttons are only finger-sized at 100%: its start, and the rest is a pan away
-  const v = fitView([p.item], w, Math.max(120, h - top - bottom), 12, 1.2);
-  return { ...v, y: v.y + top };
-}
+/** The view that shows the whole of place `p` as large as the bars over a w × h screen allow (never past 120%). */
+export const placeView = (p: Place, w: number, h: number, clear: Clear): View => fitClear([p.item], w, h, clear, 12, 1.2);
