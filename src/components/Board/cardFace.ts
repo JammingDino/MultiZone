@@ -97,7 +97,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   if (p.sub) foot.append(el("div", "mz-far-sub", w.sub));
   if (p.rows) {
     const all = w.rows!, room = p.rows * p.cols, list = el("div", "mz-far-rows"), at = all.findIndex((r) => r.state !== "finished"), from = Math.max(0, Math.min(room > 2 ? at - 1 : at, all.length - room)), cut = all.length > room && room > 2, shown = all.slice(from, from + room - (cut ? 1 : 0)); // from the last one finished on, or only the one it is at
-    list.style.gridTemplateColumns = `repeat(${p.cols}, minmax(0, 1fr))`; list.style.gridTemplateRows = `repeat(${p.rows}, auto)`;
+    list.style.gridTemplateColumns = cut && p.rows === 1 && p.cols > 1 ? `repeat(${p.cols - 1}, minmax(0, auto)) auto` : `repeat(${p.cols}, minmax(0, 1fr))`; // each as wide as its words, so a short name leaves room for a long one list.style.gridTemplateRows = `repeat(${p.rows}, auto)`;
     for (const r of shown) { const x = el("div", "mz-far-row"), c = el("span", "mz-gc-chip"); x.dataset.tone = r.state; x.title = `${r.title}: ${r.word}`; drawChip(c, r.state, r.word); x.append(c, el("span", "", r.title)); list.append(x); }
     if (cut) list.append(el("div", "mz-far-row more", `${all.length - shown.length} more`));
     foot.append(list);

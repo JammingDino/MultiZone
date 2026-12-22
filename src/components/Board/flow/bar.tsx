@@ -45,11 +45,12 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
   const bar = useInView(!phone && !!t);
   if (!t) return null;
   const cap = t.dailyCapUsd, on = t.enabled;
+  const still = (!s.back.length && !s.fwd.length && !Object.keys(f.at).length) || undefined; // nothing to undo, redo or tidy yet: together, so none of them moves under the hand
   const tools = <>
     {!phone && <button type="button" className="fe-tool" title="Add a step (N on a step)" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); if (s.adding) F.set({ adding: null }); else openAdd(F, endSpot(f, s.open ?? s.sel), r.left, r.bottom + 30); }}><Plus size={16} />Add</button>}
-    {tidy && <button type="button" className="fe-tool" aria-label="Tidy" title="Tidy: lay the steps out again" disabled={!Object.keys(f.at).length} onClick={tidy}><WandSparkles size={16} /></button>}
-    <button type="button" className="fe-tool" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!s.back.length} onClick={F.undo}><Undo2 size={16} /></button>
-    <button type="button" className="fe-tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!s.fwd.length} onClick={F.redo}><Redo2 size={16} /></button>
+    {tidy && <button type="button" className="fe-tool" data-idle={still} aria-label="Tidy" title="Tidy: lay the steps out again" disabled={!Object.keys(f.at).length} onClick={tidy}><WandSparkles size={16} /></button>}
+    <button type="button" className="fe-tool" data-idle={still} aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!s.back.length} onClick={F.undo}><Undo2 size={16} /></button>
+    <button type="button" className="fe-tool" data-idle={still} aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!s.fwd.length} onClick={F.redo}><Redo2 size={16} /></button>
   </>;
   return (
     <div ref={bar} role="group" aria-label="The whole automation" className="fe-bar">
@@ -57,7 +58,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
         <Zap size={16} className="fe-zap" aria-hidden />
         <input className="fe-flowname" type="text" aria-label="Name of the automation" value={f.name} style={{ width: `${Math.max(8, f.name.length + 2)}ch` }} onChange={(e) => F.change((x) => ({ ...x, name: e.target.value }), "flow-name")} />
         <span className="fe-onoff" data-on={on || undefined}><Toggle label={on ? "On: turn it off" : "Off: turn it on"} checked={on} onChange={(v) => F.turn(v, onWords(f))} /><b>{on ? "On" : "Off"}</b></span>
-        {!phone && <span className="fe-sets">{onWords(f)}</span>}
+        {!phone && <span className="fe-sets" title={onWords(f)}>{onWords(f)}</span>}
         <span className="fe-grow" />
         {tools}
         {!phone && <RunOnce />}
