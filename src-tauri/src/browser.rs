@@ -245,6 +245,9 @@ impl Cdp {
                 } else if v["method"] == "Target.attachedToTarget" && v["params"]["targetInfo"]["type"] == "iframe" {
                     let (sid, fid) = (v["params"]["sessionId"].as_str().unwrap_or(""), v["params"]["targetInfo"]["targetId"].as_str().unwrap_or(""));
                     at.lock().unwrap().push((sid.to_string(), fid.to_string()));
+                    // And the frames of other sites inside this one.
+                    let inside = json!({ "id": 0, "sessionId": sid, "method": "Target.setAutoAttach", "params": { "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true } });
+                    let _ = t.send(Message::text(inside.to_string()));
                     if Hands::on(&hd.shown) {
                         for (method, params) in window::feel() {
                             let _ = t.send(Message::text(json!({ "id": 0, "sessionId": sid, "method": method, "params": params }).to_string()));
@@ -932,6 +935,26 @@ struct Seen {
     card: Option<String>,
     at: String,
     words: String,
+    /// The element a yes is for, when one is needed.
+    spot: Option<Spot>,
+}
+
+/// Which element, not only which words: two "Buy" buttons in a list read the same.
+#[derive(Default)]
+struct Spot {
+    /// The browser's own number for the node.
+    node: i64,
+    /// Its place in the page, with what is around it: enough to know it again when it is drawn anew.
+    place: Value,
+}
+
+impl Spot {
+    /// The same node with the same around it, or another drawn in its place. `typed`: we have just
+    /// typed in that very node, and what a page writes around a field as you type is no matter.
+    fn holds(&self, now: &Spot, typed: bool) -> bool {
+        let same = self.node == now.node;
+        typed && same || self.place["around"] == now.place["around"] && (same || self.place["path"] == now.place["path"])
+    }
 }
 
 /// Something pressed rather than typed in: `browser_type` would press it twice on one yes.
@@ -1012,6 +1035,7 @@ const byText = (text) => { const q = String(text).toLowerCase(); let best = null
 const deep = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; } return el; };
 const byPoint = (x, y) => { const el = deep(x, y); for (let n = el; n; n = n.getRootNode().host) { const c = n.closest(SEL); if (c) return c; } return el; };
 const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el || document.documentElement; };
+const place = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const path = []; for (let n = el; n; n = n.parentElement || n.getRootNode().host) { let i = 0; for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === n.tagName) i++; path.push(n.tagName + i); } const say = (e) => String(e.innerText || (/^(submit|button|reset)$/.test(e.type) ? e.value : '') || '').trim().replace(/\s+/g, ' '); const mine = say(el); const twins = (p) => [...p.querySelectorAll(el.tagName)].filter(o => say(o) === mine).length; let item = el; while (item.parentElement && item.parentElement !== document.body && twins(item.parentElement) < 2 && say(item.parentElement).length <= 300) item = item.parentElement; const attrs = ['href', 'name', 'formaction', 'data-id'].map(a => el.getAttribute(a)); return { path: path.join('>'), around: JSON.stringify([location.href.split('#')[0], say(item).slice(0, 300), attrs]) }; };
 const byRef = (r) => document.querySelector('[data-mz-ref="' + r + '"]');
 const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const def = f && [...document.querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')); const field = t === 'input' && !/^(submit|button|image|reset)$/.test(el.type); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || (field && def && def.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : /^(select|textarea)$/.test(t) ? '' : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role],[data-method],[data-turbo-method]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: def ? String(def.innerText || def.value || label(def)).trim().replace(/\s+/g, ' ').slice(0, 80) : '', scripted: !!f && !f.hasAttribute('method'), changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
 "#;
@@ -1101,44 +1125,54 @@ impl Session {
         let Ok(t) = self.cdp.call("Page.getFrameTree", json!({})).await else { return vec![] };
         let attached = self.cdp.attached.lock().unwrap().clone();
         let mut out = vec![Frame { id: t["frameTree"]["frame"]["id"].as_str().unwrap_or("").into(), sess: None, ctx: None, off: (0.0, 0.0), url: t["frameTree"]["frame"]["url"].as_str().unwrap_or("").into() }];
-        let mut todo: Vec<(&Value, usize)> = vec![(&t["frameTree"], 0)];
-        while let Some((node, pi)) = todo.pop() {
-            let parent = out[pi].clone();
-            for child in node["childFrames"].as_array().into_iter().flatten().take(20) {
-                let id = child["frame"]["id"].as_str().unwrap_or("");
-                let psess = parent.sess.as_deref();
-                let Ok(owner) = self.cdp.call_in(psess, "DOM.getFrameOwner", json!({ "frameId": id })).await else { continue };
-                let Ok(bm) = self.cdp.call_in(psess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await else { continue };
-                let c = &bm["model"]["content"];
-                let off = (parent.off.0 + c[0].as_f64().unwrap_or(0.0), parent.off.1 + c[1].as_f64().unwrap_or(0.0));
-                let own = attached.iter().find(|(_, f)| f == id).map(|(sid, _)| sid.clone());
-                let (sess, ctx) = match own {
-                    Some(sid) => (Some(sid), None),
-                    None => {
-                        let Ok(w) = self.cdp.call_in(psess, "Page.createIsolatedWorld", json!({ "frameId": id, "worldName": "mz", "grantUniveralAccess": true })).await else { continue };
-                        (parent.sess.clone(), w["executionContextId"].as_i64())
+        // Each process's own tree, with the index of its root: box models are measured from that.
+        let mut roots: Vec<(Option<String>, usize, Value)> = vec![(None, 0, t)];
+        let mut next = 0;
+        while next < roots.len() {
+            let (sess, root, tree) = roots[next].clone();
+            next += 1;
+            let from = out[root].off;
+            let mut todo = vec![&tree["frameTree"]];
+            while let Some(node) = todo.pop() {
+                for child in node["childFrames"].as_array().into_iter().flatten().take(20) {
+                    let id = child["frame"]["id"].as_str().unwrap_or("");
+                    // One with a process of its own is taken up below.
+                    if attached.iter().any(|(_, f)| f == id) {
+                        continue;
                     }
-                };
-                out.push(Frame { id: id.into(), sess, ctx, off, url: child["frame"]["url"].as_str().unwrap_or("").into() });
-                todo.push((child, out.len() - 1));
+                    let Some(off) = self.frame_at(sess.as_deref(), id, from).await else { continue };
+                    let Ok(w) = self.cdp.call_in(sess.as_deref(), "Page.createIsolatedWorld", json!({ "frameId": id, "worldName": "mz", "grantUniveralAccess": true })).await else { continue };
+                    out.push(Frame { id: id.into(), sess: sess.clone(), ctx: w["executionContextId"].as_i64(), off, url: child["frame"]["url"].as_str().unwrap_or("").into() });
+                    todo.push(child);
+                }
             }
-        }
-        // A cross-site frame is not in the page's own frame tree; its target id is its frame id.
-        let local: Vec<String> = out.iter().map(|o| o.id.clone()).collect();
-        for (sid, fid) in attached.iter().filter(|(_, f)| !local.contains(f)) {
-            for pi in 0..local.len() {
-                let parent = out[pi].clone();
-                let psess = parent.sess.as_deref();
-                let Ok(owner) = self.cdp.call_in(psess, "DOM.getFrameOwner", json!({ "frameId": fid })).await else { continue };
-                let Ok(bm) = self.cdp.call_in(psess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await else { continue };
-                let c = &bm["model"]["content"];
-                let off = (parent.off.0 + c[0].as_f64().unwrap_or(0.0), parent.off.1 + c[1].as_f64().unwrap_or(0.0));
-                let url = self.cdp.eval_in(Some(sid), None, "location.href").await.ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
-                out.push(Frame { id: fid.clone(), sess: Some(sid.clone()), ctx: None, off, url });
-                break;
+            if next < roots.len() {
+                continue;
+            }
+            // A cross-site frame is in no tree of its parent's; its target id is its frame id.
+            for (sid, fid) in &attached {
+                if out.len() >= 60 || out.iter().any(|f| &f.id == fid) {
+                    continue;
+                }
+                for (psess, proot, _) in roots.clone() {
+                    let Some(off) = self.frame_at(psess.as_deref(), fid, out[proot].off).await else { continue };
+                    let url = self.cdp.eval_in(Some(sid), None, "location.href").await.ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+                    let inside = self.cdp.call_in(Some(sid), "Page.getFrameTree", json!({})).await.unwrap_or_default();
+                    roots.push((Some(sid.clone()), out.len(), inside));
+                    out.push(Frame { id: fid.clone(), sess: Some(sid.clone()), ctx: None, off, url });
+                    break;
+                }
             }
         }
         out
+    }
+
+    /// Where frame `id` sits, if its `<iframe>` is in the process of `sess`, whose root is at `from`.
+    async fn frame_at(&self, sess: Option<&str>, id: &str, from: (f64, f64)) -> Option<(f64, f64)> {
+        let owner = self.cdp.call_in(sess, "DOM.getFrameOwner", json!({ "frameId": id })).await.ok()?;
+        let bm = self.cdp.call_in(sess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await.ok()?;
+        let c = &bm["model"]["content"];
+        Some((from.0 + c[0].as_f64().unwrap_or(0.0), from.1 + c[1].as_f64().unwrap_or(0.0)))
     }
 
     async fn eval_frame(&self, f: &Frame, expr: &str) -> Result<Value, String> {
@@ -1169,8 +1203,20 @@ impl Session {
         node["node"]["frameId"].as_str().map(String::from)
     }
 
+    /// The [`Spot`] of the element `expr` names in `f`.
+    async fn spot(&self, f: &Frame, expr: &str) -> Option<Spot> {
+        let mut p = json!({ "expression": script(&format!("return {expr};")), "returnByValue": false });
+        if let Some(c) = f.ctx {
+            p["contextId"] = json!(c);
+        }
+        let v = self.cdp.call_in(f.sess.as_deref(), "Runtime.evaluate", p).await.ok()?;
+        let node = self.cdp.call_in(f.sess.as_deref(), "DOM.describeNode", json!({ "objectId": v["result"]["objectId"].as_str()? })).await.ok()?;
+        let place = self.eval_frame(f, &script(&format!("return place({expr});"))).await.ok()?;
+        Some(Spot { node: node["node"]["backendNodeId"].as_i64()?, place })
+    }
+
     /// [`Facts`] of what a click at `point` lands on, or (`None`) of what has the keys, in whichever frame that is.
-    async fn reached(&self, point: Option<(f64, f64)>) -> Option<Value> {
+    async fn reached(&self, point: Option<(f64, f64)>) -> Option<(Value, Frame, String)> {
         let frames = self.frames().await;
         let mut f = self.apart(frames.first()?).await?;
         let expr = |f: &Frame, inner: bool| match point {
@@ -1189,11 +1235,12 @@ impl Session {
                 }
             }
         }
-        let mut v = self.eval_frame(&f, &script(&format!("return facts({});", expr(&f, false)))).await.ok().filter(|v| !v.is_null())?;
+        let el = expr(&f, false);
+        let mut v = self.eval_frame(&f, &script(&format!("return facts({el});"))).await.ok().filter(|v| !v.is_null())?;
         if let Some(u) = unread {
             v["unread"] = json!(u);
         }
-        Some(v)
+        Some((v, f, el))
     }
 
     /// `f`, run in a script world of its own: a page that rewrites `elementFromPoint` isn't believed.
@@ -1207,12 +1254,13 @@ impl Session {
     }
 
     async fn facts(&self, point: Option<(f64, f64)>) -> Result<Facts, ()> {
-        self.reached(point).await.and_then(|v| serde_json::from_value(v).ok()).ok_or(())
+        self.reached(point).await.and_then(|r| serde_json::from_value(r.0).ok()).ok_or(())
     }
 
     /// Judge `act` on what is at `point`, or (`None`) on what has the keys. `Err` when that can't be told.
     async fn judge(&self, act: Act, point: Option<(f64, f64)>) -> Result<Seen, ()> {
-        let facts = self.facts(point).await?;
+        let (v, frame, el) = self.reached(point).await.ok_or(())?;
+        let facts: Facts = serde_json::from_value(v).map_err(|_| ())?;
         let page = self.where_().await.0;
         // Arrows and the like only move about in there.
         if !facts.unread.is_empty() {
@@ -1220,7 +1268,8 @@ impl Session {
                 let framed = Some(site(&facts.url, false)).filter(|f| *f != site(&page, false)).map(|f| format!(" (in a frame from {f})")).unwrap_or_default();
                 format!("On {}{framed}: MultiZone can't read what this presses, inside a frame from {}", site(&page, true), site(&facts.unread, true))
             });
-            return Ok(Seen { card, at: facts.unread, words: String::new() });
+            let spot = if card.is_some() { Some(self.spot(&frame, &el).await.ok_or(())?) } else { None };
+            return Ok(Seen { card, at: facts.unread, words: String::new(), spot });
         }
         // Still a frame: the check didn't get through.
         if matches!(facts.tag.as_str(), "iframe" | "frame") {
@@ -1228,7 +1277,9 @@ impl Session {
         }
         let words = clean(Some(&facts.text).filter(|t| !t.is_empty()).unwrap_or(&facts.label));
         let card = classify(act, &facts).map(|kind| card(act, kind, &facts, &page));
-        Ok(Seen { card, at: String::new(), words })
+        // Only a press that needs a yes pays for this.
+        let spot = if card.is_some() { Some(self.spot(&frame, &el).await.ok_or(())?) } else { None };
+        Ok(Seen { card, at: String::new(), words, spot })
     }
 
     /// The address a frame holds, when `frames` doesn't list it.
@@ -1264,6 +1315,11 @@ impl Session {
             None if tool == "browser_click" => click_point(args),
             None => None,
         };
+        if let Some((x, y)) = point {
+            if self.hover(x, y).await.is_err() {
+                return v;
+            }
+        }
         // Refused by the step itself, so nothing to ask about.
         if tool == "browser_type" && point.is_some() && self.facts(point).await.is_ok_and(|f| is_button(&f)) {
             return v;
@@ -1283,9 +1339,10 @@ impl Session {
     }
 
     /// Just before a press: it must still be what `approved` said (nothing, for an ordinary one).
-    async fn hold_to(&self, act: Act, point: Option<(f64, f64)>, approved: &Seen) -> Result<(), String> {
+    async fn hold_to(&self, act: Act, point: Option<(f64, f64)>, approved: &Seen, typed: bool) -> Result<(), String> {
+        let same = |now: &Seen| now.at == approved.at && matches!((&approved.spot, &now.spot), (Some(a), Some(n)) if a.holds(n, typed));
         match self.judge(act, point).await {
-            Ok(now) if now.card == approved.card && (now.card.is_none() || now.at == approved.at) => Ok(()),
+            Ok(now) if now.card == approved.card && (now.card.is_none() || same(&now)) => Ok(()),
             Ok(now) => {
                 let what = match (approved.words.as_str(), now.words.as_str()) {
                     (was, is) if !was.is_empty() && !is.is_empty() && was != is => format!(": what read “{was}” now reads “{is}”"),
@@ -1384,8 +1441,13 @@ impl Session {
         self.cdp.input("Input.dispatchMouseEvent", p).await
     }
 
+    /// The mouse over the spot: a page may change what it says on hover, so it is judged from here.
+    async fn hover(&self, x: f64, y: f64) -> Result<(), String> {
+        self.mouse("mouseMoved", x, y, json!({ "button": "none" })).await
+    }
+
     pub async fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
-        self.mouse("mouseMoved", x, y, json!({ "button": "none" })).await?;
+        self.hover(x, y).await?;
         self.mouse("mousePressed", x, y, json!({})).await?;
         self.mouse("mouseReleased", x, y, json!({})).await
     }
@@ -1429,7 +1491,7 @@ impl Session {
     /// The centre of the element `args` names (in the top page's pixels, whichever frame it is in), scrolled into view.
     async fn locate(&mut self, args: &Value) -> Result<(f64, f64, String), String> {
         let body = format!(
-            "const el = {}; if (!el) return null; el.scrollIntoView({{block: 'center', inline: 'center'}}); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, label(el)];",
+            "const el = {}; if (!el) return null; el.scrollIntoView({{block: 'center', inline: 'center', behavior: 'instant'}}); return (async () => {{ let r = el.getBoundingClientRect(); for (let i = 0; i < 40; i++) {{ await new Promise(done => setTimeout(done, 30)); const n = el.getBoundingClientRect(); const still = n.top === r.top && n.left === r.left; r = n; if (still) break; }} return [r.left + r.width / 2, r.top + r.height / 2, label(el)]; }})();",
             finder(args)
         );
         let frames = self.frames().await;
@@ -1565,7 +1627,8 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
                 }
                 _ => s.locate(args).await?,
             };
-            s.hold_to(Act::Click, Some((x, y)), &approved.click).await?;
+            s.hover(x, y).await?;
+            s.hold_to(Act::Click, Some((x, y)), &approved.click, false).await?;
             s.click_at(x, y).await?;
             s.wait_settled().await;
             out = json!({ "clicked": label });
@@ -1574,10 +1637,11 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             let text = args["text"].as_str().ok_or("browser_type needs `text`")?;
             if let Some(target) = typed_field(args) {
                 let (x, y, _) = s.locate(&target).await?;
+                s.hover(x, y).await?;
                 if s.facts(Some((x, y))).await.is_ok_and(|f| is_button(&f)) {
                     return Err("That is a button or a link, not a field, so nothing was typed or pressed. Press it with browser_click.".into());
                 }
-                s.hold_to(Act::Click, Some((x, y)), &approved.click).await?;
+                s.hold_to(Act::Click, Some((x, y)), &approved.click, false).await?;
                 s.click_at(x, y).await?;
             }
             let ff = s.focus_frame().await;
@@ -1586,7 +1650,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             }
             s.insert_text(text).await?;
             if args["enter"] == true {
-                s.hold_to(Act::Enter, None, &approved.press).await.map_err(|e| format!("{e} The text is already typed."))?;
+                s.hold_to(Act::Enter, None, &approved.press, true).await.map_err(|e| format!("{e} The text is already typed."))?;
                 s.key("Enter").await?;
                 s.wait_settled().await;
             }
@@ -1595,7 +1659,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         "browser_key" => {
             let key = args["key"].as_str().ok_or("browser_key needs `key`")?;
             if let Some(act) = key_act(key) {
-                s.hold_to(act, None, &approved.press).await?;
+                s.hold_to(act, None, &approved.press, false).await?;
             }
             s.key(key).await?;
             s.wait_settled().await;
@@ -2058,7 +2122,7 @@ mod tests {
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
                     let n = c.read(&mut buf).await.unwrap_or(0);
-                    let body = if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else if buf[..n].starts_with(b"GET /last") { LAST } else if buf[..n].starts_with(b"GET /nest") { NEST } else if buf[..n].starts_with(b"GET /inner") { INNER } else { PAGE };
+                    let body = if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else if buf[..n].starts_with(b"GET /last") { LAST } else if buf[..n].starts_with(b"GET /nest") { NEST } else if buf[..n].starts_with(b"GET /inner") { INNER } else if buf[..n].starts_with(b"GET /list") { LIST } else if buf[..n].starts_with(b"GET /hover") { HOVER } else if buf[..n].starts_with(b"GET /smooth") { SMOOTH } else if buf[..n].starts_with(b"GET /deep") { DEEP } else if buf[..n].starts_with(b"GET /twice") { TWICE } else { PAGE };
                     // A server can't send the page on to a script either.
                     if buf[..n].starts_with(b"GET /redirect") {
                         let _ = c.write_all(b"HTTP/1.1 302 Found\r\nlocation: javascript:window.hits.push('address')\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
@@ -2435,7 +2499,7 @@ mod tests {
         let v = js("(()=>{const r=document.getElementById('nest').getBoundingClientRect();return [r.left+40,r.top+15]})()".into()).await;
         let xy = json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() });
         let a = ask("browser_click", xy.clone()).await.unwrap_or_default();
-        if !a.starts_with(&format!("On 127.0.0.1:{port}")) || !a.contains("localhost") || !a.contains("/inner") || !a.contains("can't read what this presses") {
+        if !a.starts_with(&format!("On 127.0.0.1:{port}")) || !a.contains("in a frame from localhost") || !a.contains("Pays “Pay now”") {
             wrong.push(format!("2: card: {a}"));
         }
         let r = act(&db, chat, "browser_click", &xy, &env).await;
@@ -2476,6 +2540,131 @@ mod tests {
     fn a_button_with_no_words_is_not_a_harmless_one() {
         let f = Facts { tag: "input".into(), kind: "submit".into(), submit_control: true, in_form: true, form_method: "post".into(), ..Default::default() };
         assert_eq!(classify(Act::Click, &f), Some("submit"));
+    }
+
+    const LIST: &str = r##"<!doctype html><meta charset=utf-8><script>window.hits=[];const hit=(b)=>hits.push(b.parentElement.firstChild.textContent.trim())</script>
+<ul id=list><li><span>Apples</span> <button onclick="hit(this)">Buy</button></li><li><span>Pears</span> <button onclick="hit(this)">Buy</button></li></ul>"##;
+    const HOVER: &str = r##"<!doctype html><script>window.hits=[]</script>
+<button id=hov style="width:120px;height:30px" onmouseenter="this.textContent='Buy now'" onclick="hits.push(this.textContent)">Get it</button>"##;
+    const SMOOTH: &str = r##"<!doctype html><style>html{scroll-behavior:smooth}</style><script>window.hits=[]</script>
+<div style="height:4000px"></div><button id=far onclick="hits.push('far')">Place order</button><div style="height:4000px"></div>"##;
+    const DEEP: &str = r##"<!doctype html><style>iframe{width:240px;height:60px}</style><script>window.hits=[];addEventListener('message',e=>hits.push(e.data))</script>
+<iframe id=one></iframe><br><iframe id=two></iframe><br><iframe id=three src="/nest"></iframe><script>const o=location.href.replace('127.0.0.1','localhost');one.src=o.replace('/deep','/nest');two.src=o.replace('/deep','/twice')</script>"##;
+    const TWICE: &str = r##"<!doctype html><style>body{margin:0}iframe{border:0;width:230px;height:46px}</style>
+<iframe id=x></iframe><script>x.src=location.href.replace('localhost','127.0.0.1').replace('/twice','/inner')</script>"##;
+
+    /// A browser on a page of the test's own, for the tests below.
+    async fn on(chat: &'static str, path: &str) -> (SqlitePool, String) {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "browserPath": test_browser().unwrap() }).to_string()).execute(&db).await.unwrap();
+        let page = format!("http://127.0.0.1:{}{path}", serve().await);
+        visit(&db, chat, &page).await;
+        (db, page)
+    }
+    async fn visit(db: &SqlitePool, chat: &str, page: &str) {
+        step(db, chat, "browser_open", json!({ "url": page })).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    async fn step(db: &SqlitePool, chat: &str, tool: &str, args: Value) -> Result<Value, String> {
+        act(db, chat, tool, &args, &Env { vision: false, project_dir: None, keep_zone: None }).await.map(|r| r.0)
+    }
+    async fn run_js(chat: &str, code: &str) -> Value {
+        get(chat).await.unwrap().inner.lock().await.cdp.eval(code).await.unwrap()
+    }
+    async fn point(chat: &str, expr: &str) -> Value {
+        let v = run_js(chat, &format!("(()=>{{const r=({expr}).getBoundingClientRect();return [r.left+Math.min(r.width/2,40),r.top+Math.min(r.height/2,15)]}})()")).await;
+        json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() })
+    }
+    async fn hit_list(chat: &str) -> String {
+        run_js(chat, "(window.hits||[]).join()").await.as_str().unwrap_or("").to_string()
+    }
+
+    #[tokio::test]
+    async fn a_yes_holds_for_the_element_it_was_given_for() {
+        if test_browser().is_none() {
+            return eprintln!("skipped: no test Chromium");
+        }
+        let chat = "element-test";
+        let (db, page) = on(chat, "/list").await;
+        let mut wrong: Vec<String> = vec![];
+        let prepend = "list.insertAdjacentHTML('afterbegin','<li><span>Figs</span> <button onclick=\"hit(this)\">Buy</button></li>')";
+        let renamed = "document.querySelector('span').textContent='Figs'";
+        for (name, by_text, change) in [("another item came under the point", false, prepend), ("another item is the first of that name", true, prepend), ("the same button now stands for another item", false, renamed)] {
+            visit(&db, chat, &page).await;
+            let args = if by_text { json!({ "text": "Buy" }) } else { point(chat, "document.querySelector('button')").await };
+            assert!(submit_check(chat, "browser_click", &args.to_string()).await.is_some(), "{name}");
+            run_js(chat, change).await;
+            let r = step(&db, chat, "browser_click", args).await;
+            if r.as_ref().err().is_none_or(|e| !e.contains("page changed")) || !hit_list(chat).await.is_empty() {
+                wrong.push(format!("{name}: {r:?} {:?}", hit_list(chat).await));
+            }
+        }
+        // Drawn again, the same in the same place: the yes stands.
+        for by_text in [false, true] {
+            visit(&db, chat, &page).await;
+            let args = if by_text { json!({ "text": "Buy" }) } else { point(chat, "document.querySelector('button')").await };
+            submit_check(chat, "browser_click", &args.to_string()).await;
+            run_js(chat, "list.innerHTML=list.innerHTML").await;
+            let r = step(&db, chat, "browser_click", args).await;
+            if r.is_err() || hit_list(chat).await != "Apples" {
+                wrong.push(format!("redrawn: {r:?} {:?}", hit_list(chat).await));
+            }
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    async fn what_is_judged_is_what_is_under_the_mouse_once_the_page_stands_still() {
+        if test_browser().is_none() {
+            return eprintln!("skipped: no test Chromium");
+        }
+        let chat = "hover-test";
+        let (db, page) = on(chat, "/hover").await;
+        let mut wrong: Vec<String> = vec![];
+        for (path, expr, args, want, hit) in [("/hover", "hov", None, "Buy now", "Buy now"), ("/smooth", "far", Some(json!({ "text": "Place order" })), "Place order", "far")] {
+            visit(&db, chat, &page.replace("/hover", path)).await;
+            let args = match args {
+                Some(a) => a,
+                None => point(chat, expr).await,
+            };
+            let card = submit_check(chat, "browser_click", &args.to_string()).await.unwrap_or_default();
+            run_js(chat, "scrollTo({top:0,behavior:'instant'})").await;
+            let r = step(&db, chat, "browser_click", args).await;
+            if !card.contains(want) || r.is_err() || hit_list(chat).await != hit {
+                wrong.push(format!("{path}: {card:?} {r:?} {:?}", hit_list(chat).await));
+            }
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    async fn frames_inside_other_sites_frames_are_read() {
+        if test_browser().is_none() {
+            return eprintln!("skipped: no test Chromium");
+        }
+        let chat = "deep-test";
+        let (db, page) = on(chat, "/deep").await;
+        let mut wrong: Vec<String> = vec![];
+        for id in ["one", "two", "three"] {
+            visit(&db, chat, &page).await;
+            let args = point(chat, &format!("document.getElementById('{id}')")).await;
+            let card = submit_check(chat, "browser_click", &args.to_string()).await.unwrap_or_default();
+            let r = step(&db, chat, "browser_click", args).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if !card.contains("Pays “Pay now”") || (id == "one") != card.contains("in a frame from") || r.is_err() || hit_list(chat).await != "nested" {
+                wrong.push(format!("{id}: {card:?} {r:?} {:?}", hit_list(chat).await));
+            }
+        }
+        // And listed, so it can be named.
+        let look = step(&db, chat, "browser_look", json!({ "screenshot": false })).await.unwrap().to_string();
+        if look.matches("Pay now").count() != 3 {
+            wrong.push(format!("look: {look}"));
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 
     #[test]
