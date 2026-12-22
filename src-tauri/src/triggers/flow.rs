@@ -205,14 +205,17 @@ pub fn event_text(event: &Value) -> String {
 }
 
 /// Give every step a lasting id once one has one, so numbers can move without anything losing its step. `was`: the steps
-/// as they were, whose ids a new one never gets.
+/// as they were: once they have ids, a new one gets one that no step had, also not one taken out longer ago.
 pub fn with_ids(mut steps: Vec<Value>, was: &[Value]) -> Vec<Value> {
     if steps.iter().all(|s| s["id"].is_null()) {
         return steps;
     }
+    let had = was.iter().any(|s| !s["id"].is_null());
     for i in 0..steps.len() {
-        if steps[i]["id"].is_null() {
-            let taken = |id: &str| id == "s1" || steps.iter().chain(was).any(|s| s["id"] == id);
+        if steps[i]["id"].is_null() && had {
+            steps[i]["id"] = json!(crate::commands::new_id());
+        } else if steps[i]["id"].is_null() {
+            let taken = |id: &str| id == "s1" || steps.iter().any(|s| s["id"] == id);
             let id = std::iter::once(format!("s{}", i + 2)).chain((1..).map(|k| format!("s{}-{k}", i + 2))).find(|id| !taken(id)).unwrap_or_default();
             steps[i]["id"] = json!(id);
         }
@@ -404,6 +407,8 @@ mod tests {
         assert!(with_ids(vec![json!({ "type": "approval" })], &[])[0].get("id").is_none(), "an older one stays as it was");
         // Step 3 was taken out and another put at the end: it is a new one, not the one that ran.
         let was = [json!({ "type": "run", "id": "s2" }), json!({ "type": "run", "id": "s3" })];
-        assert_eq!(with_ids(vec![was[0].clone(), json!({ "type": "run" })], &was)[1]["id"], "s3-1");
+        let cut = with_ids(vec![was[0].clone()], &was);
+        let id = with_ids(vec![was[0].clone(), json!({ "type": "run" })], &cut)[1]["id"].clone();
+        assert!(id != "s3" && check_links(&[was[0].clone(), json!({ "type": "run", "id": id })]).is_ok(), "also two saves later: {id}");
     }
 }

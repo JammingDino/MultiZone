@@ -308,9 +308,10 @@ pub async fn turn_asks(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown:
     }
     if ov.agent_driven {
         let parent = sqlx::query_scalar::<_, Option<String>>("SELECT parent_chat_id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await;
+        // Its leader's word never ends what was asked of the chat itself: a run may have handed it an answer.
         return match parent {
-            Ok(Some(Some(p))) => asks_first(db, &p).await,
-            _ => asks_first(db, chat_id).await, // its leader is gone, or not known: as it was
+            Ok(Some(Some(p))) => asks_first(db, &p).await || asks_first(db, chat_id).await,
+            _ => asks_first(db, chat_id).await,
         };
     }
     (ov.continues || !shown || ov.guest.is_some() || ov.autonomous || ov.not_yours) && asks_first(db, chat_id).await

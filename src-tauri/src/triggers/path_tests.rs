@@ -295,6 +295,52 @@ async fn what_a_run_once_set_going_asks_before_what_has_an_effect_whatever_becom
     assert!(restart::asks_first(&db, "hand").await, "not known: ask");
 }
 
+/// Carry on may be switched on while a step works: what it had begun is noted all the same, so it is asked about after a close.
+#[tokio::test]
+async fn a_steps_calls_are_noted_with_carry_on_off() {
+    let db = db().await;
+    let t = two_paths(&db, false).await;
+    let run = run_row(&db, &run_in(&db, &t.id, "c", "webhook").await).await.unwrap();
+    assert_eq!((t.carry_on, step_turn(&run).journal), (false, Some(run.id)));
+}
+
+#[tokio::test]
+async fn a_list_where_only_some_steps_have_ids_is_refused_when_the_stored_have_none() {
+    let db = db().await;
+    let mk = |id: Option<String>, steps: Value| TriggerInput { id, kind: "webhook".into(), prompt: "p".into(), steps: Some(steps.as_array().unwrap().clone()), ..Default::default() };
+    let (a, b, c) = (json!({ "type": "run", "prompt": "a" }), json!({ "type": "run", "prompt": "b" }), json!({ "type": "run", "prompt": "b", "id": "s2" }));
+    let t = upsert(&db, mk(None, json!([a, b]))).await.unwrap();
+    let e = upsert(&db, mk(Some(t.id.clone()), json!([c, a]))).await.unwrap_err();
+    assert!(matches!(&e, AppError::Invalid(_)) && e.to_string().contains("Step 3 has no id"), "{e}");
+    upsert(&db, mk(Some(t.id.clone()), json!([b]))).await.unwrap();
+    upsert(&db, mk(Some(t.id), json!([c]))).await.unwrap();
+    upsert(&db, mk(None, json!([c, a]))).await.unwrap(); // a new one: nothing to tell apart
+}
+
+/// What came while an automation was switched off is not run when it is switched on, by the switch or by a save.
+#[tokio::test]
+async fn switched_on_again_it_looks_afresh() {
+    let db = db().await;
+    let mk = |id: Option<String>, mode: &str, enabled| TriggerInput { id, kind: "calendar".into(), prompt: "p".into(), config: Some(json!({ "mode": mode })), enabled, ..Default::default() };
+    for (mode, kept) in [("new", false), ("soon", true)] {
+        let id = upsert(&db, mk(None, mode, None)).await.unwrap().id;
+        let seen = || async { save_state(&db, &id, &json!({ "lastPollAt": 1 }), None).await };
+        let knows = || async { get_row(&db, &id).await.unwrap().unwrap().state()["lastPollAt"].is_i64() };
+        seen().await;
+        set_enabled(&db, &id, true).await.unwrap();
+        upsert(&db, mk(Some(id.clone()), mode, None)).await.unwrap();
+        assert!(knows().await, "it was on all along");
+        set_enabled(&db, &id, false).await.unwrap();
+        assert!(knows().await);
+        set_enabled(&db, &id, true).await.unwrap();
+        assert_eq!(knows().await, kept, "{mode}");
+        seen().await;
+        set_enabled(&db, &id, false).await.unwrap();
+        upsert(&db, mk(Some(id.clone()), mode, Some(true))).await.unwrap();
+        assert_eq!(knows().await, kept, "{mode}, by a save");
+    }
+}
+
 /// A chat you had before asks while it works on the answer Run once handed it, and is yours again with your next message.
 #[tokio::test]
 async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
@@ -339,7 +385,9 @@ async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
     restart::ask_always(&db, "before").await.unwrap();
     assert_eq!([restart::asks_how(&db, "mine").await, restart::asks_how(&db, "made").await, restart::asks_how(&db, "before").await], [None, Some("now"), Some("always")], "as its chat says");
     restart::begin_turn(&db, "made", &lead, true).await.unwrap();
-    assert!(!asks("made").await, "and now on yours");
+    assert!(asks("made").await, "a leader's message doesn't end it");
+    restart::begin_turn(&db, "made", &yours, true).await.unwrap();
+    assert!(!asks("made").await, "yours does");
 }
 
 #[tokio::test]

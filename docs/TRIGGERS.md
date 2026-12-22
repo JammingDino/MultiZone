@@ -89,7 +89,7 @@ The run goes on from its last finished step, in the same chat and the same try; 
 | Calendar "before an event" | Events that have started are passed over |
 | Webhook | Calls are lost: the caller gets no answer and has to try again |
 
-The newest ones run first, up to the number you set. The rest don't run; one line in the history says how many and names them. The cap on runs an hour holds. A file that the automation's own cut-off run was working with is listed, not run, so that it can't set itself off.
+What came while the automation itself was switched off is not run: once it is on again, its first look only notes what is there. The newest ones run first, up to the number you set. The rest don't run; one line in the history says how many and names them. The cap on runs an hour holds. A file that the automation's own cut-off run was working with is listed, not run, so that it can't set itself off.
 
 ## Where things are kept
 

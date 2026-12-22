@@ -352,6 +352,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     if old.is_none() && input.updated_at.is_some() {
         return Err(AppError::Conflict("stale: this automation was deleted meanwhile, so nothing was saved. Without updatedAt it is made again.".into()));
     }
+    // Stored steps without ids are known by their number: a list where only some have one doesn't say which is which.
+    let given = input.steps.as_deref().unwrap_or_default();
+    let none = |s: &[Value]| s.iter().all(|s| s["id"].is_null());
+    if let Some(i) = given.iter().position(|s| s["id"].is_null()).filter(|_| !none(given) && old.as_ref().is_some_and(|o| !o.steps().is_empty() && none(&o.steps()))) {
+        return Err(bad(format!("Step {} has no id and others do: give every step one, or none, as they are stored.", i + 2)));
+    }
     let steps = flow::with_ids(input.steps.clone().unwrap_or_default(), &old.as_ref().map(Row::steps).unwrap_or_default());
     check_steps(&steps)?;
     // An unknown key is refused when it is new; one an automation already stores is only warned about (config_warnings),
@@ -393,7 +399,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         let weekdays: Vec<u32> = serde_json::from_value(config["weekdays"].clone()).unwrap_or_default();
         state["nextRunAt"] = json!(crate::schedule::next_after(config["repeat"].as_str().unwrap_or(""), config["intervalMinutes"].as_i64(), config["timeOfDay"].as_str(), &weekdays, Local::now()));
     }
-    if old.as_ref().is_some_and(|o| o.config() != config) && matches!(&kind[..], "imap" | "gmail" | "calendar" | "github") {
+    let enabled = !input.unfinished && input.enabled.unwrap_or(old.as_ref().map_or(true, |o| o.enabled));
+    if old.as_ref().is_some_and(|o| (o.config() != config && polls(&kind)) || (enabled && !o.enabled && looks_afresh(&kind, &config))) {
         state = json!({});
     }
     let name = match input.name.trim() {
@@ -424,7 +431,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(&prompt)
     .bind(config.to_string())
     .bind(Value::Array(steps).to_string())
-    .bind(!input.unfinished && input.enabled.unwrap_or(old.as_ref().map_or(true, |o| o.enabled)))
+    .bind(enabled)
     .bind(&secret)
     .bind(input.max_per_hour.unwrap_or(20).clamp(1, 1000))
     .bind(state.to_string())
@@ -542,6 +549,16 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<Option<Vec<String>>>
     Ok((r.rows_affected() > 0).then_some(chats))
 }
 
+fn polls(kind: &str) -> bool {
+    matches!(kind, "imap" | "gmail" | "calendar" | "github")
+}
+
+/// Does it look afresh when it is switched on: what came while it was off was not missed, so its first look only notes what
+/// is there? (A folder's list: folder.rs bring_up.) An event about to start is told of once, off meanwhile or not.
+fn looks_afresh(kind: &str, config: &Value) -> bool {
+    polls(kind) && config["mode"] != "soon"
+}
+
 pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<Trigger> {
     let row = get_row(db, id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))?;
     if let Some(m) = not_ready(&row).filter(|_| enabled) {
@@ -551,6 +568,9 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
         return Err(bad(if row.kind == "imap" { "Not yet: it needs the mail account's app password." } else { "Not yet: it needs a GitHub token." }));
     }
     let mut state = row.state();
+    if enabled && !row.enabled && looks_afresh(&row.kind, &row.config()) {
+        state = json!({});
+    }
     if row.kind == "schedule" && enabled {
         let c = row.config();
         let weekdays: Vec<u32> = serde_json::from_value(c["weekdays"].clone()).unwrap_or_default();
@@ -1288,9 +1308,10 @@ fn preload_group(kind: &str) -> Option<&'static str> {
 
 const ZONE_GONE: &str = "The zone this step runs was deleted. Choose another zone in the automation.";
 
-/// A step's turn: nobody is watching, and with `carry_on` its calls are noted on the run (`restart`).
-fn step_turn(t: &Row, run: &RunRow) -> TurnOverride {
-    TurnOverride { unattended: true, autonomous: true, journal: t.carry_on.then(|| run.id.clone()), ..Default::default() }
+/// A step's turn: nobody is watching. Its calls are noted on the run (`restart`), also with `carry_on` off: what counts is
+/// how that stands when the app starts again.
+fn step_turn(run: &RunRow) -> TurnOverride {
+    TurnOverride { unattended: true, autonomous: true, journal: Some(run.id.clone()), ..Default::default() }
 }
 
 /// Arrows on a board from step `n` into chats (The Grid, step 8): while the automation is on and inside its daily cap, the
@@ -1360,7 +1381,7 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
         restart::Left::Over(at) if !restart::unreachable(&state.db, &chat).await => at,
         _ => {
             let at = now_ts();
-            let ov = TurnOverride { replay: true, ..step_turn(t, run) };
+            let ov = TurnOverride { replay: true, ..step_turn(run) };
             if let Err(e) = crate::commands::messages::resume::run_resume_owned_as(EngineCtx::from_state(&state), StreamSink::tauri(app.clone()), chat.clone(), ov).await {
                 return Ok((chat, String::new(), Some(e.to_string())));
             }
@@ -1433,7 +1454,7 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
     // With its chat: what it spent before it failed counts towards the day's cap.
-    if let Err(e) = run_send_entry(&ctx, &sink, &chat.id, parts, step_turn(t, run)).await {
+    if let Err(e) = run_send_entry(&ctx, &sink, &chat.id, parts, step_turn(run)).await {
         return Ok((chat.id, String::new(), Some(e.to_string())));
     }
     outcome(&state.db, chat.id, start).await
