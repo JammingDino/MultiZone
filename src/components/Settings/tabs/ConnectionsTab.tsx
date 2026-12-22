@@ -208,7 +208,7 @@ const hostOf = (url: string) => { try { return new URL(url).hostname; } catch { 
 
 /** What a paste was taken for, above the form it filled. */
 function Said({ children }: { children: React.ReactNode }) {
-  return <p className="mb-3 rounded-lg bg-[var(--color-accent)]/10 px-3 py-2 text-[13px]" data-said>{children}</p>;
+  return <p className="mb-3 rounded-lg bg-[var(--color-accent)]/10 px-3 py-2 text-[0.8125rem]" data-said>{children}</p>;
 }
 
 /** The moment it works: said plainly, before the zones. */
@@ -538,7 +538,7 @@ function Tile({ icon, name, hint, onClick }: { icon: React.ReactNode; name: stri
     <button type="button" onClick={onClick} className="group flex min-w-0 items-center gap-3 rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] narrow:flex-col narrow:items-start narrow:gap-2">
       <span className={`shrink-0 ${MUTED} transition-colors group-hover:text-[var(--color-accent)]`}>{icon}</span>
       <span className="min-w-0">
-        <span className="block text-[13px] font-medium">{name}</span>
+        <span className="block text-[0.8125rem] font-medium">{name}</span>
         <span className={`block text-xs ${MUTED}`}>{hint}</span>
       </span>
     </button>

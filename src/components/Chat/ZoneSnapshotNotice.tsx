@@ -54,7 +54,7 @@ export function ZoneSnapshotNotice({ chatId, zoneId }: { chatId: string; zoneId:
         <div className="flex max-w-2xl flex-col gap-2 border-t border-[var(--color-border)] p-3">
           <div>Changed: {snap.changed.map((f) => FIELD_LABELS[f] ?? f).join(", ")}</div>
           {snap.changed.includes("toolsEnabled") && <ToolChanges was={tools(snap.snapshot.toolsEnabled)} now={tools(snap.current?.toolsEnabled ?? "[]")} />}
-          {snap.promptDiff && <DiffView diff={snap.promptDiff} maxHeight="max-h-[240px]" />}
+          {snap.promptDiff && <DiffView diff={snap.promptDiff} maxHeight="max-h-[15rem]" />}
         </div>
       )}
     </div>

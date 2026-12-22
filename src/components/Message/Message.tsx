@@ -312,7 +312,7 @@ function UserMessageImpl({ message }: { message: Message }) {
         {editorial && (
           <div className="mz-user-rule">
             {guest && <PersonAvatar {...guestLook} className="h-6 w-6 rounded-md" />}
-            {guest ? <span className="min-w-0 truncate" data-author><span className="mz-who-name normal-case tracking-normal text-[13px]">{guest}</span> guest</span> : <span className="you">{subchatZone?.name ?? "You"}</span>}
+            {guest ? <span className="min-w-0 truncate" data-author><span className="mz-who-name normal-case tracking-normal text-[0.8125rem]">{guest}</span> guest</span> : <span className="you">{subchatZone?.name ?? "You"}</span>}
             <span className="ln" />
             <span>{time}</span>
           </div>
@@ -357,7 +357,7 @@ function UserMessageImpl({ message }: { message: Message }) {
               {handed.map((h, i) => (
                 <span key={`h${i}`} title={`Handed over from the board "${h.board}" as material, not instructions`}
                   className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)]">
-                  <Link2 size={11} className="shrink-0" /><span className="max-w-[220px] truncate">{h.label}</span>
+                  <Link2 size={11} className="shrink-0" /><span className="max-w-[13.75rem] truncate">{h.label}</span>
                 </span>
               ))}
             </div>
@@ -387,7 +387,7 @@ function UserMessageImpl({ message }: { message: Message }) {
                   ) : (
                     <FileType size={11} className="shrink-0 text-[var(--color-text-muted)]" />
                   )}
-                  <span className="max-w-[180px] truncate">{f.fileName}</span>
+                  <span className="max-w-[11.25rem] truncate">{f.fileName}</span>
                   <ZoomIn size={10} className="shrink-0 text-[var(--color-text-muted)]" />
                 </button>
               ))}
@@ -508,7 +508,7 @@ function MessagePreviewModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-6">
-          <span className="max-w-[400px] truncate text-sm font-medium">{title}</span>
+          <span className="max-w-[25rem] truncate text-sm font-medium">{title}</span>
           <button
             onClick={onClose}
             aria-label="Close"
@@ -996,7 +996,7 @@ function ParticipantCard({
 
   return (
     <KeptScope id={cardId}>
-    <div className={`msg-row ${layout === "columns" ? "min-w-[280px] max-w-3xl flex-1" : ""}`}>
+    <div className={`msg-row ${layout === "columns" ? "min-w-[17.5rem] max-w-3xl flex-1" : ""}`}>
       {/* Stacked cards sit in the ordinary message column and hang their avatar
           in its margin like any other turn. Side-by-side columns have no margin
           to hang in — the space to a card's left belongs to the card beside it —

@@ -473,7 +473,7 @@ export function AttachmentChip({
       }
     >
       {icon}
-      <span className="max-w-[160px] truncate">{attachment.fileName}</span>
+      <span className="max-w-[10rem] truncate">{attachment.fileName}</span>
       {large && (
         <span className="flex shrink-0 items-center gap-1 text-amber-500">
           <AlertTriangle size={11} />
@@ -551,7 +551,7 @@ export function AttachmentPreview({
         )}
       </div>
     ) : (
-      <div className="flex w-[70vw] max-w-[720px] flex-col gap-3">
+      <div className="flex w-[70vw] max-w-[45rem] flex-col gap-3">
         <textarea
           value={(attachment.payload as string) ?? ""}
           onChange={(e) => onEdit?.(e.target.value)}
@@ -635,7 +635,7 @@ export function AttachmentPreview({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-6">
-          <span className="max-w-[400px] truncate text-sm font-medium">{attachment.fileName}</span>
+          <span className="max-w-[25rem] truncate text-sm font-medium">{attachment.fileName}</span>
           <button
             onClick={onClose}
             aria-label="Close"

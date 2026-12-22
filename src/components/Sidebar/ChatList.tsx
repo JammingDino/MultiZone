@@ -682,7 +682,7 @@ export function ContextMenu({
   // Delete among them — were off-screen with no way to scroll to them.
   return (
     <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
-      className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
+      className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
       <div>
         {items.map((item, i) => (
           <div key={i}>

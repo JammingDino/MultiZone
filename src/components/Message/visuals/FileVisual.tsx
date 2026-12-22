@@ -94,7 +94,7 @@ export function FileVisual({
     >
       {shown.length > 0 && (
         <div className="border-t border-[var(--color-border)]">
-          <pre className="max-h-[240px] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
+          <pre className="max-h-[15rem] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
             {shown.join("\n")}
           </pre>
           {lines.length > shown.length && (

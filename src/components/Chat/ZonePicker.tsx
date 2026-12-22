@@ -95,7 +95,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         ) : routedZone ? (
           // Show the routed zone's own icon + color so it's visually distinct
           <span
-            className="flex h-[18px] w-[18px] items-center justify-center rounded"
+            className="flex h-[1.125rem] w-[1.125rem] items-center justify-center rounded"
             style={{ background: routedZone.accentColor ?? "var(--color-accent)" }}
           >
             <RoutedIcon size={11} color="white" />
@@ -104,7 +104,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
           <Brain size={HEADER_ICON} className="text-[var(--color-accent)]" />
         ) : current ? (
           <span
-            className="flex h-[18px] w-[18px] items-center justify-center rounded"
+            className="flex h-[1.125rem] w-[1.125rem] items-center justify-center rounded"
             style={{ background: currentColor ?? "var(--color-accent)" }}
           >
             <CurrentIcon size={11} color="white" />
@@ -118,7 +118,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
             here. It is still on the name's tooltip, on every row of the menu
             below, and in the zone editor. */}
         <span
-          className="mz-zone-label max-w-[160px] truncate"
+          className="mz-zone-label max-w-[10rem] truncate"
           title={current && !smartRouting ? `${current.name} · ${current.model}` : label}
         >
           {label}
@@ -139,7 +139,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         onClose={() => setOpen(false)}
         anchorRef={buttonRef}
         align="end"
-        className="min-w-[260px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+        className="min-w-[16.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div role="menu" aria-label="Zone">
           <button

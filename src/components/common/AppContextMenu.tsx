@@ -131,7 +131,7 @@ export function AppContextMenu() {
       onClose={close}
       anchorRect={pointRect(menu.x, menu.y)}
       zIndex={80}
-      className="min-w-[200px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+      className="min-w-[12.5rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
     >
       <div role="menu" aria-label="Context menu" data-mz-context-menu="">
         {menu.items.map((item) => {

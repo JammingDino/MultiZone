@@ -159,7 +159,7 @@ export function McpTab() {
       {askDialog}
       <section>
         <h3 className="mb-1 text-base font-semibold">MCP servers</h3>
-        <p className="text-[13px] text-[var(--color-text-muted)]">
+        <p className="text-[0.8125rem] text-[var(--color-text-muted)]">
           {ALONE
             ? "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer."
             : "Local commands or remote endpoints. Enable tools per zone."}
@@ -172,19 +172,19 @@ export function McpTab() {
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setBrowsing(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Library size={12} /> Browse catalog
         </button>
         <button
           onClick={() => setEditing("new")}
-          className="flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add manually
         </button>
         {!ALONE && <button
           onClick={() => setImporting(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Download size={12} /> From Claude Code
         </button>}
@@ -347,7 +347,7 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
   }
   return (
     <div data-testid="mcp-approve-all" className={`${className} rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs`}>
-      <div className="text-[13px] font-semibold">{waiting.length} servers are waiting for your approval. They won't run until you approve.</div>
+      <div className="text-[0.8125rem] font-semibold">{waiting.length} servers are waiting for your approval. They won't run until you approve.</div>
       <ul className="mt-2.5 flex flex-col gap-2">
         {waiting.map((s) => (
           <li key={s.id} className="min-w-0 text-[var(--color-text-muted)]">
@@ -358,10 +358,10 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
         ))}
       </ul>
       <div className="mt-4 flex flex-wrap gap-2.5">
-        <button onClick={() => void approveAll()} disabled={busy} className={`rounded-lg px-4 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
+        <button onClick={() => void approveAll()} disabled={busy} className={`rounded-lg px-4 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : `Approve all ${waiting.length}`}
         </button>
-        <button onClick={() => setOneByOne(true)} className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-[13px] font-medium coarse:min-h-11 hover:border-[var(--color-accent)]">
+        <button onClick={() => setOneByOne(true)} className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-[0.8125rem] font-medium coarse:min-h-11 hover:border-[var(--color-accent)]">
           Choose one by one
         </button>
       </div>
@@ -405,7 +405,7 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
 export function ApproveCommand({ server: s, onApprove }: { server: McpServerView; onApprove: () => void }) {
   return (
     <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
-      <div className="text-[13px] font-semibold">Waiting for your approval. It won't run until you approve.</div>
+      <div className="text-[0.8125rem] font-semibold">Waiting for your approval. It won't run until you approve.</div>
       {s.trust.reason && <div className="mt-1">{whyWaiting(s.trust.reason)}</div>}
       <div className="mt-2.5 text-[var(--color-text-muted)]">
         Runs
@@ -415,7 +415,7 @@ export function ApproveCommand({ server: s, onApprove }: { server: McpServerView
         </span>
       </div>
       <div className="mt-2 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
-      <button onClick={onApprove} className={`mt-3 rounded-lg px-4 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>Approve this command</button>
+      <button onClick={onApprove} className={`mt-3 rounded-lg px-4 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>Approve this command</button>
     </div>
   );
 }

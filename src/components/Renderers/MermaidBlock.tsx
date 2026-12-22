@@ -117,7 +117,7 @@ function initializeMermaid(mermaid: Mermaid) {
       clusterBorder: t.border,
       edgeLabelBackground: t.panel,
       fontFamily: 'Inter, -apple-system, "Segoe UI", sans-serif',
-      fontSize: "13px",
+      fontSize: `${0.8125 * (parseFloat(document.documentElement.style.fontSize) || 16)}px`, // px is all mermaid measures in
       // Mind maps, timelines and journeys colour by cScale, which "base" derives
       // from the panel colour and then darkens by 25: black on a dark theme.
       // Mid-tone hues (darkened to ~37% lightness) with white labels read on both.

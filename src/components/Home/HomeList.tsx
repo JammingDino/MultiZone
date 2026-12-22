@@ -102,7 +102,7 @@ const TRIES: Record<TryKind, { title: string; detail: string; Icon: typeof Flag 
   goal: { title: "Hand over something big", detail: "A goal that takes days: it plans, works, and asks you when it must", Icon: Flag },
 };
 
-const ROW = "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none transition-[background-color,opacity] duration-150 group-hover/row:bg-[var(--color-panel-hover)] focus-visible:bg-[var(--color-panel-hover)] focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] coarse:min-h-[60px]";
+const ROW = "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none transition-[background-color,opacity] duration-150 group-hover/row:bg-[var(--color-panel-hover)] focus-visible:bg-[var(--color-panel-hover)] focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] coarse:min-h-[3.75rem]";
 const NEED_BTN = "shrink-0 rounded-full border border-amber-500/60 px-3 py-1 text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 coarse:py-2";
 
 /**
@@ -242,9 +242,9 @@ function Tile({ children, color }: { children: React.ReactNode; color?: string |
 function Text({ title, detail, need }: { title: string; detail: string | null; need?: boolean }) {
   return (
     <span className="min-w-0 flex-1">
-      <span className="block truncate text-sm font-medium text-[var(--color-text)] @[87rem]:text-[15px]">{title}</span>
+      <span className="block truncate text-sm font-medium text-[var(--color-text)] @[87rem]:text-[0.9375rem]">{title}</span>
       {detail && (
-        <span className={`block truncate text-xs @[87rem]:text-[13px] ${need ? "text-amber-600 dark:text-amber-400" : "text-[var(--color-text-muted)]"}`}>{detail}</span>
+        <span className={`block truncate text-xs @[87rem]:text-[0.8125rem] ${need ? "text-amber-600 dark:text-amber-400" : "text-[var(--color-text-muted)]"}`}>{detail}</span>
       )}
     </span>
   );

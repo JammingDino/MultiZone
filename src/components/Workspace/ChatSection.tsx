@@ -112,7 +112,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
             onClose={() => setProjectOpen(false)}
             anchorRef={projectRef}
             zIndex={50}
-            className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+            className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
           >
             <div>
               <MenuItem
@@ -226,7 +226,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 onClose={() => setTagOpen(false)}
                 anchorRef={tagRef}
                 zIndex={50}
-                className="min-w-[160px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+                className="min-w-[10rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
               >
                 <div>
                   {unassignedTags.map((t) => (
@@ -324,7 +324,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 onClose={() => setZoneOpen(false)}
                 anchorRef={zoneRef}
                 zIndex={50}
-                className="min-w-[200px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+                className="min-w-[12.5rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
               >
                 <div>
                   {addableZones.map((z) => (
@@ -427,7 +427,7 @@ function ZoneChip({ zone, fallback, onOpen, onRemove }: { zone: Zone | undefined
         <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: color }}>
           <Icon size={10} color="white" />
         </span>
-        <span className="max-w-[120px] truncate">{zone?.name ?? fallback}</span>
+        <span className="max-w-[7.5rem] truncate">{zone?.name ?? fallback}</span>
       </button>
       <button onClick={onRemove} className="rounded-full p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Remove zone">
         <X size={9} />

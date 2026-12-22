@@ -24,7 +24,7 @@ export function HexColorField({
   onChange,
   fallback = "#4f9cf9",
   title,
-  width = "w-[72px]",
+  width = "w-[4.5rem]",
 }: {
   /** The colour in force as `#rrggbb`, or `null` for "nothing chosen" — the
    *  field then sits empty and the swatch shows `fallback`. */

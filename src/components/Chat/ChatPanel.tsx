@@ -1019,8 +1019,8 @@ function ToolApprovalBanner({
           <div className="mb-3 flex items-center gap-3 narrow:mb-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
             <div className="min-w-0 flex-1 leading-snug">
-              <div className="truncate text-[15px] font-semibold">Allow {shownTool.label}?</div>
-              <div className="text-[13px] text-[var(--color-text-muted)]">
+              <div className="truncate text-[0.9375rem] font-semibold">Allow {shownTool.label}?</div>
+              <div className="text-[0.8125rem] text-[var(--color-text-muted)]">
                 <ApprovalWait clockKey={clockKey} zoneName={zoneName} />
               </div>
             </div>
@@ -1065,13 +1065,13 @@ function ToolApprovalBanner({
               // nothing, so the call runs exactly as the model wrote it.
               onClick={() => onApprove(partial ? [...taken].sort((a, b) => a - b) : undefined)}
               disabled={partial && taken.size === 0}
-              className={`rounded-lg px-5 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}
+              className={`rounded-lg px-5 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}
             >
               {partial ? `Apply ${taken.size} of ${hunkCount} hunks` : "Approve"}
             </button>
             <button
               onClick={onDeny}
-              className="rounded-lg border border-[var(--color-border)] px-5 py-2 text-[13px] coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+              className="rounded-lg border border-[var(--color-border)] px-5 py-2 text-[0.8125rem] coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
             >
               Deny
             </button>

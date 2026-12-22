@@ -81,7 +81,7 @@ export function EditVisual({
   return (
     <div className="space-y-1">
       {diffs.map((d, i) => (
-        <DiffView key={i} diff={d} maxHeight="max-h-[320px]" />
+        <DiffView key={i} diff={d} maxHeight="max-h-[20rem]" />
       ))}
       {note && <div className="text-2xs text-[var(--color-text-muted)]">{note}</div>}
     </div>

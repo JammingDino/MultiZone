@@ -58,7 +58,7 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
               onChange(shown[j].id);
               refs.current[j]?.focus();
             }}
-            className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[13px] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-2 ${
+            className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[0.8125rem] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-2 ${
               on ? "font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             }`}>
             {/* On a phone the five fit one row by their words alone. */}
