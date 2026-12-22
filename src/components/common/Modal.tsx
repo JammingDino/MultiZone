@@ -15,7 +15,7 @@ import { CHROME_QUIET } from "@/lib/chrome";
  * on a laptop and was a postage stamp on a 4K screen at 100%. The cap is in rem,
  * so it grows with the interface too (T179).
  */
-const WORKSPACE_SIZE = "h-[clamp(700px,86vh,68.75rem)] w-[clamp(980px,72vw,90rem)] short:h-full short:max-h-full short:rounded-none short:border-y-0";
+const WORKSPACE_SIZE = "h-[clamp(700px,86vh,90rem)] w-[clamp(980px,72vw,90rem)] short:h-full short:max-h-full short:rounded-none short:border-y-0";
 
 /**
  * On a phone the workspace size is not a size, it is the screen (0.17.3).

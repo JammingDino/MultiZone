@@ -959,26 +959,28 @@ function EditorView({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--color-border)] px-6 py-3">
-        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.78125rem] font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
-          <ChevronLeft size={15} /> Library
-        </button>
-        <div className="flex items-center gap-2.5">
-          <span className="text-[0.8125rem] font-semibold">{zone ? "Edit zone" : "New zone"}</span>
-          {zone && (
-            <button
-              onClick={onToggleDefault}
-              title={isDefault ? "This is the default zone for new chats" : "Make this the default zone for new chats"}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[0.75rem] font-medium transition ${
-                isDefault ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
-              }`}
-            >
-              <Star size={13} className={isDefault ? "fill-current" : ""} /> {isDefault ? "Default" : "Make default"}
-            </button>
-          )}
-        </div>
-      </div>
-      <ZoneForm zone={zone} providers={providers} onSaved={onSaved} onDeleted={onDeleted} />
+      <ZoneForm
+        zone={zone}
+        providers={providers}
+        onSaved={onSaved}
+        onDeleted={onDeleted}
+        back={
+          <button onClick={onBack} aria-label="Back to the library" title="Back to the library" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-10 coarse:w-10">
+            <ChevronLeft size={18} />
+          </button>
+        }
+        action={zone && (
+          <button
+            onClick={onToggleDefault}
+            title={isDefault ? "This is the default zone for new chats" : "Make this the default zone for new chats"}
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[0.75rem] font-medium transition coarse:min-h-10 ${
+              isDefault ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
+            }`}
+          >
+            <Star size={13} className={isDefault ? "fill-current" : ""} /> {isDefault ? "Default" : "Make default"}
+          </button>
+        )}
+      />
     </div>
   );
 }

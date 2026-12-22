@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
@@ -410,11 +410,14 @@ When debugging: reproduce first, hypothesise second, fix third. Always explain *
 interface Props {
   zone: Zone | null;
   providers: Provider[];
+  /** Beside the name, at its start and its end. */
+  back?: ReactNode;
+  action?: ReactNode;
   onSaved: (saved: Zone) => void;
   onDeleted: () => void;
 }
 
-export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
+export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: Props) {
   const [name, setName] = useState("");
   const [unmade, setUnmade] = useKept<ReturnType<typeof buildPayload> | null>("zone.new", null);
   const [providerId, setProviderId] = useState<string | null>(null);
@@ -832,7 +835,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     <>
       <div data-zone-form-scroll="" className="mz-fields mz-fields-zone min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         {/* Identity: the icon tile (icon and colour in one popover) and the name as the title. */}
-        <div className="mb-7 flex items-center gap-4">
+        <div className="mb-7 flex items-center gap-4 narrow:gap-2">
+          {back}
           <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} label="Icon" tile>
             <ColorPicker value={accentColor} onChange={setAccentColor} label="Colour" />
           </IconPicker>
@@ -843,6 +847,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             placeholder="Name this zone"
             className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 text-lg font-semibold outline-none hover:border-[var(--color-border)] focus:border-[var(--color-accent)]"
           />
+          {action}
         </div>
 
         <Group label="Model">
@@ -970,7 +975,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
             rows={5}
-            className="input"
+            className="input max-h-[60vh] min-h-[calc(5lh+1rem+2px)] [field-sizing:content]"
             placeholder="How should this zone behave? e.g. You are a careful pair programmer…"
           />
         </Group>
