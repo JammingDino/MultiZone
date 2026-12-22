@@ -190,3 +190,19 @@ test("a chat's words may be kept unless it is under a lock, also when the list c
   rememberLocked([{ id: "a" }, { id: "l" }, { id: "under", parentChatId: "l" }]);
   assert.deepEqual(may([]), [true, true, true, true], "its lock was taken off");
 });
+
+test("a message sent by hand is waited for when its next try falls due, not asked after without a pause", async () => {
+  let tries = 0, land, away = false;
+  const sender = createSender(() => ["c"], (id) => {
+    tries++;
+    if (away) return Promise.resolve(false); // as the outbox answers for one on its way
+    away = true;
+    return new Promise((r) => { land = () => { away = false; r(true); }; });
+  }, () => "later", 20, 40);
+  sender.soon("c");
+  const byHand = sender.one("c"); // Send now, a slow upload
+  await new Promise((r) => setTimeout(r, 200));
+  land();
+  assert.equal(await byHand, true);
+  assert.ok(tries < 10, `${tries} tries in 200 ms`);
+});

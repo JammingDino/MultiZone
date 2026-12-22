@@ -64,6 +64,7 @@ export function createSender(due: () => string[], flush: (chatId: string) => Pro
     try {
       const sent = await flush(id);
       if (sent) waits.delete(id);
+      else if (waits.has(id)) later(id); // on its way already, by hand: not due again until its next wait is over
       return sent;
     } catch (e) {
       const is = verdict(e);
