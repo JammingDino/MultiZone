@@ -220,7 +220,7 @@ const APPROVAL_CATEGORIES: [ApprovalCategory, string, string][] = [
   ["mcp", "MCP", "Anything served by a connected MCP server."],
   ["spawn", "Sub-agents", "Start a sub-agent or hand it work."],
   ["state", "App state", "Change settings, memories, skills, zones, tags."],
-  ["submit", "Submit, sign in, pay", "A browser step that sends a form, signs in or pays. Inherit asks."],
+  ["submit", "Submit, sign in, pay", "A browser step that sends a form, signs in, pays, deletes, publishes or sends something. Inherit asks."],
 ];
 
 /**
