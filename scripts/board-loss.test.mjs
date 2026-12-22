@@ -63,3 +63,11 @@ test("a recording that reaches the most a board holds stops there and is kept, a
   assert.deepEqual([full, let_go, kept.size, kept.type], [1, 1, 20_000_003, "audio/webm"]);
   assert.ok((SOUND_MAX * 4) / 3 < 24 * 1024 * 1024, "as base64 it fits what the app keeps");
 });
+
+test("one undo too many on a new page: Redo brings the page back, with what was drawn on it", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../src/components/Board/BoardTab.tsx", import.meta.url), "utf8");
+  const at = src.indexOf("pageStep.current = (id, back) =>"), fn = src.slice(at, src.indexOf("const renamePage", at));
+  assert.match(fn, /const later = redo\.current;\s*if \(!back\) \{ addPage\(id\); redo\.current = later; return; \}/);
+  assert.match(fn, /redo\.current = \[\.\.\.later, \{ b: \[\], a: \[\], page: id \}\]/);
+  assert.match(src, /onAdd=\{\(\) => addPage\(\)\}/, "the click is not taken for the page's id");
+});
