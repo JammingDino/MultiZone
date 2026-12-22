@@ -31,7 +31,7 @@ export function BoardsTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Each folds from its edge. Ctrl+\ (Cmd+\ on a Mac) hides or shows all.</p>
         <ToggleRow label="Clear the board" description="Only the board, plus one button to bring panels back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
         <ToggleRow label="Tools" description="Along the bottom." checked={s.boardToolsShown} onChange={(boardToolsShown) => set({ boardToolsShown })} />
-        <ToggleRow label="Colour and style" description="On the right. Folded on a phone." checked={s.boardStyleShown} onChange={(boardStyleShown) => set({ boardStyleShown })} />
+        <ToggleRow label="Colour and style" description="On the right, when there is something to style. On a phone, the colour button beside the tools." checked={s.boardStyleShown} onChange={(boardStyleShown) => set({ boardStyleShown })} />
         <ToggleRow label="Style details" description="Opacity, pressure, fill, arrange and the rest, beside the colours." checked={s.boardStyleMore} onChange={(boardStyleMore) => set({ boardStyleMore })} />
         <ToggleRow label="Actions" description="Undo, share, export and more, along the top." checked={s.boardTopShown} onChange={(boardTopShown) => set({ boardTopShown })} />
         <ToggleRow label="Zoom and pages" description="Along the bottom." checked={s.boardBottomShown} onChange={(boardBottomShown) => set({ boardBottomShown })} />
@@ -66,7 +66,7 @@ export function BoardsTab() {
       <PenSetups />
       <section>
         <h3 className="mb-1 text-sm font-medium">Pen</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">How a board opens, and how a line is drawn.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">The tool a board opens with, and how a line is drawn. A board with chats, goals or widgets on it opens with Select instead of Pen, and so does any board with something on it on a phone.</p>
         <div className="flex flex-col gap-3">
           <OptionCards
             value={s.boardTool}

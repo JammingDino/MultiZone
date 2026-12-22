@@ -60,6 +60,12 @@ export interface FarWords {
   /** Its steps, in order, each with how it went. */
   rows?: { title: string; state: CardState; word: string }[];
 }
+/** An automation's steps with no room for their names: how each went, in order. */
+function marks(rows: NonNullable<FarWords["rows"]>): HTMLElement {
+  const list = el("div", "mz-far-marks");
+  for (const r of rows) { const c = el("span", "mz-gc-chip"); drawChip(c, r.state, `${r.title}: ${r.word}`); list.append(c); }
+  return list;
+}
 const fars = new WeakMap<HTMLElement, HTMLElement>(); // the summary each thing has on now
 /** Puts summary `w` on `host`, `sw` by `sh` px on screen, over what it shows close up, which it fades in over; `null` takes it off. */
 export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): void {
@@ -70,18 +76,22 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
     if (calm() || !was.isConnected) was.remove(); else was.animate({ opacity: [1, 0] }, { duration: 160, easing: "ease-out" }).finished.then(() => was.remove(), () => was.remove());
     return;
   }
-  const p = farPlan(sw, sh, { title: w.title, big: w.big ? w.big.length + (w.of ? 1 + w.of.length * 0.45 : 0) : 0, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: !!w.now, sub: !!w.sub, rows: w.rows?.length });
+  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: !!w.now, sub: !!w.sub, rows: w.rows?.length });
   const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p]);
   if (e.dataset.sig === sig) return;
   e.dataset.sig = sig; e.dataset.tone = w.tone; e.dataset.first = w.first ? "1" : ""; e.dataset.lines = String(p.lines); e.dataset.word = p.word;
-  for (const [k, v] of Object.entries({ pad: p.pad, gap: p.gap, t: p.t, b: p.b, s: p.s })) e.style.setProperty(`--f${k}`, `${v.toFixed(1)}px`);
+  for (const [k, v] of Object.entries({ side: sw < 80 ? 4 : 7, pad: p.pad, gap: p.gap, t: p.t, b: p.b, s: p.s })) e.style.setProperty(`--f${k}`, `${v.toFixed(1)}px`);
   const top = el("div", "mz-far-top"), foot = el("div", "mz-far-foot"), name = el("div", "mz-far-name", w.title), icon = el("span", "mz-far-i");
   icon.setAttribute("aria-hidden", "true");
   if (w.icon) icon.innerHTML = mark(w.icon); else icon.style.background = w.zone ?? "";
-  if (w.icon || w.zone) { if (!w.icon) icon.className = "mz-far-dot"; name.prepend(icon); }
+  const only = p.word === "mark" && p.lines > 0, chip = el("span", "mz-gc-chip"); // little room: how it is stands in its mark's place, and at rest nothing does
+  if (p.word) drawChip(chip, w.tone, w.word!);
+  if (only && w.tone !== "idle") name.prepend(chip);
+  else if ((w.icon || w.zone) && !(w.first && sw < 110)) { if (!w.icon) icon.className = "mz-far-dot"; name.prepend(icon); }
   if (p.lines) top.append(name);
-  if (p.word) { const c = el("span", "mz-gc-chip"); drawChip(c, w.tone, w.word!); top.append(c); }
-  if (p.big) { const b = el("div", "mz-far-big", w.big); if (w.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
+  if (p.word && !only) { const say = p.marks === "beside" ? el("div", "mz-far-say") : top; if (say !== top) top.append(say); say.append(chip); if (p.marks === "beside") say.append(marks(w.rows!)); }
+  if (p.big) { const of = w.of?.match(/^of (\d+)/)?.[1], b = el("div", "mz-far-big", p.of || !of ? w.big : `${w.big}/${of}`); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
+  if (p.marks === "under") foot.append(marks(w.rows!));
   if (p.bar) foot.append(stepBar(w.steps!));
   if (p.now) foot.append(el("div", "mz-far-now", w.now));
   if (p.sub) foot.append(el("div", "mz-far-sub", w.sub));

@@ -271,16 +271,19 @@ test("what this app can't draw is kept beside what it can: together they are the
 });
 
 test("far out each thing says as much as fits its room, in whole lines of 12 px and up", () => {
-  const goal = { title: "Trip plan for March", big: 6, word: 9, need: true, bar: true, now: true, sub: true, rows: 5 };
+  const goal = { title: "Trip plan for March", big: 1, of: 9, word: 9, need: true, bar: true, now: true, sub: true, rows: 5 };
   for (const [w, h] of [[900, 500], [470, 270], [330, 190], [240, 150], [180, 90], [110, 60], [60, 30], [40, 20]]) for (const has of [goal, { title: "A chat with a long name to it", word: 11, now: true, sub: true }, { title: "Today's spend", big: 5, first: true, now: true }, { title: "Sort the inbox", word: 11, rows: 6 }]) {
     const p = farPlan(w, h, has), row = p.word === "under" ? 1.5 * p.s + p.gap : 0;
-    const tall = p.lines * p.t * 1.22 + row + (p.big ? p.b * 1.05 + p.gap : 0) + (p.need ? p.s * 1.75 + p.gap : 0) + (p.bar ? 7 + p.gap : 0) + (p.rows ? p.rows * p.s * 1.7 + p.gap : 0) + (p.now ? p.s * 1.4 + p.gap : 0) + (p.sub ? p.s * 1.4 + p.gap : 0);
+    const tall = p.lines * p.t * 1.22 + row + (p.big ? p.b * 1.05 + p.gap : 0) + (p.need ? p.s * 1.75 + p.gap : 0) + (p.bar ? 7 + p.gap : 0) + (p.rows ? p.rows * p.s * 1.7 + p.gap : 0) + (p.now ? p.s * 1.4 + p.gap : 0) + (p.sub ? p.s * 1.4 + p.gap : 0) + (p.marks === "under" ? p.s * 1.4 + p.gap : 0);
     assert.ok(tall <= h - 2 * p.pad + p.gap + 0.01 || (p.lines === 1 && !row) || w < 56, `${w} by ${h}: ${JSON.stringify(p)}`);
     assert.ok(Math.min(p.t, p.s) >= 12 && (p.lines || p.big || p.word), `${w} by ${h} says something, to read`);
   }
   const big = farPlan(470, 270, goal), small = farPlan(180, 90, goal);
   assert.ok(big.big && big.need && big.bar && small.lines && small.word && !small.now, "the name and how it is go last");
   assert.ok(farPlan(400, 110, { title: "Sort the inbox", word: 11, rows: 6 }).rows, "an automation's steps show");
+  assert.ok(farPlan(262, 48, { title: "Summarise new mail", word: 19, rows: 4 }).rows + farPlan(262, 48, { title: "Summarise new mail", word: 19, rows: 4 }).marks.length, "and in a low one");
+  assert.ok(farPlan(200, 46, { title: "Weekly backup check", word: 10, rows: 3 }).marks, "with no room for their names, how each went");
+  assert.deepEqual([farPlan(300, 200, goal).of, farPlan(64, 50, { title: "Trip plan", big: 1, of: 9, first: true }).of], [true, false], "what a number is of never runs off the edge");
   assert.ok(farPlan(96, 40, { title: "Pick a colour", word: 9 }).lines, "one that needs you, however far out, keeps its name");
   assert.deepEqual([isFar(260, 0.44), isFar(260, 0.5), isFar(60, 1)], [true, false, false]);
 });

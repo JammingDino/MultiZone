@@ -28,7 +28,7 @@ export function MoreMenu({ items, up, onClose }: { items: More[]; up?: boolean; 
 }
 
 /** A phone's "More": the zoom, the pages, and everything else the board does, by name, in a sheet over its lower part. */
-export function MoreSheet({ zoom, onZoom, onFit, pages, groups, onClose }: { zoom: number; onZoom: (k: number) => void; onFit: () => void; pages: ReactNode; groups: More[][]; onClose: () => void }) {
+export function MoreSheet({ zoom, onZoom, onFit, pages, groups, onClose }: { zoom: number; onZoom: (k: number) => void; onFit: () => void; pages: ReactNode; groups: [string, More[]][]; onClose: () => void }) {
   useBackDismiss(true, onClose);
   return (
     <div role="dialog" aria-label="More" data-board-more className="mz-ph-sheet mz-ink pointer-events-auto" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onClose(); }}>
@@ -40,8 +40,9 @@ export function MoreSheet({ zoom, onZoom, onFit, pages, groups, onClose }: { zoo
         <button type="button" aria-label="Close" onClick={onClose}><X size={20} /></button>
       </div>
       <div className="mz-ph-pages">{pages}</div>
-      {groups.map((g, i) => (
-        <div key={i} className="mz-ph-grid">
+      {groups.map(([name, g]) => (
+        <div key={name} role="group" aria-label={name} className="mz-ph-grid">
+          {groups.length > 1 && <div aria-hidden className="mz-ph-h">{name}</div>}
           {g.map(({ label, Icon, run, on, disabled }) => <button key={label} type="button" aria-pressed={on} disabled={disabled} onClick={() => { onClose(); run(); }}><Icon size={20} aria-hidden /><span>{label}</span></button>)}
         </div>
       ))}
@@ -60,11 +61,11 @@ export function LookBar({ at, n, name, needs, list, onHop, onList, onAll, onDraw
   return (
     <>
       {n > 0 && <div role="group" aria-label="Move between the things on this board" className="mz-ph-hop">
-        <button type="button" aria-label="Previous" onClick={() => onHop(-1)}><ChevronLeft size={20} /></button>
+        {n > 1 && <button type="button" aria-label="Previous" onClick={() => onHop(-1)}><ChevronLeft size={20} /></button>}
         <button type="button" className="mz-ph-name" aria-expanded={list} aria-label={`${name}, ${at + 1} of ${n}${needs ? `, ${needs} ${needs === 1 ? "needs" : "need"} you` : ""}. Show the list`} onClick={onList}>
           <b>{name}</b><i data-needs={needs ? "" : undefined}>{needs ? (needs === 1 ? "1 needs you" : `${needs} need you`) : `${at + 1} of ${n}`}<ChevronDown size={12} aria-hidden /></i>
         </button>
-        <button type="button" aria-label="Next" onClick={() => onHop(1)}><ChevronRight size={20} /></button>
+        {n > 1 && <button type="button" aria-label="Next" onClick={() => onHop(1)}><ChevronRight size={20} /></button>}
       </div>}
       <button type="button" aria-label="Show the whole board" className={n ? "" : "mz-ph-wide"} onClick={onAll}><Maximize2 size={18} />{!n && "Fit"}</button>
       <button type="button" aria-label="Draw" className={n ? "" : "mz-ph-wide"} onClick={onDraw}><Pencil size={18} />{!n && "Draw"}</button>

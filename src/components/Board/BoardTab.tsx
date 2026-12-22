@@ -75,7 +75,7 @@ import type { FlowApi, FlowBoard } from "./flow/store";
 import { placesOf, placeView } from "@/lib/boardPlaces";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { GRID_LOOKS, lookOf as cardLook, worn, wornLook } from "@/lib/gridTheme";
@@ -1063,7 +1063,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         noteJoined(b.joined);
         if (!old) take(b, live.current ?? go);
         if (go) { soon.current = null; undo.current = []; redo.current = []; setHist({ u: 0, r: 0 }); } // steps from before the items had their ids
-        if (!viewRestored.current) { // the first load: each page's view as it was left last time
+        const firstLoad = !viewRestored.current;
+        if (firstLoad) { // the first load: each page's view as it was left last time
           viewRestored.current = true;
           hadView = false;
           try {
@@ -1083,10 +1084,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
           live.current!.save();
         }
         setState("ready");
-        if (hadView !== true && prefs.current.boardTool === "pen" && toolRef.current === "pen" && placesOf(strokes.current).length) { setTool("select"); setDrawing(false); } // a board of chats, goals and widgets is there to be used first; the pen is a press away
-        if (hadView === false && window.matchMedia("(max-width: 640px)").matches) { // a phone opening a board it has not seen: at the first thing, at reading size, not the whole board at a few percent
-          const first = placesOf(strokes.current)[0], cv = canvasRef.current;
-          if (first && cv) { view.current = placeView(first, cv.clientWidth, cv.clientHeight, clear.current()); setHop(0); }
+        const onPhone = window.matchMedia("(max-width: 640px)").matches, first = placesOf(strokes.current)[0], cv = canvasRef.current;
+        if (firstLoad && prefs.current.boardTool === "pen" && toolRef.current === "pen" && (first || (onPhone && strokes.current.length))) { setTool("select"); setDrawing(false); } // a board of chats, goals and widgets is there to be used first, and on a phone every board to be looked at; the pen is a press away
+        if (hadView === false && cv && strokes.current.length) { // not seen on this device before: all of it, or the first thing on it where that is too small to read (a phone always)
+          const all = fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, 1);
+          view.current = first && (onPhone || all.z < 0.25) ? placeView(first, cv.clientWidth, cv.clientHeight, clear.current()) : all;
         }
         hadView = true;
         redraw();
@@ -1558,7 +1560,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const placeName = (p: (typeof places)[number]) => {
     const it = p.item;
     if (it.t === "chat") return cardRows.find((r) => r.key === cards.current?.keyOf(it))?.title || "Chat";
-    if (it.t === "widget") return ({ chats: "Chat list", needs: "Needs you", spend: "Today's spend", goal: "Goal progress" } as Record<string, string>)[it.kind] ?? "Widget";
+    if (it.t === "widget") { const f = it.filter ?? {}, s = useApp.getState(); return widgetTitle(it, { zone: s.zones.find((z) => z.id === f.zone)?.name, project: s.projects.find((p) => p.id === f.project)?.name, goal: f.goal && goalFor(f.goal).g?.title }); }
     return it.t === "window" ? windowOf(it.tab)?.name ?? "Window" : it.t === "auto" ? autoFor(it.trigger).t?.name || "Automation" : it.t === "goal" ? goalFor(it.goal).g?.title || "Goal" : "";
   };
   /** Opens a card's chat: beside the board, or full screen on a phone (Back comes back to the same spot). */
@@ -1589,7 +1591,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
       if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
     }
-    const to = readingView(it, cv.clientWidth, cv.clientHeight, view.current, clear.current());
+    const to = readingView(it, cv.clientWidth, cv.clientHeight, view.current, clear.current(), 48, it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined); // a window is a whole page: near its own size
     if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
     if (c.enter(key) && sel.current.length) { sel.current = []; setSelN(0); redraw(); } // the chat is open, not picked: no handles or style panel over it
   };
@@ -1695,6 +1697,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
     const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0) && !cards.current?.summed(it)) ?? cards.current?.waitingAt(p.x, p.y) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it; far out a waiting one is drawn bigger than its place
     const key = card && cards.current?.keyOf(card);
+    if (looking.current && hit?.t === "widget") { sel.current = []; setSelN(0); hopTo(places.findIndex((p) => p.item === hit)); return; } // up to it; close up its own buttons take the taps
     const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0)) : undefined) : undefined; // the pen's dot on it is not what was tapped; a note on it is
     if (frame?.t === "goal" || frame?.t === "auto") { // a goal or automation frame is too small to read: its list
       if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(frame), 1);
@@ -3721,6 +3724,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (to) addThing(key, row, board(at({ clientX: to.x, clientY: to.y })), "grip");
     else addThing(key, row, board({ x: cv.clientWidth / 2, y: addMode === "sheet" ? (over * uiK + cv.clientHeight * (1 - SHEET)) / 2 : cv.clientHeight / 2 }), "middle"); // what the sheet leaves in view
   };
+  const CHAT_TOOL: [Tool, string, typeof Pen] = ["chat", "Chat (J): tap a spot, pick a zone, type, Enter", MessageSquarePlus], TEXT_TOOLS: [Tool, string, typeof Pen][] = [["text", "Text (T)", Type], ["note", "Sticky note (K)", StickyNote], ...(joined ? [] : [CHAT_TOOL])];
+  const LOOK_TOOLS: [Tool, string, typeof Pen][] = [["laser", "Laser pointer (Q): a red dot to point with, nothing is drawn", Crosshair], ["pan", "Pan (hold Space)", Hand]];
+  /** A phone's every tool, by name, for its More; and the one in hand when the bar has no button of its own for it. */
+  const toolSets: [string, [Tool, string, typeof Pen][], string?][] = [["Draw and select", [["highlighter", "Highlighter", Highlighter], ...GROUPS.select!]], ["Words", TEXT_TOOLS], ["Shapes and arrows", GROUPS.shapes!, "shapes"], ["Connectors", GROUPS.link!, "link"], ["Measuring", GROUPS.measure!, "measure"], ["Graphs, maths, symbols and frames", GROUPS.insert!, "insert"], ["Point and move", LOOK_TOOLS]];
+  const handTool = ["pen", "highlighter", "eraser"].includes(tool) ? undefined : toolSets.flatMap(([, l]) => l).find(([t]) => t === tool);
+  const toolLists = toolSets.map(([name, l, g]): [string, More[]] => [name, l.map(([t, label, Icon]) => ({ label: label.split(/ \(|:|,/)[0]!, Icon, run: () => pickTool(t, g), on: tool === t }))]);
   const railTools = <>
         {railGroup("select", "Select")}
         {railTool("pen", "Pen (P)", Pen)}
@@ -3728,17 +3737,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {railTool("eraser", "Eraser (E, or flip the pen)", Eraser)}
         {railGap}
         {railGroup("shapes", "Shapes and arrows")}
-        {railTool("text", "Text (T)", Type)}
-        {railTool("note", "Sticky note (K)", StickyNote)}
-        {!joined && railTool("chat", "Chat (J): tap a spot, pick a zone, type, Enter", MessageSquarePlus)}
+        {TEXT_TOOLS.map((t) => railTool(...t))}
         {railGroup("link", "Connectors")}
         {railGroup("measure", "Measuring")}
         {railGroup("insert", "Graphs, maths, symbols and frames")}
         {railGap}
-        {railTool("laser", "Laser pointer (Q): a red dot to point with, nothing is drawn", Crosshair)}
-        {railTool("pan", "Pan (hold Space)", Hand)}
+        {LOOK_TOOLS.map((t) => railTool(...t))}
   </>;
-  const railEl = ( // one pill along the bottom; on a phone it scrolls, its ends fading
+  const railEl = ( // one pill along the bottom; where it is too narrow it scrolls, its ends fading
     <div role="toolbar" aria-label="Board tools" aria-orientation="horizontal" className="mz-ink pointer-events-auto flex min-w-0 max-w-full items-center rounded-full bg-[var(--color-panel)] p-1.5">
       <div ref={railRef} onScroll={(e) => ends(e.currentTarget)} className="mz-ink-scroll flex min-w-0 items-center gap-1 overflow-x-auto">
         {railTools}
@@ -3776,7 +3782,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
-      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(30rem, calc(100% - ${under + over * uiK + 8}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
+      style={addMode === "pop" ? { ...(tight && !phone && { left: "auto", right: EDGE, width: "min(23rem, 48%)" }), /* beside what is on the board, where there is little of it */ bottom: under + 6, maxHeight: `min(${tight && !phone ? 40 : 30}rem, calc(100% - ${under + over * uiK + 8}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
   );
   /** Which ends of the scrolling tool strip have more past them. */
   const ends = (el: HTMLElement) => { el.toggleAttribute("data-l", el.scrollLeft > 1); el.toggleAttribute("data-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
@@ -4024,7 +4030,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {ctx && <BoardMenu key={`${ctx.x},${ctx.y}`} x={ctx.x / uiK} y={ctx.y / uiK} model={buildMenu(ctx)} held={ctx.held} big={coarseNow()} onClose={() => setCtx(null)} />}
       {addMode !== "side" && addPanel}
       {up && !toolsOn && !phoneOn && <EdgeTab side="bottom" what="tools" open={false} onToggle={() => setApp({ boardToolsShown: true })} style={{ bottom: under - EDGE }} className="left-1/2 -ml-6" />}
-      {fly && (toolsOn || phoneOn) && (
+      {fly && toolsOn && (
         <div role="menu" aria-label="More tools" onPointerDown={(e) => e.stopPropagation()}
           ref={(el) => { if (el) el.style.left = `${Math.max(8, Math.min(el.offsetParent!.clientWidth - el.offsetWidth - 8, fly.x - el.offsetWidth / 2))}px`; }}
           style={{ bottom: fly.y, "--pop-from": "50% 100%" } as React.CSSProperties}
@@ -4044,7 +4050,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {up && styles && !phone && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} style={{ right: styleOver && styleOver - EDGE }} className="top-1/2 -mt-6" />}
       {panelOpen && (
-        <div style={{ top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className="absolute z-10 flex items-center">
+        <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
           onClick={(e) => { if (e.detail && (e.target as HTMLElement).matches('input[type="range"], input[type="checkbox"]')) wrapRef.current?.focus({ preventScroll: true }); }} // set by hand: the board's own keys go on working
           className="pointer-events-none flex h-full min-h-0 items-center gap-2 text-xs">
@@ -4271,10 +4277,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <div role="toolbar" aria-label={drawing ? "Board tools" : "Board"} className="mz-ph mz-ink pointer-events-auto">
             {drawing ? <>
               <button type="button" className="mz-ph-done" onClick={() => { setTool("select"); setStyleHere(false); setDrawing(false); }}><Check size={18} aria-hidden />Done</button>
-              <div ref={railRef} onScroll={(e) => ends(e.currentTarget)} className="mz-ink-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">{railTools}</div>
+              <div className="flex min-w-0 flex-1 items-center justify-center gap-0.5">{railTool("pen", "Pen", Pen)}{handTool ? railTool(...handTool) : railTool("highlighter", "Highlighter", Highlighter)}{railTool("eraser", "Eraser", Eraser)}</div>
               {styles && <button type="button" aria-label="Colour and style" aria-expanded={panelOpen} onClick={() => foldPanel(!panelOpen)}><span aria-hidden className="block h-[22px] w-[22px] rounded-full bg-[var(--ink-now)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-text)_18%,transparent)]" /></button>}
               <button type="button" aria-label="Undo" disabled={!hist.u} onClick={() => step(true)}><Undo2 size={18} /></button>
-              {hist.r > 0 && <button type="button" aria-label="Redo" onClick={() => step(false)}><Redo2 size={18} /></button>}
+              <button type="button" aria-label="More tools" aria-expanded={!!moreOpen} onClick={() => setMoreOpen((m) => (m ? false : "bottom"))}><MoreHorizontal size={20} /></button>
             </> : (
               <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} list={chatList} more={!!moreOpen}
                 onHop={(d) => { setChatList(false); hopTo((hop + d + places.length) % places.length); }} onList={() => { setMoreOpen(false); setChatList((o) => !o); }} onAll={fitNow}
@@ -4286,9 +4292,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {phoneOn && moreOpen && (
         <MoreSheet zoom={Math.round(view.current.z * 100)} onZoom={zoomMid} onFit={fitNow} onClose={() => setMoreOpen(false)} pages={pageStrip()}
           groups={[
-            [act("Undo", Undo2, () => step(true), { disabled: !hist.u }), act("Redo", Redo2, () => step(false), { disabled: !hist.r }), act("Search", Search, () => openFind()),
-              act("Send to chat", MessageSquarePlus, () => void sendToChat()), ...(phoneStandalone() || joined ? [] : [act("Share", Users, () => useApp.getState().openShare(`board:${boardId}`))])],
-            boardMore, zoomMore,
+            ...(drawing ? toolLists : []),
+            ["Board", [act("Undo", Undo2, () => step(true), { disabled: !hist.u }), act("Redo", Redo2, () => step(false), { disabled: !hist.r }), act("Search", Search, () => openFind()),
+              act("Send to chat", MessageSquarePlus, () => void sendToChat()), ...(phoneStandalone() || joined ? [] : [act("Share", Users, () => useApp.getState().openShare(`board:${boardId}`))]), ...boardMore, ...zoomMore]],
           ]} />
       )}
       {(toolsOn || bottomOn) && ( // zoom at the left, the tools in the middle, the pages at the right; the tools take a line of their own at the bottom when the three do not fit
@@ -4326,7 +4332,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <NotebookPanel notebookId={notebookId} boardId={boardId} out={notebookOut} side={shown.notebookSide === "left" ? "left" : "right"} full={compact} chrome={up} say={setNote}
           onOut={(boardNotebookShown) => setApp({ boardNotebookShown })} onSide={(boardNotebookSide) => setApp({ boardNotebookSide })}
           top={topOn ? over  + 8 : EDGE + 14 /* past the top bar's handle */} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={toolsOn && (compact || shown.notebookSide === "left") ? (compact ? 64 : 80) : EDGE /* a phone's full-width notebook stops short of the tool rail */}
-          handle={(open, onToggle, className) => <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />} />
+          handle={(open, onToggle, className) => (phone && !open ? null : <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />)} />
       )}
       {up && !phone && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
       <div className={`pointer-events-none absolute left-2 top-2 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1${present ? " hidden" : ""}`}>

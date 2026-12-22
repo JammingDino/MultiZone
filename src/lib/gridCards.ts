@@ -14,9 +14,9 @@ export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (scre
 /** A goal's or automation's frame shows its summary (farPlan) while one of its cards, `cardW` wide on the board, is too narrow on screen for its name (one narrow on the board too, till it is as big as it gets). */
 export const FAR_CARD = 116;
 export const isFar = (cardW: number, z: number) => Math.max(cardW, 150) * z < FAR_CARD;
-/** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, with what it is of; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
-export interface FarHas { title: string; big?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; now?: boolean; sub?: boolean; rows?: number }
-export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark. */ word: "" | "under" | "beside" | "mark"; big: boolean; need: boolean; bar: boolean; now: boolean; sub: boolean; rows: number; cols: number }
+/** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, `of`: how many letters say what it is of; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
+export interface FarHas { title: string; big?: number; of?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; now?: boolean; sub?: boolean; rows?: number }
+export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark (in its name, or `below` it). */ word: "" | "under" | "beside" | "mark" | "below"; big: boolean; of: boolean; need: boolean; bar: boolean; now: boolean; sub: boolean; rows: number; cols: number; /** Its steps, each only by how it went: beside how it is, or on a line of their own. */ marks: "" | "beside" | "under" }
 /**
  * What a goal, automation, widget or window says from far out, and how big, in `w` by `h` px on screen: a page of its own, laid out
  * for that room, never a shrunken copy. Its name first (a widget's number), then how it is and what needs you, then the rest as far
@@ -24,28 +24,32 @@ export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, 
  */
 export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   const clamp = (a: number, v: number, z: number) => Math.max(a, Math.min(z, v));
-  const pad = clamp(3, Math.min(w, h) * 0.075, 20), iw = Math.max(1, w - 2 * Math.max(pad, 7)), ih = h - 2 * pad, gap = clamp(2, ih * 0.035, 10);
-  const s = clamp(12, Math.min(iw / 20, ih / 11), 16), t = clamp(12, Math.min(iw / 9.5, ih / (has.first ? 6 : has.rows ? 5.6 : 4.6)), 26), line = t * 1.22;
-  let b = has.big ? clamp(13, Math.min(iw / (Math.max(2, has.big) * 0.64), ih * (has.first ? 0.62 : 0.3)), has.first ? 84 : 58) : 0;
+  const letters = has.title.length * 0.56, pad = clamp(3, Math.min(w, h) * 0.075, 20), side = Math.max(pad, w < 80 ? 4 : 7), iw = Math.max(1, w - 2 * side), ih = h - 2 * pad, gap = clamp(2, ih * 0.035, 10);
+  const s = clamp(12, Math.min(iw / 20, ih / 11), 16), most = clamp(12, Math.min(iw / 9.5, ih / (has.first ? 6 : has.rows ? 5.6 : 4.6)), 26), t = Math.min(most, Math.max(14, iw / (letters + 1.5))) /* a long name is a little smaller before it is cut */, line = t * 1.22;
+  const wide = (digits: number) => iw / (Math.max(2, digits) * 0.64), n = has.big || 1, said = has.of ?? 0, small = (iw - 5 - said * 6.6) / (n * 0.64); // its number with what that is of in words of 12 px
+  const all = small < 26 ? small : Math.max(26, wide(n + 1 + said * 0.45)), of = said > 0 && all >= 15; // the words go before the number gets small
+  let b = has.big ? clamp(13, Math.min(of ? all : wide(n), ih * (has.first ? 0.62 : 0.3)), has.first ? 84 : 58) : 0;
   if (has.first && ih - line - gap >= 13) b = Math.min(b, (ih - line - gap) / 1.05); // the number never pushes its own name out
   let left = ih + gap; // each line brings the gap before it, the first has none
   const take = (want: unknown, tall: number) => { const ok = !!want && left >= tall + gap; if (ok) left -= tall + gap; return ok; };
-  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, need: false, bar: false, now: false, sub: false, rows: 0, cols: 1 };
+  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: false, sub: false, rows: 0, cols: 1, marks: "" };
   if (w < 56 || h < 26) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
   if (has.first) plan.big = take(has.big, b * 1.05);
   if (!take(true, line) && plan.big) plan.lines = 0;
   const chip = has.word ? has.word * s * 0.56 + 30 : 0;
-  if (chip) plan.word = take(chip <= iw, s * 1.5) ? "under" : chip + 5 * t <= iw ? "beside" : "mark";
+  const steps = has.rows && !has.now, low = steps && ih < line + s * 1.5 + s * 1.7 + 2 * gap; // too low for its name, how it is and its steps under each other
+  if (chip) plan.word = low && chip + letters * t + 24 <= iw ? "beside" : take(chip <= iw, s * 1.5) ? "under" : chip + 5 * t <= iw ? "beside" : iw < 72 && take(true, s * 1.35) ? "below" : "mark";
   plan.need = take(has.need, s * 1.75);
   if (!has.first) plan.big = take(has.big, b * 1.05);
-  if (plan.lines && has.title.length * t * 0.56 + (plan.word === "mark" ? 20 : 0) > iw && left >= line) { plan.lines = 2; left -= line; }
+  for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
   plan.bar = take(has.bar && plan.big, 7);
   if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
-    const tall = Math.floor((left - gap) / (s * 1.7)), wide = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
-    if (tall > 0 && (!has.now || tall * wide >= has.rows)) { // where they would be cut, what it is at now says more
-      plan.cols = clamp(1, Math.max(Math.ceil(has.rows / tall), Math.min(3, Math.floor(iw / 180))), wide); plan.rows = Math.min(tall, Math.ceil(has.rows / plan.cols)); left -= plan.rows * s * 1.7 + gap;
+    const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
+    if (tall > 0 && (!has.now || tall * across >= has.rows)) { // where they would be cut, what it is at now says more
+      plan.cols = clamp(1, Math.max(Math.ceil(has.rows / tall), Math.min(3, Math.floor(iw / 180))), across); plan.rows = Math.min(tall, Math.ceil(has.rows / plan.cols)); left -= plan.rows * s * 1.7 + gap;
     }
   }
+  if (steps && !plan.rows) { const run = has.rows! * s * 1.6; plan.marks = plan.word === "under" && chip + 8 + run <= iw ? "beside" : run <= iw && take(true, s * 1.4) ? "under" : ""; }
   if (!plan.rows) plan.now = take(has.now, s * 1.4);
   plan.sub = take(has.sub, s * 1.4);
   return plan;
@@ -243,11 +247,11 @@ export const LIVE_DEFAULT = 4;
 
 /**
  * Where the view goes so card `c` can be used: as it is, if all of it is in sight, clear of the bars (`clear`), and already big
- * enough to read; else zoomed in until it is, and centred between the bars with room round it. `null`: no need to move.
+ * enough to read (`min`, on screen); else zoomed in until it is, and centred between the bars with room round it. `null`: no need to move.
  */
-export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, clear: Clear = { l: 0, t: 0, r: 0, b: 0 }, pad = 48): { x: number; y: number; z: number } | null {
+export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, clear: Clear = { l: 0, t: 0, r: 0, b: 0 }, pad = 48, min = READ_MIN): { x: number; y: number; z: number } | null {
   const sx = v.x + c.x * v.z, sy = v.y + c.y * v.z, sw = c.w * v.z, sh = c.h * v.z;
-  const big = sw >= READ_MIN[0] && sh >= READ_MIN[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
+  const big = sw >= min[0] && sh >= min[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
   if (big && inSight) return null;
   const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
   const z = big ? Math.min(v.z, fit) : Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1, v.z));

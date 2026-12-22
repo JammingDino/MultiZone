@@ -267,9 +267,10 @@ export function readAutos(ids: string[]) {
   void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => {}).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
+const watchAutos = () => { autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => readAutos([...autos.runs.keys()]), 150); }); }; // a burst of changes reads once
 /** Automation `id` as last read (null while it is first read, or if it is gone), with its last runs, newest first. */
 export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
-  autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => readAutos([...autos.runs.keys()]), 150); }); // a burst of changes reads once
+  watchAutos();
   if (!autos.runs.has(id)) { autos.runs.set(id, []); readAutos([id]); }
   const t = autos.list?.find((x) => x.id === id) ?? null;
   return { t, gone: !!autos.list && !t, runs: autos.runs.get(id) ?? [] };
@@ -399,7 +400,9 @@ export class ChatCards {
   }) {
     goalWatch.add(this.onGoal);
     this.unsub.push(() => goalWatch.delete(this.onGoal));
-    const onWeek = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
+    const farWins = () => { for (const w of this.wins.values()) if (w.lv === 0) this.drawWin(w); }; // a window on every goal or automation counts them from far out
+    autoWatch.add(farWins); this.unsub.push(() => autoWatch.delete(farWins));
+    const onWeek = () => { farWins(); if (this.widgets.size) { this.wDirty = true; this.kick(); } };
     weekWatch.add(onWeek);
     this.unsub.push(() => weekWatch.delete(onWeek));
     autoWatch.add(this.onAuto);
@@ -1353,7 +1356,7 @@ export class ChatCards {
     const at = [...w.list.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
     drawWidgetFace(w, w.lv, words, look);
     const done = face.facts?.[0], left = face.facts?.slice(1).filter((x) => x.n).map((x) => `${x.n} ${x.name.toLowerCase()}`).join(", "); // the week's goals
-    drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: empty || (done ? left : face.sub) || undefined }, w.sw, w.sh);
+    drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: (all.length ? all[0]!.title : empty) || (done ? left : face.sub) || undefined }, w.sw, w.sh);
     if (at >= 0) { const now = [...w.list.querySelectorAll("button")]; now[Math.min(at, now.length - 1)]?.focus({ preventScroll: true }); }
     this.probe.changed = true; this.probe.updates++;
   }
@@ -1467,6 +1470,15 @@ export class ChatCards {
     }
   }
 
+  /** What a window on every goal or every automation holds, for its summary: how many, and what waits for you. */
+  private inside(kind?: string): Pick<FarWords, "tone" | "word" | "big" | "of"> | null {
+    if (kind === "goals") { const v = weekFor(""); return v && { tone: v.cardsWaiting ? "needs" : v.open ? "working" : "idle", word: v.cardsWaiting ? `${v.cardsWaiting} ready for you` : undefined, big: String(v.open), of: "open" }; }
+    if (kind !== "automations") return null;
+    if (!autoOff) { watchAutos(); readAutos([]); }
+    if (!autos.list) return null;
+    return { tone: "idle", big: String(autos.list.filter((t) => t.enabled).length), of: `of ${autos.list.length} on` };
+  }
+
   /** Puts in a window's name, and its picture (or what stands for one); the same as last time changes nothing on the page. */
   private drawWin(w: WinEl) {
     const s = useApp.getState(), kind = windowOf(w.it.tab), chat = windowChat(w.it), block = this.winBlock(w.it);
@@ -1477,7 +1489,8 @@ export class ChatCards {
     const pic = block ? null : pictures.get(picKey(w.it)) ?? null;
     // From far out: what is inside, whose it is, and how that chat or goal is getting on.
     const own = !block && !goal && chat ? s.chats.find((c) => c.id === chat) : undefined, at = own && this.howIs(own), steps = goal?.items ?? [], inn = steps.filter((i) => i.status === "merged" || i.status === "done").length, busy = goal?.status === "running" && steps.some((i) => i.status === "working");
-    const far: FarWords | null = w.lv ? null : { icon: WINDOW_ICON[icon]!, title, tone: block === "Locked chat" ? "locked" : block ? "gone" : goal ? (busy ? "working" : goal.cards.some(cardOpen) ? "needs" : goal.status === "done" ? "finished" : "idle") : at?.state ?? "idle", word: block || (goal ? STATUS_LABEL[goal.status] ?? goal.status : at ? chipWord(at.state, at.word) : undefined), sub: sub || undefined,
+    const all = !w.lv && !block ? this.inside(kind?.kind) : null;
+    const far: FarWords | null = w.lv ? null : { icon: WINDOW_ICON[icon]!, title, ...(all ?? { tone: block === "Locked chat" ? "locked" : block ? "gone" : goal ? (busy ? "working" : goal.cards.some(cardOpen) ? "needs" : goal.status === "done" ? "finished" : "idle") : at?.state ?? "idle", word: block || (goal ? STATUS_LABEL[goal.status] ?? goal.status : at ? chipWord(at.state, at.word) : undefined) }), sub: sub || undefined,
       ...(goal && steps.length ? { big: String(inn), of: `of ${steps.length} done`, steps: { done: inn, working: busy ? steps.filter((i) => i.status === "working").length : 0, of: steps.length } } : {}) };
     const sig = JSON.stringify([w.lv, title, sub, icon, block, pic?.at ?? 0, far, far && [w.sw, w.sh]]);
     if (sig !== w.drawn) {
