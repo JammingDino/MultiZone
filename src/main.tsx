@@ -11,9 +11,13 @@ import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
 import { needsPairing } from "./lib/remote/transport";
 import { primeAppData } from "./lib/useAppData";
 
-// Someone moving with Tab gets a ring on fields (styles.css); a click takes it away again.
+// Someone moving with Tab gets a ring on fields (styles.css); a click takes it away again. The ring is
+// marked on the field itself: a style keyed on <html> restyles every field whenever the flag flips.
+const RINGED = 'input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea:not(.mz-composer textarea), select, [data-trellis-part="divider"]';
 addEventListener("keydown", (e) => { if (e.key === "Tab") document.documentElement.dataset.keys = ""; }, true);
-addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; }, true);
+addEventListener("focusin", (e) => { const el = e.target as HTMLElement; if ("keys" in document.documentElement.dataset && el.matches(RINGED)) el.dataset.kbring = ""; }, true);
+addEventListener("focusout", (e) => { (e.target as HTMLElement).removeAttribute("data-kbring"); }, true);
+addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; document.activeElement?.removeAttribute("data-kbring"); }, true);
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);

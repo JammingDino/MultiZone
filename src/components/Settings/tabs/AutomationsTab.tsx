@@ -670,7 +670,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
       </details>
       <div className="mb-1 flex items-center justify-between gap-2">
         <span className="text-xs text-[var(--color-text-muted)]">Your Google client (the JSON file, or its client ID)</span>
-        <label className="cursor-pointer rounded text-xs text-[var(--color-accent)] hover:underline focus-within:underline coarse:py-2.5">
+        <label className="mz-focus-wrap cursor-pointer rounded text-xs text-[var(--color-accent)] hover:underline focus-within:underline coarse:py-2.5">
           Choose file
           <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} />
         </label>

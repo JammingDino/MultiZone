@@ -4071,7 +4071,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]">
           {inkCtx && (<>
             {palette.map((c) => inkDot(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
-            <label title="Any colour" className="relative grid h-8 w-10 shrink-0 cursor-pointer place-items-center coarse:h-9">
+            <label title="Any colour" className="mz-focus-wrap relative grid h-8 w-10 shrink-0 cursor-pointer place-items-center coarse:h-9">
               <span aria-hidden className="block h-[22px] w-[22px] rounded-full coarse:h-[26px] coarse:w-[26px]" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }} />
               <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} onChange={(e) => onColour(e.target.value, true)} className="absolute inset-0 cursor-pointer opacity-0" />
             </label>

@@ -356,14 +356,17 @@ summary:focus-visible {
 }
 
 /* Fields, sliders' colour wells and pane dividers draw no ring of their own. They get one for someone
-   using Tab (main.tsx sets data-keys), never on a click. */
-html[data-keys] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea:not(.mz-composer textarea), select, [data-trellis-part="divider"]):focus,
-:has(> input:is([type="color"], [type="file"]):focus-visible) {
+   using Tab (main.tsx sets data-kbring), never on a click. */
+html [data-kbring][data-kbring]:focus,
+input[type="color"]:focus-visible,
+/* :has only on a class: with a broad subject every focus move restyles much of the page. */
+.mz-focus-wrap:has(> input:focus-visible) {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
 /* A button that only shows under the pointer shows when the keyboard reaches it. */
-[class*="opacity-0"]:is(:focus-visible, :has(:focus-visible)) {
+[class*="opacity-0"]:focus-visible,
+.mz-reveal:has(:focus-visible) {
   opacity: 1;
 }
 /* Placeholder text was the text colour at half strength: under 4.5:1. */
