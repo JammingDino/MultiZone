@@ -199,7 +199,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
                   onToggleHunk={
                     many ? (i) => toggleHunk(edit.id, edit.diff.hunks.length, i) : undefined
                   }
-                  maxHeight="max-h-[240px]"
+                  maxHeight="max-h-[15rem]"
                 />
                 <div className="mt-1 flex items-center gap-2 text-2xs">
                   {edit.diverged && (

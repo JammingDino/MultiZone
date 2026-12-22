@@ -890,7 +890,7 @@ async fn compete(
         sqlx::query_as("SELECT zone_id, project_id FROM chats WHERE id = ?1").bind(&run.chat_id).fetch_one(db).await?;
     let owner = match caller_zone_id.map(String::from).or(chat_zone.clone()) {
         Some(z) => z,
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1")
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1")
             .fetch_optional(db)
             .await?
             .ok_or_else(|| AppError::Invalid("there is no zone to run the candidates on".into()))?,

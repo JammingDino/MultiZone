@@ -498,7 +498,7 @@ function StepPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex shrink-0 items-start gap-2">
-        <span className="mt-[3px] shrink-0 text-2xs tabular-nums text-[var(--color-text-muted)]">
+        <span className="mt-[0.1875rem] shrink-0 text-2xs tabular-nums text-[var(--color-text-muted)]">
           {index + 1}.
         </span>
         <div className="min-w-0 flex-1">
@@ -546,7 +546,7 @@ function StepPage({
 
         {step.acceptance && (
           <div className="flex shrink-0 items-start gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-2.5 py-1.5">
-            <Target size={11} className="mt-[3px] shrink-0 text-[var(--color-accent)]" />
+            <Target size={11} className="mt-[0.1875rem] shrink-0 text-[var(--color-accent)]" />
             <div className="min-w-0 text-2xs text-[var(--color-text-muted)]">
               <span className="font-medium text-[var(--color-text)]">Done when </span>
               {step.acceptance}

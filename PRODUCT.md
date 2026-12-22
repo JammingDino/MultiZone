@@ -20,14 +20,14 @@ Three layered audiences, all technical, all on Windows desktops, all reached by 
 3. **Local-first and privacy-driven users.** They will not put their work in a hosted chat
    product. Job: run frontier and local models from one interface with nothing in the middle.
 
-The page must land for all three in one scroll: perspective mode opens it, the Response Leader
+The page must land for all three in one scroll: Side by side opens it, the Response Leader
 and code teams escalate it, privacy anchors the close.
 
 ## Product Purpose
 
 MultiZone is a desktop LLM client (Tauri + React + Rust, Windows) where a **zone** is one named
 configuration: provider, model, system prompt, temperature, toolset, permissions. Send one
-message to many zones at once and read their answers side by side (**perspective mode**), or let
+message to many zones at once and read their answers side by side (**Side by side**), or let
 a **Response Leader** zone brief a panel of sub-agents on deliberately opposing angles,
 cross-examine them, and resolve the panel into one synthesized answer (**multizone mode**).
 
@@ -39,7 +39,7 @@ models as a working method.
 The mechanism a neighboring product cannot truthfully copy: **models are configured as
 independent participants in one conversation, and can be pointed at each other.**
 
-- Perspective mode fans one prompt to N zones in one shared thread — no fixed limit.
+- Side by side fans one prompt to N zones in one shared thread — no fixed limit.
 - Multizone mode's Response Leader does not answer from its own knowledge. It spawns sub-agent
   zones, briefs each on an *opposing* angle rather than forwarding the user's message,
   cross-examines them, then writes one answer.
@@ -65,7 +65,7 @@ Confirmed, from the repository README at v0.15.7:
 
 - **Zones** — named provider + model + system prompt + toolset. Curated zone library; **Teams**
   section installs a leader plus its specialists in one action.
-- **Perspective mode** — one message fans out to every perspective zone in parallel, one thread.
+- **Side by side** — one message fans out to several models or zones at once, one thread.
 - **Multizone mode / Response Leader** — `spawn_subagent`, `send_subchat_message`,
   `collect_subagents`, `list_subchats`; `background: true` runs sub-agents concurrently.
   Sub-agents' `ask_user` is suppressed while a leader drives them. Full call tree inspectable in
@@ -125,7 +125,7 @@ Confirmed, from the repository README at v0.15.7:
 
 Real, in `promo/`:
 
-- `Screenshot 2026-07-29 184437.png` / `promo/build/shot-dark.png` — genuine perspective-mode
+- `Screenshot 2026-07-29 184437.png` / `promo/build/shot-dark.png` — genuine side-by-side
   capture, four zones (Ornith 35B-A3B local, Ling 3, DeepSeek-V4-Flash, DeepSeek Pro) answering
   "Who are you?" side by side in one thread.
 - `promo/build/shot-light.png` — the same app in light mode.

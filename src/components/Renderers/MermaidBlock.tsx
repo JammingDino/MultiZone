@@ -119,7 +119,7 @@ function initializeMermaid(mermaid: Mermaid) {
       clusterBorder: t.border,
       edgeLabelBackground: t.panel,
       fontFamily: 'Inter, -apple-system, "Segoe UI", sans-serif',
-      fontSize: "13px",
+      fontSize: `${0.8125 * (parseFloat(document.documentElement.style.fontSize) || 16)}px`, // px is all mermaid measures in
       // Mind maps, timelines and journeys colour by cScale, which "base" derives
       // from the panel colour and then darkens by 25: black on a dark theme.
       // Mid-tone hues (darkened to ~37% lightness) with white labels read on both.
@@ -536,7 +536,7 @@ function MermaidViewport({ svg }: { svg: string }) {
       setZoom(z);
       // The transform scales about the centre, so the top-left moved out by (z-1)/2 of each side.
       setPan({ x: ((z - 1) * c.offsetWidth) / 2, y: ((z - 1) * c.offsetHeight) / 2 });
-      setInlineHeight(Math.min(600, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
+      setInlineHeight(Math.min(37.5 * useApp.getState().uiPx, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
       return;
     }
     if (!v || !c) return;

@@ -58,7 +58,7 @@ fn change_definition() -> Tool {
 /// Return all zones as a compact JSON array the model can read back.
 pub async fn list_zones(db: &SqlitePool) -> AppResult<String> {
     let rows: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT id, name, model FROM zones ORDER BY name")
+        sqlx::query_as("SELECT id, name, model FROM zones WHERE chat_id IS NULL ORDER BY name")
             .fetch_all(db)
             .await?;
     let zones: Vec<Value> = rows
@@ -83,7 +83,7 @@ pub async fn change_zone(args: &Value, db: &SqlitePool, chat_id: &str) -> AppRes
 
     // Try id first, then exact case-insensitive name.
     let matches: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, name FROM zones WHERE id = ?1 OR lower(name) = lower(?1)",
+        "SELECT id, name FROM zones WHERE id = ?1 OR (chat_id IS NULL AND lower(name) = lower(?1))",
     )
     .bind(&query)
     .fetch_all(db)

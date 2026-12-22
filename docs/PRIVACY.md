@@ -61,6 +61,11 @@ refuses it, the app asks again with a read-only token that is the same in every
 copy. **Turn it off:** Settings → Data → *Check for updates*. The phone app does
 not check.
 
+**The first screen** looks for model servers already running on this computer,
+such as Ollama and LM Studio, by trying their usual ports. It asks only this
+computer (127.0.0.1), and stops once a model is connected. The phone app does not
+look.
+
 **Opening a chat** may ask that chat's provider for its list of models, to learn
 how much the model can hold: at most once a day for each model, and the answer is
 kept. For a provider on the internet, if neither it nor the app's copy knows the

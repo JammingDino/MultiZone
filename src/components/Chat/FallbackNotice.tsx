@@ -52,8 +52,8 @@ export function FallbackNotice({ zoneId }: { zoneId: string | null | undefined }
     >
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-notice)]/15 text-[var(--color-notice)]"><Shuffle size={18} /></span>
       <div className="min-w-[11rem] flex-1 leading-snug">
-        <div className="text-[15px] font-semibold">Answered by {down.fallbackName}</div>
-        <div className="text-[13px] text-[var(--color-text-muted)]">{down.zoneName} isn't responding</div>
+        <div className="text-[0.9375rem] font-semibold">Answered by {down.fallbackName}</div>
+        <div className="text-[0.8125rem] text-[var(--color-text-muted)]">{down.zoneName} isn't responding</div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
       <button

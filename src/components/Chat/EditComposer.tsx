@@ -180,7 +180,7 @@ export function EditComposer({
               }
             }}
             rows={1}
-            className="max-h-60 min-h-[24px] min-w-[12rem] flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm outline-none"
+            className="max-h-60 min-h-[1.5rem] min-w-[12rem] flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm outline-none"
           />
           <button
             onClick={onCancel}

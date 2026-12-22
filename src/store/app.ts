@@ -36,6 +36,7 @@ import {
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
+import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -490,6 +491,8 @@ interface AppStore {
   /** The chat list has been read at least once. */
   chatsLoaded: boolean;
   zones: Zone[];
+  /** Zones that belong to one chat (models asked side by side): looked up by id (`lib/zoneById`), never listed. */
+  chatOnlyZones: Zone[];
   chats: Chat[];
   projects: Project[];
   /** Icons a model drew (see `GeneratedIcon`), loaded with the projects. */
@@ -650,6 +653,8 @@ interface AppStore {
   appSettings: AppSettings;
   /** True once app settings have been read from the backend (gates seeding). */
   appSettingsLoaded: boolean;
+  /** The interface size on screen now (the root font size), whoever chose it. */
+  uiPx: number;
   loadAppSettings: () => Promise<void>;
   setAppSettings: (partial: Partial<AppSettings>) => Promise<void>;
 
@@ -1279,25 +1284,18 @@ function mergeAppSettings(...parts: Partial<AppSettings>[]): AppSettings {
   );
   const merged = Object.assign({ ...DEFAULT_APP_SETTINGS }, ...defined) as AppSettings;
   merged.approvals = normalizeApprovals(merged.approvals);
+  merged.uiSizeAuto = followsScreen(Object.assign({}, ...defined));
   return merged;
 }
 
 function applyAppSettingsToDom(settings: AppSettings) {
-  // The Appearance sliders' ranges; a value set over the API outside them (0
-  // made message text invisible, "big" was applied raw) is held to them.
-  const within = (v: unknown, lo: number, hi: number, d: number) =>
-    typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
-  const fs = within(settings.fontSize, 10, 24, 14);
-  document.documentElement.style.setProperty("--font-size-message", `${fs}px`);
-
-  // Interface size rides the root font size, which is what every rem-based
-  // Tailwind size in the app resolves against. Linked mode keeps the same ratio
-  // the defaults have (16px UI to 14px messages) rather than making them equal.
-  const linked = !!settings.fontSizeLinked;
-  const ui = linked
-    ? Math.round((fs / 14) * 16)
-    : within(settings.uiFontSize, 12, 22, 16);
+  // Interface size rides the root font size, which is what every rem-based size in the app resolves against.
+  const { ui, message } = sizesFor(settings, thisScreen());
+  document.documentElement.style.setProperty("--font-size-message", `${message}px`);
   document.documentElement.style.fontSize = `${ui}px`;
+  document.documentElement.style.setProperty("--mz-ui", String(Math.max(1, ui / UI_PX))); // what is written in px is made bigger by it
+  document.documentElement.toggleAttribute("data-big-screen", settings.uiSizeAuto && ui > UI_PX);
+  if (useApp.getState().uiPx !== ui) useApp.setState({ uiPx: ui });
 
   const family = settings.fontFamily?.trim();
   if (family) {
@@ -1425,11 +1423,15 @@ const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentS
   joinUnsent,
 );
 
+/** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
+export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
+
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
   chatsLoaded: false,
   zones: [],
+  chatOnlyZones: [],
   chats: [],
   projects: [],
   generatedIcons: [],
@@ -1481,6 +1483,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   themeLoaded: false,
   appSettings: DEFAULT_APP_SETTINGS,
   appSettingsLoaded: false,
+  uiPx: (typeof document !== "undefined" && parseFloat(document.documentElement.style.fontSize)) || 16, // what the boot script put back
 
   pendingByChat: {},
 
@@ -1540,8 +1543,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ providers, providersLoaded: true });
   },
   async refreshZones() {
-    const zones = await api.listZones();
-    set({ zones });
+    const every = await api.listZones(true);
+    const zones = every.filter((z) => !z.chatId);
+    set({ zones, chatOnlyZones: every.filter((z) => z.chatId) });
 
     // One-time cleanup: the retired `web_search` tool kept its provider and key
     // in each zone's `tool_config`. Nothing reads that block any more (the tool
@@ -3146,7 +3150,16 @@ if (typeof window !== "undefined") {
   // The new-chat screen's words, typed on or sent in another window while this one shows something else.
   watchDraft("home", (was, now) => { if (useApp.getState().homeScreenDraft === was) useApp.setState({ homeScreenDraft: now }); });
   let wasPhone = phoneNow();
+  // Carried to another screen (its size changes; zooming a browser page only changes the ratio): the size that suits it.
+  const size = () => `${window.screen?.width}x${window.screen?.height}`;
+  let on = size();
+  const moved = () => {
+    const now = size(), s = useApp.getState();
+    if (now !== on && s.appSettingsLoaded) { on = now; applyAppSettingsToDom(s.appSettings); }
+  };
+  window.addEventListener("focus", moved);
   window.addEventListener("resize", () => {
+    moved();
     if (phoneNow() === wasPhone) return;
     wasPhone = !wasPhone;
     useApp.setState(wasPhone ? { sidebarOpen: false, workspaceOpen: false } : panelFlags(useApp.getState().tabLayout));

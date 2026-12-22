@@ -8,6 +8,8 @@
 | Feature | Path (visible UI) | Clicks 1280 / 390 | Before | After | Fix |
 |---|---|---|---|---|---|
 | Connections (17 Dec) | Settings > **Connections** (first item); pane menu; palette; zone editor > **Connect more tools** | 2 / 3 | | obvious | New: lists what is connected and what can be. |
+| Side by side (22 Dec) | home screen **Side by side** start, and **Ask two models the same thing** under the box; icon beside New chat; pane menu; palette | 1 / 1 | hidden | obvious | Before: a second zone in Zones, then "Other zones" in a chat's panel. |
+| Local models on first run (22 Dec) | the first screen finds them itself: **Start chatting** | 1 / 1 | | obvious | Later ones: Settings > Connections > On this computer. |
 | Goals | sidebar footer **Goals** | 1 / 2 | obvious | obvious | |
 | New goal | home screen **Goal** start (box takes folder, check, cap; **Plan it**) | 1 / 1 | obvious | obvious | 18 Dec: the chip became a start on the box. |
 | Automations | sidebar footer **Automations** | 1 / 2 | obvious | obvious | |

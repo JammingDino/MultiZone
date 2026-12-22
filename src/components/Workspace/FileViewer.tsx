@@ -332,7 +332,7 @@ function Preview({
     );
   }
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-4 py-3" style={{ fontSize: `${13 * zoom}px` }}>
+    <div className="min-h-0 flex-1 overflow-auto px-4 py-3" style={{ fontSize: `${0.8125 * zoom}rem` }}>
       <div className="mx-auto max-w-3xl"><Markdown source={content} /></div>
     </div>
   );
@@ -853,7 +853,7 @@ function Editor({
       // Zoom is the font size here. It is the honest knob for text, and
       // because every layer inherits it they all scale together and stay
       // aligned — which CSS `zoom` on a textarea does not reliably manage.
-      style={{ fontSize: `${12 * zoom}px` }}
+      style={{ fontSize: `${0.75 * zoom}rem` }}
     >
       <div
         ref={gutterRef}

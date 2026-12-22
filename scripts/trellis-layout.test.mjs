@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatTab, initialLayout, navigate, openTab, studySetTab } from "../src/lib/tabLayout.ts";
-import { dropZone, evenPanels, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, tabBarMetrics, toDocument } from "../src/lib/trellisLayout.ts";
+import { dropZone, evenPanels, fromDocument, kindOf, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, scaleSides, sideFactor, tabBarMetrics, toDocument } from "../src/lib/trellisLayout.ts";
 import { layoutRects } from "@danfessler/trellis";
 
 const A = chatTab("a"), B = chatTab("b");
@@ -163,4 +163,22 @@ test("a finger grabs the nearest divider within reach, along its length only", (
   assert.equal(nearDivider([v, h], 400, 310, 14)?.id, "h");
   assert.equal(nearDivider([v, h], 210, 302, 14)?.id, "h", "where they meet, the closer one");
   assert.equal(nearDivider([v], 205, 700, 14), null, "past the divider's end");
+});
+
+test("side columns keep a laptop's width in a very wide window, and what is drawn there comes back as the share that was kept", () => {
+  assert.equal(sideFactor(1600, 16), 1);
+  assert.equal(sideFactor(1920, 16), 1);
+  assert.equal(sideFactor(3840, 24), 0.75); // 4K at 100%, the interface at 150%
+  const g = (id, tab) => ({ kind: "group", id, tabs: [tab], active: tab });
+  const l = { focused: "b", root: { kind: "split", id: "r", dir: "row", children: [g("a", "@sidebar"), g("b", "@home"), g("c", "@ws:files")], sizes: [0.2, 0.54, 0.26] } };
+  const f = sideFactor(3840, 24), wide = scaleSides(l, f);
+  assert.deepEqual(wide.root.sizes.map((x) => Math.round(x * 3840)), [576, 2515, 749]);
+  assert.ok(sameLayout(scaleSides(wide, 1 / f), l));
+  assert.equal(scaleSides(l, 1), l);
+  // Dragged very wide there: on a laptop the chats still keep a fifth.
+  const big = scaleSides({ ...l, root: { ...l.root, sizes: [0.4, 0.3, 0.3] } }, 1 / f).root.sizes;
+  assert.ok(Math.abs(big[1] - 0.2) < 1e-9 && Math.abs(big[0] + big[1] + big[2] - 1) < 1e-9);
+  // Nothing but side columns, or nothing beside them: left as it is.
+  const only = { focused: "a", root: { ...l.root, children: [g("a", "@sidebar"), g("c", "@ws:files")], sizes: [0.5, 0.5] } };
+  assert.equal(scaleSides(only, f), only);
 });

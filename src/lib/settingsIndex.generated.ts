@@ -158,7 +158,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Reset",
       "Gap between panes",
-      "Corner roundness"
+      "Corner roundness",
+      "Side columns stay narrow",
+      "In a very wide window, chats and boards get the room.",
+      "Side columns grow",
+      "They take the same share of any window."
     ]
   },
   {
@@ -222,6 +226,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Any Google Font, e.g. Source Code Pro",
       "Reset",
       "Inter comes with the app. Other fonts are downloaded from Google Fonts.",
+      "Size to suit the screen",
+      "Bigger on a large screen.",
+      "Set the size",
+      "The same on every screen.",
       "Message text",
       "Interface",
       "Scale the interface with message text"
@@ -253,7 +261,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
-    "heading": "Zone layout",
+    "heading": "Side by side layout",
     "description": "",
     "keywords": [
       "Chronological",
@@ -261,7 +269,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Stacked",
       "One column, the chat's own zone first.",
       "Columns",
-      "Side-by-side columns for direct comparison."
+      "A column for each answer, as Side by side chats always have."
     ],
     "advanced": true
   },
@@ -520,7 +528,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Notebook on the right",
       "Notebook on the left",
       "Control size: automatic",
-      "Bigger on dense screens such as 4K at 100%."
+      "The same size as the rest of the app."
     ]
   },
   {
@@ -929,13 +937,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
-    "heading": "Multi-zone run mode",
-    "description": "",
+    "heading": "Side by side",
+    "description": "When several zones or models answer the same message.",
     "keywords": [
-      "Parallel",
-      "All zones at once — fastest.",
-      "Sequential",
-      "One at a time — each zone sees the replies before it. Easier on local VRAM."
+      "All at once",
+      "Fastest.",
+      "One at a time",
+      "Each sees the replies before it. Easier on local models' memory."
     ]
   },
   {

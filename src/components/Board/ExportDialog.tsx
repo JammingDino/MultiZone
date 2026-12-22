@@ -187,18 +187,18 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
   const PIC = "rounded-sm shadow-[0_1px_3px_#0003,0_8px_24px_-8px_#0006]";
   if (picking) return null; // out of the way while a region is drawn
   return (
-    <Modal size="fit" onClose={onClose} className="min-[2000px]:w-[1600px]" header={<><ModalTitle>Export</ModalTitle><div className="ml-2 text-xs">{seg<Format>("Format", [["pdf", "PDF"], ["png", "PNG"], ["svg", "SVG"]], format, (f) => { setFormat(f); setName((n) => `${n.replace(EXT, "")}.${f}`); }, false)}</div></>}>
+    <Modal size="fit" onClose={onClose} header={<><ModalTitle>Export</ModalTitle><div className="ml-2 text-xs">{seg<Format>("Format", [["pdf", "PDF"], ["png", "PNG"], ["svg", "SVG"]], format, (f) => { setFormat(f); setName((n) => `${n.replace(EXT, "")}.${f}`); }, false)}</div></>}>
       <form className="flex min-h-0 flex-1 text-xs narrow:flex-col" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div aria-label="Preview" role="group" aria-busy={!shots} className={`min-w-0 flex-1 bg-[color-mix(in_srgb,var(--color-text-muted)_12%,var(--color-panel))] p-4 rounded-bl-xl narrow:rounded-none narrow:h-[38vh] narrow:flex-none ${grid ? "overflow-auto" : "flex items-center justify-center"}`}>
           {!sheets.length ? <p className="m-auto text-[var(--color-text-muted)]">{usable === "region" && !region ? "No region drawn yet" : "Nothing to export here"}</p>
             : failed ? <p className="m-auto text-[var(--color-text-muted)]">The preview could not be drawn. Saving may still work.</p>
             : !shots?.length ? <p className="m-auto text-[var(--color-text-muted)]">Drawing the preview…</p>
-            : !grid ? <img src={shots[0]} alt="What will be saved" style={sheet} className={`max-h-full min-w-0 max-w-full object-contain max-h-[min(60vh,640px)] narrow:max-h-full ${PIC}`} />
+            : !grid ? <img src={shots[0]} alt="What will be saved" style={sheet} className={`max-h-full min-w-0 max-w-full object-contain max-h-[min(60vh,40rem)] narrow:max-h-full ${PIC}`} />
             : (
               <div className="flex flex-wrap items-end justify-center gap-5">
                 {shots.slice(0, sheets.length).map((src, i) => (
                   <figure key={i} className={`flex flex-col items-center gap-1.5 ${sheets.length > 2 ? "max-w-[calc(50%-0.625rem)]" : "max-w-full"}`}>
-                    <img src={src} alt={`Page ${i + 1}, as it will be saved`} style={sheet} className={`max-h-[340px] min-[2000px]:max-h-[480px] max-w-full object-contain narrow:max-h-[26vh] ${PIC}`} />
+                    <img src={src} alt={`Page ${i + 1}, as it will be saved`} style={sheet} className={`max-h-[21.25rem] min-[2000px]:max-h-[30rem] max-w-full object-contain narrow:max-h-[26vh] ${PIC}`} />
                     <figcaption className="text-2xs text-[var(--color-text-muted)]">{sheets[i]!.name ?? `Page ${i + 1}`}</figcaption>
                   </figure>
                 ))}
@@ -206,7 +206,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
               </div>
             )}
         </div>
-        <div className="flex w-[300px] shrink-0 flex-col border-l border-[var(--color-border)] narrow:min-h-0 narrow:w-full narrow:flex-1 narrow:border-l-0 narrow:border-t">
+        <div className="flex w-[18.75rem] shrink-0 flex-col border-l border-[var(--color-border)] narrow:min-h-0 narrow:w-full narrow:flex-1 narrow:border-l-0 narrow:border-t">
           <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
             {row("What to export", seg("What to export", areas, usable, (a) => (a === "region" && !region ? void pick() : setArea(a))))}
             {usable === "region" && region && <div className="flex items-center gap-2"><span className="flex-1 tabular-nums">{Math.round((region[2] - region[0]) * MM)} × {Math.round((region[3] - region[1]) * MM)} mm of the board</span><button type="button" onClick={() => void pick()} className="rounded-md border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)] coarse:min-h-11">Draw again</button></div>}
