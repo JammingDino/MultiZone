@@ -1,3 +1,4 @@
+import { setPictureRules } from "@/lib/webPictures";
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
@@ -3128,6 +3129,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
  */
 useApp.subscribe((state, prev) => {
   if (state.appSettings !== prev.appSettings) applyAppSettingsToDom(state.appSettings);
+  if (state.appSettingsLoaded && (state.appSettings !== prev.appSettings || !prev.appSettingsLoaded))
+    setPictureRules(state.appSettings.webPictures, state.appSettings.webPictureSites);
   if (state.theme !== prev.theme) applyThemeToDom(state.theme);
 });
 

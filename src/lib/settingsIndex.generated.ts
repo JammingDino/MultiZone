@@ -105,6 +105,21 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Pictures from the web in answers",
+    "description": "Fetching a picture tells its site your address, and the picture's address can carry words from your chat to it. Pictures on this computer and in a chat's own files always show.",
+    "keywords": [
+      "Show",
+      "Fetched as the answer appears",
+      "Ask first",
+      "A box with the site's name",
+      "Never",
+      "Nothing is fetched",
+      "Always shown:"
+    ]
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Cards on boards",
     "description": "Goals, lists, automations and windows on a board. Chat cards stay as they are.",
     "keywords": []

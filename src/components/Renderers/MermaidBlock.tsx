@@ -1,3 +1,5 @@
+import { mayReachWeb, pictureRules, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
+import { HeldBack } from "./WebPicture";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { contentKey, useKept } from "@/lib/kept";
 import { createPortal } from "react-dom";
@@ -159,7 +161,8 @@ async function ensureInitialized(): Promise<Mermaid> {
  */
 export async function renderMermaidSvg(source: string): Promise<string | null> {
   const clean = source.trim();
-  if (!clean) return null;
+  // An export keeps a held diagram as its source.
+  if (!clean || (pictureRules().mode !== "show" && !wasShown(clean) && mayReachWeb(clean))) return null;
   const cached = svgCache.get(clean);
   if (cached) return cached;
   const id = "mermaid-export-" + Math.random().toString(36).slice(2, 10);
@@ -261,6 +264,9 @@ export function MermaidBlock({
   // render effect on every re-render.
   const autoFixRef = useRef(autoFix);
   autoFixRef.current = autoFix;
+  // Mermaid fetches while it draws (an image node, a label, a style), so a diagram that could is held whole.
+  const rules = usePictureRules();
+  const held = rules.mode !== "show" && !wasShown(cleanSource) && mayReachWeb(cleanSource);
 
   // A new diagram in the same slot starts over from whatever is known about it.
   useEffect(() => {
@@ -316,8 +322,9 @@ export function MermaidBlock({
   }, [originalSource, repairChatId]);
 
   useEffect(() => {
-    if (!cleanSource) {
-      setLoading(false);
+    if (!cleanSource || held) {
+      setSvg("");
+      setLoading(!!cleanSource);
       return;
     }
 
@@ -368,10 +375,19 @@ export function MermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [cleanSource, originalSource, renderId, near]);
+  }, [cleanSource, originalSource, renderId, near, held]);
 
   if (repairing) {
     return <MermaidRepairingView />;
+  }
+
+  if (held) {
+    return (
+      <div ref={holderRef} className="my-2">
+        <HeldBack what="This diagram links to the web" onShow={rules.mode === "ask" ? () => showOnce(cleanSource) : undefined} />
+        <pre className="mt-1 overflow-x-auto rounded border border-[var(--color-border)] p-2 text-xs">{cleanSource}</pre>
+      </div>
+    );
   }
 
   if (error) {

@@ -1471,6 +1471,10 @@ export interface AppSettings {
    * say and with or without a project. Anything but false reads as on.
    */
   protectGit: boolean;
+  /** Pictures linked from the web in answers, diagrams, boards and exports (lib/webPictures). Never an agent's to change. */
+  webPictures: "show" | "ask" | "never";
+  /** Sites whose pictures show without asking while `webPictures` is "ask". */
+  webPictureSites: string[];
   /**
    * Notify when a run stops and waits for you — a tool approval or an
    * `ask_user` (0.14.3). The taskbar entry is highlighted, and an OS
@@ -2262,6 +2266,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
   protectGit: true,
+  webPictures: "show",
+  webPictureSites: [],
   notifyWhenWaiting: true,
   notifyWhenFinished: true,
   notifyPreview: true,

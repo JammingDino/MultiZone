@@ -1,4 +1,5 @@
 import { MARKER_O } from "@/lib/boardStyle";
+import { mayLoad, onPictureRules, pictureRules, webSite } from "@/lib/webPictures";
 import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
@@ -249,6 +250,8 @@ const images = new Map<string, HTMLImageElement>();
 const watching = new Set<(src: string) => void>();
 /** Told of each picture as it comes in, by its address; answers how to stop. Every open board listens: the picture may be on any of them. */
 export const onImageLoaded = (f: (src: string) => void) => { watching.add(f); return () => void watching.delete(f); };
+const heldBack = new Set<string>();
+onPictureRules(() => watching.forEach((f) => heldBack.forEach(f)));
 
 /** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
 export const hires = new Map<string, HTMLCanvasElement>();
@@ -270,6 +273,8 @@ function imageOf(src: string) {
     const im = (img = new Image());
     img.onload = () => watching.forEach((f) => f(src));
     // shortcut: one that can't be fetched stays a blank box until the page reloads; retry it if the app ever drops out mid-board.
+    // A web picture that is held isn't kept here, so it is fetched once it is allowed.
+    if (!mayLoad(src)) { heldBack.add(src); return img; }
     if (pictureOf && REF.test(src)) coming.set(src, pictureOf(src.slice(5)).then((d) => { im.src = d; }, () => {}).finally(() => coming.delete(src)));
     else img.src = src;
     images.set(src, img);
@@ -306,7 +311,16 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     }
     if (flip) ctx.restore();
     if (invert) ctx.restore();
-  } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
+  } else {
+    ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h);
+    if (!mayLoad(it.src)) {
+      const size = Math.max(6, Math.min(14, it.w / 18));
+      ctx.save(); ctx.fillStyle = "#888"; ctx.font = `${size}px system-ui, sans-serif`; ctx.textAlign = "center";
+      ctx.fillText(`Picture from ${webSite(it.src)}`, it.x + it.w / 2, it.y + it.h / 2, it.w - 8);
+      if (pictureRules().mode === "ask") ctx.fillText("Select it, then Show", it.x + it.w / 2, it.y + it.h / 2 + size * 1.4, it.w - 8);
+      ctx.restore();
+    }
+  }
 }
 
 function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {

@@ -1,3 +1,5 @@
+import { mayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
+import { HeldBack } from "@/components/Renderers/WebPicture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
@@ -295,7 +297,16 @@ function Preview({
   // The served file, re-fetched after each save: the frame shows what is on
   // disk, which is what the report's own relative references see too.
   const url = usePreviewUrl(path, savedAt);
+  // A page runs what it likes, so one that could reach the web waits while pictures from the web are held.
+  const rules = usePictureRules();
+  const key = `${path}\n${content}`;
   if (kind === "html") {
+    if (rules.mode !== "show" && !wasShown(key) && (mayReachWeb(content) || /<(script|link|meta|iframe|frame|object|embed)\b/i.test(content)))
+      return (
+        <div className="p-4">
+          <HeldBack what="This page can load things from the web" onShow={rules.mode === "ask" ? () => showOnce(key) : undefined} />
+        </div>
+      );
     if (url === undefined) return null;
     return (
       <iframe
