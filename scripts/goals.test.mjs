@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -55,4 +55,17 @@ test("a template's history reads as uses, cost and time, and is empty when unuse
   assert.equal(templateHistory({ uses: 0 }), null);
   assert.equal(templateHistory({ uses: 1 }), "used 1 time");
   assert.equal(templateHistory({ uses: 4, history: { finished: 3, lowUsd: 5.2, highUsd: 7.4, lowMs: 7_200_000, highMs: 10_800_000 } }), "used 4 times, usually $5.20-7.40, 2-3 h");
+});
+
+test("cancel and delete say what happens to the work, for each kind of goal (T198)", () => {
+  const code = { kind: "code" }, copy = { kind: "general", folderCopy: true }, scratch = { kind: "general" };
+  assert.match(cancelDetail(code), /committed on their branches/);
+  assert.match(cancelDetail(copy), /copy of your folder is kept/);
+  assert.match(cancelDetail(scratch), /files they made are kept/);
+  assert.equal(deleteDetail(code, null), "Branches and chats stay. The goal's record goes.");
+  assert.match(deleteDetail(copy, 4), /It also deletes 4 changed files that were never applied\./);
+  assert.match(deleteDetail(copy, 1), /1 changed file that was never applied/);
+  assert.match(deleteDetail(copy, null), /haven't applied go too/);
+  assert.match(deleteDetail(scratch, 3), /deletes 3 files in its scratch folders/);
+  assert.equal(deleteDetail(copy, 0), "Chats stay. The goal's record goes.");
 });
