@@ -42,6 +42,7 @@ mod knowledge;
 mod brain;
 mod brain_mail;
 mod brain_people;
+mod brain_snippet;
 mod llm;
 // Fallback zones coming back on their own (0.22).
 mod fallback;
@@ -593,6 +594,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::triggers::list_trigger_runs,
         commands::triggers::answer_trigger_approval,
         commands::triggers::retry_trigger_run,
+        commands::triggers::stop_trigger_run,
         commands::triggers::google_status,
         commands::triggers::google_connect,
         commands::triggers::google_disconnect,

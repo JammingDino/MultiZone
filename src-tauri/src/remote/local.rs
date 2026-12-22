@@ -337,8 +337,8 @@ fn asset_response(bytes: Vec<u8>, mime_type: String, csp_header: Option<String>)
 /// The served UI's content security policy (2 Dec): scripts only from the
 /// app's own files and the page's own inline ones (by hash, so an injected
 /// one never runs), no plugins, no `<base>` and no framing by another site.
-/// Styles may be inline (React and Mermaid write them) and fonts come from
-/// Google Fonts (Settings → Appearance). Images may come from any https site
+/// Styles may be inline (React and Mermaid write them). Inter is our own; a
+/// font picked in Settings → Appearance comes from Google Fonts. Images may come from any https site
 /// (a model's Markdown, favicons) and `fetch` too (a zone imported by URL),
 /// so this is about running code, not about where data can go.
 /// shortcut: a cheat sheet shown in a `srcdoc` frame inherits it, so a sheet's

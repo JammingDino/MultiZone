@@ -21,6 +21,8 @@
     />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>MultiZone</title>
+    <!-- Inter for the first words, before the stylesheet asks (assets/fonts/inter.css). -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/src/assets/fonts/inter-latin-wght-normal.woff2" />
     <!-- The window is created transparent (for the opt-in see-through window),
          so until the stylesheet arrives something has to paint it solid — or
          every launch would open as a see-through frame. The backdrop gradient
@@ -61,10 +63,11 @@
           var mzHtml = document.documentElement;
           if (mzBoot.cls) mzHtml.className = mzBoot.cls;
           if (mzBoot.style) mzHtml.setAttribute("style", mzBoot.style);
-          /* The webfont too — it is a network fetch, so starting it here rather
+          /* A picked webfont too — it is a network fetch, so starting it here rather
              than after the store loads is the difference between the first text
-             the user sees being their font and being Inter. */
-          if (mzBoot.fontHref) {
+             the user sees being their font and being Inter. Inter ships with the
+             app; a snapshot kept by an older version still names Google's. */
+          if (mzBoot.fontHref && !/family=Inter:/i.test(mzBoot.fontHref)) {
             var mzLink = document.createElement("link");
             mzLink.id = "mz-font-link";
             mzLink.rel = "stylesheet";

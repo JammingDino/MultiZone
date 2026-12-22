@@ -1,135 +1,183 @@
-# Privacy Statement — MultiZone
+# Privacy — MultiZone
 
-*Last reviewed: 2026-08-20. Applies from v1.0.0.*
+*Checked against the code on 22 December 2026.*
 
-MultiZone collects nothing. There is no account, no telemetry, no analytics, no
-crash reporting and no cloud sync. Nobody — including the author of this app —
-can see your chats, your files, your keys or the fact that you ran it.
+MultiZone has no account, no telemetry, no analytics and no crash reporting.
+The author runs no server, so nothing you do reaches them.
 
-This document exists because that claim is worth checking rather than trusting.
-Everything below is verifiable in the source tree, and the sections that admit a
-gap are the reason it is written as a statement rather than a slogan.
+It does talk to other computers: the ones you set it up to talk to, and a few
+cases listed below that happen without asking. This page lists each one and how
+to turn it off.
 
 ---
 
-## Where your data lives
+## What is stored, and where
 
-All of it is on your machine, in your OS application-data directory:
+On a computer, in the app's data folder:
 
-| What | Where |
+- macOS: `~/Library/Application Support/com.multizone.desktop`
+- Windows: `%APPDATA%\com.multizone.desktop`
+- Linux: `~/.local/share/com.multizone.desktop`
+
+| What | Where in that folder |
 | --- | --- |
-| Chats, zones, projects, tags, skills, memory, scheduled runs, settings, usage | `multizone.db` — a single local SQLite file |
-| Attachments, exports, generated reports | The paths you chose, plus the app data directory |
-| Knowledge-base indexes and embeddings | Local, alongside the database |
-| OCR models | `<app data>/ocr_models/` |
+| Chats, zones, projects, boards, memory, schedules, settings, usage and search indexes | `multizone.db` |
+| Attachments | `attachments` |
+| Copies of files taken before the agent changes them | `checkpoints` |
+| Meeting recordings | `notebooks` |
+| Cookies and history of the browser the agent uses | `browser-profiles` |
+| Downloaded dictation models, and OCR models you add | `whisper`, `ocr_models` |
+| Zones you saved to your library, and a public list of model sizes | `zone_library`, `models-dev.json` |
 
-Settings → Data shows the exact location, the size, and gives you a working
-delete. Uninstalling and removing that directory removes everything; there is no
-second copy anywhere.
+Also outside it:
 
-**Provider API keys are stored in that same SQLite database in plain text.**
-They are not encrypted and are not in your OS keychain. Anyone with read access
-to your user profile can read them, and so can any process running as you. This
-is a known limitation, not an oversight — it is scheduled to change, and until
-it does, treat the database file with the same care as the keys themselves.
+- The window's own storage keeps unsent drafts, the layout and how the app looks.
+- Installed builds write a log (`multizone.log`, and `multizone_crash.txt` after a
+  crash) in the system's temporary folder. It is not sent anywhere.
+- Files you export, or that the agent writes, are where you or it put them.
 
----
+On a phone, everything is in the app's private storage, and Android's cloud
+backup is switched off for it.
 
-## What leaves the machine, and when
+**Keys.** Provider API keys are stored **in plain text** in `multizone.db`, not
+encrypted and not in your system's keychain. So is the token for the app's API.
+Anyone, or any program, that can read your user folder can read them. Your saved
+secrets and the sign-ins for Google, mail, GitHub and joined boards are in the
+Keychain on macOS, and in `multizone.db` in plain text everywhere else. Chats
+you lock are encrypted.
 
-Nothing is sent anywhere as a background activity, with exactly one exception
-named in the next section. Every other network request below happens because
-you, or a model acting on a message you sent, asked for it.
-
-| Path | What is sent | To whom |
-| --- | --- | --- |
-| **Sending a message to a cloud model** | The conversation, system prompt, attachments and tool results — everything in that turn's context | The provider you configured (OpenAI, Anthropic, …) |
-| **Sending a message to a local model** | The same, over `localhost` | Nowhere — it stays on the machine |
-| **A scheduled run** (0.18) | The same as sending a message — at the time you set, whether or not the window is open | The provider of the run's zone |
-| **Web search** (`smart_search`) | Your search query | Your SearXNG server if you set one; otherwise, or if it fails, DuckDuckGo, Bing, Brave, Yandex, Ecosia and Yahoo, two at a time until one answers, then Wikipedia |
-| **Page reading** (`smart_fetch`, `smart_crawl`) | An ordinary page request, with a browser-like fingerprint | The site being read |
-| **API calls** (`http_request`) | Whatever the model was asked to send | The host in the request |
-| **Remote MCP servers** | Tool arguments, plus any credential you configured for that server | The MCP server's operator |
-| **Voice** (STT/TTS) | Recorded audio, or the text to be spoken | The provider you pointed it at — which can be a local one |
-| **Setting up dictation on this computer** (0.18) | Two downloads when you press *Download and use*: whisper.cpp from GitHub, the model from Hugging Face. Nothing about you is sent; afterwards dictation stays on the machine | GitHub and Hugging Face |
-| **Embeddings** | The text being indexed | Local, unless you configured an API embedding provider |
-
-Two consequences worth stating plainly, because they are easy to miss:
-
-- **A cloud model sees your files when a tool reads them.** If a zone using a
-  hosted model reads a file, that file's contents go to the provider as part of
-  the next request. This is how tool use works everywhere; it is not specific to
-  this app. Running a local model is the only configuration in which your files
-  do not leave the machine.
-- **A search query is a disclosure.** Seven engines receive it. If the query
-  contains something from your documents, seven companies now have that text.
-
-Anything that leaves the machine is marked as doing so in the interface. If you
-run only local models with no web tools enabled, nothing leaves at all.
+**Removing it.** Settings → Data can reset the database, which deletes it and the
+attachments. To remove the rest, delete the folder above, the log files and, on
+macOS, the `MultiZone` entries in Keychain Access.
 
 ---
 
-## The one thing that happens without being asked
+## What happens without you asking
 
-**About 2.5 seconds after launch, the app checks whether a newer version
-exists.** It fetches a static manifest from
-`raw.githubusercontent.com/JammingDino/MultiZone2` — a plain GET with no
-identifiers, no version reporting and no cookies. Nothing about you or your
-machine is transmitted beyond what any HTTP request unavoidably reveals: your IP
-address and a user agent, seen by GitHub, not by us. If the check fails or you
-are offline it stays silent.
+**The update check.** A few seconds after it starts, the desktop app reads one
+small file from GitHub to see if there is a newer version. The request says
+nothing about you; GitHub sees your IP address, as any website would. If GitHub
+refuses it, the app asks again with a read-only token that is the same in every
+copy. **Turn it off:** Settings → Data → *Check for updates*. The phone app does
+not check.
 
-You can switch this off in Settings → Data. With it off, the app makes no
-network request you did not initiate, and update checks happen only when you
-press the button.
+**Opening a chat** asks that chat's provider for its list of models, to learn how
+much the model can hold. If that does not say, the app also downloads a public
+list from `models.dev`, at most once a day. Nothing from your chats is in either
+request. There is no switch for this; with no provider set up, neither happens.
 
-A **scheduled run** (0.18) is initiated — you, or an agent you approved, set
-it up — but it sends at a time you are not necessarily present for, and closing
-the window hides the app to the tray rather than quitting it. Every scheduled
-run is listed in Settings → Schedules, where it can be switched off or deleted.
+**Fonts.** Inter comes with the app, so a fresh install asks nobody for fonts. If
+you pick another font, it is downloaded from Google Fonts when the app starts,
+and Google sees your IP address and the font's name. **Turn it off:** Settings →
+Appearance → Font → *Default (Inter)*.
 
----
-
-## What we do not do
-
-- No telemetry, usage analytics or feature-flag service. Not opt-out, not
-  opt-in — the code to send it does not exist, and the dependency list carries
-  no analytics SDK.
-- No crash or error reporting. Errors are shown to you and written locally.
-- No account, login or licence check.
-- No cloud sync or backup. There is no server to sync to.
-- No advertising, and no data shared with, sold to, or brokered through anyone.
-- No remote configuration. The app behaves the same whether or not it can reach
-  the internet.
+**Pictures in answers.** If an answer or a note links to a picture on the web,
+showing it loads it from that site, so the site learns your IP address and the
+address in the link. There is no switch for this in your own chats. People who
+join a chat or board you share do not load them.
 
 ---
 
-## Extensions, connectors and shared content
+## What leaves when you use it
 
-MultiZone can run code and connect to services you configure. Installing
-something from outside this repository — an MCP server, a skill pack, a shared
-zone package — means running someone else's instructions against your data.
+### Models
 
-- Extensions and connectors arrive **disabled**, and stay disabled until you
-  explicitly enable them.
-- Anything with network or filesystem reach declares it, and you approve that
-  reach before it is granted rather than after it is used.
-- What a third-party service does with what you send it is governed by that
-  service's own policy, not this one.
+A message to a cloud model sends that provider the conversation, the
+instructions, attachments and tool results. **That includes your files once a
+tool has read them.** The app's own helper requests, such as naming or
+shortening a chat, go there too. If you gave a zone a fallback zone, a turn can
+go to the fallback's provider when the first one stops answering. A model running
+on your own computer keeps all of this there. A provider that is a command-line
+program, such as Claude Code, sends to its own company.
+
+**Turn it off:** remove the provider, or use a local one.
+
+Some turns run when you are not there: schedules, automations, goals, and a turn
+that carries on by itself after a provider's usage limit resets. Closing the
+window leaves the app running in the tray. **Turn them off:** Settings →
+Schedules and Settings → Automations; stop or delete the goal.
+
+### Tools
+
+| Tool | What is sent, and to whom |
+| --- | --- |
+| Web search | The search words, to your SearXNG server if you set one. Otherwise, or if it fails, to DuckDuckGo, Bing, Brave, Yahoo, Ecosia and Yandex, two at a time until one answers, then Wikipedia |
+| Reading web pages | An ordinary page request, looking like a browser, to the site |
+| HTTP requests | Whatever the model puts in the request, to the address it names |
+| The agent's browser | What a browser sends to the sites it visits. Screenshots go to your model's provider |
+| Commands and code | Anything a command can reach on the network |
+| MCP servers | The tool's arguments, and the sign-in you gave, to that server. A server that runs on your computer is a program that can send what it likes |
+
+**A search query is a disclosure:** if it holds words from your files, the search
+engine has them. **Turn it off:** remove the tool from the zone; switch the MCP
+server off in Settings → MCP. New MCP servers wait for your yes.
+
+### Voice and meetings
+
+Dictation and meeting transcription send the audio to the provider you picked, or
+keep it on this computer with a local model. Speech sends the text to your speech
+provider; with none set, your system's own voice reads it, and some system voices
+work online. **Turn it off:** Settings → Dictation and Settings → Speech.
+
+### Downloads you press
+
+- *Download and use* for dictation on this computer gets whisper.cpp from GitHub
+  and a model from Hugging Face.
+- An update you accept is downloaded from GitHub.
+- Importing a zone from a web address, an install link, or a pack library reads
+  from the address or GitHub repository you gave.
+
+### Search of your own documents and memory
+
+The knowledge base sends your documents' text to the embedding provider you pick;
+with a cloud one, that text leaves. The second brain only uses models on your own
+computer.
+
+### Gmail, Calendar, mail and other automations
+
+Nothing here runs until you connect it. Google is reached with your own Google
+client, to read mail and calendar, and to create drafts only if you allow that.
+A mail account, a calendar address or a GitHub repository is checked while its
+automation is on; a GitHub one can post comments or labels if you set it to. A
+mail source for the second brain reads that mailbox onto your computer. **Turn it
+off:** switch off the automation, or disconnect the account (Settings →
+Connections).
+
+### Webhooks
+
+A webhook lets something else start an automation. It works only while the app's
+API is on, and answers only this computer, your local network and Tailscale
+unless you turn on its **public link**, which opens it to the internet through
+Tailscale Funnel. Off by default; Settings → Automations.
+
+### Sharing and public links
+
+A chat or board you share can be read, and joined, by whoever has the link and
+code, on your network or Tailscale. A **public link** puts it on the internet
+through Tailscale Funnel; it is off by default. What guests ask goes to your
+provider, and they can use only web search and charts, or less. **Turn it off:**
+stop sharing in the chat's or board's share window. Joining someone else's board
+sends your name and your changes to their computer.
+
+### The API, and using it from your phone or browser
+
+The app's API is off by default. Turned on, it listens to this computer only.
+The network option opens it to your local network, over plain HTTP that is **not
+encrypted**, and announces the app's name there; Tailscale gives an encrypted
+address. Pairing a phone may search your local network for your computer.
+**Turn it off:** Settings → API, and Settings → Phone & remote.
+
+**The phone as a window onto your computer** keeps the chats on the computer.
+
+**The phone used on its own** keeps its own chats and keys and talks to the
+providers you give it. If you also pair it with your computer, the two copy to
+each other: chats, tags, memories, plans, boards, reminders and goals. Keys,
+providers, zones, projects and locked chats stay where they are. **Turn it off:**
+*Sync* in Settings → Phone & remote.
 
 ---
-
-## Children
-
-The app is not directed at children and collects no information from anyone,
-including them.
 
 ## Changes
 
-This statement is versioned with the app and lives in the repository. Any change
-to what leaves the machine changes this file in the same commit, and its history
-is public.
-
-## Contact
-
-Questions or a correction: open an issue on the repository.
+This page is part of the app's source, and its history is public. Questions or a
+correction: open an issue on the repository.

@@ -1,11 +1,12 @@
 //! Chains (docs/TRIGGERS.md): a step's condition, the retry schedule and the
 //! prompt for the model-judged condition. Pure, so the tests reach it.
 //!
-//! A step is `{type: run|approval, ..., if?: {type, text|question, step?}}`.
+//! A step is `{type: run|approval|split, ..., if?: {type, text|question, step?}}`; how they follow each other is in `flow`.
 //! Step numbers count the trigger's own run as 1, so `steps[0]` is step 2.
 
 use serde_json::Value;
 
+/// After the run; splits don't count (they cost at most one yes or no), and there may be as many of them again.
 pub const MAX_STEPS: usize = 8;
 pub const MAX_RETRIES: i64 = 5;
 
@@ -37,17 +38,19 @@ pub fn parse_yes(reply: &str) -> Option<bool> {
     }
 }
 
-/// Check the `steps` of a trigger: kinds, conditions, retries.
+/// Check the `steps` of a trigger: kinds, conditions, retries, how they are joined. What is only missing (a prompt not
+/// written yet) is `flow::missing`'s to say: it can be saved, not switched on.
 pub fn check_steps(steps: &[Value]) -> Result<(), String> {
-    if steps.len() > MAX_STEPS {
+    let splits = steps.iter().filter(|s| s["type"] == "split").count();
+    if steps.len() - splits > MAX_STEPS || splits > MAX_STEPS {
         return Err(format!("At most {MAX_STEPS} steps after the run."));
     }
     for (i, s) in steps.iter().enumerate() {
-        match s["type"].as_str() {
-            Some("approval") => {}
-            Some("run") if s["prompt"].as_str().is_some_and(|p| !p.trim().is_empty()) => {}
-            Some("run") => return Err("A run step needs a prompt.".into()),
-            _ => return Err("A step's type is approval or run.".into()),
+        if !matches!(s["type"].as_str(), Some("approval" | "run" | "split")) {
+            return Err("A step's type is approval, run or split.".into());
+        }
+        if !s["ask"].is_null() && !(s["ask"].is_string() && s["type"] == "run") {
+            return Err("A step's ask is the words it asks you with before it runs; only a run step has one.".into());
         }
         if !s["retries"].is_null() && !s["retries"].as_i64().is_some_and(|r| (0..=MAX_RETRIES).contains(&r)) {
             return Err(format!("A step's retries is 0 to {MAX_RETRIES}."));
@@ -56,20 +59,15 @@ pub fn check_steps(steps: &[Value]) -> Result<(), String> {
         if c.is_null() {
             continue;
         }
-        let (kind, field) = match c["type"].as_str() {
-            Some(k @ ("contains" | "notContains")) => (k, "text"),
-            Some("model") => ("model", "question"),
-            _ => return Err("A condition's type is contains, notContains or model.".into()),
-        };
-        if c[field].as_str().map_or(true, |t| t.trim().is_empty()) {
-            return Err(format!("A {kind} condition needs its {field}."));
+        if !matches!(c["type"].as_str(), Some("contains" | "notContains" | "model")) {
+            return Err("A condition's type is contains, notContains or model.".into());
         }
-        // Only earlier steps have answered: step numbers start at 1 (the trigger's run).
-        if !c["step"].is_null() && !c["step"].as_u64().is_some_and(|n| n >= 1 && (n as usize) <= i + 1) {
-            return Err(format!("Step {}'s condition can look at steps 1 to {}.", i + 2, i + 1));
+        // Only what came before has answered: step numbers start at 1 (the trigger's run), 0 is what set it off.
+        if !c["step"].is_null() && !c["step"].as_u64().is_some_and(|n| (n as usize) <= i + 1) {
+            return Err(format!("Step {}'s condition can look at steps 1 to {}, or 0 for what set it off.", i + 2, i + 1));
         }
     }
-    Ok(())
+    super::flow::check_links(steps)
 }
 
 #[cfg(test)]
@@ -106,7 +104,8 @@ mod tests {
     fn steps_are_checked() {
         let ok = [json!({ "type": "run", "prompt": "p", "retries": 2, "if": { "type": "contains", "text": "x" } }), json!({ "type": "approval", "if": { "type": "model", "question": "q", "step": 2 } })];
         assert!(check_steps(&ok).is_ok());
-        assert!(check_steps(&[json!({ "type": "run", "prompt": "p", "if": { "type": "contains" } })]).is_err(), "needs text");
+        assert!(check_steps(&[json!({ "type": "run", "prompt": "p", "ask": 1 })]).is_err(), "asks in words");
+        assert!(crate::triggers::flow::missing("p", &[json!({ "type": "run", "prompt": "p", "if": { "type": "contains" } })]).is_some(), "needs text");
         assert!(check_steps(&[json!({ "type": "run", "prompt": "p", "if": { "type": "sometimes", "text": "x" } })]).is_err());
         assert!(check_steps(&[json!({ "type": "run", "prompt": "p", "if": { "type": "contains", "text": "x", "step": 2 } })]).is_err(), "can't look ahead");
         assert!(check_steps(&[json!({ "type": "run", "prompt": "p", "retries": 9 })]).is_err());

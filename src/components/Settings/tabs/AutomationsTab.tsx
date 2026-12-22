@@ -1,4 +1,4 @@
-import { newCatchUp, switchSource, whileClosed } from "../../../lib/triggerSwitch";
+import { newAlso, newCatchUp, switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
 import { Check, ExternalLink, History, LayoutDashboard, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
@@ -12,8 +12,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
-import { rawError } from "@/lib/errors";
-import { ProblemNote } from "../ProblemNote";
+import { BTN, DAYS, INPUT, SourceFields, hookUrl, blankConfig } from "../AutomationSource";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { ChangedNote, GoneNote, Field, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
@@ -22,11 +21,8 @@ import { curatedEntries } from "@/lib/zoneLibrary";
 import { REPLY_PROMPT, REPLY_ZONE, curatedId } from "@/lib/defaultZones";
 import { installEntry } from "@/lib/zoneLibrary";
 
-const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none coarse:min-h-11 focus:border-[var(--color-accent)]";
 const INLINE = INPUT.replace("w-full", "");
-const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
 const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)] coarse:flex coarse:h-11 coarse:w-11 coarse:items-center coarse:justify-center";
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const CHIP: Record<string, string> = { folder: "File", webhook: "Webhook", schedule: "Schedule", imap: "Email (IMAP)", gmail: "Gmail", github: "GitHub", calendar: "Calendar" };
 
@@ -44,17 +40,7 @@ function when(ms: number | null | undefined): string {
   return ms ? new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
 }
 
-function blank(kind: TriggerKind = "folder"): TriggerInput {
-  const config: Record<string, any> =
-    kind === "folder" ? { path: "", globs: ["*"], events: ["created"], debounceMs: 2000 }
-    : kind === "schedule" ? { repeat: "daily", timeOfDay: "09:00", intervalMinutes: 60, weekdays: [1, 2, 3, 4, 5] }
-    : kind === "imap" ? { host: "", port: 993, tls: true, username: "", folder: "INBOX", from: "", subject: "", pollMinutes: 5 }
-    : kind === "gmail" ? { query: "", pollMinutes: 5 }
-    : kind === "github" ? { repo: "", event: "issue", label: "", word: "", pollMinutes: 5 }
-    : kind === "calendar" ? { mode: "soon", minutesBefore: 15, calendarId: "primary", icsUrl: "", pollMinutes: 5 }
-    : { public: false };
-  return { name: "", kind, prompt: KINDS.find((k) => k.id === kind)!.example, config, steps: [], enabled: true, maxPerHour: 20 };
-}
+const blank = (kind: TriggerKind = "folder"): TriggerInput => ({ name: "", kind, prompt: KINDS.find((k) => k.id === kind)!.example, config: blankConfig(kind), steps: [], enabled: true, maxPerHour: 20 });
 
 function describe(t: Trigger): string {
   const c = t.config;
@@ -70,13 +56,8 @@ function describe(t: Trigger): string {
 }
 
 /** An automation as the form holds it. */
-const asInput = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
+const asInput = (t: Trigger): TriggerInput => ({ id: t.id, updatedAt: t.updatedAt, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, runName: t.runName, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
 
-/** The address a webhook is reached at: the API's, from Settings → API. */
-function hookUrl(t: Trigger, s: { apiPort?: number; apiLan?: boolean; apiBindAddress?: string; apiEnabled?: boolean }): string {
-  const host = s.apiLan && s.apiBindAddress ? s.apiBindAddress : "127.0.0.1";
-  return `http://${host}:${s.apiPort ?? 8765}${t.hookPath ?? ""}`;
-}
 
 /**
  * Automations (docs/TRIGGERS.md): runs that start themselves on a file, a
@@ -88,25 +69,6 @@ let startWith: TriggerKind | null = null;
 export function newAutomation(kind: TriggerKind) {
   startWith = kind;
   useApp.getState().setSettingsTab("automations");
-}
-
-/** Sign in for real before saving, and say what happened. */
-function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[0] | null }) {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok?: string; bad?: string } | null>(null);
-  const key = JSON.stringify(check);
-  useEffect(() => setResult(null), [key]);
-  return (
-    <div className="mb-2">
-      <button type="button" className={BTN} disabled={!check || busy} onClick={async () => {
-        setBusy(true);
-        setResult(await api.checkConnection(check!).then((ok) => ({ ok }), (e) => ({ bad: rawError(e) })));
-        setBusy(false);
-      }}>{busy ? "Checking…" : "Check sign-in"}</button>
-      {result?.ok && <p role="status" className="mt-1.5 text-xs text-green-500">{result.ok}</p>}
-      {result?.bad && <ProblemNote raw={result.bad} />}
-    </div>
-  );
 }
 
 export function AutomationsTab() {
@@ -203,19 +165,23 @@ export function AutomationsTab() {
               <li key={r.id} className="rounded border border-[var(--color-border)] p-2">
                 <div className="text-sm font-medium">{r.triggerName}</div>
                 <div className="text-2xs text-[var(--color-text-muted)]">{when(r.firedAt)} · {r.source}</div>
-                <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{r.waitingFor}</div>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {cutOff(r) ? (
-                    <>
-                      <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't carry on"))}><Play size={14} /> {cutOff(r)!.canRepeat ? "Carry on without repeating it" : "Carry on"}</button>
-                      {cutOff(r)!.canRepeat && <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, true, undefined, true).catch(reportError("Couldn't run it again"))}><RotateCcw size={14} /> Run it again</button>}
-                    </>
-                  ) : (
-                    <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
-                  )}
-                  <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, false).catch(reportError("Couldn't stop the run"))}><X size={14} /> Stop here</button>
-                  {r.chatId && <button className={BTN} onClick={() => openChat(cutOff(r)?.chatId ?? r.chatId)}><ExternalLink size={14} /> Open the chat</button>}
-                </div>
+                {(r.waiting ?? []).map((w) => ( // two paths can wait at once, each for its own answer
+                  <div key={w.step} data-waiting-step={w.step}>
+                    <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{w.message}</div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {w.cutOff ? (
+                        <>
+                          <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true, undefined, false, w.step).catch(reportError("Couldn't carry on"))}><Play size={14} /> {w.canRepeat ? "Carry on without repeating it" : "Carry on"}</button>
+                          {w.canRepeat && <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, true, undefined, true, w.step).catch(reportError("Couldn't run it again"))}><RotateCcw size={14} /> Run it again</button>}
+                        </>
+                      ) : (
+                        <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true, undefined, false, w.step).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
+                      )}
+                      <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, false, undefined, false, w.step).catch(reportError("Couldn't stop the run"))}><X size={14} /> Stop here</button>
+                      {(r.steps[w.step - 1]?.chatId ?? r.chatId) && <button className={BTN} onClick={() => openChat(r.steps[w.step - 1]?.chatId ?? r.chatId)}><ExternalLink size={14} /> Open the chat</button>}
+                    </div>
+                  </div>
+                ))}
               </li>
             ))}
           </ul>
@@ -257,150 +223,7 @@ export function AutomationsTab() {
             </div>
             <p className="mt-1 text-xs text-[var(--color-text-muted)]">{kind.label}</p>
           </Field>
-          {draft.kind === "folder" && (
-            <>
-              <Field label="Folder">
-                <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
-              </Field>
-              <Field label="File patterns, comma-separated">
-                <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
-              </Field>
-              <Field label="On">
-                <SettingSelect value={(draft.config.events ?? []).join(",")} onChange={(v) => setConfig({ events: v.split(",") })}>
-                  <option value="created">A new file</option>
-                  <option value="changed">A changed file</option>
-                  <option value="created,changed">New or changed</option>
-                </SettingSelect>
-              </Field>
-              <Field label="Wait for quiet (ms)">
-                <input type="number" min={200} className={INPUT} value={draft.config.debounceMs ?? 2000} onChange={(e) => setConfig({ debounceMs: Number(e.target.value) })} />
-              </Field>
-              <ToggleRow label="Include subfolders" checked={!!draft.config.recursive} onChange={(v) => setConfig({ recursive: v })} />
-            </>
-          )}
-          {draft.kind === "webhook" && (
-            <>
-              <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, POST to the address shown. Needs the API on (Settings → API).</p>
-              <ToggleRow
-                label="Public link"
-                description="Off: only this computer, your network and Tailscale. On: anyone with the address (it holds a secret token)."
-                checked={!!draft.config.public}
-                onChange={(v) => setConfig({ public: v })}
-              />
-              {draft.id && <ToggleRow label="New address (old one stops)" checked={!!draft.newToken} onChange={(v) => set({ newToken: v })} />}
-            </>
-          )}
-          {draft.kind === "schedule" && (
-            <>
-              <Field label="Repeat">
-                <SettingSelect value={draft.config.repeat} onChange={(v) => setConfig({ repeat: v })}>
-                  <option value="interval">Every N minutes</option>
-                  <option value="daily">Every day</option>
-                  <option value="weekly">On certain days</option>
-                </SettingSelect>
-              </Field>
-              {draft.config.repeat === "interval" ? (
-                <Field label="Every (minutes)">
-                  <input type="number" min={1} className={INPUT} value={draft.config.intervalMinutes ?? 60} onChange={(e) => setConfig({ intervalMinutes: Math.max(1, Number(e.target.value) || 1) })} />
-                </Field>
-              ) : (
-                <Field label="Time">
-                  <input type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onChange={(e) => setConfig({ timeOfDay: e.target.value })} />
-                </Field>
-              )}
-              {draft.config.repeat === "weekly" && (
-                <div className="mb-2 flex flex-wrap gap-1">
-                  {DAYS.map((d, i) => {
-                    const days: number[] = draft.config.weekdays ?? [];
-                    const on = days.includes(i);
-                    return (
-                      <button key={d} onClick={() => setConfig({ weekdays: on ? days.filter((x) => x !== i) : [...days, i] })}
-                        className={`rounded border px-2 py-1 text-xs ${on ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>{d}</button>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-          {draft.kind === "imap" && (
-            <>
-              <Field label="Mail server (IMAP)">
-                <input className={INPUT} value={draft.config.host ?? ""} onChange={(e) => setConfig({ host: e.target.value })} placeholder="imap.gmail.com, imap.mail.me.com, outlook.office365.com" />
-              </Field>
-              <Field label="Email address">
-                <input className={INPUT} value={draft.config.username ?? ""} onChange={(e) => setConfig({ username: e.target.value })} placeholder="me@example.com" />
-              </Field>
-              <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
-                <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
-              </Field>
-              <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
-              <CheckSignIn check={draft.config.host && draft.config.username && draft.password ? { kind: "mail", config: draft.config, password: draft.password } : null} />
-              <Field label="Folder">
-                <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
-              </Field>
-              <Field label="Only from (contains)">
-                <input className={INPUT} value={draft.config.from ?? ""} onChange={(e) => setConfig({ from: e.target.value })} placeholder="bank.com" />
-              </Field>
-              <Field label="Subject contains">
-                <input className={INPUT} value={draft.config.subject ?? ""} onChange={(e) => setConfig({ subject: e.target.value })} />
-              </Field>
-            </>
-          )}
-          {draft.kind === "gmail" && (
-            <Field label="Gmail search">
-              <input className={INPUT} value={draft.config.query ?? ""} onChange={(e) => setConfig({ query: e.target.value })} placeholder="from:bank.com is:unread" />
-            </Field>
-          )}
-          {draft.kind === "github" && (
-            <>
-              <Field label="Repository">
-                <input className={INPUT} value={draft.config.repo ?? ""} onChange={(e) => setConfig({ repo: e.target.value })} placeholder="owner/name" />
-              </Field>
-              <Field label={draft.id ? "Token (leave empty to keep it)" : "Token"}>
-                <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="A personal access token that can read issues" />
-              </Field>
-              <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
-              <CheckSignIn check={draft.config.repo && draft.password ? { kind: "github", repo: draft.config.repo, token: draft.password } : null} />
-              <Field label="Fire on">
-                <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>
-                  <option value="issue">A new issue</option>
-                  <option value="pr">A new pull request</option>
-                  <option value="label">A label added</option>
-                  <option value="comment">A comment mentioning a word</option>
-                </SettingSelect>
-              </Field>
-              {draft.config.event === "label" && (
-                <Field label="Label"><input className={INPUT} value={draft.config.label ?? ""} onChange={(e) => setConfig({ label: e.target.value })} placeholder="bug" /></Field>
-              )}
-              {draft.config.event === "comment" && (
-                <Field label="Word"><input className={INPUT} value={draft.config.word ?? ""} onChange={(e) => setConfig({ word: e.target.value })} placeholder="deploy" /></Field>
-              )}
-            </>
-          )}
-          {draft.kind === "calendar" && (
-            <>
-              <Field label="Calendar link or file">
-                <input className={INPUT} value={draft.config.icsUrl ?? ""} onChange={(e) => setConfig({ icsUrl: e.target.value })} placeholder="https://… .ics, or leave empty to use Google" />
-              </Field>
-              <p className="-mt-1 mb-2 text-xs text-[var(--color-text-muted)]">{draft.config.icsUrl ? "Read straight from the link, no sign-in." : "Paste a calendar's private .ics address (Google, Outlook and Apple all give one) to skip signing in."}</p>
-              {!draft.config.icsUrl && <Field label="Fire">
-                <SettingSelect value={draft.config.mode} onChange={(v) => setConfig({ mode: v })}>
-                  <option value="soon">Before an event starts</option>
-                  <option value="new">When an event is added</option>
-                </SettingSelect>
-              </Field>}
-              {(draft.config.icsUrl || draft.config.mode !== "new") && (
-                <Field label="Minutes before">
-                  <input type="number" min={1} className={INPUT} value={draft.config.minutesBefore ?? 15} onChange={(e) => setConfig({ minutesBefore: Number(e.target.value) })} />
-                </Field>
-              )}
-            </>
-          )}
-          {(draft.kind === "imap" || draft.kind === "gmail" || draft.kind === "calendar" || draft.kind === "github") && (
-            <Field label="Check every (minutes)">
-              <input type="number" min={1} className={INPUT} value={draft.config.pollMinutes ?? 5} onChange={(e) => setConfig({ pollMinutes: Number(e.target.value) })} />
-            </Field>
-          )}
+          <SourceFields draft={draft} set={set} setConfig={setConfig} />
           {triggers.find((t) => t.id === draft.id)?.configWarnings?.map((w) => (
             <p key={w} role="alert" className="text-xs text-amber-600 dark:text-amber-400">{w}. It is ignored; saving keeps it.</p>
           ))}
@@ -420,12 +243,16 @@ export function AutomationsTab() {
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </SettingSelect>
           </Field>
-          <Field label="Prompt">
+          {(!!draft.prompt || !draft.steps?.length) && <Field label="Prompt">
             <textarea className={`${INPUT} min-h-[90px]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
-          </Field>
+          </Field>}
           <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {kind.fields} {"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
 
-          <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />
+          {branched(draft) ? (
+            <div className="mb-2 rounded border border-[var(--color-border)] p-2 text-xs text-[var(--color-text-muted)]">
+              Its {draft.steps!.length} steps go more than one way: change them on a board.{draft.id && <ShowOnBoard id={draft.id} />}
+            </div>
+          ) : <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />}
           <Field label="Retries (0 to 5)">
             <input type="number" min={0} max={5} className={INPUT} value={draft.retries ?? 0} onChange={(e) => set({ retries: Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
           </Field>
@@ -467,9 +294,9 @@ export function AutomationsTab() {
           )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
           <ChangedNote show={changed && !gone} />
-          <GoneNote show={gone} also={draft.kind === "webhook" ? "It gets a new web address." : draft.kind === "imap" || draft.kind === "github" ? `Type the ${draft.kind === "imap" ? "app password" : "token"} again.` : undefined} />
+          <GoneNote show={gone} also={newAlso(draft.kind)} />
           <div className="mt-3 flex gap-2">
-            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
+            <button onClick={save} disabled={!draft.prompt.trim() && !draft.steps?.length} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
           </div>
         </section>
@@ -496,7 +323,8 @@ export function AutomationsTab() {
                         {hookUrl(t, settings)}{!settings.apiEnabled && <span className="ml-1 font-sans text-amber-500">(turn the API on in Settings → API)</span>}
                       </div>
                     )}
-                    <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt}</div>
+                    <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt || t.steps.map((s) => s.name || (s.type === "run" ? s.prompt : s.type === "split" ? "Yes or no?" : "Ask you")).join(", ")}</div>
+                    {t.missing && <div className="mt-1 text-2xs text-amber-500">Not finished: {t.missing}</div>}
                     {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
@@ -531,10 +359,10 @@ export function AutomationsTab() {
                           {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>chat</button>}
                         </div>
                         <ul className="ml-[4.5rem] flex flex-col gap-0.5">
-                          {r.steps.map((st, i) => (
+                          {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
                             <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
-                              <span className="shrink-0 text-[var(--color-text-muted)]">step {i + 1}</span>
-                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status.replace("_", " ")}</span>
+                              <span className="shrink-0 text-[var(--color-text-muted)]">{triggers.find((x) => x.id === r.triggerId)?.steps.find((x) => x.id && x.id === st.id)?.name || `step ${i + 1}`}</span>
+                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status === "off" ? "not this way" : st.status.replace("_", " ")}</span>
                               <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
                                 {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
                                 {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
@@ -561,14 +389,11 @@ export function AutomationsTab() {
   );
 }
 
-/** The step a close cut off in the middle of something, when that is what a waiting run asks about. */
-function cutOff(r: TriggerRun) {
-  const last = r.steps[r.steps.length - 1];
-  return last?.status === "cut_off" ? last : undefined;
-}
+/** Whether its steps are more than one after the other: two ways, a join, or no run of its own. The list below can't show that; a board can. */
+const branched = (t: Pick<TriggerInput, "prompt" | "steps">) => !!t.steps?.length && (!t.prompt.trim() || t.steps.some((s) => s.type === "split" || s.after));
 
 function conditionText(c: NonNullable<TriggerRun["steps"][number]["condition"]>): string {
-  const of = c.step ? `step ${c.step}` : "the previous answer";
+  const of = c.step ? `step ${c.step}` : c.step === 0 ? "what set it off" : "the previous answer";
   if (c.type === "model") return `only if the model says yes to “${c.question}” (${of})`;
   return `only if ${of} ${c.type === "notContains" ? "doesn't contain" : "contains"} “${c.text}”`;
 }
@@ -588,10 +413,10 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
         <div key={i} className="mb-2 rounded border border-[var(--color-border)] p-2" data-step={i + 2}>
           <div className="mb-1 flex items-center gap-2 text-xs">
             <span className="font-medium">Step {i + 2}</span>
-            <span className="text-[var(--color-text-muted)]">{s.type === "approval" ? "Ask me before carrying on" : "Run a zone"}</span>
+            <span className="text-[var(--color-text-muted)]">{s.name ? `${s.name}: ` : ""}{s.type === "approval" ? "Ask me before carrying on" : "Run a zone"}</span>
             <button className={`${ICON} ml-auto`} title="Remove this step" onClick={() => onChange(steps.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
           </div>
-          {s.type === "approval" ? (
+          {s.type === "split" ? null : s.type === "approval" ? (
             <textarea className={`${INPUT} min-h-[50px]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
           ) : (
             <>
@@ -600,6 +425,7 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
                 {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
               </SettingSelect>
               <textarea className={`${INPUT} mt-1 min-h-[50px]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
+              {s.ask != null && <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Asks you first: "{s.ask}"</p>}
               <label className="mt-1 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
                 Retries for this step (empty: the automation's)
                 <input type="number" min={0} max={5} className={`${INLINE} w-16`} value={s.retries ?? ""} onChange={(e) => patch(i, { retries: e.target.value === "" ? undefined : Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />

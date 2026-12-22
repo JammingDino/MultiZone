@@ -147,7 +147,7 @@ export function DataTab() {
         <h3 className="mb-3 text-sm font-medium">Privacy</h3>
         <div className="flex flex-col gap-2.5 rounded border border-[var(--color-border)] px-3 py-3 text-xs text-[var(--color-text-muted)]">
           <p>
-            Everything stays on this machine: no account, telemetry or cloud sync. Data leaves only when you message a cloud model, search the web or connect a service; the statement lists each.
+            No account, telemetry or cloud sync. Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the statement lists every case.
           </p>
           <p>
             <span className="text-[var(--color-text)]">Provider API keys are stored in plain text</span>{" "}

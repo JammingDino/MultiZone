@@ -552,7 +552,8 @@ async fn whose_at(db: &SqlitePool, id: &str, f: &Taken, at: i64) -> AppResult<Wh
     let rows: Vec<(String, Option<String>, Option<String>, i64)> = sqlx::query_as(
         "WITH RECURSIVE going(log) AS (
             SELECT steps_log FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at <= ?2 AND COALESCE(finished_at, ?2) >= ?2
-               AND NOT (status = 'waiting' AND COALESCE(json_extract(steps_log, '$[#-1].at'), ?2) < ?2)),
+               AND (status != 'waiting' OR EXISTS (SELECT 1 FROM json_each(steps_log) e WHERE json_extract(e.value, '$.status') IN ('running', 'retrying')
+                        OR COALESCE(json_extract(e.value, '$.at'), CASE WHEN json_extract(e.value, '$.status') IN ('waiting', 'cut_off') THEN ?2 END) >= ?2))),
          c(id) AS (SELECT chats.id FROM chats, going WHERE instr(going.log, chats.id) > 0 UNION SELECT k.id FROM chats k JOIN c ON k.parent_chat_id = c.id)
          SELECT m.chat_id, m.tool_calls, m.tool_call_id, m.created_at FROM messages m WHERE m.chat_id IN (SELECT id FROM c) AND (m.tool_calls IS NOT NULL OR m.tool_call_id IS NOT NULL)",
     )
@@ -829,8 +830,14 @@ mod tests {
         assert_eq!(who("behind.txt").await, Whose::Unsure, "one left going behind it");
         call("c", "read", json!({ "path": "/x/by-hand.txt" }), -9, None).await;
         assert_eq!(who("by-hand.txt").await, Whose::Theirs, "reading makes nothing");
-        sqlx::query("UPDATE trigger_runs SET finished_at = fired_at + 1").execute(&db).await.unwrap();
-        call("c", "bash", json!({ "command": "make" }), -9, None).await;
+        // It asks since a while ago; on its other path a step is still at work, or none is.
+        for (other, says) in [("running", Whose::Unsure), ("done", Whose::Theirs)] {
+            let log = json!([{ "status": "done", "chatId": "c", "at": 1 }, { "status": other, "at": 2 }, { "status": "waiting", "at": 3 }, { "status": "later" }]);
+            sqlx::query("UPDATE trigger_runs SET status = 'waiting', steps_log = ?1").bind(log.to_string()).execute(&db).await.unwrap();
+            call("c", "bash", json!({ "command": "make" }), -9, None).await;
+            assert_eq!(who("by-hand.txt").await, says, "{other}");
+        }
+        sqlx::query("UPDATE trigger_runs SET status = 'running', finished_at = fired_at + 1").execute(&db).await.unwrap();
         assert_eq!(who("by-hand.txt").await, Whose::Theirs, "the run was over");
 
         sqlx::query("UPDATE trigger_runs SET finished_at = NULL").execute(&db).await.unwrap();

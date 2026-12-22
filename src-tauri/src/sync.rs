@@ -21,6 +21,7 @@
 //!   stays on it.
 //! - Locked chats, providers, keys, zones and projects stay on their device;
 //!   a chat's zone/project link is kept where it exists and left empty where not.
+//! - A chat that asks first (Run once, `asks_first`) does so on both; a sync can begin that, never end it.
 
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
@@ -136,6 +137,12 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
         if let Some(Value::String(items)) = row.as_mut().filter(|_| tbl == "boards").and_then(|r| r.get_mut("items")) {
             // The other device may be an app from before pictures were kept beside a board: it gets them inline.
             *items = crate::commands::boards::inflate(db, &id, std::mem::take(items)).await?;
+        }
+        if let Some(r) = row.as_mut().filter(|_| tbl == "chats") {
+            // Beside the row's own columns: an app from before it skips it.
+            if let Some(lasts) = sqlx::query_scalar::<_, i64>("SELECT lasts FROM asks_first WHERE chat_id = ?1").bind(&id).fetch_optional(db).await? {
+                r.insert("asks_first".into(), json!(lasts));
+            }
         }
         out.push(Change { seq, tbl, id, chat_id, deleted, row });
     }
@@ -348,6 +355,9 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
             q = bind_json(q, v);
         }
         n += q.execute(&mut *tx).await?.rows_affected() as usize;
+        if let Some(lasts) = row.get("asks_first").and_then(Value::as_i64).filter(|_| tbl == "chats") {
+            crate::triggers::restart::mark(&mut *tx, &c.id, lasts != 0).await?;
+        }
         if tbl == "boards" {
             let stored = names.iter().position(|c| *c == "items").and_then(|i| vals[i].as_str()).unwrap_or("");
             if let Err(e) = crate::commands::boards::keep_pictures(&mut tx, &c.id, stored, &found).await {
@@ -936,6 +946,22 @@ mod tests {
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
         assert_eq!(head(&c).await.unwrap(), head_c);
         assert_eq!(ids(&p, "SELECT id FROM messages").await, vec!["cm", "pm"]);
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_asks_first_does_on_both_devices_and_no_sync_ends_it() {
+        use crate::triggers::restart::{ask_always, asks_how};
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "x", 1).await;
+        ask_always(&c, "x").await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(asks_how(&p, "x").await, Some("always"));
+        // Written to on a device that doesn't know of it (an older app).
+        sqlx::query("DELETE FROM asks_first").execute(&p).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'new', updated_at = 9 WHERE id = 'x'").execute(&p).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!((ids(&c, "SELECT title FROM chats").await, asks_how(&c, "x").await), (vec!["new".to_string()], Some("always")));
     }
 
     #[tokio::test]
