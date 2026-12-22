@@ -624,6 +624,11 @@ function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
 }
 
 /** A frame: a faint sheet with soft corners and a quiet outline, and its name above the top-left corner. */
+/** How far over a frame its name can reach from far out (inkBox leaves that much for it). */
+const FRAME_NAME = 46;
+/** The smallest a frame's name is drawn on screen: as much bigger as the rest of the app is. */
+let namePx = 12;
+export const setNamePx = (px: number) => { namePx = px; };
 function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "frame" }>, ink: string) {
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = ink;
@@ -642,9 +647,10 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     ctx.restore();
   }
   ctx.globalAlpha = 0.72;
-  ctx.font = `600 13px Inter, system-ui, sans-serif`;
+  const name = (it.s || "Frame").slice(0, 80), far = (namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a; // from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
+  ctx.font = `600 ${Math.max(13, Math.min(far, FRAME_NAME - 10, (it.w - 8) / (name.length * 0.6)))}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
-  ctx.fillText((it.s || "Frame").slice(0, 80), it.x + 4, it.y - 8, Math.max(40, it.w - 4));
+  ctx.fillText(name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));
   ctx.restore();
 }
 
@@ -729,7 +735,7 @@ function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
   } else if (it.t === "angle") round(it.x, it.y, Math.min(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y)) * 0.4 + 18 + 32);
   else if (it.t === "symbol") { if (it.s) { const [lx, ly] = labelAt(it, SYMBOL_LABEL), [w] = wordsAt(oneLine(it.s), `${SYMBOL_LABEL}px sans-serif`, SYMBOL_LABEL), [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [x, y] = [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c]; also(x - w / 2, y - SYMBOL_LABEL, x + w / 2, y + SYMBOL_LABEL); } by(4); }
   else if (it.t === "graph") { const [w, h] = wordsAt(it.fns.map((f) => `y = ${f}`).join("\n"), "600 11px sans-serif", 12); also(it.x, it.y, it.x + 12 + w, it.y + 12 + h); by(60); } // the numbers along its sides
-  else by(it.t === "note" ? 10 : 4);
+  else { by(it.t === "note" ? 10 : 4); if (it.t === "frame") also(it.x, it.y - FRAME_NAME, it.x, it.y); }
   return out;
 }
 

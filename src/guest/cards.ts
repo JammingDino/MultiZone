@@ -192,8 +192,6 @@ export class GuestCards {
       if (!show) continue;
       s.width = `${Math.round(sw)}px`; s.height = `${Math.round(sh)}px`;
       s.borderRadius = `${Math.min(CARD_RADIUS * S.z, sw / 4, sh / 4).toFixed(1)}px`;
-      c.el.dataset.room = sw < 56 || sh < 34 ? "0" : sh < 62 ? "1" : "2";
-      c.el.dataset.slim = sw < 165 ? "1" : "";
       if (grown || !was) this.draw(c);
     }
   }
@@ -209,7 +207,7 @@ export class GuestCards {
     c.el.dataset.lv = String(lv); c.el.dataset.deep = deep ? "1" : "";
     c.el.dataset.state = c.el.dataset.tone = state;
     const name = title || "Shared chat";
-    drawFace(c, lv, { title: name, state, word, at: ask.msgs[ask.msgs.length - 1]?.at, line: lv === 1 && ask.busy ? word : "" });
+    drawFace(c, lv, { title: name, state, word, at: ask.msgs[ask.msgs.length - 1]?.at, line: lv === 1 && ask.busy ? word : "" }, c.sw, c.sh);
     c.el.setAttribute("aria-label", `${name}: ${word}`);
     c.body.replaceChildren(...(lv === 1 ? tailOf(ask.msgs, charsFor(c.sw, c.sh - (ask.busy ? 40 : 24))).map((b) => el("div", `mz-gc-${b.k}`, b.s)) : []));
     if (deep) {

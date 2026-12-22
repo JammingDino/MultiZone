@@ -1,7 +1,7 @@
 // The Grid's cards as page elements: what a chat card and a widget look like, given their words. chatCards.ts puts them on a
 // board and keeps them up to date; the design page (src/prototypes/grid-cards) shows the same ones with made-up words. Their
 // colours come from the state they say (`data-tone`, lib/gridTheme.ts toneCss), their layout from styles.css.
-import { chipWord, whenWord, type CardState } from "@/lib/gridCards";
+import { chipWord, farPlan, whenWord, type CardState } from "@/lib/gridCards";
 import type { GridLook } from "@/lib/gridTheme";
 
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -36,19 +36,82 @@ export function makeFace(): Face {
   return { el: e, head, dot, title, chip, row, when, line, meta, body, ask, run };
 }
 export interface FaceWords { title: string; state: CardState; word: string; zone?: string | null; at?: number; line?: string; meta?: string }
-/** Puts a card's words in at level `lv` (gridCards.ts levelOf); its body and what it asks are the caller's. */
-export function drawFace(f: Face, lv: number, w: FaceWords) {
+/** Puts a card's words in at level `lv` (gridCards.ts levelOf), `sw` by `sh` px on screen; its body and what it asks are the caller's. */
+export function drawFace(f: Face, lv: number, w: FaceWords, sw: number, sh: number) {
+  drawFar(f.el, lv ? null : { zone: w.zone, title: w.title, tone: w.state, word: w.state === "done" ? "Done" : chipWord(w.state, w.word), now: w.line, sub: w.meta || (w.at ? whenWord(w.at) : "") }, sw, sh);
+  if (!lv) return;
   put(f.title, w.title);
   f.dot.style.background = w.zone ?? "";
-  drawChip(f.chip, w.state, lv === 0 && w.state === "done" ? "Done" : chipWord(w.state, w.word));
+  drawChip(f.chip, w.state, chipWord(w.state, w.word));
   if (lv === 2) { if (f.chip.parentElement !== f.head) f.title.after(f.chip); } else if (f.chip.parentElement !== f.row) f.row.prepend(f.chip); // close up it is the chat's own header strip: name and state in a line
   put(f.when, w.at ? whenWord(w.at) : "");
   put(f.line, w.line ?? "");
   put(f.meta, w.meta ?? "");
 }
 
+/** What a thing on the board says from far out (gridCards.ts farPlan says how much of it fits), the same for every kind. */
+export interface FarWords {
+  /** Its mark (paths in a 16 px box); a chat has its zone's colour. */
+  icon?: string; zone?: string | null; title: string; tone: CardState; word?: string;
+  /** Its number and what that is of; `first`: the number is the point of it (a widget). */
+  big?: string; of?: string; first?: boolean; steps?: WidgetWords["steps"];
+  /** What waits for you, to press. */
+  need?: Act; now?: string; sub?: string;
+  /** Its steps, in order, each with how it went. */
+  rows?: { title: string; state: CardState; word: string }[];
+}
+/** An automation's steps with no room for their names: how each went, in order. */
+function marks(rows: NonNullable<FarWords["rows"]>): HTMLElement {
+  const list = el("div", "mz-far-marks");
+  for (const r of rows) { const c = el("span", "mz-gc-chip"); drawChip(c, r.state, `${r.title}: ${r.word}`); list.append(c); }
+  return list;
+}
+const fars = new WeakMap<HTMLElement, HTMLElement>(); // the summary each thing has on now
+/** Puts summary `w` on `host`, `sw` by `sh` px on screen, over what it shows close up; `null` takes it off. Its ground is there at once and its words come up on it, and going, only the ground fades: never an empty box, or two sets of words. */
+export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): void {
+  const was = fars.get(host), calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!w) {
+    if (!was) return;
+    fars.delete(host); delete host.dataset.far;
+    if (calm() || !was.isConnected) was.remove(); else { was.replaceChildren(); was.animate({ opacity: [0.6, 0] }, { duration: 160, easing: "ease-out" }).finished.then(() => was.remove(), () => was.remove()); }
+    return;
+  }
+  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: !!w.now, sub: !!w.sub, rows: w.rows?.length });
+  const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p]);
+  if (e.dataset.sig === sig) return;
+  e.dataset.sig = sig; e.dataset.tone = w.tone; e.dataset.first = w.first ? "1" : ""; e.dataset.lines = String(p.lines); e.dataset.word = p.word;
+  for (const [k, v] of Object.entries({ side: sw < 80 ? 4 : 7, pad: p.pad, gap: p.gap, t: p.t, b: p.b, s: p.s })) e.style.setProperty(`--f${k}`, `${v.toFixed(1)}px`);
+  const top = el("div", "mz-far-top"), foot = el("div", "mz-far-foot"), name = el("div", "mz-far-name", w.title), icon = el("span", "mz-far-i");
+  icon.setAttribute("aria-hidden", "true");
+  if (w.icon) icon.innerHTML = mark(w.icon); else icon.style.background = w.zone ?? "";
+  const only = p.word === "mark" && p.lines > 0, chip = el("span", "mz-gc-chip"); // little room: how it is stands in its mark's place, and at rest nothing does
+  if (p.word) drawChip(chip, w.tone, w.word!);
+  if (only && w.tone !== "idle") name.prepend(chip);
+  else if ((w.icon || w.zone) && !(w.first && sw < 110)) { if (!w.icon) icon.className = "mz-far-dot"; name.prepend(icon); }
+  if (p.lines) top.append(name);
+  if (p.word && !only) { const say = p.marks === "beside" ? el("div", "mz-far-say") : top; if (say !== top) top.append(say); say.append(chip); if (p.marks === "beside") say.append(marks(w.rows!)); }
+  if (p.big) { const of = w.of?.match(/^of (\d+)/)?.[1], b = el("div", "mz-far-big", p.of || !of ? w.big : `${w.big}/${of}`); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
+  if (p.marks === "under") foot.append(marks(w.rows!));
+  if (p.bar) foot.append(stepBar(w.steps!));
+  if (p.now) foot.append(el("div", "mz-far-now", w.now));
+  if (p.sub) foot.append(el("div", "mz-far-sub", w.sub));
+  if (p.rows) {
+    const all = w.rows!, room = p.rows * p.cols, list = el("div", "mz-far-rows"), at = all.findIndex((r) => r.state !== "finished"), from = Math.max(0, Math.min(room > 2 ? at - 1 : at, all.length - room)), cut = all.length > room && room > 2, shown = all.slice(from, from + room - (cut ? 1 : 0)); // from the last one finished on, or only the one it is at
+    list.style.gridTemplateColumns = `repeat(${p.cols}, minmax(0, 1fr))`; list.style.gridTemplateRows = `repeat(${p.rows}, auto)`;
+    for (const r of shown) { const x = el("div", "mz-far-row"), c = el("span", "mz-gc-chip"); x.dataset.tone = r.state; x.title = `${r.title}: ${r.word}`; drawChip(c, r.state, r.word); x.append(c, el("span", "", r.title)); list.append(x); }
+    if (cut) list.append(el("div", "mz-far-row more", `${all.length - shown.length} more`));
+    foot.append(list);
+  }
+  if (p.need) { const b = button("mz-goal-look", w.need!); b.dataset.tone = "needs"; foot.append(b); }
+  e.replaceChildren(top, foot);
+  if (!was) {
+    fars.set(host, e); host.dataset.far = "1"; host.append(e);
+    if (!calm()) for (const part of [top, foot]) part.animate({ opacity: [0.4, 1] }, { duration: 160, easing: "ease-out" });
+  }
+}
+
 /** Each widget's mark in its head: a list, a bell, a coin, a flag. */
-const WIDGET_ICON: Record<string, string> = {
+export const WIDGET_ICON: Record<string, string> = {
   chats: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>',
   needs: '<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3z"/><path d="M6.8 14.2a1.4 1.4 0 0 0 2.4 0"/>',
   spend: '<circle cx="8" cy="8" r="5.8"/><path d="M9.8 6.2c-.3-.6-1-1-1.8-1-1 0-1.8.6-1.8 1.4 0 1.9 3.7 1 3.7 2.9 0 .8-.8 1.4-1.9 1.4-.8 0-1.6-.4-1.9-1M8 4v1.2M8 10.9V12"/>',

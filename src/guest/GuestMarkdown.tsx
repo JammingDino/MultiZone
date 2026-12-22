@@ -6,7 +6,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { RawCode } from "@/components/Renderers/RawCode";
-import { splitMarkdownBlocks } from "@/lib/markdownBlocks";
+import { codeOf, splitMarkdownBlocks } from "@/lib/markdownBlocks";
 import { normalizeMath } from "@/lib/normalizeMath";
 import { safeUrl } from "./safeUrl";
 
@@ -17,7 +17,7 @@ const COMPONENTS: Components = {
   code: ({ node: _, className, children, ...rest }) => {
     const language = /language-(\w+)/.exec(className ?? "")?.[1];
     if (language === "math") return <code>{children}</code>; // a formula whose renderer has not arrived
-    return language ? <RawCode language={language} code={String(children).replace(/\n$/, "")} /> : <code {...rest}>{children}</code>;
+    return language ? <RawCode language={language} code={codeOf(children)} /> : <code {...rest}>{children}</code>;
   },
   a: ({ href, children }) => link(href, children),
   img: ({ src, alt }) => link(typeof src === "string" ? src : undefined, alt || "Picture"),
