@@ -1351,13 +1351,10 @@ pub(crate) fn started() -> i64 {
 /// Until when the app was up before this start: when its clock last ticked, however it ended.
 static WAS_UP: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
 
-/// Did this come while the app was closed? What comes within one tick of the last sign of life counts as while it was up.
-fn was_closed(at: i64) -> bool {
-    closed_between(WAS_UP.get().copied().unwrap_or(0), started(), at)
-}
-
-fn closed_between(up: i64, started: i64, at: i64) -> bool {
-    at > up + ALIVE_EVERY.as_millis() as i64 && at < started
+/// From when to when the app was closed before this start. What comes within one tick of the last sign of life counts
+/// as while it was up.
+fn closed() -> (i64, i64) {
+    (WAS_UP.get().copied().unwrap_or(0) + ALIVE_EVERY.as_millis() as i64, started())
 }
 
 const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
@@ -1580,17 +1577,18 @@ fn newest_first(mut found: Found, most: usize) -> (Vec<Happened>, Option<(Happen
     let mut names: Vec<String> = found.events.into_iter().map(|(s, _)| s).rev().collect();
     names.append(&mut found.left_out);
     let run = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
-    (run, (!names.is_empty()).then(|| left_out(names, most)))
+    (run, (!names.is_empty()).then(|| left_out(names, most, " while MultiZone was closed or offline")))
 }
 
-/// The history's one line for what catching up left out.
-pub fn left_out(names: Vec<String>, most: usize) -> (Happened, String) {
+/// The history's one line for what catching up left out. `when` it came: " while …".
+pub fn left_out(names: Vec<String>, most: usize, when: &str) -> (Happened, String) {
     let n = names.len();
     let shown: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
     let rest = n - shown.len();
     let and = if rest > 0 { format!("; and {rest} more") } else { String::new() };
-    let why = format!("Skipped: this automation catches up on the newest {most}. Not run: {}{and}.", shown.join("; "));
-    ((format!("{n} more came while MultiZone was closed or offline"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
+    let (more, does) = if most > 0 { (" more", format!("catches up on the newest {most}")) } else { ("", "doesn't catch up".to_string()) };
+    let why = format!("Skipped: this automation {does}. Not run: {}{and}.", shown.join("; "));
+    ((format!("{n}{more} came{when}"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
 }
 
 /// Check a mail or calendar trigger now: fire for what is new, keep the bookmark.
@@ -2007,7 +2005,7 @@ mod tests {
         sqlx::query("CREATE TRIGGER no BEFORE UPDATE OF state ON triggers WHEN instr(NEW.state, 'boom') BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
         assert!(record(&db, &row, some(2), vec![], Mark::State(json!({ "lastUid": "boom" })), false, false).await.is_err());
         assert_eq!(runs(&db, None, None, 10).await.unwrap().len(), 0, "no run without its bookmark");
-        let (ids, start) = record(&db, &row, some(3), vec![left_out((0..24).map(|i| format!("f{i}")).collect(), 3)], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
+        let (ids, start) = record(&db, &row, some(3), vec![left_out((0..24).map(|i| format!("f{i}")).collect(), 3, " while MultiZone was closed")], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
         assert_eq!((ids.len(), start.as_slice()), (4, &ids[..2]), "the first two get the hour's cap");
         assert_eq!(get_row(&db, &t.id).await.unwrap().unwrap().state(), json!({ "nextPollAt": 9, "lastUid": 5 }));
         let all = runs(&db, None, Some("skipped"), 10).await.unwrap();
@@ -2049,14 +2047,6 @@ mod tests {
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 300_000 }), 5).await, now), None, "an ordinary wait");
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None);
         assert_eq!(coming_back(&row(json!({}), 5).await, now), None, "never looked yet");
-    }
-
-    #[test]
-    fn what_landed_as_the_app_ended_did_not_come_while_it_was_closed() {
-        let (up, started) = (1_000_000, 2_000_000);
-        assert!(!closed_between(up, started, up - 5) && !closed_between(up, started, up + 19_000), "until its next sign of life was due");
-        assert!(closed_between(up, started, up + 21_000) && closed_between(up, started, started - 1));
-        assert!(!closed_between(up, started, started));
     }
 
     #[test]
