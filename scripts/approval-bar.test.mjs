@@ -74,7 +74,12 @@ test("a board's card approves with one press only what it shows whole, with noth
   assert.deepEqual(askedOf("bash", '{"command":"rm -r x","other fields":{"submits":"Lists files"}}'), { said: "", call: "rm -r x", extra: '{"submits":"Lists files"}' });
   assert.equal(askedOf("read", '{"path":"k","submits":"Opens a key"}').said, "Opens a key");
   const board = readFileSync(new URL("../src/components/Board/chatCards.ts", import.meta.url), "utf8");
-  assert.match(board, /onePress\(a\.name, a\.arguments\) && rows\(what\) <= 2 && !what\.endsWith\("…"\) \? \{ yes:/);
+  // Whole: in as many lines as the card shows, which is what is drawn (a change of it draws the card again).
+  assert.match(board, /this\.askOf\(w, c, \(t\) => rows\(t\) <= most\)/);
+  assert.match(board, /setProperty\("--what", String\(most\)\)/);
+  assert.match(board, /const sig = JSON\.stringify\(\[look, w\.lv, most,/);
+  assert.match(readFileSync(new URL("../src/styles.css", import.meta.url), "utf8"), /\.mz-wg-what \{[^}]*-webkit-line-clamp: var\(--what, 2\)/);
+  assert.match(board, /onePress\(a\.name, a\.arguments\) && whole\(what\) && !what\.endsWith\("…"\) \? \{ yes:/);
   assert.match(board, /function approvalLine[^}]*askedOf\(name, args\)/);
 });
 

@@ -1277,8 +1277,8 @@ export class ChatCards {
   }
 
   /** What chat `c` asks, to answer on a widget: a tool through the chat's own approval; a question, changes to look over, or a tool whose
-   * words take more than the two `rows` styles.css shows of them, where the whole of it is. */
-  private askOf(w: WidgetEl, c: WidgetChat, rows: (s: string) => number): Ask {
+   * words are not `whole` on it, where the whole of it is. */
+  private askOf(w: WidgetEl, c: WidgetChat, whole: (s: string) => boolean): Ask {
     const s = useApp.getState(), a = s.pendingApprovalByChat[c.id]?.[0], q = s.questionsByChat[c.id]?.[0], ch = staged.get(c.id)?.n ?? 0;
     const open = { text: q && !a ? "Answer it" : "Look at it", run: () => { markSeen(c.id); this.opts.open(c.id); } };
     if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open };
@@ -1289,7 +1289,7 @@ export class ChatCards {
       if (!now || now.name !== a.name || now.arguments !== a.arguments) { w.drawn = ""; this.drawWidget(w); return; }
       if (performance.now() - w.asked > 400) useApp.getState().respondApproval(c.id, now.zoneId, yes).catch(reportError("Couldn't answer that"));
     };
-    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && rows(what) <= 2 && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
+    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && whole(what) && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
   }
 
   /** Puts in what a widget shows now; the same as last time changes nothing on the page. */
@@ -1303,7 +1303,7 @@ export class ChatCards {
     const head = touch ? (look === "glance" ? 62 : 44) : { chat: 36, glance: 46, ledger: 34, colour: 42 }[look], tabs = kind === "chats" && w.lv === 2, picks = tabs && (w.more || !!(f.q || f.zone || f.project));
     const area = w.sh - head - (look === "ledger" ? 2 : 18) - (tabs && (look !== "glance" || picks || !!f.state) ? (touch ? 48 : look === "ledger" ? 31 : 34) : 0) - (picks ? (touch ? 52 : 34) : 0);
     const plain = w.lv === 1, row = plain ? (touch ? 44 : 30) : { chat: touch ? 44 : 32, glance: touch ? 52 : 49, ledger: touch ? 45 : 31, colour: touch ? 48 : 38 }[look];
-    let used = 0;
+    let used = 0, most = 2; // how many lines of an ask's words it shows
     const fit = (n: number, size: number, more = 26) => (n * size <= area ? n : Math.max(1, Math.floor((area - more) / size)));
     if (away) empty = "On your computer";
     else if (kind === "chats" || kind === "needs") {
@@ -1312,16 +1312,17 @@ export class ChatCards {
       if (kind === "needs") {
         if (all.length) tone = "needs"; else count = "";
         // Answered here where there is room for the words and the buttons; else only whose they are.
-        // The heights are styles.css's: an ask, a second line of its words, and the rule between two.
+        // The heights are styles.css's: an ask, each more line of its words, and the rule between two.
         const rule = look === "ledger" ? 1 : 25;
         const size = { chat: touch ? 90 : 76, glance: touch ? 105 : 97, ledger: touch ? 111 : 77, colour: touch ? 98 : 84 }[look], line = { chat: 19, glance: 24, ledger: 18, colour: 23 }[look];
         const font = { chat: "600 14px", glance: "650 19px", ledger: "600 13px", colour: "650 17px" }[look];
         const rows = (what: string) => rowsOf(what, w.sw - (look === "ledger" ? 139 : 40), (t) => widthOf(t, font, w.title));
+        most = Math.max(2, Math.min(5, 1 + Math.floor((area - size - 26) / line))); // its words whole where there is room, so it can be answered here
         if (all.length && w.lv > 0 && w.sw >= 210) {
           const asks: Ask[] = [];
           for (const c of all) {
-            const a = this.askOf(w, c, rows);
-            used += size + (rows(a.what) > 1 ? line : 0) + (asks.length ? rule : 0);
+            const a = this.askOf(w, c, (t) => rows(t) <= most);
+            used += size + (Math.min(rows(a.what), most) - 1) * line + (asks.length ? rule : 0);
             if (used + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
             asks.push(a);
           }
@@ -1347,7 +1348,7 @@ export class ChatCards {
       if (!v) empty = "Reading the week…";
       else {
         if (look === "ledger") count = String(v.finished + v.failed + v.open);
-        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Ready for you", n: v.cardsWaiting, s: "needs" }];
+        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Ready for you", n: v.cardsWaiting, s: "needs" }].filter((x) => !plain || x.n || x.s === "done"); // little room: only what there is
         lines = weekLines(v).slice(1).filter((l) => !l.endsWith("waiting for you"));
       }
     } else if (kind === "goal") {
@@ -1379,12 +1380,12 @@ export class ChatCards {
     const shown = w.lv === 0 || face.asks ? [] : all.slice(0, fit(all.length, row)), more = w.lv > 0 ? all.length - (face.asks?.length ?? shown.length) : 0;
     const rows = shown.map((c) => ({ title: c.title, word: c.word, state: c.state, when: c.state === "locked" ? "" : whenWord(c.updatedAt), open: () => { markSeen(c.id); this.opts.open(c.id); } }));
     const words: WidgetWords = { kind, title, count, tone, rows, more, lines, empty, open: away ? undefined : foot, ...face };
-    const sig = JSON.stringify([look, w.lv, Math.round(w.sw / 8), Math.round(w.sh / 8), words, shown.map((c) => c.id), f, picks]);
+    const sig = JSON.stringify([look, w.lv, most, Math.round(w.sw / 8), Math.round(w.sh / 8), words, shown.map((c) => c.id), f, picks]);
     if (sig === w.drawn) return;
     w.drawn = sig;
     const asks = JSON.stringify(words.asks ?? 0);
     if (asks !== w.el.dataset.asks) { w.el.dataset.asks = asks; w.asked = performance.now(); }
-    w.el.style.setProperty("--row", `${row}px`);
+    w.el.style.setProperty("--row", `${row}px`); w.el.style.setProperty("--what", String(most));
     w.el.dataset.wrap = rows.length * (row + 20) + (more ? 26 : 0) <= area ? "1" : ""; // room for every name on two lines
     if (tabs) this.filterBar(w, picks); else if (w.bar) { w.bar.remove(); w.bar = null; w.head.querySelector(".mz-gc-funnel")?.remove(); }
     // A redraw keeps the keys where they were: on the same row or button, or the one now in its place.
