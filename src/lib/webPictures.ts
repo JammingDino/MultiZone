@@ -48,11 +48,19 @@ export function webSite(url: string): string | null {
   return h;
 }
 
+/** Pictures a guest put on a shared board: each waits for a press, whatever the setting. */
+const guests = new Set<string>();
+export const holdBack = (url: string) => void guests.add(url);
+
 export function mayLoad(url: string): boolean {
   const site = webSite(url);
+  if (guests.has(url)) return rules.mode !== "never" && (shown.has(url) || (rules.mode === "ask" && !!site && rules.sites.includes(site)));
   if (!site || rules.mode === "show") return true;
   return rules.mode === "ask" && (shown.has(url) || rules.sites.includes(site));
 }
+
+/** Held back now, and a press shows it. */
+export const mayAsk = (url: string) => !mayLoad(url) && (rules.mode === "ask" || (rules.mode === "show" && guests.has(url)));
 
 export function showOnce(key: string) { shown.add(key); tell(); }
 export const wasShown = (key: string) => rules.mode === "ask" && shown.has(key);

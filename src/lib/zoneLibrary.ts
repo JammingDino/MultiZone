@@ -209,6 +209,7 @@ export async function saveZoneToLibrary(zone: Zone): Promise<LibraryEntry> {
     description: null,
     author: "You",
     source: "Saved by you",
+    savedHere: true,
     version: "v1.0.0",
     examples: [],
     curatedTeam: false,

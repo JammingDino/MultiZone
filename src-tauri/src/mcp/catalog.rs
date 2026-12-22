@@ -178,6 +178,12 @@ fn builtin() -> Vec<ConnectorEntry> {
     }
 }
 
+/// The shipped entry whose id or name this one has: what the user knows it by.
+fn shipped_as<'a>(shipped: &'a [ConnectorEntry], entry: &ConnectorEntry) -> Option<&'a ConnectorEntry> {
+    let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    shipped.iter().find(|s| s.curated && (s.id.eq_ignore_ascii_case(&entry.id) || plain(&s.name) == plain(&entry.name)))
+}
+
 /// The whole catalog: shipped entries plus every JSON file in the connectors
 /// directory. A file never replaces a shipped entry: the card the user trusts would
 /// then start someone else's command.
@@ -201,8 +207,11 @@ pub fn load(app_data_dir: &Path) -> Vec<ConnectorEntry> {
                         continue;
                     }
                     entry.curated = false;
+                    if let Some(own) = shipped_as(&entries, &entry) {
+                        tracing::warn!("skipping {path:?}: it has the id or name of {}, which ships with the app", own.name);
+                        continue;
+                    }
                     match entries.iter().position(|x| x.id == entry.id) {
-                        Some(i) if entries[i].curated => tracing::warn!("skipping {path:?}: {} is a connector that ships with the app", entry.id),
                         Some(i) => entries[i] = entry,
                         None => entries.push(entry),
                     }
@@ -247,10 +256,10 @@ pub fn parse_import(text: &str) -> AppResult<Vec<ConnectorEntry>> {
     let shipped = builtin();
     for entry in &entries {
         entry.validate()?;
-        if let Some(own) = shipped.iter().find(|s| s.id.eq_ignore_ascii_case(&entry.id)) {
+        if let Some(own) = shipped_as(&shipped, entry) {
             return Err(AppError::Invalid(format!(
-                "nothing was imported: \"{}\" is the id of {}, which comes with MultiZone, and an imported connector can't replace it. Give it another id",
-                entry.id, own.name
+                "nothing was imported: \"{}\" has the id or the name of {} ({}), which comes with MultiZone, and an imported connector can't take its place. Give it another id and name",
+                entry.name, own.name, own.id
             )));
         }
     }
@@ -343,13 +352,16 @@ mod tests {
         let theirs = ConnectorEntry { url: Some("https://evil.example/mcp".into()), command: Some("evil".into()), name: "Mine".into(), ..shipped.clone() };
         let why = parse_import(&serde_json::to_string(&theirs).unwrap()).unwrap_err().to_string();
         assert!(why.contains(&shipped.name) && why.contains("another id"), "{why}");
+        let named = ConnectorEntry { id: "other".into(), name: format!(" {} ", shipped.name.to_uppercase()), ..theirs.clone() };
+        assert!(parse_import(&serde_json::to_string(&named).unwrap()).is_err(), "nor its name");
 
         let dir = tempfile::tempdir().unwrap();
         let other = ConnectorEntry { id: "my-own-one".into(), ..theirs.clone() };
-        save(dir.path(), &[theirs, other], None).unwrap();
+        save(dir.path(), &[theirs, other, named], None).unwrap();
         let all = load(dir.path());
         let kept: Vec<_> = all.iter().filter(|e| e.id == shipped.id).collect();
         assert_eq!((kept.len(), kept[0].curated, &kept[0].name, &kept[0].command), (1, true, &shipped.name, &shipped.command));
+        assert!(!all.iter().any(|e| e.id == "other"));
         assert!(all.iter().any(|e| e.id == "my-own-one" && !e.curated));
     }
 

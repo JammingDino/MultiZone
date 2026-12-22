@@ -1794,14 +1794,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Live sharing",
-    "description": "Guests join a chat live from its link. You pay for their messages, up to a daily limit each.",
+    "description": "Guests join a chat live from its link. You pay for their messages, up to one daily limit for all guests of a share together.",
     "keywords": [
       "funnel",
       "public link",
       "spending cap",
       "guest tools",
       "Share from a chat's header. Guests on your network or Tailscale can join; a public link is off by default.",
-      "Daily limit per guest, $",
+      "Daily limit for a share's guests, $",
       "Tools for guests",
       "A shared chat gets only these: never files, commands, the browser, MCP, memories or settings."
     ]
