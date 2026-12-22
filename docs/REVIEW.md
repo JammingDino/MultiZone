@@ -4,6 +4,14 @@ Claude keeps this list. You don't need to work through it: say what you think in
 
 **The rule:** something is okayed only when you have said so. Released, tested or not mentioned doesn't count.
 
+## Welcome back (23 Dec)
+
+**0.23.11 is out, for Windows, Mac and Android.** Try it before you read any further.
+
+- **Answer first:** section 2. "Everything as suggested" is a fine answer.
+- **Then look at:** the Grid's steps and four card looks, boards from far away, the "More" menu on the laptop, and the size of everything on your 4K screen.
+- **Nothing is okayed yet:** all of section 3 waits for your word.
+
 ## 1. You said it isn't right yet
 
 From your handwritten review of 0.23.8 (16 Dec) and your spoken review of 0.23.9 (17 Dec). "To do" means no work has started.
@@ -61,12 +69,16 @@ Nothing here changes until you say.
 | Q30 | The phone as an agent: the five decisions at the end of [the design](designs/phone-agent.md) (T166) | Yes to all five as suggested: phone files and "ask my computer" first, then stop for you to try it |
 | Q31 | A picture linked in an answer loads from its site by itself, and hostile text (a web page, a mail) can use that to make a model leak what is in the chat. Should new installs start on "Ask first"? (T180; yours stays as you set it) | Yes, new installs on "Ask first" |
 | Q32 | The project's front page on GitHub (README) is rewritten: under 800 words, what the app does for you first, honest limits, how to install. The old text moves to docs/GUIDE.md, nothing lost. It says "Most commits are co-written with Claude" and that keys are kept in plain text. It has no pictures yet. OK to put in? (branch `work/w7-readme`) | Yes, together with new pictures |
+| Q33 | From 0.23.11 the $1 a day covers all guests of a share together, not each guest. Right amount? (T186) | Yes, $1 for the whole share; raise it when you share with several people |
+| Q34 | A model with no known price counts as $0 toward the guests' limit. Count a cautious guess instead ($3 in, $15 out per million tokens, marked as estimated)? A model on your computer or home network stays at $0 | Yes |
+| Q35 | Lock away your saved model keys: encrypted, with the one key that opens them in Windows' or the Mac's own key storage (T174). On a Mac, macOS asks once after each update, and automations that need a key wait until you allow it. Going back to an older version works for 7 days | Yes |
+| Q36 | Run the app's tests on GitHub's Windows computers before each release? That uploads the unreleased code to the public project | Yes |
 
 **Only you can do these:** make the Google sign-in for Gmail and Calendar with Claude, around Christmas (about 5 minutes), restart Tailscale on the Mac mini, and say whether the 12% processor use drops with moving backdrops off.
 
 ## 3. Built, but you haven't okayed it
 
-Everything marked (0.23.10) is in 0.23.10, released 20 Dec; the rest is in 0.23.8 unless it says otherwise.
+T113 and up are in 0.23.11, released 23 Dec. Below that, everything marked (0.23.10) is in 0.23.10, released 20 Dec, and the rest is in 0.23.8 unless it says otherwise.
 
 **Boards**
 
