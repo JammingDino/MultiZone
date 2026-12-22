@@ -4,6 +4,8 @@
  * there each time: another window or tab may have typed on, or sent it, since.
  * shortcut: the words only, not attached files (they can be many MB); keep those in the database if they are missed.
  */
+import { claimWords } from "./wordsOwner.ts";
+
 const PREFIX = "ui.draft.";
 const HOLD_MS = 400;
 /** The words, or what makes them: a big file's are only put together when they are stored. */
@@ -40,6 +42,7 @@ export function keepDraft(id: string, text: Words) {
   clearTimeout(w?.timer);
   waiting.delete(id);
   if (typeof text === "string" && text === draftOf(id)) return;
+  if (text) claimWords(id, !w && !draftOf(id));
   // Sent or cleared: gone at once, so a restart never offers a message again that went out.
   if (!text) store(id, text);
   else { const now: { text: Words; timer: ReturnType<typeof setTimeout> } = { text, timer: setTimeout(() => store(id, now.text), HOLD_MS) }; waiting.set(id, now); }
