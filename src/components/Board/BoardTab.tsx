@@ -131,6 +131,7 @@ const FIVE = "grid grid-cols-5 items-center justify-items-center gap-y-1.5"; // 
 const COLOURS = PEN_COLOURS;
 /** The original's palette on a dark board: the same hues, lighter. */
 const COLOURS_DARK = PEN_COLOURS_DARK;
+const NEW_FLOW = "flowchart TD\n  A[Start] --> B[Next]";
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
 const SAVE_MS = 40; // a change is saved this soon, however fast the next follows; a board slow to save waits 20 times as long as its saves take
 const SAVE_MAX = 500; // and never longer, nor put off longer while the pen is down: what a kill of the app can take is this and the save under way
@@ -252,7 +253,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const mathEls = useRef(new Map<string, HTMLElement>());
   const mathWas = useRef<{ items: BoardItem[] | null; ink: string; edit: number; dpr: number; held?: boolean }>({ items: null, ink: "", edit: -1, dpr: 0 });
   const [calc, setCalc] = useState<string | null>(null);
-  const toggleCalc = () => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null));
+  const lastCalc = useRef("F = 2 kN\nL = 3 m\nF*L"); // what was typed in it comes back with it
+  if (calc !== null) lastCalc.current = calc;
+  const toggleCalc = () => setCalc((c) => (c === null ? lastCalc.current : null));
   const [symbol, setSymbol] = useState("resistor");
   const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
@@ -343,7 +346,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const oneTap = useRef<(Tap & { id: number; moved: boolean }) | null>(null), lastTap = useRef<Tap | null>(null), dblAt = useRef(-1e9); // a pen or finger's own double tap
   const coarseNow = () => ptrKind.current !== "mouse"; // a pen or finger last: bigger handles, as the original's
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
-  const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
+  const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null), lastFlow = useRef(NEW_FLOW); // what was typed in it comes back, until it is on the board
+  if (flow) lastFlow.current = flow.code;
+  const toggleFlow = () => setFlow((f) => (f ? null : { code: lastFlow.current }));
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
   const [noteColour, setNoteColour] = useState(NOTE_BG);
   /** Colours mixed with the any-colour well, newest first (nine, kept on this device, as the original's second row). */
@@ -2083,6 +2088,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const r = await api.addFlowchart(boardId, code, cur.current + 1);
       take(r.board);
       setFlow(null);
+      lastFlow.current = NEW_FLOW;
       setNote(r.notCarriedOver.length ? `Left out of the flowchart: ${r.notCarriedOver.join("; ")}` : null);
       view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();
@@ -3902,7 +3908,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     act("Present", Presentation, () => startPresent(), { hint: "F5" }),
     act("Export", ImageDown, () => setExportOn(true)),
     ...(phoneStandalone() ? [] : [act("PDF pages", FileText, () => setPdf((p) => (p ? null : { path: "", pages: "1" })), { on: !!pdf })]),
-    act("Flowchart", Workflow, () => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" })), { on: !!flow }),
+    act("Flowchart", Workflow, () => toggleFlow(), { on: !!flow }),
     act("Calculator", Calculator, toggleCalc, { on: calc !== null }),
     ...(sound.ms === null && sound.mode !== "recording" ? [act("Record sound", Mic, () => void sound.start())] : []),
     act("History", History, () => setPanel((p) => (p ? null : "history")), { on: panel === "history" }),
@@ -4387,7 +4393,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {!fewActions && <>
         {!phoneStandalone() && <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
           className={`rounded ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText /></button>}
-        <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
+        <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => toggleFlow()}
           className={`rounded ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow /></button>
         <button type="button" aria-label="Export" title="Export: PDF, PNG or SVG, with a look first" onClick={() => setExportOn(true)}
           className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown /></button>

@@ -9,4 +9,5 @@ test("the panel opened last is the one that stays; closing one closes nothing el
   assert.deepEqual(giveWay({ ...none, style: true, calc: true }, { ...none, style: true, calc: true, notebook: true }), ["style", "calc"]);
   assert.deepEqual(giveWay({ ...none, paper: true, style: true }, { ...none, style: true }), []);
   assert.deepEqual(giveWay(none, none), []);
+  assert.deepEqual(giveWay({ ...none, flowchart: true }, { ...none, flowchart: true, more: true }), [], "a look in More closes no half-typed flowchart");
 });
