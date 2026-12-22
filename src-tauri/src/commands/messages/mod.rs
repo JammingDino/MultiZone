@@ -3962,8 +3962,7 @@ async fn run_participant_turn_inner(
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
         if replaying.is_none() {
-            let came = agg.content.len() + agg.reasoning.len() + agg.tool_calls.iter().map(|c| c.function.arguments.len()).sum::<usize>();
-            measure.output_tokens = (came as f64 / cpt).ceil() as i64;
+            measure.output_tokens = crate::llm::tokens::reply_tokens(&agg, cpt);
             crate::llm::tokens::record_request_on(
                 &ctx.db,
                 chat_id,
