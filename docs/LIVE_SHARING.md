@@ -166,7 +166,7 @@ Chats on a shared board, 21 Dec 2026, two fresh profiles on the mock, on `127.0.
 
 ## Limits (phase 1)
 
-- One turn's cost can take a share past its limit; the next message is the one refused.
+- The limit is looked at before each step of an answer, so the last step can take a share a little past it. The answer stops there, and the guest is told why.
 - A model with no price and no reported cost doesn't count against the limit (marked "unpriced").
 - The guest page draws no charts or diagrams: a diagram is shown as its code, and a chart the agent made is named as a step.
 - Boards: the agent's drawing is `board_write` only (marks, nodes, edges; no new boards, no other board). A guest's pictures go up to 4 MB (a PDF's first 3 pages, from a file up to 10 MB, are read in the guest's own browser and go up as pictures, so the host's window need not be open). The guest page loads the app's own scripts from `/assets/`, which the network address serves only while something is shared.

@@ -581,16 +581,28 @@ async fn share_spent(db: &SqlitePool, share_id: &str, today: &str) -> AppResult<
     Ok(sqlx::query_scalar("SELECT COALESCE(SUM(spent_micros), 0) FROM chat_guests WHERE share_id = ?1 AND spent_day = ?2").bind(share_id).bind(today).fetch_one(db).await?)
 }
 
+/// Why the chat's running turn may take no further step: it is a guest's, on the host's key, and the share's day is spent.
+/// A turn is many paid requests, so what `say` checked before it began isn't enough.
+pub async fn turn_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    turn_of(chat_id).filter(|g| g.own_key.is_none())?;
+    let share = active(db, chat_id).await.ok().flatten()?;
+    let spent = share_spent(db, &share.id, &today()).await.ok()?;
+    over_cap(spent, share.daily_cap_micros).then(|| cap_message(share.daily_cap_micros))
+}
+
 fn unpriced(guest_id: &str) -> bool {
     UNPRICED.lock().ok().and_then(|u| u.as_ref().map(|s| s.contains(guest_id))).unwrap_or(false)
 }
 
 pub fn cap_message(cap_micros: i64) -> String {
     format!(
-        "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.",
+        "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow.{CAP_HINT}",
         cap_micros as f64 / 1e6
     )
 }
+
+/// Ends [`cap_message`], and like [`KEY_HINT`] marks an error every guest may read in full.
+const CAP_HINT: &str = " You can still read along, and the host can raise the limit.";
 
 // ─── Presence ───────────────────────────────────────────────────────────────
 
@@ -1720,9 +1732,9 @@ fn guest_payload(payload: String, shown: &HashSet<String>) -> Option<String> {
             Some(v.to_string())
         }
         // A provider's error can name the host's account, address or files: the guest only learns that it failed.
-        // What became of a guest's own key is for them to know.
+        // What became of a guest's own key, and that the share's day is spent, is for them to know.
         Ok(mut v) if v.pointer("/event/type").is_some_and(|t| t == "error") => {
-            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT)).unwrap_or_default().to_string();
+            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || m.ends_with(CAP_HINT)).unwrap_or_default().to_string();
             v["event"] = json!({ "type": "error", "message": say });
             Some(v.to_string())
         }
@@ -1912,6 +1924,28 @@ mod tests {
         assert_eq!(share_spent(&db, &c.share_id, "2000-01-01").await.unwrap(), 0, "each day starts afresh");
         let host = status(&db, "c").await.unwrap();
         assert_eq!((host["spentUsd"].as_f64(), host["capped"].as_bool()), (Some(1.0), Some(true)));
+    }
+
+    /// One question can take hundreds of steps, so the limit is asked at each.
+    #[tokio::test]
+    async fn a_guests_running_turn_stops_at_the_limit_and_the_guest_is_told_why() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-cap', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-cap", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let mut who = GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None, own_key: None };
+        let turn = GuestTurn::enter("c-cap", Some(&who));
+        charge(&db, "c-cap", "p", "m", 0, 0, (0, 0), 0, Some(0.99)).await;
+        assert_eq!(turn_over_cap(&db, "c-cap").await, None, "there is still some left");
+        charge(&db, "c-cap", "p", "m", 0, 0, (0, 0), 0, Some(0.01)).await;
+        let why = turn_over_cap(&db, "c-cap").await.expect("the next step is not taken");
+        let sent = guest_payload(json!({ "chatId": "c-cap", "event": { "type": "error", "message": why } }).to_string(), &HashSet::new()).unwrap();
+        assert!(sent.contains("today's limit of $1.00"), "{sent}");
+        drop(turn);
+        assert_eq!(turn_over_cap(&db, "c-cap").await, None, "the host's own turn goes on");
+        who.own_key = Some("p".into());
+        let _turn = GuestTurn::enter("c-cap", Some(&who));
+        assert_eq!(turn_over_cap(&db, "c-cap").await, None, "and so does one the guest pays");
     }
 
     #[test]
