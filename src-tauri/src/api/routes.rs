@@ -368,7 +368,7 @@ pub const ROUTES: &[RouteDef] = &[
     // Connectors — the catalog an MCP server is installed from (0.11.2)
     r("GET", "/api/connectors", "The connector catalog, with which entries are already installed"),
     r("POST", "/api/connectors/install", "Install a catalog entry as an MCP server"),
-    r("POST", "/api/connectors/import", "Import catalog entries from a URL or pasted JSON"),
+    r("POST", "/api/connectors/import", "Import catalog entries from a URL or pasted JSON ({url} or {json}). An entry with the id of a connector that ships with the app is refused with 400, and nothing is imported: give it another id"),
     r("DELETE", "/api/connectors/:entryId", "Remove an imported catalog entry"),
 
     // Knowledge
