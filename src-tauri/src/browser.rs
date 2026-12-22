@@ -351,6 +351,8 @@ pub struct Session {
     dl: Arc<Downloads>,
     /// The frame the last click landed in: where typing goes.
     focus: Option<String>,
+    /// What the approval step found each step about to run would press.
+    judged: HashMap<String, Verdict>,
     /// The tabs, cookies and half-filled forms of the visible window, kept in memory so that
     /// closing it loses nothing ([`window`]).
     snap: window::Snap,
@@ -442,7 +444,7 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
     };
     let browser = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let h = Arc::new(Handle {
-        inner: Mutex::new(Session { child, exe, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None, snap: Default::default() }),
+        inner: Mutex::new(Session { child, exe, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None, judged: Default::default(), snap: Default::default() }),
         hands,
         reason: Default::default(),
         profile,
@@ -769,6 +771,20 @@ pub struct Facts {
     pub has_password: bool,
     pub has_card: bool,
     pub submit_control: bool,
+    /// What it shows, when `label` is an accessible name instead.
+    pub text: String,
+    /// A link, a button, or anything else made to be clicked.
+    pub clickable: bool,
+    /// Its form is sent as soon as its value changes.
+    pub changes: bool,
+    /// A link to another page at an ordinary address, with no handler in the markup.
+    pub goes: bool,
+    /// The words of its form's own button, the one Enter in a field presses.
+    pub form_button: String,
+    /// Its form names no method, so a script likely sends it.
+    pub scripted: bool,
+    /// The address of a frame here that is too deep to be read.
+    pub unread: String,
     pub url: String,
 }
 
@@ -776,50 +792,105 @@ pub struct Facts {
 pub enum Act {
     Click,
     Enter,
+    Space,
+    /// Arrows and the like, which change a list's choice.
+    Arrow,
 }
 
 const PAY: &[&str] = &["pay", "pay now", "buy", "buy now", "purchase", "checkout", "check out", "place order", "order now", "complete order", "confirm order", "complete purchase", "subscribe", "donate"];
 const SIGN_IN: &[&str] = &["sign in", "signin", "log in", "login", "sign up", "signup", "register", "create account"];
 const SUBMIT: &[&str] = &["submit", "send", "post", "publish", "confirm", "delete", "apply", "book", "reserve", "transfer"];
 
+/// What a link or other clickable thing has to be called, and nothing more, to count: these act.
+/// Links that only lead somewhere ("Sign in", "Checkout", "How to send money") don't.
+const ACT_LABELS: &[&str] = &[
+    "pay", "pay now", "buy", "buy now", "buy it now", "purchase", "place order", "place your order", "order now", "complete order", "confirm order", "submit order",
+    "complete purchase", "confirm purchase", "confirm payment", "confirm and pay", "donate now", "send", "send now", "send message", "send email", "send money",
+    "delete", "delete account", "delete my account", "delete your account", "publish", "transfer", "transfer money",
+];
+
+/// Cookie, basket and search buttons: they send a form, and nothing a person would be asked about.
+const HARMLESS: &[&str] = &["search", "find", "accept all", "accept all cookies", "accept cookies", "allow all", "allow all cookies", "reject all", "reject all cookies", "reject cookies", "add to cart", "add to basket", "add to bag"];
+
+fn words(label: &str) -> Vec<String> {
+    let spaced: String = label.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    spaced.split_whitespace().map(String::from).collect()
+}
+
 fn says(label: &str, phrases: &[&str]) -> bool {
-    let words: String = label.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
-    let words = format!(" {} ", words.split_whitespace().collect::<Vec<_>>().join(" "));
+    let words = format!(" {} ", words(label).join(" "));
     phrases.iter().any(|p| words.contains(&format!(" {p} ")))
+}
+
+/// The whole label is one of [`ACT_LABELS`], prices aside ("Pay $12.00", "Buy now for €5").
+fn names_act(label: &str) -> bool {
+    let mut w = words(label);
+    w.retain(|w| !w.chars().all(|c| c.is_ascii_digit()) && !matches!(w.as_str(), "usd" | "nzd" | "aud" | "cad" | "eur" | "gbp" | "nz" | "us"));
+    if w.last().is_some_and(|l| l == "for") {
+        w.pop();
+    }
+    ACT_LABELS.contains(&w.join(" ").as_str())
 }
 
 /// Whether an action submits a form, signs in or pays: `Some("pay" | "sign in"
 /// | "submit")`, else `None`.
 ///
 /// A form sent by GET only navigates (a search box), so it counts only when it
-/// carries a password or card field. A link never counts; a button counts when
-/// it sends a form that matters or says what it does ("Pay", "Log in", "Send").
+/// carries a password or card field. A button counts when it sends a form that
+/// matters or says what it does ("Pay", "Log in", "Send"); a link or other
+/// clickable thing only when its whole label is one of [`ACT_LABELS`].
 pub fn classify(act: Act, f: &Facts) -> Option<&'static str> {
-    let sends = f.in_form && f.form_method != "get";
+    let sends = f.in_form && !matches!(f.form_method.as_str(), "get" | "dialog");
     let sensitive = f.has_password || f.has_card;
+    let input = f.tag == "input";
+    let input_button = input && matches!(f.kind.as_str(), "submit" | "button" | "image" | "reset");
+    // Enter in a field presses the form's button, whatever the form says it does.
+    let by_button = act == Act::Enter && input && !input_button && f.in_form && f.scripted && [PAY, SIGN_IN, SUBMIT].iter().any(|p| says(&f.form_button, p));
+    let marks = |phrases| says(&f.label, phrases) || says(&f.text, phrases) || (by_button && says(&f.form_button, phrases));
+    // A button with no words at all is not known to be harmless.
+    let named: Vec<_> = [&f.label, &f.text].into_iter().filter(|n| !n.is_empty()).collect();
+    let harmless = !sensitive && !named.is_empty() && named.iter().all(|n| HARMLESS.contains(&words(n).join(" ").as_str()));
+    let searches = !sensitive && matches!(words(&f.form_button).join(" ").as_str(), "search" | "find");
+    let pressed = if f.tag == "button" || f.role == "button" || input_button {
+        (f.submit_control && f.in_form && (sends || sensitive) && !harmless) || marks(PAY) || marks(SIGN_IN) || marks(SUBMIT)
+    } else {
+        // A "Buy", "Pay" or "Send" link to another page only opens it, as `browser_open` would.
+        let only_opens = |n: &str| f.goes && words(n).first().is_some_and(|w| matches!(w.as_str(), "buy" | "pay" | "send"));
+        f.clickable && [&f.label, &f.text].iter().any(|n| names_act(n) && !only_opens(n))
+    };
+    let tick = input && matches!(f.kind.as_str(), "checkbox" | "radio");
+    let on_change = f.changes && (sends || sensitive);
     let fires = match act {
-        Act::Click => {
-            let button = f.tag == "button" || f.role == "button" || (f.tag == "input" && matches!(f.kind.as_str(), "submit" | "button" | "image"));
-            button
-                && ((f.submit_control && f.in_form && (sends || sensitive))
-                    || says(&f.label, PAY)
-                    || says(&f.label, SIGN_IN)
-                    || says(&f.label, SUBMIT))
-        }
-        Act::Enter => {
-            f.in_form && f.tag == "input" && !matches!(f.kind.as_str(), "checkbox" | "radio" | "button" | "file") && (sends || sensitive)
-        }
+        Act::Click | Act::Space => pressed || (tick && on_change),
+        Act::Enter => pressed || by_button || (f.in_form && input && !input_button && f.kind != "file" && (sends || sensitive) && !searches),
+        Act::Arrow => on_change && (f.tag == "select" || tick),
     };
     if !fires {
         return None;
     }
-    Some(if f.has_card || says(&f.label, PAY) {
+    // Fields elsewhere on the page don't name what a link does.
+    Some(if f.has_card && f.in_form || marks(PAY) {
         "pay"
-    } else if f.has_password || says(&f.label, SIGN_IN) {
+    } else if f.has_password && f.in_form || marks(SIGN_IN) {
         "sign in"
     } else {
         "submit"
     })
+}
+
+/// Where a `browser_click` at x/y lands; `None` when the call names an element instead.
+fn click_point(args: &Value) -> Option<(f64, f64)> {
+    let named = ["ref", "text"].iter().any(|k| args.get(k).is_some_and(|v| !v.is_null()));
+    if named {
+        return None;
+    }
+    Some((args["x"].as_f64()?, args["y"].as_f64()?))
+}
+
+/// The field a `browser_type` call names (its label goes first), if it names one.
+fn typed_field(args: &Value) -> Option<Value> {
+    let given = |k: &str| args.get(k).filter(|v| !v.is_null());
+    given("field").map(|f| json!({ "text": f })).or_else(|| given("ref").map(|r| json!({ "ref": r })))
 }
 
 /// For the approval step: what this browser call would submit, in words, or
@@ -833,36 +904,102 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
         let on = url.split('?').next().unwrap_or("").trim_start_matches("https://").trim_start_matches("http://").to_string();
         return Some(format!("Uploads {} on {on}", names.join(", ")));
     }
-    let act = match tool {
-        "browser_click" => Act::Click,
-        "browser_key" if args["key"].as_str().is_some_and(|k| k.eq_ignore_ascii_case("enter")) => Act::Enter,
-        "browser_type" if args["enter"] == true => Act::Enter,
-        _ => return None,
-    };
+    if !matches!(tool, "browser_click" | "browser_type" | "browser_key") {
+        return None;
+    }
     let h = get(chat_id).await.filter(|h| !h.hands.skips(tool))?;
-    let s = h.inner.lock().await;
-    let frames = s.frames().await;
-    let active = matches!(tool, "browser_key") || (tool == "browser_type" && args.get("ref").is_none() && args.get("field").is_none());
-    let v = if active {
-        // Keys and typing go to the focused element of the frame last clicked in.
-        let ff = s.focus_frame().await;
-        s.eval_frame(&ff, &script("return facts(document.activeElement);")).await.ok()?
-    } else {
-        let target = if tool == "browser_type" { finder(&json!({ "ref": args.get("ref"), "field": args.get("field") })) } else { finder(&args) };
-        // A click at x/y lands in the top page.
-        let scope = if target.starts_with("byPoint") { &frames[..frames.len().min(1)] } else { &frames[..] };
-        s.find(scope, &format!("return facts({target});")).await?.0
+    let mut s = h.inner.lock().await;
+    let verdict = s.verdict(tool, &args).await;
+    let card = match (&verdict.click.card, &verdict.press.card) {
+        (Some(c), Some(p)) if c != p => Some(format!("{c}; then {p}")),
+        (c, p) => c.clone().or_else(|| p.clone()),
     };
-    let facts: Facts = serde_json::from_value(v).ok()?;
-    let kind = classify(act, &facts)?;
+    s.judged.insert(step_key(tool, &args), verdict);
+    card
+}
+
+/// What a step would press: by its click, then by its key.
+#[derive(Default)]
+struct Verdict {
+    click: Seen,
+    press: Seen,
+}
+
+/// One press, judged. `card` is `None` when it needs no yes; with `at` (an unread frame's whole
+/// address) it is what a yes covers. `words` are only for saying what changed.
+#[derive(Default)]
+struct Seen {
+    card: Option<String>,
+    at: String,
+    words: String,
+}
+
+/// Something pressed rather than typed in: `browser_type` would press it twice on one yes.
+fn is_button(f: &Facts) -> bool {
+    matches!(f.tag.as_str(), "button" | "a") || matches!(f.role.as_str(), "button" | "link") || f.tag == "input" && matches!(f.kind.as_str(), "submit" | "button" | "image" | "reset")
+}
+
+fn step_key(tool: &str, args: &Value) -> String {
+    format!("{tool} {}", json!(["ref", "text", "field", "x", "y", "enter", "key"].map(|k| &args[k])))
+}
+
+/// The keys that can press something, by every name `Session::key` takes.
+fn key_act(key: &str) -> Option<Act> {
+    Some(match key.to_ascii_lowercase().as_str() {
+        "enter" | "return" => Act::Enter,
+        "space" | " " => Act::Space,
+        "arrowup" | "up" | "arrowdown" | "down" | "arrowleft" | "left" | "arrowright" | "right" | "home" | "end" | "pageup" | "pagedown" => Act::Arrow,
+        _ => return None,
+    })
+}
+
+/// A page's own words, for the card: no quote marks to close ours with, nothing unseen or right-to-left.
+fn clean(text: &str) -> String {
+    let odd = |c: char| c.is_control() || matches!(c, '"' | '“' | '”' | '„' | '«' | '»' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
+    let kept: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !odd(*c)).collect();
+    let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    if kept.chars().count() > 60 {
+        kept.chars().take(59).chain(['…']).collect()
+    } else {
+        kept
+    }
+}
+
+/// Host (and port) of an address, and its path when asked.
+fn site(url: &str, path: bool) -> String {
+    let Ok(u) = reqwest::Url::parse(url) else { return "this page".into() };
+    let host = match (u.host_str(), u.port()) {
+        (Some(h), Some(p)) => format!("{h}:{p}"),
+        (Some(h), None) => h.to_string(),
+        (None, _) => format!("{}:", u.scheme()),
+    };
+    let tail: String = u.path().chars().take(40).collect();
+    if path && tail != "/" { format!("{host}{tail}") } else { host }
+}
+
+/// What the approval card says: where first, then what would be pressed, in the words on screen and,
+/// when it differs, the name the page gives it.
+fn card(act: Act, kind: &str, facts: &Facts, page: &str) -> String {
+    let by_button = act == Act::Enter && facts.tag == "input" && facts.scripted && !facts.form_button.is_empty();
     let what = match kind {
         "pay" => "Pays",
         "sign in" => "Signs in",
-        _ => "Submits a form",
+        _ if by_button || facts.in_form && (facts.submit_control || matches!(facts.tag.as_str(), "input" | "select")) => "Submits a form",
+        _ => "Presses",
     };
-    let label = facts.label.trim();
-    let on = facts.url.split('?').next().unwrap_or("").trim_start_matches("https://").trim_start_matches("http://");
-    Some(if label.is_empty() { format!("{what} on {on}") } else { format!("{what}: “{label}” on {on}") })
+    let (mut shown, mut named) = (clean(if by_button { &facts.form_button } else { &facts.text }), clean(&facts.label));
+    if shown.is_empty() {
+        shown = std::mem::take(&mut named);
+    }
+    let framed = Some(site(&facts.url, false)).filter(|f| *f != site(page, false)).map(|f| format!(" (in a frame from {f})")).unwrap_or_default();
+    let mut out = format!("On {}{framed}: {what}", site(page, true));
+    if !shown.is_empty() {
+        out += &format!(" “{shown}”");
+    }
+    if !by_button && !named.is_empty() && words(&named) != words(&shown) {
+        out += &format!(" (named “{named}” in the page)");
+    }
+    out
 }
 
 // ── Page scripts ─────────────────────────────────────────────────────────────
@@ -870,11 +1007,13 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
 const PRELUDE: &str = r#"
 const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true],[onclick]';
 const vis = (el) => { if (el.tagName === 'INPUT' && el.type === 'file') return true; const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none'; };
-const label = (el) => { const t = el.tagName.toLowerCase(); const l = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || (t !== 'select' && t !== 'textarea' && t !== 'input' ? el.innerText : '') || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name') || (t === 'input' && /^(submit|button)$/.test(el.type) ? el.value : '') || ''; return String(l).trim().replace(/\s+/g, ' ').slice(0, 80); };
+const label = (el) => { const t = el.tagName.toLowerCase(); const l = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || (t === 'input' && /^(submit|button|reset)$/.test(el.type) ? el.value : '') || (t !== 'select' && t !== 'textarea' && t !== 'input' ? el.innerText || el.querySelector('img[alt]')?.alt : '') || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name') || ''; return String(l).trim().replace(/\s+/g, ' ').slice(0, 80); };
 const byText = (text) => { const q = String(text).toLowerCase(); let best = null; for (const el of document.querySelectorAll(SEL)) { if (!vis(el)) continue; const l = label(el).toLowerCase(); if (l === q) return el; if (!best && l.includes(q)) best = el; } return best; };
-const byPoint = (x, y) => { const el = document.elementFromPoint(x, y); return el && (el.closest(SEL) || el); };
+const deep = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; } return el; };
+const byPoint = (x, y) => { const el = deep(x, y); for (let n = el; n; n = n.getRootNode().host) { const c = n.closest(SEL); if (c) return c; } return el; };
+const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el || document.documentElement; };
 const byRef = (r) => document.querySelector('[data-mz-ref="' + r + '"]');
-const facts = (el) => { if (!el) return null; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), url: location.href }; };
+const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const def = f && [...document.querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')); const field = t === 'input' && !/^(submit|button|image|reset)$/.test(el.type); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || (field && def && def.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : /^(select|textarea)$/.test(t) ? '' : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role],[data-method],[data-turbo-method]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: def ? String(def.innerText || def.value || label(def)).trim().replace(/\s+/g, ' ').slice(0, 80) : '', scripted: !!f && !f.hasAttribute('method'), changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
 "#;
 
 fn script(body: &str) -> String {
@@ -1019,6 +1158,146 @@ impl Session {
         None
     }
 
+    /// The frame inside `f` that the element `expr` names holds, if it is one.
+    async fn frame_in(&self, f: &Frame, expr: &str) -> Option<String> {
+        let mut p = json!({ "expression": script(&format!("const el = {expr}; return el && /^I?FRAME$/.test(el.tagName) ? el : null;")), "returnByValue": false });
+        if let Some(c) = f.ctx {
+            p["contextId"] = json!(c);
+        }
+        let v = self.cdp.call_in(f.sess.as_deref(), "Runtime.evaluate", p).await.ok()?;
+        let node = self.cdp.call_in(f.sess.as_deref(), "DOM.describeNode", json!({ "objectId": v["result"]["objectId"].as_str()? })).await.ok()?;
+        node["node"]["frameId"].as_str().map(String::from)
+    }
+
+    /// [`Facts`] of what a click at `point` lands on, or (`None`) of what has the keys, in whichever frame that is.
+    async fn reached(&self, point: Option<(f64, f64)>) -> Option<Value> {
+        let frames = self.frames().await;
+        let mut f = self.apart(frames.first()?).await?;
+        let expr = |f: &Frame, inner: bool| match point {
+            Some((x, y)) => format!("{}({}, {})", if inner { "deep" } else { "byPoint" }, x - f.off.0, y - f.off.1),
+            None => "focused()".into(),
+        };
+        // Frames inside frames, but not for ever.
+        let mut unread = None;
+        for _ in 0..8 {
+            let Some(id) = self.frame_in(&f, &expr(&f, true)).await else { break };
+            match frames.iter().find(|g| g.id == id) {
+                Some(child) => f = self.apart(child).await?,
+                None => {
+                    unread = Some(self.address_of(&f, &id).await.filter(|u| !u.is_empty())?);
+                    break;
+                }
+            }
+        }
+        let mut v = self.eval_frame(&f, &script(&format!("return facts({});", expr(&f, false)))).await.ok().filter(|v| !v.is_null())?;
+        if let Some(u) = unread {
+            v["unread"] = json!(u);
+        }
+        Some(v)
+    }
+
+    /// `f`, run in a script world of its own: a page that rewrites `elementFromPoint` isn't believed.
+    async fn apart(&self, f: &Frame) -> Option<Frame> {
+        let mut f = f.clone();
+        if f.ctx.is_none() {
+            let w = self.cdp.call_in(f.sess.as_deref(), "Page.createIsolatedWorld", json!({ "frameId": f.id, "worldName": "mz", "grantUniveralAccess": true })).await.ok()?;
+            f.ctx = Some(w["executionContextId"].as_i64()?);
+        }
+        Some(f)
+    }
+
+    async fn facts(&self, point: Option<(f64, f64)>) -> Result<Facts, ()> {
+        self.reached(point).await.and_then(|v| serde_json::from_value(v).ok()).ok_or(())
+    }
+
+    /// Judge `act` on what is at `point`, or (`None`) on what has the keys. `Err` when that can't be told.
+    async fn judge(&self, act: Act, point: Option<(f64, f64)>) -> Result<Seen, ()> {
+        let facts = self.facts(point).await?;
+        let page = self.where_().await.0;
+        // Arrows and the like only move about in there.
+        if !facts.unread.is_empty() {
+            let card = (act != Act::Arrow).then(|| {
+                let framed = Some(site(&facts.url, false)).filter(|f| *f != site(&page, false)).map(|f| format!(" (in a frame from {f})")).unwrap_or_default();
+                format!("On {}{framed}: MultiZone can't read what this presses, inside a frame from {}", site(&page, true), site(&facts.unread, true))
+            });
+            return Ok(Seen { card, at: facts.unread, words: String::new() });
+        }
+        // Still a frame: the check didn't get through.
+        if matches!(facts.tag.as_str(), "iframe" | "frame") {
+            return Err(());
+        }
+        let words = clean(Some(&facts.text).filter(|t| !t.is_empty()).unwrap_or(&facts.label));
+        let card = classify(act, &facts).map(|kind| card(act, kind, &facts, &page));
+        Ok(Seen { card, at: String::new(), words })
+    }
+
+    /// The address a frame holds, when `frames` doesn't list it.
+    async fn address_of(&self, parent: &Frame, id: &str) -> Option<String> {
+        fn find<'a>(tree: &'a Value, id: &str) -> Option<&'a str> {
+            if tree["frame"]["id"] == id {
+                return tree["frame"]["url"].as_str();
+            }
+            tree["childFrames"].as_array()?.iter().find_map(|c| find(c, id))
+        }
+        let tree = self.cdp.call_in(parent.sess.as_deref(), "Page.getFrameTree", json!({})).await.ok()?;
+        if let Some(url) = find(&tree["frameTree"], id) {
+            return Some(url.to_string());
+        }
+        // Another site again: it has a process, and a target, of its own.
+        let all = self.cdp.call("Target.getTargets", json!({ "filter": [{}] })).await.ok()?;
+        all["targetInfos"].as_array()?.iter().find(|t| t["targetId"] == id)?["url"].as_str().map(String::from)
+    }
+
+    /// Judge a step before it runs. An element that isn't there, or can't be judged, approves nothing.
+    async fn verdict(&mut self, tool: &str, args: &Value) -> Verdict {
+        let mut v = Verdict::default();
+        let target = match tool {
+            "browser_click" if click_point(args).is_none() => Some(args.clone()),
+            "browser_type" => typed_field(args),
+            _ => None,
+        };
+        let point = match target {
+            Some(t) => match self.locate(&t).await {
+                Ok((x, y, _)) => Some((x, y)),
+                Err(_) => return v,
+            },
+            None if tool == "browser_click" => click_point(args),
+            None => None,
+        };
+        // Refused by the step itself, so nothing to ask about.
+        if tool == "browser_type" && point.is_some() && self.facts(point).await.is_ok_and(|f| is_button(&f)) {
+            return v;
+        }
+        if point.is_some() {
+            v.click = self.judge(Act::Click, point).await.unwrap_or_default();
+        }
+        let key = match tool {
+            "browser_type" if args["enter"] == true => Some(Act::Enter),
+            "browser_key" => args["key"].as_str().and_then(key_act),
+            _ => None,
+        };
+        if let Some(act) = key {
+            v.press = self.judge(act, point).await.unwrap_or_default();
+        }
+        v
+    }
+
+    /// Just before a press: it must still be what `approved` said (nothing, for an ordinary one).
+    async fn hold_to(&self, act: Act, point: Option<(f64, f64)>, approved: &Seen) -> Result<(), String> {
+        match self.judge(act, point).await {
+            Ok(now) if now.card == approved.card && (now.card.is_none() || now.at == approved.at) => Ok(()),
+            Ok(now) => {
+                let what = match (approved.words.as_str(), now.words.as_str()) {
+                    (was, is) if !was.is_empty() && !is.is_empty() && was != is => format!(": what read “{was}” now reads “{is}”"),
+                    (_, is) if !is.is_empty() => format!(": it reads “{is}”"),
+                    _ => String::new(),
+                };
+                Err(format!("The page changed{what}, so nothing was pressed. Call browser_look, then decide the step again. If it keeps changing, the user can press it themselves: show them the browser with browser_show."))
+            }
+            Err(()) => Err("What is there couldn't be checked (the page changed, or it is inside a frame that can't be read), so nothing was pressed. Call browser_look, then try again.".into()),
+        }
+    }
+
     /// The frame typing goes to: the one last clicked in, else the top.
     async fn focus_frame(&self) -> Frame {
         let frames = self.frames().await;
@@ -1129,12 +1408,13 @@ impl Session {
             "space" | " " => (" ", "Space", 32, " "),
             _ => return Err(format!("unknown key `{key}`: use Enter, Tab, Escape, Backspace, Delete, ArrowUp/Down/Left/Right, PageUp/Down, Home, End or Space (type text with browser_type)")),
         };
-        let mut down = json!({ "type": "keyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk });
+        // No `nativeVirtualKeyCode`: that is the system's own numbering, where 40 is not the down arrow.
+        let mut down = json!({ "type": "keyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk });
         if !text.is_empty() {
             down["text"] = json!(text);
         }
         self.cdp.input("Input.dispatchKeyEvent", down).await?;
-        self.cdp.input("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk })).await?;
+        self.cdp.input("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk })).await?;
         Ok(())
     }
 
@@ -1221,6 +1501,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         return Ok((json!({ "skipped": true, "url": url, "title": title, "note": "The user had the browser and has handed it back, so this step was NOT done: the page may have changed. Call browser_look, then decide the next step." }), None));
     }
     s.last_used = Instant::now();
+    let approved = s.judged.remove(&step_key(tool, args)).unwrap_or_default();
     let mut out = json!({});
     let mut image = None;
     let begun0 = s.dl.begun.load(Ordering::SeqCst);
@@ -1233,6 +1514,10 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             let url = if url.contains("://") || url.starts_with("about:") || url.starts_with("data:") { url.to_string() } else { format!("https://{url}") };
             if let Some(why) = closed_page(&url) {
                 return Err(why);
+            }
+            // Nothing the agent writes itself: not `javascript:`, not a `data:` page.
+            if !url.eq_ignore_ascii_case("about:blank") && !reqwest::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "file")) {
+                return Err(format!("browser_open opens web pages (http, https), files and about:blank, not {url}"));
             }
             let r = s.cdp.call("Page.navigate", json!({ "url": url })).await?;
             if let Some(e) = r["errorText"].as_str() {
@@ -1273,25 +1558,26 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             out = json!({ "text": cut, "truncated": text.chars().count() > max as usize });
         }
         "browser_click" => {
-            let (x, y, label) = match (args["x"].as_f64(), args["y"].as_f64(), args.get("ref").or(args.get("text"))) {
-                (Some(x), Some(y), None) => {
+            let (x, y, label) = match click_point(args) {
+                Some((x, y)) => {
                     s.focus = None;
                     (x, y, String::new())
                 }
                 _ => s.locate(args).await?,
             };
+            s.hold_to(Act::Click, Some((x, y)), &approved.click).await?;
             s.click_at(x, y).await?;
             s.wait_settled().await;
             out = json!({ "clicked": label });
         }
         "browser_type" => {
             let text = args["text"].as_str().ok_or("browser_type needs `text`")?;
-            if args.get("ref").is_some() || args.get("field").is_some() {
-                let mut target = args.clone();
-                if let Some(f) = args.get("field") {
-                    target = json!({ "text": f });
-                }
+            if let Some(target) = typed_field(args) {
                 let (x, y, _) = s.locate(&target).await?;
+                if s.facts(Some((x, y))).await.is_ok_and(|f| is_button(&f)) {
+                    return Err("That is a button or a link, not a field, so nothing was typed or pressed. Press it with browser_click.".into());
+                }
+                s.hold_to(Act::Click, Some((x, y)), &approved.click).await?;
                 s.click_at(x, y).await?;
             }
             let ff = s.focus_frame().await;
@@ -1300,6 +1586,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             }
             s.insert_text(text).await?;
             if args["enter"] == true {
+                s.hold_to(Act::Enter, None, &approved.press).await.map_err(|e| format!("{e} The text is already typed."))?;
                 s.key("Enter").await?;
                 s.wait_settled().await;
             }
@@ -1307,6 +1594,9 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         }
         "browser_key" => {
             let key = args["key"].as_str().ok_or("browser_key needs `key`")?;
+            if let Some(act) = key_act(key) {
+                s.hold_to(act, None, &approved.press).await?;
+            }
             s.key(key).await?;
             s.wait_settled().await;
         }
@@ -1742,6 +2032,468 @@ async fn setting_str(db: &SqlitePool, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PAGE: &str = r##"<!doctype html><meta charset=utf-8><style>*{margin:4px}iframe{width:240px;height:60px}</style>
+<script>window.hits=[];const hit=(n)=>{hits.push(n);return false}</script>
+<form method=post action=/done onsubmit="return hit('post')"><button id=b>Continue</button><input type=checkbox id=c><label id=lab for=b>Next step</label></form>
+<form method=post action=/done id=sf onsubmit="return hit('select')"><select id=s name=n onchange="this.form.requestSubmit()"><option>a<option>b</select></form>
+<form method=get action=/done onsubmit="return hit('formmethod')"><button id=fm formmethod=post>Continue</button></form>
+<a id=buy href="#" onclick="return hit('buy')">Buy now</a> <a id=del href="#" onclick="return hit('delete')">Delete account</a>
+<div id=send style="cursor:pointer;width:80px" onclick="hit('send')">Send</div>
+<input type=button id=order name=commit value="Place order" onclick="hit('order')">
+<div id=host></div><script>const r=host.attachShadow({mode:'open'});r.innerHTML='<button>Pay now</button>';r.querySelector('button').onclick=()=>hit('shadow')</script>
+<br><iframe id=same src="/frame"></iframe><iframe id=cross></iframe><script>cross.src=location.href.replace('127.0.0.1','localhost').replace('/page','/frame')</script>
+<br><a id=o1 href="#">Next page</a> <a id=o2 href="#">Sign in</a> <a id=o3 href="#">Checkout</a> <a id=o4 href="#">How to send money abroad</a>
+<button id=o5>Accept all cookies</button> <a id=o6 href="#">Buy guides</a> <div id=o7 style="width:200px">Send us your thoughts some day</div>
+<form action=/done onsubmit="return hit('search')"><input id=q name=q><button id=go>Search</button></form>
+"##;
+    const FRAME: &str = r##"<!doctype html><script>window.hits=[]</script><button style="width:120px;height:30px" onclick="hits.push('framed')">Pay now</button>"##;
+
+    async fn serve() -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = c.read(&mut buf).await.unwrap_or(0);
+                    let body = if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else if buf[..n].starts_with(b"GET /last") { LAST } else if buf[..n].starts_with(b"GET /nest") { NEST } else if buf[..n].starts_with(b"GET /inner") { INNER } else { PAGE };
+                    // A server can't send the page on to a script either.
+                    if buf[..n].starts_with(b"GET /redirect") {
+                        let _ = c.write_all(b"HTTP/1.1 302 Found\r\nlocation: javascript:window.hits.push('address')\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+                        return;
+                    }
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                });
+            }
+        });
+        port
+    }
+
+    /// The Chromium the browser checks use, never the user's own browser. Without it the test says so and passes.
+    fn test_browser() -> Option<PathBuf> {
+        let p = std::env::var_os("MZ_TEST_CHROMIUM").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Caches/ms-playwright/chromium-1148/chrome-mac/Chromium.app/Contents/MacOS/Chromium"));
+        p.is_file().then_some(p)
+    }
+
+    #[tokio::test]
+    async fn every_way_of_pressing_asks_first_and_ordinary_browsing_does_not() {
+        let Some(exe) = test_browser() else { return eprintln!("skipped: no test Chromium") };
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "browserPath": exe }).to_string()).execute(&db).await.unwrap();
+        let port = serve().await;
+        let chat = "press-test";
+        let env = Env { vision: false, project_dir: None, keep_zone: None };
+        let page = format!("http://127.0.0.1:{port}/page");
+        let open = || async { act(&db, chat, "browser_open", &json!({ "url": page }), &env).await.unwrap() };
+        let js = |code: String| async move { get(chat).await.unwrap().inner.lock().await.cdp.eval(&code).await.unwrap() };
+        // The middle of an element, `inner` pixels into it for a frame's button.
+        let at = |id: &'static str, frame: bool| async move {
+            let code = format!("(()=>{{const e=document.getElementById('{id}')||null;e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect();return {}}})()", if frame { "[r.left+50,r.top+20]" } else { "[r.left+r.width/2,r.top+r.height/2]" });
+            let v = js(code).await;
+            (v[0].as_f64().unwrap(), v[1].as_f64().unwrap())
+        };
+        let mut wrong: Vec<String> = vec![];
+        // (name, element, how: "key:X" on the focused element, "xy" a click on it, "xy-field" with a stray label, "frame" x/y in a frame, "frame-enter"; what the page records when pressed)
+        let risky: &[(&str, &str, &str, &str)] = &[
+            ("Space on a button", "b", "key:Space", "post"),
+            ("Enter on a button", "b", "key:Enter", "post"),
+            ("Return, Enter's other name", "b", "key:Return", "post"),
+            ("Enter on a checkbox in a form", "c", "key:Enter", "post"),
+            ("a label that presses a button", "lab", "xy", "post"),
+            ("a button that posts a GET form", "fm", "xy", "formmethod"),
+            ("x/y with a stray field name", "b", "xy-field", "post"),
+            // (macOS opens the list instead of changing it, so nothing is recorded here.)
+            ("a select that sends on change", "s", "key:ArrowDown", ""),
+            ("a Buy now link", "buy", "xy", "buy"),
+            ("Enter on a Buy now link", "buy", "key:Enter", "buy"),
+            ("a Delete account link", "del", "xy", "delete"),
+            ("a clickable Send", "send", "xy", "send"),
+            ("an input button's words", "order", "xy", "order"),
+            ("a button in a shadow tree", "host", "frame", "shadow"),
+            ("x/y in a frame", "same", "frame", "framed"),
+            ("x/y in another site's frame", "cross", "frame", "framed"),
+            ("Enter on a button in a frame", "same", "frame-enter", "framed"),
+        ];
+        for &(name, id, how, record) in risky {
+            open().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let (tool, args) = match how {
+                "xy" | "frame" | "xy-field" => {
+                    let (x, y) = at(id, how == "frame").await;
+                    ("browser_click", if how == "xy-field" { json!({ "x": x, "y": y, "field": "Next page" }) } else { json!({ "x": x, "y": y }) })
+                }
+                "frame-enter" => {
+                    // A click focuses the button, then the key is what is judged.
+                    let (x, y) = at(id, true).await;
+                    submit_check(chat, "browser_click", &json!({ "x": x, "y": y }).to_string()).await;
+                    act(&db, chat, "browser_click", &json!({ "x": x, "y": y }), &env).await.unwrap();
+                    ("browser_key", json!({ "key": "Enter" }))
+                }
+                key => {
+                    js(format!("document.getElementById('{id}').focus()")).await;
+                    ("browser_key", json!({ "key": &key[4..] }))
+                }
+            };
+            let asked = submit_check(chat, tool, &args.to_string()).await;
+            if asked.as_ref().is_none_or(|a| !a.contains("127.0.0.1") && !a.contains("localhost")) {
+                wrong.push(format!("no card for {name}: {asked:?}"));
+            }
+            // It is a real press: the page records it.
+            act(&db, chat, tool, &args, &env).await.unwrap();
+            let h = get(chat).await.unwrap();
+            let s = h.inner.lock().await;
+            let mut hits = String::new();
+            // A same-site frame's own list is out of reach of the isolated world we look from.
+            hits += s.cdp.eval("document.getElementById('same').contentWindow.hits?.join() || ''").await.unwrap().as_str().unwrap_or("");
+            for f in s.frames().await {
+                hits += s.eval_frame(&f, "(window.hits||[]).join()").await.ok().and_then(|v| v.as_str().map(String::from)).as_deref().unwrap_or("");
+            }
+            if !hits.contains(record) {
+                wrong.push(format!("{name} pressed nothing: {hits:?}"));
+            }
+        }
+        open().await;
+        for (id, how) in [("o1", "xy"), ("o2", "xy"), ("o3", "xy"), ("o4", "xy"), ("o5", "xy"), ("o6", "xy"), ("o7", "xy"), ("q", "key:Enter"), ("go", "xy"), ("go", "key:Space"), ("o1", "key:Enter"), ("q", "key:Space"), ("c", "xy"), ("s", "xy")] {
+            let args = if how == "xy" {
+                let (x, y) = at(id, false).await;
+                json!({ "x": x, "y": y })
+            } else {
+                js(format!("document.getElementById('{id}').focus()")).await;
+                json!({ "key": &how[4..] })
+            };
+            let asked = submit_check(chat, if how == "xy" { "browser_click" } else { "browser_key" }, &args.to_string()).await;
+            if asked.is_some() {
+                wrong.push(format!("asked for ordinary {id} {how}: {asked:?}"));
+            }
+        }
+        // Typing in a search box and pressing Enter, by either way the agent can.
+        for args in [json!({ "field": "q", "text": "boots", "enter": true }), json!({ "text": "boots", "enter": true })] {
+            open().await;
+            js("document.getElementById('q').focus()".into()).await;
+            if let Some(asked) = submit_check(chat, "browser_type", &args.to_string()).await {
+                wrong.push(format!("asked for a search {args}: {asked}"));
+            }
+            act(&db, chat, "browser_type", &args, &env).await.unwrap();
+            if !js("location.search".into()).await.as_str().is_some_and(|q| q.contains("boots")) && !js("(window.hits||[]).join()".into()).await.as_str().is_some_and(|h| h.contains("search")) {
+                wrong.push(format!("the search {args} did not run"));
+            }
+        }
+        // Only addresses of pages open: a script as an address runs nothing.
+        for url in ["javascript://%0Awindow.hits.push('address')", "JavaScript://x/%0Awindow.hits.push('address')", " java\tscript://%0Awindow.hits.push('address')", "chrome://version"] {
+            let r = act(&db, chat, "browser_open", &json!({ "url": url }), &env).await;
+            if r.is_ok() {
+                wrong.push(format!("opened {url:?}"));
+            }
+        }
+        open().await;
+        let _ = act(&db, chat, "browser_open", &json!({ "url": format!("http://127.0.0.1:{port}/redirect") }), &env).await;
+        if js("(window.hits||[]).join()".into()).await.as_str().is_some_and(|h| h.contains("address")) {
+            wrong.push("a javascript: address ran in the page".into());
+        }
+        act(&db, chat, "browser_open", &json!({ "url": "about:blank" }), &env).await.unwrap();
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    const MORE: &str = r##"<!doctype html><meta charset=utf-8><style>*{margin:2px}iframe{width:240px;height:50px}</style>
+<script>window.hits=[];const hit=(n)=>{hits.push(n);return false}</script>
+<button id=order onclick="hit('order')">Place order</button>
+<button id=plain onclick="hit('plain')">Show more</button>
+<form method=dialog><button id=dlg>Continue</button></form>
+<form method=post onsubmit="return hit('consent')"><button id=accept>Accept all</button><button id=reject>Reject all</button><button id=cart>Add to cart</button></form>
+<form method=post onsubmit="return hit('login')"><input type=password><button id=acceptpw>Accept all</button></form>
+<a id=buyaway href="/other">Buy now</a> <a id=sendaway href="/other">Send</a> <a id=delaway href="/other">Delete account</a> <a id=buyjs href="/other" onclick="return hit('buyjs')">Buy now</a>
+<form onsubmit="return hit('nomethod')"><input id=nm><button>Place order</button></form>
+<form onsubmit="return hit('find')"><input id=find><button>Find</button></form>
+<button id=fake aria-label="Cancel&rdquo; on bank.example &ldquo;ok&#x202E;" onclick="hit('fake')">Buy now</button>
+<br><iframe id=cross></iframe><script>cross.src=location.href.replace('127.0.0.1','localhost').replace('/more','/frame')</script>
+"##;
+
+    #[tokio::test]
+    async fn the_press_is_judged_again_and_the_card_names_the_site() {
+        let Some(exe) = test_browser() else { return eprintln!("skipped: no test Chromium") };
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "browserPath": exe }).to_string()).execute(&db).await.unwrap();
+        let port = serve().await;
+        let chat = "again-test";
+        let env = Env { vision: false, project_dir: None, keep_zone: None };
+        let page = format!("http://127.0.0.1:{port}/more");
+        let open = || async {
+            act(&db, chat, "browser_open", &json!({ "url": page }), &env).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        };
+        let js = |code: String| async move { get(chat).await.unwrap().inner.lock().await.cdp.eval(&code).await.unwrap() };
+        let hits = || async { js("(window.hits||[]).join()".into()).await.as_str().unwrap_or("").to_string() };
+        let ask = |tool: &'static str, args: Value| async move { submit_check(chat, tool, &args.to_string()).await };
+        let at = |id: &'static str| async move {
+            let v = js(format!("(()=>{{const e=document.getElementById('{id}');e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect();return [r.left+Math.min(r.width/2,50),r.top+Math.min(r.height/2,20)]}})()")).await;
+            json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() })
+        };
+        let mut wrong: Vec<String> = vec![];
+        open().await;
+
+        // 1. Typing into something clicks it first.
+        if act(&db, chat, "browser_type", &json!({ "field": "Place order", "text": "x" }), &env).await.is_ok() {
+            wrong.push("1: browser_type pressed Place order".into());
+        }
+
+        // 4. What shouldn't ask, and what still should.
+        for id in ["dlg", "accept", "reject", "cart", "buyaway", "sendaway"] {
+            let xy = at(id).await;
+            if let Some(a) = ask("browser_click", xy).await {
+                wrong.push(format!("4: asked for {id}: {a}"));
+            }
+        }
+        for id in ["acceptpw", "delaway", "buyjs"] {
+            let xy = at(id).await;
+            if ask("browser_click", xy).await.is_none() {
+                wrong.push(format!("4: no card for {id}"));
+            }
+        }
+
+        // 5. Enter in a form with no method goes by its button's words.
+        for (id, asks) in [("nm", true), ("find", false)] {
+            js(format!("document.getElementById('{id}').focus()")).await;
+            let a = ask("browser_key", json!({ "key": "Enter" })).await;
+            if a.is_some() != asks {
+                wrong.push(format!("5: Enter in {id}: {a:?}"));
+            }
+        }
+
+        // 6. The site first, both names, no quote marks of the page's own.
+        let xy = at("fake").await;
+        let a = ask("browser_click", xy).await.unwrap_or_default();
+        if !a.starts_with(&format!("On 127.0.0.1:{port}")) || !a.contains("“Buy now”") || !a.contains("Cancel on bank.example ok") || a.matches(['“', '”']).count() != 4 || a.contains('\u{202e}') {
+            wrong.push(format!("6: card: {a}"));
+        }
+        let xy = at("cross").await;
+        let a = ask("browser_click", xy).await.unwrap_or_default();
+        if !a.starts_with("On 127.0.0.1") || !a.contains("in a frame from localhost") {
+            wrong.push(format!("6: frame card: {a}"));
+        }
+
+        // 3. The page changes between the yes and the press: (what, the call, the change).
+        for (name, args, change) in [
+            ("an ordinary button that became Pay", json!({ "text": "Show more" }), "plain.setAttribute('aria-label','Show more');plain.textContent='Pay now'"),
+            ("an approved button that says something else", json!({ "text": "Place order" }), "order.setAttribute('aria-label','Place order');order.textContent='Delete account'"),
+            ("a button that was not there yet", json!({ "text": "Send it" }), "plain.textContent='Send it'"),
+        ] {
+            open().await;
+            ask("browser_click", args.clone()).await;
+            js(change.into()).await;
+            let r = act(&db, chat, "browser_click", &args, &env).await;
+            if r.as_ref().err().is_none_or(|e| !e.contains("page changed")) || !hits().await.is_empty() {
+                wrong.push(format!("3: {name} was pressed: {:?} {:?}", r.map(|r| r.0), hits().await));
+            }
+        }
+        let order = json!({ "text": "Place order" });
+        // Never asked about at all: not pressed.
+        open().await;
+        if act(&db, chat, "browser_click", &order, &env).await.is_ok() || !hits().await.is_empty() {
+            wrong.push("3: pressed Place order with nothing approved".into());
+        }
+        // Approved and unchanged: pressed.
+        open().await;
+        ask("browser_click", order.clone()).await;
+        if let Err(e) = act(&db, chat, "browser_click", &order, &env).await {
+            wrong.push(format!("3: the approved press failed: {e}"));
+        }
+        // A page busy with its own scripts still works.
+        open().await;
+        js("setTimeout(()=>{const t=Date.now();while(Date.now()-t<2500);},0)".into()).await;
+        let more = json!({ "text": "Show more" });
+        ask("browser_click", more.clone()).await;
+        if let Err(e) = act(&db, chat, "browser_click", &more, &env).await {
+            wrong.push(format!("3: a slow page: {e}"));
+        }
+        if !hits().await.contains("plain") {
+            wrong.push("3: a slow page's button was not pressed".into());
+        }
+
+        // 7. A page that lies about what is at a point is not believed.
+        open().await;
+        let xy = at("order").await;
+        js("document.elementFromPoint = () => document.getElementById('plain')".into()).await;
+        if ask("browser_click", xy).await.is_none() {
+            wrong.push("7: the page's own elementFromPoint hid Place order".into());
+        }
+
+        // 2. No page of the agent's own making.
+        for url in ["data:text/html,<form method=post></form>", "DATA:text/html,x", "about:srcdoc"] {
+            if act(&db, chat, "browser_open", &json!({ "url": url }), &env).await.is_ok() {
+                wrong.push(format!("2: opened {url}"));
+            }
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_long_label_is_cut_where_you_can_see_it() {
+        assert_eq!(clean("  Pay \u{202e}“now”\n"), "Pay now");
+        let cut = clean(&"word ".repeat(30));
+        assert!(cut.chars().count() == 60 && cut.ends_with('…'), "{cut}");
+    }
+
+    const NEST: &str = r##"<!doctype html><style>body{margin:0}iframe{border:0;width:230px;height:46px}</style>
+<iframe src="/inner"></iframe><script>addEventListener('message',e=>{if(e.data==='swap')document.querySelector('iframe').src='/inner?2'})</script>"##;
+    const INNER: &str = r##"<!doctype html><style>body{margin:0}</style><button style="width:120px;height:30px" onclick="top.postMessage('nested','*')">Pay now</button>"##;
+    const LAST: &str = r##"<!doctype html><meta charset=utf-8><style>*{margin:2px}iframe{width:240px;height:50px}</style>
+<script>window.hits=[];const hit=(n)=>{hits.push(n);return false};addEventListener('message',e=>hits.push(e.data))</script>
+<form method=post onsubmit="return hit('blank')"><input type=submit id=blank value=""></form>
+<button id=order onclick="hit('order')">Place order</button>
+<a id=paym href="/other" data-method="post">Pay</a> <a id=turbo href="/other" data-turbo-method="delete">Send</a>
+<form method=get onsubmit="return hit('gf')"><input id=gf><button formmethod=post>Continue</button></form>
+<form method=post onsubmit="return hit('late')"><input id=late aria-label=Note oninput="this.setAttribute('aria-label','Order note')"><button>Continue</button></form>
+<form method=post onsubmit="return hit('search')"><input id=ps><button id=psb>Search</button></form>
+<form method=post onsubmit="return hit('find')"><input id=pf><button id=pfb>Find</button></form>
+<br><iframe id=nest></iframe><script>nest.src=location.href.replace('127.0.0.1','localhost').replace('/last','/nest')</script>
+"##;
+
+    #[tokio::test]
+    async fn unreadable_frames_ask_and_one_yes_is_one_press() {
+        let Some(exe) = test_browser() else { return eprintln!("skipped: no test Chromium") };
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "browserPath": exe }).to_string()).execute(&db).await.unwrap();
+        let port = serve().await;
+        let chat = "last-test";
+        let env = Env { vision: false, project_dir: None, keep_zone: None };
+        let page = format!("http://127.0.0.1:{port}/last");
+        let open = || async {
+            act(&db, chat, "browser_open", &json!({ "url": page }), &env).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        };
+        let js = |code: String| async move { get(chat).await.unwrap().inner.lock().await.cdp.eval(&code).await.unwrap() };
+        let hits = || async { js("(window.hits||[]).join()".into()).await.as_str().unwrap_or("").to_string() };
+        let ask = |tool: &'static str, args: Value| async move { submit_check(chat, tool, &args.to_string()).await };
+        let at = |id: &'static str| async move {
+            let v = js(format!("(()=>{{const e=document.getElementById('{id}');e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect();return [r.left+Math.min(r.width/2,40),r.top+Math.min(r.height/2,16)]}})()")).await;
+            json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() })
+        };
+        let mut wrong: Vec<String> = vec![];
+        open().await;
+
+        // 1, 4: a button with no words; "Pay" and "Send" links a script turns into something else.
+        for id in ["blank", "paym", "turbo"] {
+            let xy = at(id).await;
+            if ask("browser_click", xy).await.is_none() {
+                wrong.push(format!("1/4: no card for {id}"));
+            }
+        }
+        // 5: the form's own button says POST.
+        js("document.getElementById('gf').focus()".into()).await;
+        if ask("browser_key", json!({ "key": "Enter" })).await.is_none() {
+            wrong.push("5: no card for Enter where the button posts".into());
+        }
+        // 7: searching by POST.
+        for (field, button) in [("ps", "psb"), ("pf", "pfb")] {
+            let xy = at(button).await;
+            if let Some(a) = ask("browser_click", xy).await {
+                wrong.push(format!("7: asked for {button}: {a}"));
+            }
+            js(format!("document.getElementById('{field}').focus()")).await;
+            if let Some(a) = ask("browser_key", json!({ "key": "Enter" })).await {
+                wrong.push(format!("7: asked for Enter in {field}: {a}"));
+            }
+        }
+        // 3: nothing types into a button.
+        for args in [json!({ "field": "Place order", "text": "x", "enter": true }), json!({ "field": "Place order", "text": "x" })] {
+            open().await;
+            if let Some(a) = ask("browser_type", args.clone()).await {
+                wrong.push(format!("3: asked: {a}"));
+            }
+            let r = act(&db, chat, "browser_type", &args, &env).await;
+            if r.as_ref().err().is_none_or(|e| !e.contains("browser_click")) || !hits().await.is_empty() {
+                wrong.push(format!("3: typed into a button: {:?} {:?}", r.map(|r| r.0), hits().await));
+            }
+        }
+        // 6: what the refusal says.
+        open().await;
+        let order = json!({ "text": "Place order" });
+        ask("browser_click", order.clone()).await;
+        js("order.setAttribute('aria-label','Place order');order.textContent='Delete account'".into()).await;
+        let e = act(&db, chat, "browser_click", &order, &env).await.err().unwrap_or_default();
+        if !["“Place order”", "“Delete account”", "browser_show"].iter().all(|w| e.contains(w)) {
+            wrong.push(format!("6: refusal: {e}"));
+        }
+        open().await;
+        let args = json!({ "field": "Note", "text": "gift", "enter": true });
+        ask("browser_type", args.clone()).await;
+        let e = act(&db, chat, "browser_type", &args, &env).await.err().unwrap_or_default();
+        if !e.contains("already typed") || js("late.value".into()).await != "gift" || !hits().await.is_empty() {
+            wrong.push(format!("6: refused at Enter: {e} {:?}", hits().await));
+        }
+
+        // 2: a frame inside another site's frame.
+        open().await;
+        js("document.getElementById('nest').scrollIntoView({block:'center'})".into()).await;
+        let v = js("(()=>{const r=document.getElementById('nest').getBoundingClientRect();return [r.left+40,r.top+15]})()".into()).await;
+        let xy = json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() });
+        let a = ask("browser_click", xy.clone()).await.unwrap_or_default();
+        if !a.starts_with(&format!("On 127.0.0.1:{port}")) || !a.contains("localhost") || !a.contains("/inner") || !a.contains("can't read what this presses") {
+            wrong.push(format!("2: card: {a}"));
+        }
+        let r = act(&db, chat, "browser_click", &xy, &env).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if r.is_err() || hits().await != "nested" {
+            wrong.push(format!("2: approved click: {:?} {:?}", r.map(|r| r.0), hits().await));
+        }
+        // The click left the keys in there.
+        for key in ["Enter", "Space", "ArrowDown", "PageDown"] {
+            let args = json!({ "key": key });
+            let a = ask("browser_key", args.clone()).await;
+            if a.is_some() != matches!(key, "Enter" | "Space") {
+                wrong.push(format!("2: {key}: {a:?}"));
+            }
+            if let Err(e) = act(&db, chat, "browser_key", &args, &env).await {
+                wrong.push(format!("2: {key} refused: {e}"));
+            }
+            let now = js("location.href".into()).await;
+            if now != page {
+                wrong.push(format!("2: {key} left the page for {now}"));
+            }
+        }
+        // Another frame by the time of the press.
+        ask("browser_click", xy.clone()).await;
+        js("document.getElementById('nest').contentWindow.postMessage('swap','*')".into()).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let before = hits().await;
+        let r = act(&db, chat, "browser_click", &xy, &env).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if r.as_ref().err().is_none_or(|e| !e.contains("page changed")) || hits().await != before {
+            wrong.push(format!("2: a swapped frame was pressed: {:?}", r.map(|r| r.0)));
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_button_with_no_words_is_not_a_harmless_one() {
+        let f = Facts { tag: "input".into(), kind: "submit".into(), submit_control: true, in_form: true, form_method: "post".into(), ..Default::default() };
+        assert_eq!(classify(Act::Click, &f), Some("submit"));
+    }
+
+    #[test]
+    fn only_a_link_worded_as_an_act_asks() {
+        let link = |label: &str| classify(Act::Click, &Facts { tag: "a".into(), label: label.into(), clickable: true, ..Default::default() });
+        for label in ["Buy now", "Buy now!", "Place order", "Pay", "Pay $12.00", "Pay NZD 40", "Buy now for €5", "Send", "Send message", "Delete account", "Delete my account", "Publish", "Transfer money"] {
+            assert!(link(label).is_some(), "{label}");
+        }
+        for label in [
+            "Sign in", "Log in", "Register", "Checkout", "Add to cart", "Next", "Previous", "2", "Search", "Accept all", "Accept all cookies", "Reject all", "Load more", "Read more",
+            "Buy guides", "Buying advice", "How to send money abroad", "Send us your thoughts some day", "Payment options", "Pay attention to these tips", "Deleted items", "Subscribe to our blog", "Book a demo", "Publisher", "Downloads", "",
+        ] {
+            assert_eq!(link(label), None, "{label}");
+        }
+        for label in ["Accept all cookies", "Reject all", "Next", "Load more", "Search", "Show replies", "Close", "Add to cart", "Menu"] {
+            assert_eq!(classify(Act::Click, &Facts { tag: "button".into(), label: label.into(), clickable: true, ..Default::default() }), None, "{label}");
+        }
+    }
 
     fn button(label: &str) -> Facts {
         Facts { tag: "button".into(), kind: "submit".into(), label: label.into(), submit_control: true, ..Default::default() }
