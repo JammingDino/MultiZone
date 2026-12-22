@@ -185,6 +185,12 @@ pub struct TriggerInput {
 /// The most a trigger may catch up on at once.
 pub const MAX_CATCH_UP: i64 = 50;
 
+/// What a new automation that says nothing catches up on: the newest few, for the sources that can look back. One
+/// already stored keeps what it has. A new one's first look only notes what is there, so this floods nothing.
+fn new_catch_up(kind: &str) -> i64 {
+    if matches!(kind, "folder" | "imap" | "gmail" | "github") { 5 } else { 0 }
+}
+
 fn bad(m: impl Into<String>) -> AppError {
     AppError::Invalid(m.into())
 }
@@ -394,8 +400,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(input.retries.unwrap_or(0).clamp(0, chain::MAX_RETRIES))
     .bind(input.backoff_seconds.unwrap_or(30).clamp(1, 3600))
     .bind(input.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64))
-    .bind(input.carry_on.unwrap_or(old.as_ref().is_some_and(|o| o.carry_on)))
-    .bind(input.catch_up.unwrap_or(old.as_ref().map_or(0, |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
+    .bind(input.carry_on.unwrap_or_else(|| old.as_ref().map_or(true, |o| o.carry_on)))
+    .bind(input.catch_up.unwrap_or_else(|| old.as_ref().map_or_else(|| new_catch_up(&kind), |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
     .execute(db)
     .await?;
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
@@ -1871,6 +1877,40 @@ mod tests {
         assert_eq!(runs(&db, Some(&hook.id), None, 10).await.unwrap().len(), 4);
     }
 
+    /// Catch-up is on for a new automation, and still its first look only notes what is already there. (A folder's: folder.rs.)
+    #[tokio::test]
+    async fn a_new_mail_or_github_automation_runs_on_nothing_already_there() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let f: fakes::Fake = Default::default();
+        for i in 0..40 {
+            fakes::add_mail(&f, "Old <o@example.com>", &format!("old {i}"), "x");
+        }
+        let config = json!({ "host": "127.0.0.1", "port": fakes::serve_imap(f.clone(), 0).await, "tls": false, "username": "me@example.com" });
+        let t = upsert(&db, TriggerInput { kind: "imap".into(), prompt: "p".into(), config: Some(config), password: Some("secret".into()), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        assert_eq!((row.catch_up, coming_back(&row, now_ts())), (5, None), "never looked, so nothing was missed");
+        let found = poll_imap(&db, &row, coming_back(&row, now_ts())).await.unwrap();
+        assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (0, 0, Some(40)));
+        let issues = [json!({ "number": 1 }), json!({ "number": 2 })];
+        assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None).0.is_empty());
+    }
+
+    /// A long time closed: only the newest few are run for, within the cap on runs an hour, and the rest are one line.
+    #[tokio::test]
+    async fn many_missed_events_stay_within_the_hours_cap() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (cap, run, skipped) in [(20, 5, 1), (3, 3, 3)] {
+            let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), catch_up: Some(5), max_per_hour: Some(cap), ..Default::default() }).await.unwrap();
+            let row = get_row(&db, &t.id).await.unwrap().unwrap();
+            let found = Found { events: (0..500).map(|i| (format!("e{i}"), json!({ "n": i }))).collect(), ..Default::default() };
+            let (events, rest) = newest_first(found, row.catch_up as usize);
+            let (ids, start) = record(&db, &row, events, rest.into_iter().collect(), Mark::None, false, false).await.unwrap();
+            assert_eq!((start.len(), ids.len() - start.len()), (run, skipped), "cap {cap}");
+        }
+    }
+
     /// The runs and the mark that their events are dealt with stand or fall together.
     #[tokio::test]
     async fn a_firing_and_its_bookmark_are_one_write() {
@@ -1911,8 +1951,14 @@ mod tests {
         assert_eq!((t.catch_up, t.carry_on), (MAX_CATCH_UP, true));
         let kept = upsert(&db, TriggerInput { id: Some(t.id.clone()), kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
         assert_eq!((kept.catch_up, kept.carry_on), (MAX_CATCH_UP, true), "left out keeps them");
+        // New ones have both on where the source can look back; one stored with them off stays off through an edit.
         let plain = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
-        assert_eq!((plain.catch_up, plain.carry_on), (0, false), "off unless asked for");
+        assert_eq!((plain.catch_up, plain.carry_on), (0, true));
+        let github = upsert(&db, TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "o/r" })), password: Some("x".into()), ..Default::default() }).await.unwrap();
+        assert_eq!((github.catch_up, github.carry_on), (5, true));
+        let folder = upsert(&db, TriggerInput { kind: "folder".into(), prompt: "p".into(), config: Some(json!({ "path": std::env::temp_dir() })), catch_up: Some(0), carry_on: Some(false), ..Default::default() }).await.unwrap();
+        let edited = upsert(&db, TriggerInput { id: Some(folder.id), kind: "folder".into(), prompt: "q".into(), config: Some(json!({ "path": std::env::temp_dir() })), ..Default::default() }).await.unwrap();
+        assert_eq!((edited.catch_up, edited.carry_on), (0, false));
         let now = now_ts();
         let row = |last: Value, n| { let db = db.clone(); let id = t.id.clone(); async move { Row { state: last.to_string(), catch_up: n, ..get_row(&db, &id).await.unwrap().unwrap() } } };
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 5).await, now), Some(5));
@@ -1954,6 +2000,9 @@ mod tests {
         m.run(&db).await.unwrap();
         let t = get(&db, "t").await.unwrap().unwrap();
         assert_eq!((t.name.as_str(), t.carry_on, t.catch_up), ("Old", false, 0));
+        // Saved again by something that doesn't send the two fields: still off.
+        let t = upsert(&db, TriggerInput { id: Some("t".into()), kind: "webhook".into(), prompt: "q".into(), ..Default::default() }).await.unwrap();
+        assert_eq!((t.carry_on, t.catch_up), (false, 0));
         let r = run_row(&db, "r").await.unwrap();
         assert_eq!((r.status.as_str(), r.resumes, r.in_call), ("waiting", 0, None));
     }

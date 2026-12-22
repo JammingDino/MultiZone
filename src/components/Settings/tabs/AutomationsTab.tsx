@@ -1,4 +1,4 @@
-import { switchSource, whileClosed } from "../../../lib/triggerSwitch";
+import { newCatchUp, switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
 import { Check, ExternalLink, History, LayoutDashboard, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
@@ -15,7 +15,7 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import { rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
-import { ChangedNote, Field, SettingSelect, radioKeys } from "../controls";
+import { ChangedNote, GoneNote, Field, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
 import { rovingTab } from "@/lib/keyboard";
 import { curatedEntries } from "@/lib/zoneLibrary";
@@ -113,9 +113,10 @@ export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
   const [running, setRunning] = useState<Set<string>>(new Set());
-  const { draft, changed, open: setDraft, edit, meet } = useEditForm<TriggerInput>("automation");
+  const { draft, changed, open: setDraft, edit, look, gone, toSave } = useEditForm<TriggerInput>("automation");
   const stored = (l: Trigger[]) => { const t = l.find((x) => x.id === draft?.id); return t && asInput(t); };
-  useEffect(() => { meet(stored(triggers)); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = async () => stored(await api.listTriggers());
+  useEffect(() => { look(now).catch(() => {}); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startWith) setDraft(blank(startWith)); startWith = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);
   const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
@@ -147,8 +148,8 @@ export function AutomationsTab() {
   async function save() {
     if (!draft) return;
     try {
-      if (draft.id && meet(stored(await api.listTriggers()))) return;
-      await api.upsertTrigger(draft);
+      if (await look(now)) return;
+      await api.upsertTrigger(toSave!);
       setDraft(null);
     } catch (e) {
       reportError("Couldn't save the automation")(e);
@@ -180,6 +181,8 @@ export function AutomationsTab() {
   const setConfig = (patch: Record<string, any>) => edit((d) => ({ ...d, config: { ...d.config, ...patch } }));
   const kind = draft && KINDS.find((k) => k.id === draft.kind);
   const closed = draft && whileClosed(draft.kind, draft.config);
+  // A new automation's form says nothing until touched: the backend writes these same values when it is made.
+  const catchUp = draft?.catchUp ?? (draft && !draft.id ? newCatchUp(draft.kind) : 0);
 
   return (
     <div className="flex flex-col gap-6">
@@ -442,18 +445,19 @@ export function AutomationsTab() {
           {closed && (
             <div className="mb-2" data-while-closed>
               <div className="mb-1 text-xs font-medium">If MultiZone closes</div>
+              <p className="mb-1 text-2xs text-[var(--color-text-muted)]">Nothing runs while MultiZone is closed. This is what happens when it starts again.</p>
               <ToggleRow
                 label="Resume cut-off runs"
                 description="Resumes from its last finished step. If it was mid-command or mid-change, it waits and asks you. Off: marked failed."
-                checked={!!draft.carryOn}
+                checked={draft.carryOn ?? !draft.id}
                 onChange={(v) => set({ carryOn: v })}
               />
               {"catchUp" in closed ? (
                 <>
-                  <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={(draft.catchUp ?? 0) > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
-                  {(draft.catchUp ?? 0) > 0 && (
+                  <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={catchUp > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
+                  {catchUp > 0 && (
                     <Field label="Catch up on up to (1 to 50)">
-                      <input type="number" min={1} max={50} className={INPUT} value={draft.catchUp} onChange={(e) => set({ catchUp: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} />
+                      <input type="number" min={1} max={50} className={INPUT} value={catchUp} onChange={(e) => set({ catchUp: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} />
                     </Field>
                   )}
                 </>
@@ -463,9 +467,10 @@ export function AutomationsTab() {
             </div>
           )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
-          <ChangedNote show={changed} />
+          <ChangedNote show={changed && !gone} />
+          <GoneNote show={gone} also={draft.kind === "webhook" ? "It gets a new web address." : draft.kind === "imap" || draft.kind === "github" ? `Type the ${draft.kind === "imap" ? "app password" : "token"} again.` : undefined} />
           <div className="mt-3 flex gap-2">
-            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">Save</button>
+            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
           </div>
         </section>
