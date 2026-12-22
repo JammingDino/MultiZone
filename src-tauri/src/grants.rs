@@ -63,7 +63,11 @@ pub fn strip_verbatim(p: &Path) -> PathBuf {
 /// leads elsewhere was swapped for a link, which a sandboxed command that may write beside it can do: it opens nothing.
 pub fn handed(zone_config: &serde_json::Value) -> Vec<PathBuf> {
     let all = zone_config.pointer("/file_system/granted_roots").and_then(serde_json::Value::as_array);
-    all.into_iter().flatten().filter_map(|v| v.as_str().map(PathBuf::from)).filter(|p| strip_verbatim(&crate::own_data::real(p)) == *p).collect()
+    all.into_iter().flatten().filter_map(|v| v.as_str().map(PathBuf::from)).filter(|p| same_place(p)).collect()
+}
+
+fn same_place(stored: &Path) -> bool {
+    strip_verbatim(&crate::own_data::real(stored)) == *stored
 }
 
 /// A pasted path as people actually copy them: Explorer's "Copy as path" wraps
@@ -231,14 +235,15 @@ pub async fn roots(db: &SqlitePool, chat_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// The first granted folder, for a chat with no project.
+/// The first granted folder that is still what was handed over ([`handed`]), for a chat with no project.
 pub async fn first_folder(db: &SqlitePool, chat_id: &str) -> Option<String> {
-    list(db, chat_id)
-        .await
-        .ok()?
-        .into_iter()
-        .find(|p| p.is_dir && p.exists)
-        .map(|p| p.path)
+    for p in list(db, chat_id).await.ok()?.into_iter().filter(|p| p.is_dir && p.exists) {
+        let dir = PathBuf::from(&p.path);
+        if crate::util::folder_read::read(&dir.clone(), move || same_place(&dir)).await.unwrap_or(true) {
+            return Some(p.path);
+        }
+    }
+    None
 }
 
 pub async fn grant(db: &SqlitePool, chat_id: &str, raw: &str, source: &str) -> AppResult<ChatPath> {
@@ -574,6 +579,22 @@ mod tests {
         sqlx::query("UPDATE chats SET work_dir = '/copies/1' WHERE id = 'top'").execute(&db).await.unwrap();
         let wd = crate::commands::messages::resolve_working_dir(&db, "top").await.unwrap();
         assert_eq!(wd.as_deref(), Some("/copies/1"));
+    }
+
+    /// A sandboxed command that may write beside the folder could swap it for a link: the chat then works nowhere, not where that leads.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_swapped_for_a_link_is_no_working_directory() {
+        let db = pool().await;
+        let t = tempfile::tempdir().unwrap();
+        let (dir, keys) = (t.path().join("work"), t.path().join("keys"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(&keys).unwrap();
+        grant(&db, "top", &s(&dir), "drop").await.unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(&keys, &dir).unwrap();
+        assert_eq!(first_folder(&db, "top").await, None);
+        assert_eq!(crate::commands::messages::resolve_working_dir(&db, "top").await.unwrap(), None);
     }
 
     #[tokio::test]

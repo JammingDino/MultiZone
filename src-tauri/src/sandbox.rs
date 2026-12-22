@@ -203,7 +203,30 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String,
     let allowed = allowed_folders(zone_config);
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"));
     let granted: Vec<String> = granted.chain(allowed).collect();
-    Ok(profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()), &shut))
+    let kept = in_place(project.into_iter().chain(granted.iter().map(String::as_str)).map(Path::new).filter(|p| p.is_dir()));
+    let rules = profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()), &shut);
+    Ok(rules + &crate::own_data::pin(kept.iter().map(PathBuf::as_path)))
+}
+
+/// What a command may not move or remove, for the run's folders to stay where their names say: the folders, and every link on the way to
+/// one. With a link of its own in a folder's place, the next command and the file tools would follow that anywhere.
+fn in_place<'a>(folders: impl Iterator<Item = &'a Path>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for f in folders {
+        let mut names = vec![f.to_path_buf()];
+        while let Some(name) = names.pop() {
+            for link in name.ancestors().filter(|a| a.is_symlink()) {
+                let (Some(up), Some(n)) = (link.parent(), link.file_name()) else { continue };
+                let at = crate::own_data::real(up).join(n);
+                if !out.contains(&at) {
+                    names.extend(std::fs::read_link(link).map(|to| up.join(to)));
+                    out.push(at);
+                }
+            }
+        }
+        out.push(crate::own_data::real(f));
+    }
+    out
 }
 
 /// The zone's allowed folders, minus any that fail [`check_folder`] (one saved before that check existed) and any no longer at the
@@ -670,6 +693,41 @@ mod tests {
         record("fence-lead", true, forced);
         let sub = inherited(&db, "fence-sub").await;
         assert!(off(sub) && off(following("fence-lead")));
+    /// Moved away, a link could be put in a folder's place, and the next command and the file tools would go where that leads.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_command_cannot_move_or_remove_the_folders_its_run_was_given() {
+        if nested() {
+            return;
+        }
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let top = t.path().canonicalize().unwrap();
+        for d in ["proj/src", "handed", "allowed", "deep/real", "names"] {
+            std::fs::create_dir_all(top.join(d)).unwrap();
+        }
+        symlink(top.join("deep/real"), top.join("names/mid")).unwrap();
+        symlink("names/mid", top.join("linked")).unwrap();
+        std::fs::write(top.join("handed.txt"), "x").unwrap();
+        let p = |d: &str| top.join(d).to_string_lossy().into_owned();
+        // Everything beside them is writable: it is the temp folder.
+        let run = |project: &str, script: &str| {
+            let cfg = json!({ "file_system": { "granted_roots": [p("handed"), p("handed.txt")] }, ALLOW_KEY: [p("allowed")] });
+            let (prog, args) = wrap("/bin/sh", &["-c".into(), script.into()], &profile_for(Some(&p(project)), &cfg).unwrap());
+            std::process::Command::new(prog).args(args).current_dir(&top).output().unwrap().status.success()
+        };
+        for (project, script) in [
+            ("proj", "mv proj away"), ("proj", "mv handed away"), ("proj", "mv allowed away"), ("proj", "rmdir allowed"), ("proj", "rmdir handed"), ("proj", "cd proj && mv ../proj ../away"),
+            ("linked", "mv linked away"), ("linked", "rm linked"), ("linked", "ln -sfn /usr linked"), ("linked", "rm names/mid"), ("linked", "mv names away"), ("linked", "mv deep/real away"), ("linked", "mv deep away"),
+        ] {
+            assert!(!run(project, script), "{script}");
+            assert!(top.join("proj/src").is_dir() && top.join("linked").canonicalize().unwrap() == top.join("deep/real") && !top.join("away").exists(), "{script}");
+        }
+        let work = "cd proj && echo x > a && mv a b && mkdir d && mv b d/ && mv src src2 && mv src2 src && rm -r d && echo y > ../handed/n && rm ../handed/n && mv ../handed.txt ../h && mv ../h ../handed.txt && mkdir ../beside && rmdir ../beside";
+        assert!(run("proj", work), "work inside them, and beside them, goes on");
+        assert!(run("linked", "cd linked && echo x > a && mv a b && rm b"));
+    }
+
         record("fence-sub", off(sub), sub);
         assert!(off(inherited(&db, "fence-sub2").await), "and its own");
         // By the settings, not a switch: unattended, as before.
