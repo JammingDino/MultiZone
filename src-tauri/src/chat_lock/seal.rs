@@ -350,6 +350,17 @@ type MsgRow = (String, Option<String>, Option<String>, Option<String>);
 type AttRow = (String, Option<String>, Option<String>);
 type ChatRow = (String, String, Option<String>, Option<String>, Option<String>);
 
+/// Is anything of `?1` and what is under its lock in the clear (`?2`: the title of a locked chat)?
+pub fn readable_sql() -> String {
+    format!(
+        "{MEMBERS} SELECT EXISTS (SELECT 1 FROM chats WHERE id IN t AND title != ?2)
+          OR EXISTS (SELECT 1 FROM messages WHERE chat_id IN t AND ({} OR {} OR {}))",
+        plain_sql("content"),
+        plain_sql("reasoning"),
+        plain_sql("tool_calls"),
+    )
+}
+
 /// Encrypt whatever of `root`'s data is still in the clear. Nothing to do for
 /// a root with no key yet (locked before 0.21, until its password is typed).
 pub async fn seal_root(db: &SqlitePool, root: &str) -> AppResult<()> {
@@ -394,6 +405,11 @@ pub async fn seal_root(db: &SqlitePool, root: &str) -> AppResult<()> {
                 _ => {}
             }
         }
+    }
+
+    // Before the rows, so that a crash between them leaves it to be done again.
+    if sqlx::query_scalar(&readable_sql()).bind(root).bind(LOCKED_TITLE).fetch_one(db).await? {
+        crate::db::upgrade_copy::forget_if_readable(db, root).await;
     }
 
     let mut tx = db.begin_with(crate::db::WRITE).await?;
