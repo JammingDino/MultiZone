@@ -9,3 +9,15 @@ test("the buttons that start an automation's run take the first press only", () 
   const settings = at("Settings/tabs/AutomationsTab.tsx");
   for (const call of ["fireTrigger", "retryTriggerRun"]) assert.match(settings, new RegExp(`\\(e\\) => e\\.detail < 2 && api\\.${call}\\(`), call);
 });
+
+test("a double click on New board or New notebook makes one", async () => {
+  const src = at("Sidebar/BoardList.tsx"), from = src.indexOf("export function onePress"), ts = await import("typescript");
+  const js = ts.default.transpile(src.slice(from, src.indexOf("\n}\n", from) + 2), { target: "ES2022", module: "ESNext" });
+  const { onePress } = await import("data:text/javascript," + encodeURIComponent(js));
+  let made = 0;
+  const make = onePress(async () => `b${++made}`);
+  assert.deepEqual(await Promise.all([make(), make()]), ["b1", "b1"]);
+  await new Promise((ok) => setTimeout(ok, 520));
+  assert.equal(await make(), "b2", "another press later is another board");
+  for (const f of ["newBoard", "newNotebook"]) assert.match(src, new RegExp(`export const ${f} = onePress\\(`));
+});
