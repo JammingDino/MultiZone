@@ -251,9 +251,3 @@ incremental = true
 # Leaves the function names out (a quarter of the Mac program, a third of the
 # phone's library). A crash still says its file and line, as Windows always has.
 strip = true
-
-# These two run inside the build, packing dist/ with brotli; unoptimised, that is slow.
-[profile.release.package.brotli]
-opt-level = 3
-[profile.release.package.tauri-codegen]
-opt-level = 3

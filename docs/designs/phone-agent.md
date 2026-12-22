@@ -169,7 +169,7 @@ Each step is useful by itself and can be the last one. Hours are for one worker.
 
 | Step | What you can do after it | Hours | Share of a week | APK size |
 |---|---|---|---|---|
-| **0. Make room** | A smaller download, and no crash on long background work | 2-3 | 2-3% | **size done (T207): 186 MB down to about 62 MB** |
+| **0. Make room** | A smaller download, and no crash on long background work | 2-3 | 2-3% | **size done (T207): 185 MB down to about 60 MB** |
 | **1. Phone files** | Read, write, edit, search and undo; share files in and out | 9-11 | 9-11% | under 0.2 MB |
 | **2. Ask my computer** | Jobs, waiting, wake, questions and answers on the phone | 11-14 | 11-14% | about 0.3 MB |
 | **3. Your folders** | Pick folders; many renames on one card | 10-13 | 10-13% | under 0.1 MB |
