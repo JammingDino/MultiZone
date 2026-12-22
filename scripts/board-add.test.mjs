@@ -12,7 +12,7 @@ const cards = (g) => g.flatMap((x) => x.cards), keys = (g) => cards(g).map((c) =
 
 test("every kind of thing is in the list, chats newest first", () => {
   const g = addGroups(data);
-  assert.deepEqual(keys(g), ["new-chat", "chat", "goal", "auto", "fill", "window", "w-chats", "w-needs", "w-spend", "w-goals-week", "w-goal", "note", "calc", "graph", "page", "frame"]);
+  assert.deepEqual(keys(g), ["new-chat", "chat", "goal", "new-auto", "auto", "fill", "window", "w-chats", "w-needs", "w-spend", "w-goals-week", "w-goal", "note", "calc", "graph", "page", "frame"]);
   const rows = (k) => cards(g).find((c) => c.key === k).pick.rows;
   assert.deepEqual([rows("chat")[0].label, rows("chat").length, rows("chat").at(-1).id], ["Untitled chat", 22, "old"]);
   assert.deepEqual(rows("window").map((r) => r.id), ["@ws:terminals", "@ws:browser", "@ws:files", "goal:all", "@settings:automations", "@settings:usage"]);

@@ -580,6 +580,8 @@ interface AppStore {
   dismissInterrupted: (chatId: string) => void;
   /** Chats waiting for a usage limit to reset (0.23.0), from their turn state. */
   limitResumeByChat: Record<string, import("@/lib/types").LimitResume>;
+  /** Chats that ask before anything with an effect, whatever their zone allows (Run once), from their turn state. */
+  asksFirstByChat: Record<string, "always" | "now">;
   cancelLimitResume: (chatId: string) => Promise<void>;
   runLimitResumeNow: (chatId: string) => Promise<void>;
   /** The latest plan usage each CLI reported (0.23.0), re-read after every turn. */
@@ -1471,6 +1473,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   flushUnsent: (chatId) => outbox.flush(chatId),
   dropUnsent: (chatId) => outbox.drop(chatId),
   limitResumeByChat: {},
+  asksFirstByChat: {},
   planUsage: {},
   pendingImport: null,
   statsByMessage: {},
@@ -2307,6 +2310,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       );
     };
 
+    // A new message can begin or end asking first (Run once).
+    if (event.type === "user_message_saved" && get().messagesByChat[chatId]) void get().refreshTurnState(chatId);
+
     // Deriving the title from the user's own text costs no provider call, so it
     // can land the moment the message is saved.
     if (event.type === "user_message_saved" && !get().appSettings.autoTitle) {
@@ -2542,6 +2548,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const limitResumeByChat = { ...s.limitResumeByChat };
       if (st.limitResume) limitResumeByChat[chatId] = st.limitResume;
       else delete limitResumeByChat[chatId];
+      const asksFirstByChat = { ...s.asksFirstByChat };
+      if (st.asksFirst) asksFirstByChat[chatId] = st.asksFirst;
+      else delete asksFirstByChat[chatId];
       // The loop-guard notice outlives a reload (0.22.0): seeded once per
       // window from the log, unless this window already shows it live.
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
@@ -2559,12 +2568,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
       if (st.running || shown || fresh.length === 0) {
         const errors = failedErrors.length || goneFailure ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
-        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined, ...errors });
+        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, ...joined, ...errors });
       }
       return {
         ...joined,
         interruptedByChat,
         limitResumeByChat,
+        asksFirstByChat,
         errorsByChat: {
           ...s.errorsByChat,
           [chatId]: [

@@ -279,8 +279,8 @@ pub fn known_fields(body: &Value, what: &str, accepted: &[&str], echoed: &[&str]
     bad(format!("nothing was saved: {} {} not {} of {what}. Allowed: {}", unknown.join(", "), if unknown.len() == 1 { "is" } else { "are" }, if unknown.len() == 1 { "a field" } else { "fields" }, accepted.join(", ")))
 }
 
-pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "config", "steps", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken"];
-pub const TRIGGER_ECHOED: &[&str] = &["configWarnings", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt", "updatedAt"];
+pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "runName", "config", "steps", "unfinished", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken", "updatedAt"];
+pub const TRIGGER_ECHOED: &[&str] = &["configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
 pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine", "templateId", "params"];
 
 /// An agent's goal: it names its cap (a goal without one spends without limit), and may not raise one later.
