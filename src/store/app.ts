@@ -1290,6 +1290,7 @@ function applyAppSettingsToDom(settings: AppSettings) {
   const { ui, message } = sizesFor(settings, thisScreen());
   document.documentElement.style.setProperty("--font-size-message", `${message}px`);
   document.documentElement.style.fontSize = `${ui}px`;
+  document.documentElement.style.setProperty("--mz-ui", String(Math.max(1, ui / UI_PX))); // what is written in px is made bigger by it
   document.documentElement.toggleAttribute("data-big-screen", settings.uiSizeAuto && ui > UI_PX);
   if (useApp.getState().uiPx !== ui) useApp.setState({ uiPx: ui });
 
@@ -1418,6 +1419,9 @@ const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentS
   (unsentByChat) => useApp.setState({ unsentByChat }),
   joinUnsent,
 );
+
+/** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
+export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
 
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],

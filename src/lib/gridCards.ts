@@ -220,13 +220,13 @@ export const READ_ZOOM = 0.65;
  * Just out of sight, it slides over at the same zoom, unless the place was chosen (`chosen`).
  */
 export function landingView(b: Box, W: number, H: number, v: View, top: number, bottom: number, chosen: boolean, most = 1): View | null {
-  const M = 12, room = H - top - bottom, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
+  const M = 12, read = READ_ZOOM * most, room = H - top - bottom, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
   const sx = v.x + b.x * v.z, sy = v.y + b.y * v.z, sw = b.w * v.z, sh = b.h * v.z;
-  if (v.z >= READ_ZOOM && sw <= W && sh <= room) {
+  if (v.z >= read && sw <= W && sh <= room) {
     const x = slide(sx, sw, 0, W), y = slide(sy, sh, top, H - bottom);
     return chosen || (x === sx && y === sy) ? null : { x: v.x + x - sx, y: v.y + y - sy, z: v.z };
   }
-  const wide = (W - 2 * M) / b.w, tall = (room - 2 * M) / b.h, fits = Math.min(wide, tall), z = Math.min(most, fits >= READ_ZOOM ? fits : Math.max(READ_ZOOM, wide));
+  const wide = (W - 2 * M) / b.w, tall = (room - 2 * M) / b.h, fits = Math.min(wide, tall), z = Math.min(most, fits >= read ? fits : Math.max(read, wide));
   const at = (size: number, lo: number, span: number) => lo + Math.max(M, (span - size) / 2);
   return { x: at(b.w * z, 0, W) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
 }

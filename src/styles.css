@@ -54,10 +54,22 @@
   :root { --mz-px: 0.0625rem; }
   /* What is made bigger as a whole by `zoom` (a board's controls, which have a size of their own): the theme's sizes in px, so
      the interface size does not count twice. An own size inside is written in px too. */
-  .mz-own-scale {
+  .mz-own-scale, .fe-menu > div, .fe-ask, .fe-note, .fe-tag {
     --mz-px: 1px; --spacing: 4px; --text-2xs: 11px; --text-xs: 12px; --text-sm: 14px; --text-base: 16px; --text-lg: 18px;
     --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 12px; --radius-2xl: 16px;
   }
+  /* The app's own parts shown in a board's cards and steps (a real chat, its end, what it asks, an automation's fields) have the
+     interface size already: made smaller by as much as the cards round them are made bigger, so it counts once. The real chat
+     by a transform, as menus and drags in it measure the page. */
+  .mz-gc-host.mz-own-scale :is(.mz-gc-live-in, .mz-card-thread, .mz-rc-in, .fe-review, .fe-source > :not(.fe-acts, .fe-hint)) {
+    --mz-px: 0.0625rem; --spacing: 0.25rem; --text-2xs: 0.6875rem; --text-xs: 0.75rem; --text-sm: 0.875rem; --text-base: 1rem; --text-lg: 1.125rem;
+    --radius-sm: 0.25rem; --radius-md: 0.375rem; --radius-lg: 0.5rem; --radius-xl: 0.75rem; --radius-2xl: 1rem;
+    font-size: 0.875rem;
+  }
+  .mz-gc-host.mz-own-scale .mz-card-thread { font-size: 0.75rem; }
+  .mz-gc-host.mz-own-scale :is(.fe-review, .fe-source > :not(.fe-acts, .fe-hint)) { font-size: 0.8125rem; }
+  .mz-gc-host.mz-own-scale :is(.mz-card-thread, .mz-rc-in, .fe-review, .fe-source > :not(.fe-acts, .fe-hint)) { zoom: calc(1 / var(--mz-ui)); }
+  .mz-gc-host.mz-own-scale .mz-gc-live-in { position: absolute; left: 0; top: 0; width: calc(100% * var(--mz-ui)); height: calc(100% * var(--mz-ui)); transform: scale(calc(1 / var(--mz-ui))); transform-origin: 0 0; }
   :where(svg.lucide[width="8"]) { width: calc(8 * var(--mz-px)); height: calc(8 * var(--mz-px)); }
   :where(svg.lucide[width="9"]) { width: calc(9 * var(--mz-px)); height: calc(9 * var(--mz-px)); }
   :where(svg.lucide[width="10"]) { width: calc(10 * var(--mz-px)); height: calc(10 * var(--mz-px)); }

@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
-import { useApp } from "@/store/app";
+import { cardScale, useApp } from "@/store/app";
 import { inkOn } from "@/lib/color";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
@@ -133,7 +133,12 @@ const SAVE_MS = 40; // a change is saved this soon, however fast the next follow
 const SAVE_MAX = 500; // and never longer, nor put off longer while the pen is down: what a kill of the app can take is this and the save under way
 const HOP_TOP = 120, HOP_BOTTOM = 200; // a phone: what the bars cover at the top and bottom of the board, so a place fits in between
 /** The zoom a board opens at: as big as the rest of the app, so 150% on a 4K screen, where 100% is a small note a long way off. */
-const openZoom = () => Math.max(1, useApp.getState().uiPx / 16);
+const openZoom = () => cardScale();
+/** Where the view goes so card `b` can be used: "big enough to read" is as much bigger as the cards' words are. */
+const readAt = (b: { x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement, v: View): View | null => {
+  const k = openZoom(), to = readingView(b, cv.clientWidth / k, cv.clientHeight / k, { x: v.x / k, y: v.y / k, z: v.z / k });
+  return to && { x: to.x * k, y: to.y * k, z: to.z * k };
+};
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
@@ -1502,7 +1507,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       wheel: (e) => canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true })),
       redraw: () => redraw(),
       reviews: setReviewCards,
-      look: (b) => { const cv = canvasRef.current, to = cv && readingView(b, cv.clientWidth, cv.clientHeight, view.current); if (to) go(to, 110); },
+      look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
       flows: setFlowHosts,
       openTab: (tab, chat) => openWindowTab(tab, chat),
@@ -1585,7 +1590,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
       if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
     }
-    const to = readingView(it, cv.clientWidth, cv.clientHeight, view.current);
+    const to = readAt(it, cv, view.current);
     if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
     if (c.enter(key) && sel.current.length) { sel.current = []; setSelN(0); redraw(); } // the chat is open, not picked: no handles or style panel over it
   };
@@ -1646,7 +1651,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     },
     look: (b, read) => {
       const cv = canvasRef.current; if (!cv) return;
-      const v = view.end, W = cv.clientWidth, H = cv.clientHeight, top = over * uiK + 12, foot = H - under * uiK - 12, k = read && v.z < 0.8 ? Math.min(1, (W - 40) / b.w) : v.z;
+      const v = view.end, W = cv.clientWidth, H = cv.clientHeight, top = over * uiK + 12, foot = H - under * uiK - 12, oz = openZoom(), k = read && v.z < 0.8 * oz ? Math.min(oz, (W - 40) / b.w) : v.z;
       const to = k === v.z ? { ...v } : zoomAt(v, v.x + (b.x + b.w / 2) * v.z, v.y + b.y * v.z, k / v.z), x0 = to.x + b.x * to.z, y0 = to.y + b.y * to.z, w = b.w * to.z, h = b.h * to.z;
       to.x += x0 < 20 ? 20 - x0 : x0 + w > W - 20 ? Math.max(20 - x0, W - 20 - x0 - w) : 0;
       to.y += y0 < top ? top - y0 : y0 + h > foot ? Math.max(top - y0, foot - y0 - h) : 0;
@@ -1813,7 +1818,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!cv || !needs.length) return;
     const v = view.current, mid = toBoard(v, cv.clientWidth / 2, cv.clientHeight / 2), order = needsOrder(needs, mid), n = order[needAt.current++ % order.length]!;
     const b = cards.current?.reach(n.key) ?? n; // the card and its review cards beside it, or just the review card where both leave it too small
-    go(fitView([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(1, v.z)));
+    go(fitView([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(openZoom(), v.z)));
     window.setTimeout(() => cards.current?.focus(n.key), 450);
   };
 
