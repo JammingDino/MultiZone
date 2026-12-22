@@ -300,7 +300,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
   const [narrow, setNarrow] = useState(false), [tight, setTight] = useState(false), [compact, setCompact] = useState(false), [inRow, setInRow] = useState(true); // phone width; the zoom bar and the page strip share a line only cut short; each has a line of its own
   /** No mouse or trackpad: a tablet, a phone, or a laptop with its keyboard folded away, which changes while a board is open. */
-  const [coarse, setCoarse] = useState(false);
+  const [coarse, setCoarse] = useState(false), [touched, setTouched] = useState(fingerSeen);
   const places = narrow && window.matchMedia("(max-width: 640px)").matches ? placesOf(strokes.current) : []; // a phone, not a narrow pane on a computer
   const [moreOpen, setMoreOpen] = useState<false | "top" | "bottom">(false); // a bar's More, by which bar; a phone has one
   /** A phone's one bar: from thing to thing while you look (a finger moves the board), the tools while you draw. */
@@ -1388,7 +1388,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const fit = () => {
       if (asleep.current) return;
       const c = finger.matches, w0 = wrap.clientWidth / ui.current; // in the controls' own px; a finger's buttons are wider
-      setCoarse(c); setNarrow(w0 < 560); setTight(w0 < (c ? 1120 : 900)); setCompact(w0 < (c ? 800 : 760)); // compact: the style panel would cover the toolbar, so it starts folded
+      setCoarse(c); setTouched(fingerSeen); setNarrow(w0 < 560); setTight(w0 < (c || fingerSeen ? 1120 : 900)); setCompact(w0 < (c ? 800 : 760)); // compact: the style panel would cover the toolbar, so it starts folded
       setRoomy((wrap.parentElement?.clientWidth ?? 0) / ui.current >= 272 + 640); // of the board and the panel together, so docking it can't change the answer
       const dpr = window.devicePixelRatio || 1;
       onPixel();
@@ -1403,6 +1403,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     wake.current = () => { asleep.current = false; fit(); };
     refit.current = fit;
     finger.addEventListener("change", fit);
+    wrap.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && !fingerSeen) { fingerSeen = true; window.setTimeout(fit, 350); } }, true); // a touch laptop: its mouse is what it says it has, so a finger is noticed when it comes, and the bars grow once that press is over
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     const moved = new MutationObserver(onPixel); // the layout moves a pane by its style
@@ -3497,7 +3498,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       return;
     }
     const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0) && !!cards.current?.summed(it)), cv = canvasRef.current;
-    if (far && cv) { dblAt.current = performance.now(); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, 1), 110); return; } // a summary: up to the thing itself, all of it
+    if (far && cv) { dblAt.current = performance.now(); sel.current = []; setSelN(0); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, 1), 110); return; } // a summary: up to the thing itself, all of it
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
     dblAt.current = performance.now();
@@ -3665,7 +3666,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const barOn = barMode === "always" || (barMode === "touch" && (coarse || narrow));
   const divider = <span className="mx-1 h-5 w-px bg-[var(--color-border)]" aria-hidden />;
   // Every bar's button is one cell (`.mz-board-bar`), so a bar's height, and where the things over it start, follow from that.
-  const cell = coarse ? 44 : 28, barH = cell + 10, EDGE = 8;
+  const cell = coarse || touched ? 44 : 28, barH = cell + 10, EDGE = 8;
   // ── The original's chrome: a tool rail on the left, a style panel on the right, a zoom bar bottom left ──
   const railCls = (on: boolean) => `relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-100 ${on ? "mz-ink-on" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
@@ -4628,6 +4629,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
 let foldKeys: { id: string; board: HTMLElement | null } | null = null; // pressed from the keyboard: the tab that comes in its place takes it on (the setting is saved first, so it comes a moment later)
 /** The handle on a panel's inner edge: folds it away, and stays at the board's edge to bring it back. */
+let fingerSeen = false; // a finger has touched a board since the app opened
 function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon, inline }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode; /** open, it is the last button of its own bar rather than a tab on the bar's edge */ inline?: boolean }) {
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
