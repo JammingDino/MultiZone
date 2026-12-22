@@ -38,7 +38,7 @@ export function paintTheme(theme: ThemePrefs) {
   // Accent text sits on the page background (title bar, banners) as well as on panels: read on the worst of them.
   const pal = { ...BASE_PALETTE[theme.mode], ...(theme.mode === "light" ? theme.colorsLight : theme.colorsDark) };
   html.style.setProperty("--color-accent-ink", accentInkOn(theme.accent, [pal.bg, pal.panel, pal.panelHover]));
-  html.style.setProperty("--color-danger-ink", accentInkOn(theme.mode === "light" ? "#c02526" : "#f26464", [pal.bg, pal.panel, pal.panelHover]));
+  html.style.setProperty("--color-danger-ink", accentInkOn(theme.mode === "light" ? "#b42122" : "#f26464", [pal.bg, pal.panel, pal.panelHover]));
   html.classList.toggle("shadows", !!theme.shadowsEnabled);
   // The composer's tokens are pure CSS (PromptHighlight), so they follow the
   // message style through a class rather than each overlay reading the store.

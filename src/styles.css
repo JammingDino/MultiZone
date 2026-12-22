@@ -91,7 +91,7 @@ html.light {
   --color-accent-fill-hover: #2565bb;
   --color-accent-ink: #2971d1;
   --color-danger: #d63031;
-  --color-danger-ink: #c02526;
+  --color-danger-ink: #b42122;
   --viz-1: #2a78d6;
   --viz-2: #eb6834;
   --viz-3: #1baf7a;
@@ -2894,7 +2894,7 @@ html.light [data-board-tab] {
 .mz-pb { position: absolute; z-index: 20; left: 10px; right: 84px; bottom: calc(var(--cell, 28px) * 2 + 40px); height: 48px; display: flex; align-items: center; gap: 2px; padding: 0 4px; border-radius: 99px; background: var(--color-panel); box-shadow: var(--ink-lift); }
 .mz-pb button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; height: 44px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--color-text); }
 .mz-pb button:active { background: var(--color-panel-hover); }
-.mz-pb .mz-pb-all { padding: 0 12px 0 10px; color: var(--color-accent); }
+.mz-pb .mz-pb-all { padding: 0 12px 0 10px; color: var(--color-accent-ink); }
 .mz-pb-name { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
 .mz-pb-name b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .mz-pb-name i { font-style: normal; font-size: 12px; color: var(--color-text-muted); }
