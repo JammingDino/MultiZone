@@ -1,32 +1,35 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-/** What is being approved, in a box that scrolls when it is long, and says so: a cut-off end is where a second command would hide. */
-export function WholeText({ text, className = "", testid }: { text: string; className?: string; testid?: string }) {
-  const box = useRef<HTMLPreElement>(null);
+/** A box that scrolls when what is in it is long, and says so: a cut-off end is where a second command would hide. */
+export function ScrollBox({ className = "", testid, children }: { className?: string; testid?: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const [below, setBelow] = useState(0);
   const measure = () => {
     const e = box.current;
-    if (e) setBelow(Math.ceil((e.scrollHeight - e.scrollTop - e.clientHeight - 4) / (parseFloat(getComputedStyle(e).lineHeight) || 16)));
+    if (e) setBelow(Math.max(0, Math.ceil((e.scrollHeight - e.scrollTop - e.clientHeight - 6) / 18)));
   };
   useLayoutEffect(() => {
     measure();
-    if (!box.current) return;
     const seen = new ResizeObserver(measure);
-    seen.observe(box.current);
+    for (const e of [box.current, inner.current]) if (e) seen.observe(e);
     return () => seen.disconnect();
-  }, [text]);
+  }, []);
   return (
     <>
-      <pre
-        ref={box}
-        onScroll={measure}
-        tabIndex={below > 0 ? 0 : undefined}
-        data-testid={testid}
-        className={`overflow-y-auto whitespace-pre-wrap rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono leading-relaxed [overflow-wrap:anywhere] ${className}`}
-      >
-        {text}
-      </pre>
-      {below > 0 && <p className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{below === 1 ? "1 more line" : `${below} more lines`} below: scroll to read it all.</p>}
+      <div ref={box} onScroll={measure} tabIndex={below > 0 ? 0 : undefined} data-testid={testid} className={`overflow-y-auto ${className}`}>
+        <div ref={inner}>{children}</div>
+      </div>
+      {below > 0 && <p data-testid="more-below" className="mt-1 text-xs text-[var(--color-text-muted)]">{below === 1 ? "1 more line" : `${below} more lines`} below: scroll to read it all.</p>}
     </>
+  );
+}
+
+/** What is being approved, whole. */
+export function WholeText({ text, className = "", testid }: { text: string; className?: string; testid?: string }) {
+  return (
+    <ScrollBox testid={testid} className={`rounded bg-[var(--color-bg)] ${className}`}>
+      <pre className="whitespace-pre-wrap px-2 py-1.5 font-mono leading-relaxed [overflow-wrap:anywhere]">{text}</pre>
+    </ScrollBox>
   );
 }

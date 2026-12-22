@@ -24,7 +24,8 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
   /** The fields not named here, whole. */
   const more = (...shown: string[]) => {
     const text = fieldLines(a, shown);
-    return text && <WholeText text={text} testid="approval-more" className="max-h-60 text-2xs text-[var(--color-text-muted)]" />;
+    // On a phone the card itself is the box that scrolls.
+    return text && <WholeText text={text} testid="approval-more" className="max-h-60 text-2xs text-[var(--color-text-muted)] not-first:mt-1 narrow:max-h-none" />;
   };
   const shown = useToolName(name);
 

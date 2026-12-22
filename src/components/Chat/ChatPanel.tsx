@@ -42,6 +42,7 @@ import {
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
 import { askedOf } from "@/components/Message/visuals/families";
+import { ScrollBox } from "@/components/Message/visuals/WholeText";
 import { HomeScreen } from "./HomeScreen";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
@@ -1039,7 +1040,8 @@ function ToolApprovalBanner({
             </p>
           )}
           {asked.extra && <p className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {asked.extra}</p>}
-          <div className="mb-3 narrow:max-h-[30vh] narrow:overflow-y-auto">
+          <div className="mb-3">
+          <ScrollBox className="narrow:max-h-[30vh]">
             {hunkCount > 0 && diff ? (
               <>
                 <DiffView
@@ -1060,6 +1062,7 @@ function ToolApprovalBanner({
               <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />
               </>
             )}
+          </ScrollBox>
           </div>
           {showArgs && (
             <pre className="mb-3 overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs font-mono leading-relaxed text-[var(--color-text-muted)]">
