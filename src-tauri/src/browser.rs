@@ -1235,6 +1235,10 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             if let Some(why) = closed_page(&url) {
                 return Err(why);
             }
+            // A `javascript:` address would run script in the page that is open.
+            if !reqwest::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "file" | "data" | "about")) {
+                return Err(format!("browser_open opens web pages (http, https), files, data: and about: addresses, not {url}"));
+            }
             let r = s.cdp.call("Page.navigate", json!({ "url": url })).await?;
             if let Some(e) = r["errorText"].as_str() {
                 return Err(format!("could not open {url}: {e}"));
