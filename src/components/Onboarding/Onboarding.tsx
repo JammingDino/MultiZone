@@ -441,7 +441,7 @@ export function Onboarding() {
         {showPrivacy && <PrivacyStatementModal onClose={() => setShowPrivacy(false)} />}
       </div>
       </div>
-      <style>{`.ob-input { width: 100%; border: 1px solid var(--color-border); border-radius: 6px; padding: 7px 10px; background: var(--color-bg); font-size: 13px; } @media (pointer: coarse) { .ob-input { min-height: 40px; } } .ob-input:focus { border-color: var(--color-accent); outline: none; }`}</style>
+      <style>{`.ob-input { width: 100%; border: 1px solid var(--color-border); border-radius: 0.375rem; padding: 0.4375rem 0.625rem; background: var(--color-bg); font-size: 0.8125rem; } @media (pointer: coarse) { .ob-input { min-height: 2.5rem; } } .ob-input:focus { border-color: var(--color-accent); outline: none; }`}</style>
     </div>
   );
 }

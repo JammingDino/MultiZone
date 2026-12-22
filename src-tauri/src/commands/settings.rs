@@ -351,6 +351,11 @@ async fn merge_row(
             )))
         }
     };
+    // A size sent on its own is meant to be used, not held under "to suit the screen".
+    let sized = ["uiFontSize", "fontSize", "fontSizeLinked"].iter().any(|k| patch.get(*k).is_some_and(|v| !v.is_null()));
+    if key == "app_settings" && sized && !patch.contains_key("uiSizeAuto") {
+        merged.insert("uiSizeAuto".into(), false.into());
+    }
     for (k, v) in patch {
         merged.insert(k, v);
     }
@@ -522,6 +527,21 @@ mod merge_tests {
         write_row(&db, "app_settings", &json!({"autoTitle": true, "researchSearches": 23}).to_string()).await.unwrap();
         merge_row(&db, "app_settings", obj(json!({"autoTitle": false}))).await.unwrap();
         assert_eq!(row(&db).await, json!({"autoTitle": false, "researchSearches": 23}));
+    }
+
+    #[tokio::test]
+    async fn a_size_sent_on_its_own_is_used() {
+        let db = pool().await;
+        let auto = |v: &serde_json::Value| v["uiSizeAuto"].clone();
+        let row = merge_row(&db, "app_settings", obj(json!({"uiSizeAuto": true}))).await.unwrap();
+        assert_eq!(auto(&row), true);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"autoTitle": false}))).await.unwrap()), true);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"uiFontSize": null}))).await.unwrap()), true);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"uiFontSize": 20}))).await.unwrap()), false);
+        assert_eq!(auto(&merge_row(&db, "app_settings", obj(json!({"uiFontSize": 20, "uiSizeAuto": true}))).await.unwrap()), true);
+        assert!(check_kinds("app_settings", &obj(json!({"sideColumns": "wide"}))).is_err());
+        assert!(check_kinds("app_settings", &obj(json!({"uiSizeAuto": 1}))).is_err());
+        assert!(check_kinds("app_settings", &obj(json!({"sideColumns": "share"}))).is_ok());
     }
 
     #[tokio::test]

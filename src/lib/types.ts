@@ -1308,7 +1308,7 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
-  /** In a very wide window the sidebar and the workspace keep a laptop's width ("steady"), or grow with it ("share"). */
+  /** In a very wide window the sidebar and the workspace stop growing ("steady"), or keep their share of it ("share"). */
   sideColumns: "steady" | "share";
   /**
    * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
