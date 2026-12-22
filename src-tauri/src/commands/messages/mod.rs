@@ -982,14 +982,29 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     }
 }
 
-/// A call's arguments as an approval shows them, with the app's own reason for asking in `submits`.
-fn shown_arguments(raw: &str, reason: Option<String>, _schema: Option<&Value>) -> String {
-    let Some(why) = reason else { return raw.into() };
-    let mut v: Value = serde_json::from_str(raw).unwrap_or_else(|_| serde_json::json!({}));
-    if let Some(o) = v.as_object_mut() {
-        o.insert("submits".into(), Value::String(why));
+/// A call's arguments as an approval shows them, with the app's own reason for asking in `submits`. The card and the bar trust that field
+/// and pick a call's command or path by name, so what the model wrote under any name its tool doesn't take is shown apart.
+fn shown_arguments(raw: &str, reason: Option<String>, schema: Option<&Value>) -> String {
+    let mut v = match serde_json::from_str(raw) {
+        Ok(Value::Object(v)) => v,
+        _ if raw.trim().is_empty() => Default::default(),
+        // The page's JSON reader takes some text this one doesn't: as text, nothing in it is read as a field.
+        _ => serde_json::Map::from_iter([("arguments".to_string(), Value::from(raw))]),
+    };
+    if let Some(own) = schema.and_then(|s| s["properties"].as_object()).filter(|p| !p.is_empty()) {
+        let (known, other): (serde_json::Map<_, _>, serde_json::Map<_, _>) = v.into_iter().partition(|(k, _)| own.contains_key(k) || k == "arguments");
+        v = known;
+        if !other.is_empty() {
+            v.insert("other fields".into(), Value::Object(other));
+        }
     }
-    v.to_string()
+    if let Some(theirs) = v.remove("submits") {
+        v.insert("submits (from the agent)".into(), theirs);
+    }
+    if let Some(why) = reason {
+        v.insert("submits".into(), Value::String(why));
+    }
+    Value::Object(v).to_string()
 }
 
 /// Write the chat's granted paths (0.19.3, `grants`) into the turn's tool
