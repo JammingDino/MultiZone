@@ -388,7 +388,7 @@ pub async fn public_asset(State(st): State<ApiState>, uri: Uri) -> Response {
 
 // ─── Rate limit on joining ──────────────────────────────────────────────────
 
-/// Joins a minute from one address, and from everyone, on the public listener.
+/// Joins a minute from one address, and from everyone.
 pub const JOINS_PER_ADDRESS: u32 = 6;
 pub const JOINS_PER_MINUTE: u32 = 30;
 
@@ -420,10 +420,11 @@ impl JoinLimiter {
 static JOINS: std::sync::LazyLock<Mutex<JoinLimiter>> = std::sync::LazyLock::new(Default::default);
 
 /// Who is joining: Funnel connects from this computer and names the caller in
-/// `X-Forwarded-For`; only it can reach the loopback listener from outside.
+/// `X-Forwarded-For`; only it can reach the loopback listener from outside. On the network that header is anyone's to write.
 fn caller(req: &Request) -> String {
     req.headers()
         .get("x-forwarded-for")
+        .filter(|_| req.extensions().get::<PublicListener>().is_some())
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map(|v| v.trim().to_string())
@@ -432,7 +433,7 @@ fn caller(req: &Request) -> String {
         .unwrap_or_default()
 }
 
-/// `POST /api/guest/join` on the public listener: at most
+/// `POST /api/guest/join`, on the network and the public listener: at most
 /// [`JOINS_PER_ADDRESS`] a minute from one address and [`JOINS_PER_MINUTE`] from all.
 pub async fn join_limit(req: Request, next: Next) -> Response {
     let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 60).unwrap_or(0);
@@ -493,6 +494,15 @@ mod tests {
             assert!(l.allow(&format!("10.0.0.{i}"), 1));
         }
         assert!(!l.allow("10.0.1.1", 1), "everyone together past the minute's limit");
+    }
+
+    #[test]
+    fn on_the_network_a_caller_is_its_address_whatever_it_says_of_itself() {
+        let mut req = Request::builder().header("x-forwarded-for", "9.9.9.9").body(axum::body::Body::empty()).unwrap();
+        req.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([10, 0, 0, 7], 1234))));
+        assert_eq!(caller(&req), "10.0.0.7");
+        req.extensions_mut().insert(PublicListener);
+        assert_eq!(caller(&req), "9.9.9.9", "Funnel names the caller");
     }
 
     #[test]

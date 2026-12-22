@@ -214,12 +214,12 @@ function LiveSharing() {
   return (
     <section data-search="funnel|public link|spending cap|daily limit|guest tools">
       <h3 className="mb-1 text-sm font-medium">Live sharing</h3>
-      <p className="text-xs text-[var(--color-text-muted)]">Guests join a chat live from its link. You pay for their messages, up to a daily limit each.</p>
+      <p className="text-xs text-[var(--color-text-muted)]">Guests join a chat live from its link. You pay for their messages, up to one daily limit for all guests of a share together.</p>
       <More className="mb-2 mt-1">Share from a chat's header. Guests on your network or Tailscale can join; a public link is off by default.</More>
       <label className="flex items-center gap-2 text-xs">
-        Daily limit per guest, $
+        Daily limit for a share's guests, $
         <input value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && save()} inputMode="decimal"
-          aria-label="Daily limit per guest in dollars" className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs" />
+          aria-label="Daily limit for a share's guests, in dollars" className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs" />
       </label>
       <div className="mt-3 text-xs font-medium">Tools for guests</div>
       <p className="mb-1 text-xs text-[var(--color-text-muted)]">A shared chat gets only these: never files, commands, the browser, MCP, memories or settings.</p>
