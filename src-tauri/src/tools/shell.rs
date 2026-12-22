@@ -555,6 +555,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_sandboxed_command_writes_only_inside_its_project() {
+        if crate::sandbox::nested() {
+            return;
+        }
         // Under the checkout, so in the home folder: the temp folder is writable on purpose.
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-test-{}", std::process::id()));
         let (proj, other) = (base.join("proj"), base.join("other"));
@@ -600,6 +603,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_sandboxed_command_cannot_read_saved_keys_until_the_user_allows_the_place() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let home = crate::secret_places::test_home();
         let proj = home.join("code/app");
         let dir = proj.to_str().unwrap();

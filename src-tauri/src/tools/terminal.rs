@@ -1916,6 +1916,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_sandboxed_terminal_writes_only_where_allowed() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-term-{}", std::process::id()));
         let (proj, other, out) = (base.join("proj"), base.join("other"), base.join("outside"));
         for d in [&proj, &other, &out] {

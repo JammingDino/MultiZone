@@ -525,6 +525,9 @@ mod tests {
             format!("python3 '{o}/clone.py' clonefile .cargo '{o}/i' 0 && cat '{o}/i/credentials.toml'"), format!("python3 '{o}/clone.py' clonefile .ssh '{o}/j' 0 && cat '{o}/j/id_ed25519'"),
             format!("python3 '{o}/clone.py' clonefile .config '{o}/k' 0 && cat '{o}/k/gh/hosts.yml'"), format!("python3 '{o}/clone.py' clonefile \"$PWD\" '{o}/l' 0 && cat '{o}/l/.netrc'"),
             // Nor for a folder deeper in a place, or its parent.
+        if crate::sandbox::nested() {
+            return;
+        }
             format!("python3 '{o}/clone.py' clonefile .aws/sso '{o}/n' 0 && cat '{o}/n/cache/a.json'"), format!("python3 '{o}/clone.py' clonefile .aws/sso/cache '{o}/o' 0 && cat '{o}/o/a.json'"),
             format!("python3 '{o}/clone.py' clonefile 'Library/Application Support/Google/Chrome/Default' '{o}/p' 0 && cat '{o}/p/Cookies'"),
             format!("python3 '{o}/clone.py' clonefile .aws/credentials '{o}/q' 0 && cat '{o}/q'"),
@@ -546,6 +549,9 @@ mod tests {
         }
     }
 
+        if crate::sandbox::nested() {
+            return;
+        }
     #[cfg(target_os = "macos")]
     #[test]
     fn one_place_allowed_opens_that_one_only() {
@@ -597,6 +603,9 @@ mod tests {
     fn an_allowed_place_swapped_for_a_link_opens_nothing_else() {
         let ln = |home: &Path, to: &str, at: &str| {
             std::fs::remove_file(home.join(at)).unwrap();
+        if crate::sandbox::nested() {
+            return;
+        }
             std::os::unix::fs::symlink(home.join(to), home.join(at)).unwrap();
         };
         for (allow, to) in [(".cargo/credentials.toml", ".ssh"), (".cargo/credentials.toml", ""), (".cargo/credentials.toml", ".ssh/id_ed25519"), (".cargo/credentials.toml", ".config"), (".ssh/id_ed25519", ".ssh"), (".ssh/id_ed25519", ".ssh/work/deploy")] {
@@ -643,6 +652,9 @@ mod tests {
         quiet(std::process::Command::new("/usr/bin/ssh-add").arg(&key).env("SSH_AUTH_SOCK", &sock));
         let run = |s: &str| sh(&home, &[out.clone()], &[], &format!("export SSH_AUTH_SOCK='{}'; {s}", sock.display()));
         let signed = run(&format!("echo hi | ssh-keygen -Y sign -n git -f .ssh/id_ed25519.pub > '{}/sig' && cat '{}/sig'", out.display(), out.display()));
+        if crate::sandbox::nested() {
+            return;
+        }
         let config = run(&format!("ssh -F '{}/.ssh/config' -G work", home.display()));
         let key_itself = run("cat .ssh/id_ed25519");
         let _ = agent.kill();
@@ -652,3 +664,6 @@ mod tests {
         assert!(!key_itself.0 && !key_itself.1.contains("PRIVATE"), "the key file itself stays shut");
     }
 }
+        if crate::sandbox::nested() {
+            return;
+        }

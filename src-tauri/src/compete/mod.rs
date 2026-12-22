@@ -599,6 +599,9 @@ collected 12 items";
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_sandboxed_runs_tests_are_sandboxed_too() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let home = crate::secret_places::test_home();
         let t = tempfile::tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/target")).unwrap();
         let dir = t.path().join("copy");

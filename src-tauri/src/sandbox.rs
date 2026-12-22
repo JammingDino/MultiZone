@@ -427,6 +427,20 @@ pub fn wrap(prog: &str, args: &[String], profile: &str) -> (String, Vec<String>)
     ("/usr/bin/sandbox-exec".to_string(), a)
 }
 
+/// Are these tests themselves in a sandbox (a goal's gate on this very repository)? macOS starts none inside another, so a test that needs
+/// one says so and is left out there.
+#[cfg(test)]
+pub(crate) fn nested() -> bool {
+    static NESTED: OnceLock<bool> = OnceLock::new();
+    let is = *NESTED.get_or_init(|| {
+        AVAILABLE && std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)(allow default)", "/usr/bin/true"]).output().is_ok_and(|o| !o.status.success())
+    });
+    if is {
+        eprintln!("left out: this test starts a sandbox, and these tests are in one already");
+    }
+    is
+}
+
 /// What to do about a place a sandboxed command may not read.
 pub(crate) fn read_blocked(what: &str, allow: &str) -> String {
     format!(

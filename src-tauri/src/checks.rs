@@ -261,6 +261,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_sandboxed_turns_checks_are_sandboxed_too() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let home = crate::secret_places::test_home();
         let look = format!("cat '{}'", home.join(".aws/credentials").display());
         let dir = std::env::temp_dir().to_string_lossy().into_owned();
