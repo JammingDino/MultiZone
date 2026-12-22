@@ -242,6 +242,7 @@ export function AutomationsTab() {
                   type="button"
                   role="radio"
                   aria-checked={draft.kind === k.id}
+                  autoFocus={!draft.id && draft.kind === k.id}
                   tabIndex={rovingTab(draft.kind === k.id, i, true)}
                   title={k.label}
                   disabled={!!draft.id && draft.kind !== k.id}
@@ -492,7 +493,7 @@ export function AutomationsTab() {
                       </div>
                     )}
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt}</div>
-                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger)]">{t.lastError}</div>}
+                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
                   <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
@@ -511,12 +512,12 @@ export function AutomationsTab() {
                     {history.runs.map((r) => (
                       <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                         <div className="flex items-start gap-2">
-                          <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
+                          <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger-ink)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
                           <span className="min-w-0 flex-1">
                             <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
                             {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
                             {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
-                            {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger)]"}`}>{r.error}</span>}
+                            {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
                           </span>
                           {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>chat</button>}
                         </div>
@@ -524,7 +525,7 @@ export function AutomationsTab() {
                           {r.steps.map((st, i) => (
                             <li key={i} className="flex items-start gap-2" data-step-status={st.status}>
                               <span className="shrink-0 text-[var(--color-text-muted)]">step {i + 1}</span>
-                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status.replace("_", " ")}</span>
+                              <span className={`shrink-0 ${st.status === "failed" ? "text-[var(--color-danger-ink)]" : st.status === "skipped" || st.status === "cut_off" ? "text-amber-500" : ""}`}>{st.status.replace("_", " ")}</span>
                               <span className="min-w-0 flex-1 text-[var(--color-text-muted)]">
                                 {st.carried ? <span className="block">carried on after MultiZone closed{st.carried > 1 ? ` (${st.carried} times)` : ""}</span> : null}
                                 {st.status === "cut_off" && <span className="block">waiting for you, above</span>}
@@ -693,7 +694,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
             }}>
             {status?.signingIn ? "Waiting for the browser…" : status?.needsReconnect ? "Reconnect Google" : "Connect Google"}
           </button>
-          {status?.error && <span className="text-xs text-[var(--color-danger)]">{status.error}</span>}
+          {status?.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
         </div>
       )}
     </section>

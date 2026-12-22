@@ -134,3 +134,14 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
  */
 export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
   e.key === "Enter" && (e.isComposing === true || e.keyCode === 229);
+
+/** After stopping or answering, the button that was pressed is gone and focus falls to the page.
+ * For someone moving with Tab (main.tsx sets data-keys), put it back in that chat's composer. */
+export function backToComposer(chatId: string) {
+  if (typeof document === "undefined" || document.documentElement.dataset.keys === undefined) return;
+  setTimeout(() => {
+    if (document.activeElement !== document.body) return;
+    const all = [...document.querySelectorAll<HTMLElement>(`[data-composer="${CSS.escape(chatId)}"]`)];
+    all.find((el) => el.getClientRects().length)?.focus();
+  }, 100);
+}

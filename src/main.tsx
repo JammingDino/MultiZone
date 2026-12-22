@@ -11,6 +11,10 @@ import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
 import { needsPairing } from "./lib/remote/transport";
 import { primeAppData } from "./lib/useAppData";
 
+// Someone moving with Tab gets a ring on fields (styles.css); a click takes it away again.
+addEventListener("keydown", (e) => { if (e.key === "Tab") document.documentElement.dataset.keys = ""; }, true);
+addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; }, true);
+
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
 
