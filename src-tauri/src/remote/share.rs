@@ -630,12 +630,22 @@ pub async fn turn_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
     over_cap(spent, share.daily_cap_micros).then(|| cap_message(share.daily_cap_micros))
 }
 
+/// What the host says into a guest's running answer steers it, and the question stays the guest's: noted, so that
+/// [`asked_again`] looks past it.
+pub async fn note_steer(db: &SqlitePool, chat_id: &str, message_id: &str) {
+    if is_guest_turn(chat_id) {
+        crate::events::record(db, chat_id, None, None, "guest_steer", "You added to a guest's question", Some(json!({ "message": message_id }))).await;
+    }
+}
+
 /// The guest whose question the shared chat ends on, removed since or not: to answer it again is their turn, on the host's
 /// key and out of the share's limit, so refused with the same words once that is spent.
 pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<GuestRef>> {
     let Some(share) = active(db, chat_id).await? else { return Ok(None) };
     let last: Option<(Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT author_id, author, author_icon FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+        sqlx::query_as("SELECT author_id, author, author_icon FROM messages WHERE chat_id = ?1 AND role = 'user'
+               AND id NOT IN (SELECT json_extract(detail, '$.message') FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer')
+             ORDER BY created_at DESC, rowid DESC LIMIT 1")
             .bind(chat_id)
             .fetch_optional(db)
             .await?;
@@ -2053,6 +2063,27 @@ mod tests {
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"modelPrices\":{\"set\":{\"input\":10,\"output\":100}}}')").execute(&db).await.unwrap();
         record_request(&db, "c-cut", "p", "set", &cut, None).await;
         assert_eq!(spent().await, 300_000 + 10_000 + 100_000);
+    }
+
+    #[tokio::test]
+    async fn what_the_host_adds_to_a_guests_answer_leaves_the_question_the_guests() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-steer', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-steer", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let said = |id: &'static str, at: i64, guest: Option<String>| {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES (?1, 'c-steer', 'user', '[]', ?2, ?3, ?4)")
+                .bind(id).bind(guest.as_ref().map(|_| "Ana")).bind(guest).bind(at).execute(&db)
+        };
+        said("m1", 1, Some(g.id.clone())).await.unwrap();
+        let turn = GuestTurn::enter("c-steer", asked_again(&db, "c-steer").await.unwrap().as_ref());
+        said("m2", 2, None).await.unwrap();
+        note_steer(&db, "c-steer", "m2").await;
+        drop(turn);
+        assert_eq!(asked_again(&db, "c-steer").await.unwrap().unwrap().id, g.id, "answered again, it is still Ana's question");
+        said("m3", 3, None).await.unwrap();
+        note_steer(&db, "c-steer", "m3").await; // into a turn of the host's own
+        assert!(asked_again(&db, "c-steer").await.unwrap().is_none());
     }
 
     #[tokio::test]

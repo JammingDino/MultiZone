@@ -2869,6 +2869,7 @@ async fn deliver_steers(
         .bind(&msg_id)
         .fetch_one(&ctx.db)
         .await?;
+        crate::remote::share::note_steer(&ctx.db, chat_id, &msg_id).await;
         sink.emit(chat_id, StreamPayload::SteerDelivered { id: p.id.clone(), message: &msg });
         // The model got it as the note below, not as this message, so a CLI
         // run's next turn must not count it as a turn it never saw.
