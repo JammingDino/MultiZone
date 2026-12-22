@@ -60,6 +60,8 @@ const wall = () => performance.timeOrigin + performance.now();
 const children = new Set();
 process.on("exit", () => children.forEach((c) => { try { c.kill("SIGTERM"); } catch { /* gone */ } }));
 
+/** AppKit looks for windows to reopen in a folder macOS guards: started from a background shell, the app waits 5 s to be refused. */
+const NO_REOPEN = ["-ApplePersistenceIgnoreState", "YES"];
 /** Start the app; resolves the lines it reports as they come through `on`. */
 function launch(cfg, on = () => {}) {
   const env = { ...process.env, MULTIZONE_PROFILE: PROFILE, BROWSER: CATCH, MULTIZONE_SECRETS: "db", MULTIZONE_TAILSCALE: fake };
@@ -69,7 +71,7 @@ function launch(cfg, on = () => {}) {
     env.MULTIZONE_PERF_SCRIPT = f;
   }
   const t0 = wall();
-  const p = spawn(BIN, [], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawn(BIN, NO_REOPEN, { env, stdio: ["ignore", "pipe", "pipe"] });
   children.add(p);
   const exited = new Promise((r) => p.on("exit", (code) => { children.delete(p); r(code); }));
   let err = ""; p.stderr.on("data", (d) => (err = (err + d).slice(-2000)));

@@ -29,7 +29,7 @@ const ENV = { ...process.env, MULTIZONE_PROFILE: PROF, BROWSER: "/usr/bin/true",
 
 // ── The profile: made by the app once, then filled ──
 if (!existsSync(DB)) {
-  const p = spawn(BIN, [], { env: ENV, stdio: "ignore" });
+  const p = spawn(BIN, ["-ApplePersistenceIgnoreState", "YES"], { env: ENV, stdio: "ignore" });
   for (let i = 0; i < 200; i++) { await sleep(300); try { if (existsSync(DB) && sql("select count(*) from settings") !== "") break; } catch { /* not yet */ } }
   await sleep(3000); p.kill(); await sleep(1000);
 }
@@ -65,7 +65,7 @@ const api = async (path, method = "GET", body) => {
 };
 const mock = spawn("node", [join(import.meta.dirname, "../mock-provider.mjs"), "--port", String(MOCK)], { stdio: "ignore" });
 const before = new Set(webkit());
-const app = spawn(BIN, [], { env: ENV, stdio: "ignore" });
+const app = spawn(BIN, ["-ApplePersistenceIgnoreState", "YES"], { env: ENV, stdio: "ignore" });
 process.on("exit", () => { app.kill(); mock.kill(); });
 for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => process.exit(1));
 for (let i = 0; i < 300; i++) { await sleep(100); if (await api("/zones").then(() => true, () => false)) break; }

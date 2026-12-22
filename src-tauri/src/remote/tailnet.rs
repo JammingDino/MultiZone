@@ -319,18 +319,37 @@ pub fn off_on_exit() {
 }
 
 /// At start: a serve config the app left when it died goes, before anything
-/// can turn it on again (synchronous for that reason; only after a crash).
+/// can turn it on again. Off the start's own path: Tailscale can take seconds
+/// to answer, above all just after the computer has started.
 pub fn clean_up_after_crash(app_data_dir: &Path) {
     let m = app_data_dir.join(MARKER);
     let _ = MARKER_PATH.set(m);
     if let Some(t) = ours() {
-        off_blocking(&t);
+        before_any_sync(move || off_blocking(&t));
     }
+}
+
+/// Run `work` on its own thread; a [`sync`] called meanwhile waits for it.
+fn before_any_sync(work: impl FnOnce() + Send + 'static) {
+    let one = SYNC.try_lock();
+    std::thread::spawn(move || {
+        work();
+        drop(one);
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_crash_clean_up_holds_up_a_sync_and_not_the_start() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        before_any_sync(move || wait.recv().unwrap());
+        assert!(SYNC.try_lock().is_err(), "a sync waits while the old address is taken down");
+        go.send(()).unwrap();
+        let _one = tokio::time::timeout(std::time::Duration::from_secs(5), SYNC.lock()).await.expect("and goes on after it");
+    }
 
     #[test]
     fn serve_and_unserve_are_tailnet_only_on_443() {
