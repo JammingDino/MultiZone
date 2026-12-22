@@ -100,6 +100,9 @@ impl Guard {
         if self.open(&to) {
             return None;
         }
+        if crate::own_data::nameless(path) {
+            return self.places.first().map(|p| p.name.as_path());
+        }
         // `/System/Volumes/Data/…` and the like are other names for the same folder.
         let above: Vec<(Id, &Path)> = to.ancestors().filter_map(|a| Some((id(a)?, a))).collect();
         let plain = !path.components().any(|c| c == Component::ParentDir);
@@ -459,8 +462,10 @@ mod tests {
         #[cfg(target_os = "macos")]
         {
             use std::os::unix::fs::MetadataExt;
-            let m = std::fs::metadata(home.join(".netrc")).unwrap();
-            other.extend([".AWS/Credentials".into(), format!("/System/Volumes/Data{}", home.join(".aws/credentials").display()), format!("/.vol/{}/{}", m.dev(), m.ino())]);
+            let by_inode = |f: &str| { let m = std::fs::metadata(home.join(f)).unwrap(); format!("/.vol/{}/{}", m.dev(), m.ino()) };
+            other.extend([".AWS/Credentials".into(), format!("/System/Volumes/Data{}", home.join(".aws/credentials").display()), by_inode(".netrc")]);
+            other.extend([by_inode(".aws/credentials"), by_inode(".aws/sso/cache/a.json"), format!("{}/credentials", by_inode(".aws")), format!("{}/new", by_inode(".aws"))]);
+            assert!(Guard::at(home.clone(), &Value::Null).holding(Path::new(&by_inode(".zshrc")), true).is_none());
         }
         let g = Guard::at(home.clone(), &Value::Null);
         let twin = g.wants(&dir.join("hard.txt"), false).unwrap();
@@ -531,6 +536,13 @@ mod tests {
         let app = |p: String| async move { needs("app_read", &json!({ "path": p }), &json!({}), None, &db().await).await };
         assert_eq!(key(&app("/api/fs/file?path=~/.aws/credentials".into()).await), "~/.aws");
         assert!(app("/api/fs/list?path=~/.ssh".into()).await.is_empty() && app("/api/fs/file?path=~/.zshrc".into()).await.is_empty() && app("/api/routes".into()).await.is_empty());
+        #[cfg(target_os = "macos")]
+        {
+            // By inode, as a route that copies files for a project would open it.
+            use std::os::unix::fs::MetadataExt;
+            let m = std::fs::metadata(home.join(".aws/credentials")).unwrap();
+            assert_eq!(key(&run(post("/api/projects/p/sources", json!({ "paths": [format!("/.vol/{}/{}", m.dev(), m.ino())] })), json!({})).await), "~/.aws");
+        }
 
         // An ordinary folder: a project as before, a chat's or a sandbox's folder on a card, and nothing new with nobody there.
         let other = concat!(env!("CARGO_MANIFEST_DIR"), "/target").to_string();

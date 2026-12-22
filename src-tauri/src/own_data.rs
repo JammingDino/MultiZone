@@ -163,8 +163,9 @@ pub fn in_folder(path: &Path) -> bool {
 pub fn real(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     path.ancestors()
-        .find_map(|a| Some((a.canonicalize().ok()?, path.strip_prefix(a).ok()?)))
+        .find_map(|a| Some((real_now(a)?, path.strip_prefix(a).ok()?)))
         .map_or_else(|| path.clone(), |(mut a, rest)| {
+            || nameless(path)
             // Nothing below `a` exists yet, so a `..` there is taken back by name: `new/../x` is `x` once `new` is made.
             for c in rest.components() {
                 match c {
@@ -194,6 +195,29 @@ pub fn refuse_tree(path: &Path) -> Option<String> {
     let h = held();
     (h.has(path) || h.within(path)).then(|| why(&path.to_string_lossy()))
 }
+/// Where a path that exists really is. macOS opens `/.vol/<device>/<inode>` though `realpath` says nothing is there: the open file knows its path.
+fn real_now(path: &Path) -> Option<PathBuf> {
+    let to = path.canonicalize().ok();
+    #[cfg(target_os = "macos")]
+    let to = to.or_else(|| {
+        use std::os::{fd::AsRawFd, unix::ffi::OsStringExt, unix::fs::OpenOptionsExt};
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+        let mut name = vec![0u8; libc::PATH_MAX as usize];
+        // SAFETY: F_GETPATH writes at most PATH_MAX bytes, a NUL among them, and `name` has that many.
+        if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETPATH, name.as_mut_ptr()) } == -1 {
+            return None;
+        }
+        name.truncate(name.iter().position(|b| *b == 0)?);
+        Some(std::ffi::OsString::from_vec(name).into())
+    });
+    to
+}
+
+/// Something is there, and nothing says what it really is: kept shut. (Windows can't name what is on some virtual drives, so not there.)
+pub(crate) fn nameless(path: &Path) -> bool {
+    cfg!(unix) && path.canonicalize().is_err() && path.exists() && real_now(path).is_none()
+}
+
 
 /// Why a sandboxed command may not run now. The sandbox's rules go by name, so a held file with a second name (a hard
 /// link made outside the app) is readable by that name, and by `/.vol/<dev>/<inode>` once the system last opened it by that
@@ -446,6 +470,11 @@ mod tests {
         for s in [
             "cat MULTIZONE.DB", "cat plans/../multizone.db", "cp -c multizone.db \"$OUT/a\" && cat \"$OUT/a\"", "ln multizone.db \"$OUT/b\" && cat \"$OUT/b\"",
             "ln -s \"$PWD/multizone.db\" \"$OUT/c\"; cat \"$OUT/c\"", "mv multizone.db \"$OUT/d\" && cat \"$OUT/d\"", "echo x >> multizone.db", "rm multizone.db",
+                let by_inode = |f: &str, rest: &str| { let m = std::fs::metadata(d.join(f)).unwrap(); PathBuf::from(format!("/.vol/{}/{}{rest}", m.dev(), m.ino())) };
+                for p in [by_inode("browser-profiles/run-1/Cookies", ""), by_inode("browser-profiles", "/run-1/Cookies"), by_inode("profiles/w1", "/multizone.db-shm")] {
+                    assert!(refuse(&p).is_some(), "{} in a held folder, by inode", p.display());
+                }
+                assert!(refuse(&by_inode("plans/p.md", "")).is_none());
             "cd .. && mv com.multizone.desktop moved && cat moved/multizone.db", "cd .. && mv MultiZone m2 && cat m2/settings-backup.json", "mv profiles p2 && cat p2/w1/multizone.db",
             "mv profiles/w1 w1 && cat w1/multizone.db", "cat /.vol/$(stat -f %d/%i multizone.db)", "cat \"/System/Volumes/Data$PWD/multizone.db\"", "cat browser-profiles/*/Cookies", "mv browser-profiles bp && cat bp/*/Cookies",
             // One call that copies a whole folder never asks about the files in it (T157).
