@@ -250,6 +250,7 @@ fn words(key: &str) -> String {
         "runName" => "Name of its first step".into(),
         "paperColor" => "Paper colour".into(),
         _ => key.chars().enumerate().flat_map(|(i, c)| match c {
+            '_' => vec![' '],
             c if i == 0 => c.to_uppercase().collect::<Vec<_>>(),
             c if c.is_uppercase() => std::iter::once(' ').chain(c.to_lowercase()).collect(),
             c => vec![c],
@@ -631,6 +632,10 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
                 item = with_ids_here(&item, &rec.map());
                 let r = packs::zone_rules(&item, &settings, held.get(&d.pack_id));
                 (item["approvals"], item["toolConfig"]) = (json!(r.approvals), json!(r.tool_config));
+                // What a zone gets when its pack doesn't say (`upsert_zone_in`).
+                for (k, v) in [("thinkingEnabled", json!(true)), ("thinkingEffort", json!("medium"))] {
+                    if item[k].is_null() { item[k] = v; }
+                }
                 rules = Some(r);
             }
             let item = &item;
@@ -1390,7 +1395,7 @@ mod tests {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         for z in ["mine", "pz-here", "pz2-here"] {
-            sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES (?1, ?1, 'm', 0, 0)").bind(z).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO zones (id, name, model, thinking_enabled, created_at, updated_at) VALUES (?1, ?1, 'm', 1, 0, 0)").bind(z).execute(&db).await.unwrap();
         }
         db
     }
@@ -1614,12 +1619,12 @@ mod tests {
         sqlx::query("UPDATE zones SET system_prompt = 'Mine.' WHERE id = 'pz-here'").execute(&db).await.unwrap();
         let mut v2 = v1.clone();
         v2["zones"][0]["systemPrompt"] = json!("Theirs.\u{202E}");
-        v2["zones"][0]["toolConfig"] = json!(r#"{"shell_sandbox":"off"}"#);
+        v2["zones"][0]["toolConfig"] = json!(r#"{"read_only":true}"#);
         let zone = |d: Vec<ItemDiff>| d.into_iter().find(|d| d.kind == "zone").unwrap();
         let d = zone(compare(&db, &rec, &v2).await.unwrap());
         assert!(d.edited && !d.on);
         assert!(d.lines.iter().any(|l| l.contains("Mine.") && l.contains("Theirs.")), "from what is here: {:?}", d.lines);
-        assert!(d.lines.iter().any(|l| l.starts_with("Tool settings: ") && l.contains("off")), "{:?}", d.lines);
+        assert!(d.lines.iter().any(|l| l == "Tool settings: Read only changed: none → yes"), "{:?}", d.lines);
         sqlx::query("UPDATE triggers SET enabled = 1 WHERE id = ?1").bind(&a).execute(&db).await.unwrap();
         let d = zone(compare(&db, &rec, &v2).await.unwrap());
         assert!(d.on && d.lines.iter().any(|l| l.contains("running in this zone: “Morning”")), "{:?}", d.lines);
@@ -1649,7 +1654,7 @@ mod tests {
         let said = take(zone(json!({"shell_sandbox": "off"}), json!({"categories": {"shell": true}, "shellAllow": ["rm"], "planEntry": "auto"}))).await;
         assert_eq!(rules().await, (as_brought.clone(), json!("always")));
         for want in ["Left out", "run commands without asking", "run `rm` without asking", "start planning by itself", "outside the shell sandbox"] { assert!(said.contains(want), "{want} in {said}"); }
-        assert!(!said.contains("changed: ") && !said.contains("you set in this zone"), "{said}");
+        assert!(!said.contains("changed: ") && said.lines().count() == 1 && !said.contains("you set in this zone"), "{said}");
 
         // Stricter: it comes, and is said.
         let strict = zone(json!({"shell_sandbox": "always"}), json!({"categories": {"shell": false, "web": false, "edit": false}, "shellDeny": ["rm"], "planEntry": "manual"}));
