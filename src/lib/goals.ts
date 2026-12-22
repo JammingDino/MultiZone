@@ -53,6 +53,24 @@ export function capWarning(e: GoalEstimate | null | undefined, cap: number | nul
   return `Likely ${usdSpan(e.lowUsd, e.highUsd)}; your cap is $${num(cap)}. It stops at the cap.`;
 }
 
+type Kept = { kind?: string; folderCopy?: boolean };
+
+/** What Cancel does with the work, for the confirm. */
+export const cancelDetail = (g: Kept) =>
+  g.folderCopy ? "Workers stop. Their copy of your folder is kept, so you can still review and apply its changes."
+  : g.kind === "general" ? "Workers stop. The files they made are kept."
+  : "Workers stop. Work they hadn't committed is committed on their branches, and the branches are kept.";
+
+/** What the Delete confirm says goes. `files`: how many changed (a copy, never applied) or sit in scratch folders; null when that can't be read. */
+export function deleteDetail(g: Kept, files: number | null): string {
+  if (g.kind !== "general") return "Branches and chats stay. The goal's record goes.";
+  const many = files === 1 ? "file" : "files";
+  const goes = files === 0 ? ""
+    : g.folderCopy ? (files === null ? " Changes in its copy that you haven't applied go too." : ` It also deletes ${files} changed ${many} that ${files === 1 ? "was" : "were"} never applied.`)
+    : files === null ? " Files in its scratch folders go too." : ` It also deletes ${files} ${many} in its scratch folders.`;
+  return `Chats stay. The goal's record goes.${goes}`;
+}
+
 export type GoalCard = {
   id: string; goalId: string; itemId: string | null; kind: "item" | "question" | "checkin" | "note";
   title: string; body: string; question: string | null; rating: number | null; ticked: boolean; comment: string | null;

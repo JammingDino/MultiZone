@@ -942,6 +942,52 @@ async fn remove_worktree(folder: &Path, dir: &Path) {
     let _ = git(folder, &["worktree", "prune"]).await;
 }
 
+/// Commit on `branch` what a worker left uncommitted in `dir` (no hooks, ignored files left out). True when removing the
+/// worktree now loses nothing; false when the commit failed, the work isn't on a branch, or it holds a repository of its own.
+async fn commit_left(dir: &Path, branch: &str, message: &str) -> bool {
+    if !dir.join(".git").exists() {
+        return !dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none());
+    }
+    let Ok(head) = git(dir, &["symbolic-ref", "-q", "HEAD"]).await else { return false }; // detached: a commit would go with the worktree
+    let status = ["status", "--porcelain", "--untracked-files=normal"]; // said, or a user's config can hide the new files
+    let clean = |s: AppResult<String>| s.is_ok_and(|s| s.trim().is_empty());
+    if !clean(git(dir, &status).await) {
+        if head.trim() != format!("refs/heads/{branch}") || git(dir, &["add", "-A"]).await.is_err() || git_id(dir, &["commit", "-q", "-m", message]).await.is_err() {
+            return false;
+        }
+        if !clean(git(dir, &status).await) {
+            return false;
+        }
+    }
+    // A repository made inside is committed as a pointer only: its files are nowhere else.
+    git(dir, &["ls-files", "-s", "-z"]).await.is_ok_and(|l| !l.split('\0').any(|e| e.starts_with("160000 ") && e.split_once('\t').is_some_and(|(_, p)| dir.join(p).join(".git").exists())))
+}
+
+/// An item's worktree goes once its work is on its branch; else it stays where it is.
+async fn retire_worktree(folder: &Path, dir: &Path, branch: &str, message: &str) -> bool {
+    let safe = commit_left(dir, branch, message).await;
+    if safe {
+        remove_worktree(folder, dir).await;
+    }
+    safe
+}
+
+/// Every file under a goal's folder, relative to it (links are not followed).
+fn files_in(root: &Path) -> Vec<String> {
+    let (mut out, mut dirs) = (vec![], vec![root.to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                dirs.push(e.path());
+            } else if let Ok(rel) = e.path().strip_prefix(root) {
+                out.push(rel.to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// A deleted goal's folder goes only when nothing is left in it: `remove_dir` refuses one that holds anything.
 fn drop_if_empty(root: &Path) {
     let _ = std::fs::remove_dir(root);
@@ -1463,6 +1509,10 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
         let state = app.state::<AppState>();
         let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
         let began = std::time::Instant::now();
+        // Cancelled between the asking and now: nothing was running to stop.
+        if get(&state.db, &goal_id).await.is_ok_and(|g| g.status == "cancelled") {
+            return;
+        }
         begin_turn(&state.db, &item_id).await;
         let turn = match text {
             Some(text) => crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await,
@@ -1495,10 +1545,8 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     };
     let dir = PathBuf::from(dir);
     // Work the worker left uncommitted is still its work.
-    if git(&dir, &["status", "--porcelain"]).await.is_ok_and(|s| !s.trim().is_empty()) {
-        let _ = git(&dir, &["add", "-A"]).await;
-        let _ = git_id(&dir, &["commit", "-q", "-m", &format!("goal: {} (left uncommitted by the worker)", it.title)]).await;
-    }
+    let leftovers = format!("goal: {} (left uncommitted by the worker)", it.title);
+    commit_left(&dir, &branch, &leftovers).await;
     let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
     let gdir = goal_dir(app, &goal).await?;
     // The tests are code the workers wrote: sandboxed as the goal's turns are.
@@ -1517,8 +1565,8 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
                 .await?;
             snapshot(&db, &it.id).await;
             let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), if stat.is_empty() { "no file changes" } else { &stat }, goal.goal_branch);
+            let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
             add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
-            remove_worktree(Path::new(&goal.folder), &dir).await;
             changed(app, goal_id, None);
             return Ok(());
         }
@@ -1555,8 +1603,8 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
         .await?;
     snapshot(&db, &it.id).await;
     let body = format!("{back}\n\nIts branch {branch} is kept. The worker said:\n{}", reply.trim());
+    let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
     add_card(&db, goal_id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &body, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
-    remove_worktree(Path::new(&goal.folder), &dir).await;
     announce(app, &db, &goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
     Ok(())
 }
@@ -1750,9 +1798,15 @@ async fn load_copy(app: &AppHandle, goal: &Goal) -> AppResult<crate::compete::Co
     Ok(serde_json::from_str(&raw)?)
 }
 
-/// What the workers changed in the copy, against the folder as it was copied: files, lines and the patch.
+/// What the workers changed in the copy, against the folder as it was copied: files, lines and the patch. A general goal
+/// without a folder: the files in its scratch folders.
 pub async fn changes(app: &AppHandle, id: &str) -> AppResult<Value> {
     let goal = get(&app.state::<AppState>().db, id).await?;
+    if goal.general() && !goal.has_copy() {
+        // Scratch folders: what deleting the goal would take.
+        let root = goal_root(app, id)?;
+        return Ok(json!({ "folder": root, "files": files_in(&root), "added": 0, "removed": 0, "patch": "", "scratch": true }));
+    }
     let patch = crate::compete::diff(&load_copy(app, &goal).await?).await?;
     let stat = crate::compete::diff_stat(&patch);
     Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000) }))
@@ -1897,6 +1951,55 @@ pub async fn resume(app: &AppHandle, id: &str, cap_usd: Option<f64>) -> AppResul
     get(&db, id).await
 }
 
+/// What a cancel does to the goal's files. A general goal keeps them all (its copy and scratch folders are the only place
+/// the work is). A code goal's `items` (work folder, branch) are committed and removed. Gives the folders left because their
+/// work couldn't be saved.
+async fn cancel_files(general: bool, folder: &Path, root: &Path, items: &[(PathBuf, String)]) -> Vec<PathBuf> {
+    let mut left = vec![];
+    if general {
+        return left;
+    }
+    for (d, branch) in items {
+        if !retire_worktree(folder, d, branch, "goal: work cut off when the goal was cancelled").await {
+            left.push(d.clone());
+        }
+    }
+    // The goal worktree is the engine's, as `merge_item` has it.
+    remove_worktree(folder, &root.join("goal")).await;
+    drop_if_empty(root);
+    left
+}
+
+/// What deleting a cancelled or finished goal does to its files: a general goal's copy or scratch folders go.
+async fn delete_files(general: bool, has_copy: bool, folder: &Path, root: &Path) {
+    if has_copy {
+        remove_worktree(folder, &root.join("goal")).await;
+    }
+    if general {
+        let _ = std::fs::remove_dir_all(root);
+    }
+    drop_if_empty(root);
+}
+
+/// Stop these chats' turns and wait for them to end. The ones still running after the limit are given back: their files
+/// are not to be touched.
+async fn stop_turns(app: &AppHandle, chats: &[String]) -> HashSet<String> {
+    let state = app.state::<AppState>();
+    for c in chats {
+        crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, c).await;
+    }
+    for _ in 0..150 {
+        let map = state.active_streams.read().await;
+        if !chats.iter().any(|c| map.contains_key(c)) {
+            return HashSet::new();
+        }
+        drop(map);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let map = state.active_streams.read().await;
+    chats.iter().filter(|c| map.contains_key(*c)).cloned().collect()
+}
+
 pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
@@ -1904,53 +2007,69 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     if matches!(goal.status.as_str(), "cancelled" | "done") {
         return Ok(goal);
     }
-    set_status(&db, id, "cancelled", Some("Cancelled. Its branches are kept.")).await?;
+    let kept = if goal.has_copy() { "its copy is" } else if goal.general() { "its files are" } else { "its branches are" };
+    set_status(&db, id, "cancelled", Some(&format!("Cancelled: {kept} kept."))).await?;
     if let Some(sid) = &goal.schedule_id {
         let _ = crate::schedule::delete(&db, sid).await;
         let _ = app.emit("schedules-changed", json!({ "id": sid }));
     }
-    let ctx = EngineCtx::from_state(&state);
+    changed(app, id, None);
+    // Stopped first, then waited for: nothing may still be writing when the files are touched. A merge under way ends first.
+    let working = |all: &[GoalItem]| all.iter().filter(|i| i.status == "working").filter_map(|i| i.chat_id.clone()).collect::<Vec<_>>();
     let mut chats: Vec<String> = goal.lead_chat_id.iter().cloned().collect();
-    let folder = PathBuf::from(&goal.folder);
-    for it in items(&db, id).await? {
+    chats.extend(working(&items(&db, id).await?));
+    stop_turns(app, &chats).await;
+    let lock = lock_for(id);
+    let _guard = lock.lock().await;
+    let all = items(&db, id).await?;
+    chats.extend(working(&all)); // one that started while the lock was waited for
+    chats.sort();
+    chats.dedup();
+    let running = stop_turns(app, &chats).await;
+    let mut trees = vec![];
+    let mut left = vec![];
+    for it in &all {
         if it.status == "working" {
-            chats.extend(it.chat_id.clone());
             // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
             snapshot(&db, &it.id).await;
             sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
         }
-        if let Some(d) = &it.work_dir {
-            remove_worktree(&folder, Path::new(d)).await;
+        if let (Some(d), Some(b)) = (&it.work_dir, &it.branch) {
+            if it.chat_id.as_ref().is_some_and(|c| running.contains(c)) {
+                left.push(PathBuf::from(d));
+            } else {
+                trees.push((PathBuf::from(d), b.clone()));
+            }
         }
     }
-    for c in chats {
-        crate::commands::messages::cancel_chat(app, &ctx.active_streams, &ctx.tool_approvals, &c).await;
+    let root = goal_root(app, id)?;
+    left.extend(cancel_files(goal.general(), Path::new(&goal.folder), &root, &trees).await);
+    let mut body = if goal.has_copy() {
+        format!("Nothing more runs. The copy is kept until you delete the goal. {}", copy_summary(app, &goal).await)
+    } else if goal.general() {
+        format!("Nothing more runs. The files the workers made are kept in {} until you delete the goal.", root.display())
+    } else {
+        format!("Nothing more runs. The goal branch {} and the items' branches are kept, with work that wasn't committed yet committed on them.", goal.goal_branch)
+    };
+    if !left.is_empty() {
+        let list = left.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join("\n");
+        body.push_str(&format!("\n\nThe work in these folders couldn't be committed, so they are left as they are:\n{list}"));
     }
-    if let Ok(root) = goal_root(app, id) {
-        remove_worktree(&folder, &root.join("goal")).await;
-        let _ = std::fs::remove_dir_all(root);
-    }
-    add_card(&db, id, None, "note", "Goal cancelled", &format!("Nothing more runs. The goal branch {} and the items' branches are kept.", goal.goal_branch), None).await?;
+    add_card(&db, id, None, "note", "Goal cancelled", &body, None).await?;
     changed(app, id, None);
     get(&db, id).await
 }
 
-/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept; the results board too unless `with_board`.
+/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept; the results board too unless
+/// `with_board`. A general goal's copy or scratch folders are deleted, with anything not applied.
 pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     let goal = get(&db, id).await?;
     let board = goal.board_id.clone();
     cancel(app, id).await?;
-    if goal.has_copy() {
-        if let Ok(root) = goal_root(app, id) {
-            remove_worktree(Path::new(&goal.folder), &root.join("goal")).await;
-            let _ = std::fs::remove_dir_all(root);
-        }
-    }
     sqlx::query("DELETE FROM goals WHERE id = ?1").bind(id).execute(&db).await?;
-    // A finished goal's folder is often left empty.
     if let Ok(root) = goal_root(app, id) {
-        drop_if_empty(&root);
+        delete_files(goal.general(), goal.has_copy(), Path::new(&goal.folder), &root).await;
     }
     // The results board only on request: it holds the user's work, and they may have drawn on it.
     if let Some(b) = board.filter(|_| with_board) {
@@ -2091,12 +2210,18 @@ async fn clear_leftovers(app: &AppHandle, g: &Goal, all: &[GoalItem]) {
     if g.general() {
         return;
     }
-    let mut dirs: Vec<PathBuf> = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "failed")).filter_map(|i| i.work_dir.clone().map(PathBuf::from)).collect();
-    if matches!(g.status.as_str(), "done" | "cancelled") {
-        dirs.extend(goal_root(app, &g.id).map(|r| r.join("goal")));
+    for i in all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "failed")) {
+        if let (Some(d), Some(b)) = (i.work_dir.as_ref().map(Path::new).filter(|d| d.exists()), &i.branch) {
+            unlock(d).await;
+            retire_worktree(Path::new(&g.folder), d, b, &format!("goal: {} (left uncommitted by the worker)", i.title)).await;
+        }
     }
-    for d in dirs.iter().filter(|d| d.exists()) {
-        remove_worktree(Path::new(&g.folder), d).await;
+    if matches!(g.status.as_str(), "done" | "cancelled") {
+        if let Ok(r) = goal_root(app, &g.id).map(|r| r.join("goal")) {
+            if r.exists() {
+                remove_worktree(Path::new(&g.folder), &r).await;
+            }
+        }
     }
     let own = all.iter().filter_map(|i| i.work_dir.clone().map(PathBuf::from)).chain(goal_root(app, &g.id).map(|r| r.join("goal")));
     for d in own.filter(|d| d.join(".git").exists()) {
@@ -2139,6 +2264,81 @@ mod tests {
         drop_if_empty(&held);
         assert!(!empty.exists() && held.join("goal").is_dir());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A repository with one commit on `main`, and an item's worktree of it on branch `item`.
+    fn item_tree(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("mz-goal-{tag}-{}", new_id()));
+        let (repo, root) = (base.join("repo"), base.join("goals"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        sh(&repo, "git init -q -b main . && git config user.email t@example.invalid && git config user.name t && echo one > a.txt && echo '*.log' > .gitignore && git add -A && git commit -qm init && git branch goal");
+        let item = root.join("item-1");
+        sh(&repo, &format!("git worktree add -q -b item '{}' goal", item.display()));
+        (base, repo, root)
+    }
+
+    fn out(dir: &Path, args: &[&str]) -> String {
+        String::from_utf8(std::process::Command::new("git").args(args).current_dir(dir).output().unwrap().stdout).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_cancel_commits_what_an_item_had_not() {
+        let (base, repo, root) = item_tree("cancel");
+        let item = root.join("item-1");
+        sh(&repo, &format!("git worktree add -q '{}' goal", root.join("goal").display()));
+        sh(&item, "echo two >> a.txt && mkdir d && echo new > d/new.txt && echo noise > x.log");
+        let left = cancel_files(false, &repo, &root, &[(item.clone(), "item".into())]).await;
+        assert!(left.is_empty() && !root.exists(), "{left:?}");
+        assert_eq!(out(&repo, &["show", "item:a.txt"]), "one\ntwo\n");
+        assert_eq!(out(&repo, &["show", "item:d/new.txt"]), "new\n");
+        assert!(out(&repo, &["log", "-1", "--format=%s", "item"]).contains("cut off"));
+        assert!(!out(&repo, &["ls-tree", "--name-only", "item"]).contains("x.log"), "ignored stays out");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_worktree_whose_work_cannot_be_committed_stays() {
+        for spoil in ["git config commit.gpgsign true && git config gpg.program false", "git -C ../goals/item-1 checkout -q --detach", "git -C ../goals/item-1 init -q inner && echo x > ../goals/item-1/inner/f && git -C ../goals/item-1/inner add f && git -C ../goals/item-1/inner -c user.name=t -c user.email=t@example.invalid commit -qm i"] {
+            let (base, repo, root) = item_tree("stays");
+            let item = root.join("item-1");
+            std::fs::write(item.join("new.txt"), "new").unwrap();
+            sh(&repo, spoil);
+            let left = cancel_files(false, &repo, &root, &[(item.clone(), "item".into())]).await;
+            assert_eq!(left, vec![item.clone()], "{spoil}");
+            assert_eq!(std::fs::read_to_string(item.join("new.txt")).unwrap(), "new");
+            std::fs::remove_dir_all(&base).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_copy_survives_a_cancel_and_goes_with_delete() {
+        let base = std::env::temp_dir().join(format!("mz-goal-copy-{}", new_id()));
+        let (src, root) = (base.join("src"), base.join("goals"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.md"), "one\n").unwrap();
+        let copy = crate::compete::isolate(&src, &root.join("goal")).await.unwrap();
+        std::fs::write(copy.dir.join("a.md"), "two\n").unwrap();
+        std::fs::write(copy.dir.join("b.md"), "new\n").unwrap();
+        cancel_files(true, &src, &root, &[(copy.dir.clone(), String::new())]).await;
+        assert_eq!(crate::compete::diff_stat(&crate::compete::diff(&copy).await.unwrap()).files, ["a.md", "b.md"]);
+        delete_files(true, true, &src, &root).await;
+        assert!(!root.exists());
+        assert_eq!(std::fs::read_to_string(src.join("a.md")).unwrap(), "one\n");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn scratch_files_survive_a_cancel_and_go_with_delete() {
+        let root = std::env::temp_dir().join(format!("mz-goal-scratch-{}", new_id()));
+        let item = root.join("item-1");
+        std::fs::create_dir_all(&item).unwrap();
+        std::fs::write(item.join("notes.md"), "found").unwrap();
+        cancel_files(true, Path::new(""), &root, &[(item.clone(), String::new())]).await;
+        assert_eq!(std::fs::read_to_string(item.join("notes.md")).unwrap(), "found");
+        assert_eq!(files_in(&root), ["item-1/notes.md"]);
+        delete_files(true, false, Path::new(""), &root).await;
+        assert!(!root.exists());
     }
 
     #[test]

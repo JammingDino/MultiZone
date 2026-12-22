@@ -11,7 +11,7 @@ import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
-import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate } from "@/lib/goals";
+import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -299,6 +299,7 @@ function GoalView({ id }: { id: string }) {
   const [goal, setGoal] = useState<GoalDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [lost, setLost] = useState<number | null>(null);
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
   const [boarding, setBoarding] = useState(false);
@@ -316,6 +317,8 @@ function GoalView({ id }: { id: string }) {
   }, [goal, id]);
   if (missing) return <p className="text-sm text-[var(--color-text-muted)]">This goal was deleted. <button type="button" className="underline" onClick={() => openGoals()}>All goals</button></p>;
   if (!goal) return null;
+  // Counted as it is asked: what the workers changed or made is what deleting would take.
+  const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
   const remove = (withBoard: boolean) => { const board = withBoard ? goal.boardId : null; setAsking(false); void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")); };
   const live = goal.status === "planning" || goal.status === "running";
@@ -348,7 +351,7 @@ function GoalView({ id }: { id: string }) {
             <button type="button" className={BTN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
           )}
           {(live || goal.status === "paused" || goal.status === "capped") && (
-            <button type="button" className={BTN} onClick={() => void ask({ name: goal.title, action: "Cancel", detail: "Workers stop; branches are kept." }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")())}><Square size={13} /> Cancel</button>
+            <button type="button" className={BTN} onClick={() => void ask({ name: goal.title, action: "Cancel", detail: cancelDetail(goal) }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")())}><Square size={13} /> Cancel</button>
           )}
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
@@ -364,7 +367,7 @@ function GoalView({ id }: { id: string }) {
           </Popover>
           <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} />
           {!live && goal.status !== "paused" && (
-            <button type="button" className={BTN} onClick={() => setAsking(true)}><Trash2 size={13} /> Delete</button>
+            <button type="button" className={BTN} onClick={askDelete}><Trash2 size={13} /> Delete</button>
           )}
         </div>}
       </header>
@@ -385,7 +388,7 @@ function GoalView({ id }: { id: string }) {
       {asking && (
         <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
           <div className="p-4">
-            <p className="mb-4 text-xs text-[var(--color-text-muted)]">Branches and chats stay. The goal's record goes.{goal.folderCopy && " Changes in its copy that you haven't applied go too."}</p>
+            <p className="mb-4 text-xs text-[var(--color-text-muted)]">{deleteDetail(goal, lost)}</p>
             <div className="flex flex-col gap-2">
               <button type="button" autoFocus onClick={() => remove(false)} className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"><span className="text-sm">Delete the goal</span>{goal.boardId && <span className="text-xs text-[var(--color-text-muted)]">Keep its results board</span>}</button>
               {goal.boardId && <button type="button" onClick={() => remove(true)} className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger-ink)] transition hover:bg-[var(--color-danger)]/10"><span className="text-sm">Delete the goal and its board</span><span className="text-xs opacity-80">Permanently removes the results board</span></button>}
