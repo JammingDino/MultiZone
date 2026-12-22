@@ -76,7 +76,7 @@ pub async fn get(db: &SqlitePool, board_id: &str) -> Option<Joined> {
 
 /// What the window is told about a joined board (`Board.joined`).
 pub fn view(j: &Joined) -> Value {
-    json!({ "host": j.base, "name": j.name, "chatId": j.chat_id, "ended": j.ended })
+    json!({ "host": j.base, "name": j.name, "chatId": j.chat_id, "ended": j.ended, "unread": crate::secret_store::is_unread(&key(&j.board_id)) })
 }
 
 /// The joined board a chat is the local room of: your agent draws there, and only there,
@@ -561,5 +561,31 @@ mod tests {
         assert_eq!(items[0]["u"], "n1");
         assert!(items[1].get("pdf").is_none());
         assert!(get(&db, &b.id).await.is_some_and(|j| j.ended), "the original stays joined, ended");
+    }
+
+    #[tokio::test]
+    async fn a_keychain_that_says_no_ends_no_joined_board() {
+        use crate::secret_store::fake::{keychain, Mood};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "Plan" })).await.unwrap();
+        // Nothing listens there: with the token, the host is only out of reach.
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES (?1, 'http://127.0.0.1:1', 'g', 'Ben', 1)").bind(&b.id).execute(&db).await.unwrap();
+        for mood in [Mood::Refuses, Mood::Fails, Mood::Hangs] {
+            let f = keychain(mood, &[(&key(&b.id), "tok")]);
+            for _ in 0..3 {
+                let e = fetch(&db, &get(&db, &b.id).await.unwrap()).await.unwrap_err().to_string();
+                assert!(!e.contains(ENDED), "{e}");
+            }
+            let j = get(&db, &b.id).await.unwrap();
+            assert!(!j.ended && f.holds(&key(&b.id)).as_deref() == Some("tok"));
+            assert_eq!(view(&j)["unread"], mood != Mood::Fails);
+            assert_eq!(f.asked(), if mood == Mood::Fails { 3 } else { 1 });
+            f.mood(Mood::Refuses);
+        }
+        // One that really has no token is over, as before.
+        keychain(Mood::Opens, &[]);
+        assert!(fetch(&db, &get(&db, &b.id).await.unwrap()).await.is_err());
+        assert!(get(&db, &b.id).await.unwrap().ended);
     }
 }

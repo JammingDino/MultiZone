@@ -607,6 +607,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::secrets::add_secret,
         commands::secrets::update_secret,
         commands::secrets::delete_secret,
+        commands::secrets::keychain_status,
+        commands::secrets::ask_keychain,
         commands::projects::setup_new_project,
         commands::projects::draw_project_icon,
         commands::projects::list_generated_icons,

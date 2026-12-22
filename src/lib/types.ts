@@ -254,6 +254,8 @@ export interface GoogleStatus {
   canDraft?: boolean;
   needsReconnect?: boolean;
   error?: string;
+  /** Signed in, but macOS did not let the app read the sign-in: why. */
+  unread?: string | null;
 }
 
 export interface ScheduledRun {
@@ -3727,7 +3729,7 @@ export interface Board {
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];
   /** Joined from another app's share (live sharing phase 4): saves go to that host; read-only once `ended`. */
-  joined?: { host: string; name: string; chatId: string | null; ended: boolean };
+  joined?: { host: string; name: string; chatId: string | null; ended: boolean; /** Its sign-in is in the keychain and macOS keeps it shut. */ unread?: boolean };
   /** Read `since` a revision: in place of `items`, how the list went from that revision's to this one's, one delta per write (lib/boardPages.ts applySteps). */
   itemsSince?: ([number, number] | BoardItem)[][];
   /** The room the items take (bytes) and the limit in MB (0 for none); a whole read adds what takes it, in bytes. */

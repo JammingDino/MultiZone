@@ -258,6 +258,7 @@ export interface Problem {
 export function problemOf(raw: string): Problem {
   const s = raw.toLowerCase();
   const p = (text: string, fix: string): Problem => ({ text, fix });
+  if (/keychain/.test(s)) return p("macOS didn't let MultiZone read its saved password", "Open Settings → Secrets, press Ask again and choose Always Allow.");
   if (/search\.formats/.test(s)) return p("It refused a search", "Add json to search.formats in its settings.yml, then check again.");
   if (/authenticationfailed|invalid credentials|login failed|authentication failed/.test(s)) return p("It didn't accept that password", "Use an app password from your mail account's security page, not your normal one.");
   if (/\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid_api_key|api key|bad credentials/.test(s)) return p("It didn't accept the key", "Paste a new key, and check it is for this service.");

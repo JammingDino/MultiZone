@@ -43,8 +43,9 @@ backup is switched off for it.
 encrypted and not in your system's keychain. So is the token for the app's API.
 Anyone, or any program, that can read your user folder can read them. Your saved
 secrets and the sign-ins for Google, mail, GitHub and joined boards are in the
-Keychain on macOS, and in `multizone.db` in plain text everywhere else. Chats
-you lock are encrypted.
+Keychain on macOS, and in `multizone.db` in plain text everywhere else. If macOS does not let the app read
+one (it asks again after an update), the app says so and leaves it where it is.
+Chats you lock are encrypted.
 
 **Removing it.** Settings → Data can reset the database, which deletes it and the
 attachments. To remove the rest, delete the folder above, the log files and, on
