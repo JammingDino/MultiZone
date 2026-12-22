@@ -701,6 +701,10 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
                 return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
             }
             super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await?;
+            // It starts or reaches something else now, so it is no longer the catalog entry it was.
+            if moved {
+                sqlx::query("UPDATE mcp_servers SET catalog_id = NULL WHERE id = ?1").bind(local_id).execute(&db).await?;
+            }
         }
         "savedRun" => {
             let (name, zone_id): (String, Option<String>) =
