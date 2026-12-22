@@ -15,6 +15,7 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import { focusBack } from "@/lib/keyboard";
 import { rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
+import { KeychainNote } from "../KeychainNote";
 import { BTN, DAYS, INPUT, SourceFields, hookUrl, blankConfig } from "../AutomationSource";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { ChangedNote, GoneNote, Field, SettingSelect, radioKeys } from "../controls";
@@ -159,6 +160,8 @@ export function AutomationsTab() {
           onCancel={() => setAskDelete(null)}
         />
       )}
+
+      <KeychainNote />
 
       {waiting.length > 0 && (
         <section className="rounded border border-[var(--color-accent)] p-3">
@@ -522,6 +525,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
       {status?.connected ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Connected{status.email ? ` as ${status.email}` : ""}{status.services?.length ? ` (${status.services.join(", ")})` : ""}.</span>
+          {status.unread && <span className="w-full text-xs text-[var(--color-danger-ink)]">{status.unread}</span>}
           <button className={BTN} onClick={() => api.googleDisconnect().then(() => api.googleStatus().then(setStatus)).catch(reportError("Couldn't disconnect"))}>Disconnect</button>
         </div>
       ) : (

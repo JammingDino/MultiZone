@@ -111,7 +111,7 @@ pub async fn update(db: &SqlitePool, name: &str, rename: Option<&str>, value: Op
             if all.contains(&to) {
                 return Err(AppError::Invalid(format!("there is already a secret named {to}")));
             }
-            let v = crate::secret_store::get(db, &store_key(&name)).await?.unwrap_or_default();
+            let v = crate::secret_store::get(db, &store_key(&name)).await?.ok_or_else(|| AppError::Invalid(format!("{name} has no value any more: give it a new one first")))?;
             crate::secret_store::set(db, &store_key(&to), &v).await?;
             crate::secret_store::delete(db, &store_key(&name)).await?;
             all.retain(|n| n != &name);
@@ -215,6 +215,8 @@ pub fn substitutes(tool: &str) -> bool {
 #[derive(Default)]
 pub struct Loaded {
     values: Vec<(String, String)>,
+    /// Saved, but not readable now: name and why.
+    unread: Vec<(String, String)>,
     /// (text to hide, its placeholder), longest first so a value inside another's encoding goes last.
     variants: Vec<(String, String)>,
 }
@@ -263,7 +265,7 @@ impl Loaded {
             }
         }
         variants.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
-        Loaded { values, variants }
+        Loaded { values, unread: vec![], variants }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -301,11 +303,11 @@ impl Loaded {
     }
 }
 
-/// Every saved value, cached until one changes.
+/// Every saved value, cached until one changes; one that couldn't be read is looked for again each time.
 pub async fn loaded(db: &SqlitePool) -> Arc<Loaded> {
     // Tests share the process but not a database, so there only [`set_current`] fills the cache.
     if !cfg!(test) {
-        if let Some(l) = CACHE.read().ok().and_then(|c| c.clone()) {
+        if let Some(l) = CACHE.read().ok().and_then(|c| c.clone()).filter(|l| l.unread.is_empty()) {
             return l;
         }
     }
@@ -314,13 +316,15 @@ pub async fn loaded(db: &SqlitePool) -> Arc<Loaded> {
 
 /// Read every value again. Called when one changes; the old set hides until the new one is in.
 async fn reload(db: &SqlitePool) -> Arc<Loaded> {
-    let mut values = Vec::new();
+    let (mut values, mut unread) = (Vec::new(), Vec::new());
     for n in names(db).await {
-        if let Ok(Some(v)) = crate::secret_store::get(db, &store_key(&n)).await {
-            values.push((n, v));
+        match crate::secret_store::get(db, &store_key(&n)).await {
+            Ok(Some(v)) => values.push((n, v)),
+            Ok(None) => {}
+            Err(e) => unread.push((n, e.to_string())),
         }
     }
-    let l = Arc::new(Loaded::from_values(values));
+    let l = Arc::new(Loaded { unread, ..Loaded::from_values(values) });
     if !cfg!(test) {
         if let Ok(mut c) = CACHE.write() {
             *c = Some(l.clone());
@@ -398,7 +402,8 @@ pub fn prepare(set: &Loaded, tool: &str, arguments: &str, allowed: &[String], gu
         return refuse("Saved secrets are never filled in for a guest's message in a shared chat, so this didn't run. Do it without the secret, or ask the host.".into());
     }
     for n in &wanted {
-        if set.value(n).is_none() {
+        let unread = set.unread.iter().find(|(u, _)| u == n);
+        if set.value(n).is_none() && unread.is_none() {
             let have: Vec<&str> = set.values.iter().map(|(n, _)| n.as_str()).filter(|n| allowed.iter().any(|a| a == n)).collect();
             return refuse(format!(
                 "There is no saved secret named {n}, so this didn't run. {}",
@@ -409,6 +414,9 @@ pub fn prepare(set: &Loaded, tool: &str, arguments: &str, allowed: &[String], gu
             return refuse(format!(
                 "This zone isn't allowed to use the secret {n}, so this didn't run. The user can allow it in the zone's settings, under Secrets."
             ));
+        }
+        if let Some((_, why)) = unread {
+            return refuse(format!("The secret {n} is saved but couldn't be read, so this didn't run. Tell the user: {why}"));
         }
     }
     fill(&mut args, set);
@@ -600,5 +608,30 @@ mod tests {
         assert!(!tc.contains("RENAMED"), "a deleted secret leaves every zone's list");
         assert!(names(&db).await.is_empty());
         assert!(loaded(&db).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_secret_is_neither_renamed_away_nor_called_missing() {
+        use crate::secret_store::fake::{keychain, Mood};
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        save_names(&db, &["DEMO".into()]).await.unwrap();
+        for mood in [Mood::Refuses, Mood::Hangs] {
+            let f = keychain(mood, &[("user_secret:DEMO", "s3cret-value")]);
+            assert!(update(&db, "DEMO", Some("OTHER"), None).await.is_err());
+            assert_eq!((f.holds("user_secret:DEMO").as_deref(), f.holds("user_secret:OTHER")), (Some("s3cret-value"), None));
+            assert_eq!(names(&db).await, ["DEMO"]);
+            let said = prepare(&*loaded(&db).await, "bash", r#"{"command":"echo <secret:DEMO>"}"#, &["DEMO".into()], false).unwrap_err();
+            assert!(said.contains("DEMO is saved but couldn't be read") && !said.contains("no saved secret"), "{said}");
+            f.mood(Mood::Refuses);
+        }
+        // Its value is really gone: still no empty one under the new name.
+        let f = keychain(Mood::Opens, &[]);
+        assert!(update(&db, "DEMO", Some("OTHER"), None).await.unwrap_err().to_string().contains("no value any more"));
+        assert_eq!(f.holds("user_secret:OTHER"), None);
+        // With a new value typed there is nothing to read.
+        let f = keychain(Mood::Refuses, &[("user_secret:DEMO", "s3cret-value")]);
+        assert_eq!(update(&db, "DEMO", Some("OTHER"), Some("a-new-value")).await.unwrap(), ["OTHER"]);
+        assert_eq!((f.holds("user_secret:DEMO"), f.holds("user_secret:OTHER").as_deref()), (None, Some("a-new-value")));
     }
 }

@@ -18,6 +18,7 @@ import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { LOCAL_STT_PROVIDER } from "../LocalDictation";
 import { ZonePick } from "../connections/ZonePick";
 import { ProblemNote } from "../ProblemNote";
+import { KeychainNote } from "../KeychainNote";
 import { Field } from "../controls";
 import { GoogleSection, newAutomation } from "./AutomationsTab";
 import { ApproveAllWaiting, ApproveCommand, ConnectorCatalogPanel, McpServerEditor } from "./McpTab";
@@ -447,8 +448,8 @@ function List({ go }: { go: (s: Step) => void }) {
     const n = gives("google");
     const again = !!google.needsReconnect;
     rows.push({
-      id: "google", icon: <Mail size={17} />, name: "Gmail & Calendar", state: again ? "bad" : n ? "ok" : "wait", word: again ? "Signed out" : n ? "Working" : "No zone has it",
-      detail: again ? "Google ended the sign-in" : [google.email, n ? `${n} ${n === 1 ? "zone" : "zones"}` : ""].filter(Boolean).join(" · "), action: again ? "Reconnect" : n ? "Open" : "Choose zones", todo: again || !n, go: () => go({ k: "google" }),
+      id: "google", icon: <Mail size={17} />, name: "Gmail & Calendar", state: again || google.unread ? "bad" : n ? "ok" : "wait", word: again ? "Signed out" : google.unread ? "Not working" : n ? "Working" : "No zone has it",
+      detail: again ? "Google ended the sign-in" : google.unread ? problemOf(google.unread).text : [google.email, n ? `${n} ${n === 1 ? "zone" : "zones"}` : ""].filter(Boolean).join(" · "), action: again ? "Reconnect" : google.unread ? "Fix" : n ? "Open" : "Choose zones", todo: again || !!google.unread || !n, go: () => google.unread ? setTab("secrets") : go({ k: "google" }),
     });
   }
   if (searxng) {
@@ -476,6 +477,7 @@ function List({ go }: { go: (s: Step) => void }) {
 
   return (
     <div className="flex flex-col gap-7">
+      <KeychainNote />
       <PasteBox go={go} />
       {!ALONE && <OnThisComputer providers={providers} searxng={searxng} go={go} />}
 

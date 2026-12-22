@@ -128,7 +128,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/trigger-runs/:id/retry", "Run a failed or skipped run again: a failed one goes on from the step that failed, a fresh try of it, a skipped one starts; inside today's spend cap (400 when it is reached) → the run. 409 for any other run, and for the one line that lists what catching up left out. Not for app_control: retrying spends, which is the user's to say"),
     r("POST", "/api/trigger-runs/:id/stop", "Stop a run that is going: the turns of its steps at work, and a step that waits for its next try → the run. What waits for the user's answer still does. 409 when it is over. Not for app_control: stopping a run is the user's to say"),
     r("POST", "/api/trigger-runs/:id/answer", "Answer what a run waits on: {approve: true|false, note?, step? (which one, when two paths wait: its number in `waiting`)} → the run. false ends that path; another path goes on. A step with status cut_off (MultiZone closed in the middle of something that can't simply be repeated; waitingFor says what): approve true goes on without repeating it, with again: true (only where the step says canRepeat) that one call is run again, after its approval if it needs one, and false stops the run. 409 when it isn't waiting. Not for app_control: the answer is the user's"),
-    r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
+    r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error, unread (signed in, but the keychain could not be read: why)}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
     r("POST", "/api/connections/find", "Model servers and SearXNG already running on this computer's usual ports (127.0.0.1 only), as [{kind, name, url, models, needsKey}]. The first-run screen asks this by itself; a phone answers []"),
@@ -137,6 +137,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/secrets", "Save a secret or a new value for one: {name (letters, digits, _; upper-cased), value (at least 8 characters; write-only)} → the names. Values go to the keychain (MULTIZONE_SECRETS=db: the secrets table). Not for app_control: secrets are the user's, in Settings > Secrets"),
     r("PATCH", "/api/secrets/:name", "Rename and/or replace a secret: {rename?, value? (at least 8 characters)} → the names. A rename follows into every zone's `secrets` list. Not for app_control"),
     r("DELETE", "/api/secrets/:name", "Forget a secret (and take it off every zone's list) → the names. Not for app_control"),
+    r("GET", "/api/keychain", "Whether macOS lets the app read what it saved in the keychain (secrets, mail passwords, sign-ins) → {refused (how many it refused), waiting (its question is on the screen, unanswered)}. Always 0 and false where secrets are in the database"),
+    r("POST", "/api/keychain", "Ask macOS again for each one it refused; its question shows on the computer's screen, and nothing asks again by itself → the same. Takes until it is answered, at most 10 seconds each. Not for app_control"),
 
     // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
     r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (a day, for all guests together), spentUsd and capped (today, removed guests too), guests: [{id, name, here, spentUsd, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, icon, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
@@ -669,6 +671,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("secrets::add_secret", Route("POST /api/secrets")),
     ("secrets::update_secret", Route("PATCH /api/secrets/:name")),
     ("secrets::delete_secret", Route("DELETE /api/secrets/:name")),
+    ("secrets::keychain_status", Route("GET /api/keychain")),
+    ("secrets::ask_keychain", Route("POST /api/keychain")),
     ("share::get_chat_share", Route("GET /api/chats/:id/share")),
     ("share::start_chat_share", Route("POST /api/chats/:id/share")),
     ("share::update_chat_share", Route("PATCH /api/chats/:id/share")),
@@ -5979,6 +5983,14 @@ pub async fn check_connection(State(st): State<ApiState>, Json(body): Json<Value
 
 pub async fn list_secrets(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::secrets::names(&app_state(&st).db).await).into_response())
+}
+
+pub async fn keychain_status() -> Json<crate::secret_store::Status> {
+    Json(crate::secret_store::status())
+}
+
+pub async fn ask_keychain() -> Json<crate::secret_store::Status> {
+    Json(crate::secret_store::ask_again().await)
 }
 
 pub async fn add_secret(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {

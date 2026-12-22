@@ -198,6 +198,10 @@ export const listSecrets = () => invoke<string[]>("list_secrets");
 export const addSecret = (name: string, value: string) => invoke<string[]>("add_secret", { name, value });
 export const updateSecret = (name: string, change: { rename?: string; value?: string }) => invoke<string[]>("update_secret", { name, ...change });
 export const deleteSecret = (name: string) => invoke<string[]>("delete_secret", { name });
+/** What macOS lets the app read in its keychain: how many saved secrets it refused, and whether its question is still open. */
+export interface KeychainStatus { refused: number; waiting: boolean }
+export const keychainStatus = () => invoke<KeychainStatus>("keychain_status");
+export const askKeychain = () => invoke<KeychainStatus>("ask_keychain");
 /** A trigger changed or fired; `approval` when a run now waits for the user. */
 export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string } }) => void): Promise<UnlistenFn> {
   return listen<{ id?: string; runId?: string; approval?: { title: string; message: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));

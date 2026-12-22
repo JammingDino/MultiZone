@@ -4,6 +4,7 @@ import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
+import { KeychainNote } from "../KeychainNote";
 
 /** What `secrets::check_value` asks of a new or changed value. */
 const MIN = 8;
@@ -44,6 +45,7 @@ export function SecretsTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      <KeychainNote />
       <section data-testid="secrets-settings">
         <h3 className="mb-1 text-sm font-medium">Secrets</h3>
         <p className="text-xs text-[var(--color-text-muted)]">Tokens and passwords agents can use without seeing them. A zone uses only the ones you tick for it.</p>

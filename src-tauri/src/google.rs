@@ -95,6 +95,15 @@ async fn read_status(db: &SqlitePool) -> Value {
     raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}))
 }
 
+fn was_signed_in(status: &Value) -> bool {
+    status["connectedAt"].is_i64() && status["needsReconnect"] != true
+}
+
+/// Does the last sign-in say its token was saved under this key?
+pub async fn signed_in(db: &SqlitePool, key: &str) -> bool {
+    key == REFRESH_KEY && was_signed_in(&read_status(db).await)
+}
+
 async fn write_status(db: &SqlitePool, v: &Value) {
     let _ = sqlx::query("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
         .bind(STATUS_KEY)
@@ -116,12 +125,17 @@ fn token_cache() -> &'static Mutex<Option<(String, Instant)>> {
 /// What Settings shows: set up, connected as whom, with which scopes.
 pub async fn status(db: &SqlitePool) -> AppResult<Value> {
     let configured = client(db).await.is_ok();
-    let connected = crate::secret_store::get(db, REFRESH_KEY).await?.is_some();
     let mut s = read_status(db).await;
+    // Signed in, only not readable now: that is no reason to sign in again.
+    let (connected, unread) = match crate::secret_store::get(db, REFRESH_KEY).await {
+        Ok(t) => (t.is_some(), None),
+        Err(e) => (was_signed_in(&s), Some(e.to_string())),
+    };
     let pending = signing_in().lock().ok().and_then(|p| *p).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
     if let Some(o) = s.as_object_mut() {
         o.insert("configured".into(), json!(configured));
         o.insert("connected".into(), json!(connected));
+        o.insert("unread".into(), json!(unread));
         o.insert("signingIn".into(), json!(pending));
         let can_draft = o.get("scopes").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x == COMPOSE));
         o.insert("canDraft".into(), json!(can_draft));
@@ -271,7 +285,7 @@ fn remember_access(body: &Value) {
 }
 
 pub async fn disconnect(db: &SqlitePool, http: &reqwest::Client) -> AppResult<()> {
-    if let Some(t) = crate::secret_store::get(db, REFRESH_KEY).await? {
+    if let Ok(Some(t)) = crate::secret_store::get(db, REFRESH_KEY).await {
         // Best effort: the token is forgotten here whatever Google answers.
         let _ = http.post(endpoints().revoke).form(&[("token", t)]).send().await;
     }
@@ -839,5 +853,21 @@ mod live_fake {
         assert_eq!(status(&db).await.unwrap()["connected"], false);
         let err = run_tool("gmail_search", &json!({ "query": "x" }), &db, &http).await.unwrap();
         assert!(err.contains("isn't connected"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_the_keychain_keeps_shut_is_still_a_sign_in() {
+        use crate::secret_store::fake::{keychain, Mood};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let f = keychain(Mood::Refuses, &[(REFRESH_KEY, "rt1")]);
+        write_status(&db, &json!({ "email": "me@example.com", "connectedAt": 1 })).await;
+        let s = status(&db).await.unwrap();
+        assert!(s["connected"] == true && s["unread"].as_str().unwrap().contains("Ask again"), "{s}");
+        let e = access_token(&db, &reqwest::Client::new(), true).await.unwrap_err().to_string();
+        assert!(!e.contains("isn't connected"), "{e}");
+        assert_eq!((f.asked(), f.holds(REFRESH_KEY).as_deref()), (1, Some("rt1")));
+        keychain(Mood::Opens, &[]);
+        assert!(status(&db).await.unwrap()["connected"] == false, "gone is gone");
     }
 }

@@ -122,6 +122,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/secrets") && !method.eq_ignore_ascii_case("GET") {
         return Some("saving, changing or deleting a secret is the user's to do, in Settings → Secrets");
     }
+    if p == "/api/keychain" && !method.eq_ignore_ascii_case("GET") {
+        return Some("letting MultiZone read the keychain is the user's: ask them to press Ask again in Settings → Secrets");
+    }
     // Signing in or out of an account, and a goal's review cards, are the user's own yes.
     if p == "/api/google/connect" || p == "/api/google/disconnect" {
         return Some("signing in to or out of Google is the user's, in Settings → Automations → Google");
@@ -371,6 +374,7 @@ mod tests {
         for (m, p) in [("POST", "/api/secrets"), ("PATCH", "/api/secrets/T"), ("DELETE", "/api/secrets/T")] {
             assert!(refusal(m, p).unwrap().contains("Settings → Secrets"), "{m} {p}");
         }
+        assert!(refusal("GET", "/api/keychain").is_none() && refusal("POST", "/api/keychain").is_some());
         // The other two places the user's yes is given: an automation's approval step, a browser submit.
         assert!(refusal("POST", "/api/trigger-runs/r1/answer").unwrap().contains("the user's answer"));
         assert!(refusal("POST", "/api/chats/abc/browser/input").unwrap().contains("ask before a submit"));

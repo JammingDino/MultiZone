@@ -141,7 +141,7 @@ pub(crate) fn password_key(id: &str) -> String {
 }
 
 async fn present(db: &SqlitePool, r: Row) -> Trigger {
-    let has_password = matches!(&r.kind[..], "imap" | "github") && crate::secret_store::get(db, &password_key(&r.id)).await.ok().flatten().is_some();
+    let has_password = matches!(&r.kind[..], "imap" | "github") && !matches!(crate::secret_store::get(db, &password_key(&r.id)).await, Ok(None)); // one that can't be read is there
     Trigger {
         hook_path: (r.kind == "webhook").then(|| format!("/api/hooks/{}?token={}", r.id, r.secret.clone().unwrap_or_default())),
         has_password,
@@ -389,7 +389,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     }
     let id = crate::commands::id_or_new(input.id.clone());
     let password = input.password.clone().filter(|p| !p.is_empty());
-    if matches!(&kind[..], "imap" | "github") && password.is_none() && !input.unfinished && crate::secret_store::get(db, &password_key(&id)).await?.is_none() {
+    if matches!(&kind[..], "imap" | "github") && password.is_none() && !input.unfinished && matches!(crate::secret_store::get(db, &password_key(&id)).await, Ok(None)) {
         return Err(bad(if kind == "imap" { "An email trigger needs the app password (password)." } else { "A GitHub trigger needs a token (password)." }));
     }
     let secret = match (&kind[..], &old) {
@@ -2747,5 +2747,27 @@ mod tests {
         let made = from_pack(&db, &pack["automations"][1], "Hook (2)", &Default::default()).await.unwrap();
         let t = get(&db, &made).await.unwrap().unwrap();
         assert_eq!((t.enabled, &t.config["public"]), (false, &json!(false)), "not open to the internet unless the user opens it");
+    }
+
+    #[tokio::test]
+    async fn a_password_the_keychain_keeps_shut_is_not_a_missing_one() {
+        use crate::secret_store::fake::{keychain, Mood};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        keychain(Mood::Opens, &[]);
+        let mail = TriggerInput { kind: "imap".into(), prompt: "p".into(), config: Some(json!({ "host": "h", "username": "u" })), ..Default::default() };
+        let m = upsert(&db, TriggerInput { password: Some("pw".into()), ..mail.clone() }).await.unwrap();
+        // The next start, and macOS says no.
+        let f = keychain(Mood::Refuses, &[(&password_key(&m.id), "pw")]);
+        let row = get_row(&db, &m.id).await.unwrap().unwrap();
+        for _ in 0..3 {
+            let e = poll_imap(&db, &row, None).await.err().unwrap().to_string();
+            assert!(e.contains("Ask again") && !e.contains("No app password"), "{e}");
+        }
+        assert!(get(&db, &m.id).await.unwrap().unwrap().has_password);
+        let saved = upsert(&db, TriggerInput { id: Some(m.id.clone()), name: "Renamed".into(), ..mail }).await.unwrap();
+        assert_eq!(saved.name, "Renamed", "other changes still save");
+        assert!(set_enabled(&db, &m.id, true).await.unwrap_err().to_string().contains("Ask again"));
+        assert_eq!(f.asked(), 1, "asked about once, however often it is checked");
     }
 }

@@ -25,3 +25,15 @@ pub async fn update_secret(state: State<'_, AppState>, name: String, rename: Opt
 pub async fn delete_secret(state: State<'_, AppState>, name: String) -> AppResult<Vec<String>> {
     crate::secrets::remove(&state.db, &name).await
 }
+
+/// Whether macOS lets the app read what it saved in the keychain.
+#[tauri::command]
+pub async fn keychain_status() -> AppResult<crate::secret_store::Status> {
+    Ok(crate::secret_store::status())
+}
+
+/// The user's "Ask again" → the same.
+#[tauri::command]
+pub async fn ask_keychain() -> AppResult<crate::secret_store::Status> {
+    Ok(crate::secret_store::ask_again().await)
+}

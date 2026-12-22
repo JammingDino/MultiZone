@@ -4534,7 +4534,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       , layerRef.current)}
       {offline && joined && !joined.ended && (
         <p role="status" data-board-offline className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-danger-ink,#e5484d)]">
-          Offline: your changes will be sent when {(() => { try { return new URL(joined.host).hostname; } catch { return "the host"; } })()} is back.</p>
+          {joined.unread ? "macOS didn't let MultiZone read the sign-in for this board. Your changes are sent once it does: Settings → Secrets → Ask again." : <>Offline: your changes will be sent when {(() => { try { return new URL(joined.host).hostname; } catch { return "the host"; } })()} is back.</>}</p>
       )}
       {note && (
         <p role="status" className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text-muted)]" onClick={() => setNote(null)}>{note}
