@@ -34,7 +34,7 @@ export function PlanTab({ tab }: { tab: string }) {
     }
   };
   return (
-    <div data-plan-tab className="mz-view-in mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-3 overflow-y-auto p-4">
+    <div data-plan-tab className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-3 overflow-y-auto p-4">
       {pending ? (
         <PlanReview
           full

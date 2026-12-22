@@ -147,7 +147,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
 
   const own = rows.length > 0;
   return (
-    <div className="mz-fade-in mt-7 @[87rem]:mt-9" onKeyDown={onKey}>
+    <div className="mt-7 @[87rem]:mt-9" onKeyDown={onKey}>
       <ul ref={listRef} data-home-list="" aria-label={own ? "Carry on" : noModel ? "Connect a model" : "Try one of these"} className="flex flex-col">
         {own && <Header label="Carry on" />}
         {noModel && (
@@ -304,7 +304,7 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
     working ? `${working} ${working === 1 ? "goal is" : "goals are"} working` : null,
   ].filter(Boolean).join(" · ");
   return (
-    <section aria-label="The day so far" className="mz-fade-in mt-7">
+    <section aria-label="The day so far" className="mt-7">
       <div className="flex items-baseline gap-2 px-2.5 pb-2">
         <h2 className="text-sm font-semibold text-[var(--color-text)]">The day so far</h2>
         <span className="text-xs text-[var(--color-text-muted)]">{summary}</span>

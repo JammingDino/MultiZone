@@ -1369,50 +1369,14 @@ html.shadows .mz-chrome-cluster {
   .mz-indeterminate { animation-duration: 2.4s; }
 }
 
-/* ===== View transitions =====
-   Opening the first chat used to swap the landing view for the conversation in
-   one frame: a header, a meta strip and a thread all appeared at once where a
-   moment ago there had been a greeting and a single box. The panels are the same
-   panels either way, so the change is announced rather than explained — these
-   are short entrance animations that let the eye follow what moved where.
-   Everything here is decoration, so it is dropped entirely for anyone who has
-   asked their system for less motion. */
-@keyframes mz-view-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: none; }
-}
-@keyframes mz-drop-in {
-  from { opacity: 0; transform: translateY(-8px); }
-  to   { opacity: 1; transform: none; }
-}
+/* A chat, the home screen and every other tab show at full strength in their first frame: the 240 ms rise from nothing
+   they had was most of the wait for a new chat (T203). Only the start-up screen still fades. */
 @keyframes mz-fade-in {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-/* The conversation arriving: the thread rises into place, the header drops from
-   under the title bar, and the composer follows a beat later so the eye lands on
-   it last — it is where the user is about to type.
-
-   `backwards`, never `forwards`/`both`. A *filling* animation on opacity or
-   transform keeps applying after it ends, and an element with an animation on
-   either is a stacking context for as long as that lasts — which in 0.12.3 trapped
-   every header dropdown inside the un-positioned header, where the `position:
-   relative` message thread painted over the top of it. Menus appeared under the
-   transcript and could not be clicked. The final keyframe is the element's natural
-   state (opaque, untransformed), so filling forwards bought nothing: ending the
-   animation cleanly leaves the same pixels and no stacking context. */
-.mz-view-in    { animation: mz-view-in 240ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards; }
-.mz-drop-in    { animation: mz-drop-in 220ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards; }
-.mz-fade-in    { animation: mz-fade-in 200ms ease-out backwards; }
-.mz-delay-60   { animation-delay: 60ms; }
-.mz-delay-120  { animation-delay: 120ms; }
-
-@media (prefers-reduced-motion: reduce) {
-  .mz-view-in, .mz-drop-in, .mz-fade-in { animation: none; }
-}
-/* Not while the page is hidden, and not again for those mounted then (main.tsx). */
-:root[data-page-hidden] :is(.mz-view-in, .mz-drop-in, .mz-fade-in),
-:is(.mz-view-in, .mz-drop-in, .mz-fade-in)[data-entered] { animation: none; }
+.mz-fade-in    { animation: mz-fade-in 200ms 120ms ease-out backwards; }
+@media (prefers-reduced-motion: reduce) { .mz-fade-in { animation: none; } }
 
 /* ===== Boot splash =====
    The window paints before the store has read the theme, so a light-mode install

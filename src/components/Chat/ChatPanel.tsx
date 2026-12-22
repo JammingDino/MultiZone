@@ -122,7 +122,7 @@ const renderTab = (tab: string) => {
   if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
   if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
   return (
-    <div className="mz-view-in flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <HomeScreen />
     </div>
   );
@@ -714,7 +714,7 @@ function ChatPane({ chatId }: { chatId: string }) {
          defaults to min-width:auto — its content's width — so a run of
          controls that cannot shrink used to make the whole panel wider than
          the window. Zero lets the pane be its tile's width. */
-      className="mz-view-in relative flex min-h-0 min-w-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -796,11 +796,9 @@ function ChatPane({ chatId }: { chatId: string }) {
           </div>
         </div>
       ) : (
-        // The composer arrives a beat after the thread it belongs to, so the
-        // eye finishes on the thing the user is about to type into.
         <div
           ref={setComposerEl}
-          className={`mz-view-in mz-delay-60 ${floatComposer ? "absolute inset-x-0 bottom-0 z-10" : "shrink-0"}`}
+          className={floatComposer ? "absolute inset-x-0 bottom-0 z-10" : "shrink-0"}
         >
           <InputBar
             key={activeChat.id}

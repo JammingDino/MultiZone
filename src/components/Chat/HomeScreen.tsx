@@ -782,22 +782,18 @@ export function HomeScreen() {
         </div>
       )}
       <div data-mz-column className="w-full max-w-3xl @[87rem]:max-w-[61.25rem]">
-        {/* The greeting fades and the composer rises under it, so arriving here —
-            on launch, or on coming back from a conversation — is a movement rather
-            than a cut. Both are pure decoration and both are dropped under
-            `prefers-reduced-motion` (see styles.css). */}
         {/* Greeting only. The line under it ("Ask anything to start, or pick a
             zone…") was onboarding text on a screen the user sees every day, and
             everything it pointed at — the composer, the zone chip — is directly
             below it and labelled. */}
-        <div className="mz-fade-in mb-6 px-1 @[87rem]:mb-8">
+        <div className="mb-6 px-1 @[87rem]:mb-8">
           <h1 className="text-[1.6875rem] font-semibold leading-tight tracking-tight text-[var(--color-text)] narrow:text-2xl @[87rem]:text-[2rem]">
             {startKind === "goal" ? "What should it get done?" : greeting}
           </h1>
         </div>
 
         {/* Composer */}
-        <div className="mz-view-in mz-delay-60 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-sm focus-within:border-[var(--color-accent)]">
+        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-sm focus-within:border-[var(--color-accent)]">
           <StartTabs value={startKind} onChange={(k) => { setStart(k); taRef.current?.focus(); }} />
           <AttachError tray={tray} />
           <AudioModeRow tray={tray} />

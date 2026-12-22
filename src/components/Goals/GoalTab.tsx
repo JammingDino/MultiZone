@@ -26,7 +26,7 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 export function GoalTab({ tab }: { tab: string }) {
   const id = goalOf(tab);
   return (
-    <div className="mz-view-in flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto w-full max-w-3xl px-4 py-4">{id && id !== "all" ? <GoalView id={id} /> : <GoalsHome />}</div>
     </div>
   );

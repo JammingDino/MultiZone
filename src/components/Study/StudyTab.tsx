@@ -91,7 +91,7 @@ function Frame({
         if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
         onKey?.(e);
       }}
-      className="mz-view-in flex min-h-0 flex-1 flex-col bg-[var(--color-bg)] outline-none"
+      className="flex min-h-0 flex-1 flex-col bg-[var(--color-bg)] outline-none"
     >
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--color-border)] px-3">
         {meta && <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">{meta}</span>}
@@ -871,7 +871,7 @@ function ReviewTab({ tab, projectId }: { tab: string; projectId: string }) {
   useEffect(() => setTitle(tab, "Review"), [tab, setTitle]);
   useEffect(() => scope.current?.focus({ preventScroll: true }), []);
   return (
-    <div ref={scope} tabIndex={-1} className="mz-view-in flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--color-bg)] outline-none">
+    <div ref={scope} tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--color-bg)] outline-none">
       <div className="mx-auto w-full max-w-2xl px-4 py-6">
         <ReviewSession projectId={projectId} onDone={() => close(tab)} keyScope={scope} large />
       </div>

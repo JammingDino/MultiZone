@@ -105,7 +105,7 @@ export function BootSplash() {
           </svg>
         </div>
         <div
-          className="mz-fade-in mz-delay-120 text-xs font-semibold tracking-[0.2em]"
+          className="mz-fade-in text-xs font-semibold tracking-[0.2em]"
           style={{ color: "var(--color-text-muted)" }}
         >
           MULTIZONE
