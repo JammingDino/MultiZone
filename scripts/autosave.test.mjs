@@ -5,10 +5,10 @@ import { autosaver } from "../src/lib/useAutosave.ts";
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 /** An editor on item "a" whose saves fail while `disk.full`. */
-function editor() {
+function editor(limit) {
   const disk = { full: false, saved: [] };
   const said = [];
-  const saver = autosaver((e) => said.push(e.message));
+  const saver = autosaver((e) => said.push(e.message), limit);
   const write = (v) => async () => { if (disk.full) throw new Error("disk full"); disk.saved.push(v); };
   return { disk, said, saver, write };
 }
@@ -96,4 +96,23 @@ test("a save under way when its item is deleted doesn't bring it back", async ()
   saver.leave();
   await tick();
   assert.deepEqual([disk.saved, said, tries], [[], [], 1]);
+});
+
+test("a save that never answers holds up neither the next change nor another item", async () => {
+  const { disk, said, saver, write } = editor(30);
+  const never = () => new Promise(() => {});
+  saver.next("a", never, 1);
+  await tick();
+  saver.next("a", write("a2"), 1);
+  await tick();
+  saver.next("b", write("b1"), 1);
+  await tick();
+  assert.deepEqual(disk.saved, ["b1"], "another item doesn't wait");
+  await tick(50);
+  assert.deepEqual(disk.saved, ["b1", "a2"], "given up on, the newest goes next");
+  saver.next("c", never, 1);
+  await tick();
+  saver.leave();
+  await tick(50);
+  assert.equal(said.length, 1, "one that never answers with its editor gone is said");
 });

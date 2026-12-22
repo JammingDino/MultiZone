@@ -6,16 +6,22 @@ import { reportError } from "./reportError.ts";
  * refused, until the next change or until the editor is left. A save that fails once the editor is gone is `report`ed:
  * nothing else would say so.
  */
-export function autosaver(report: (e: unknown) => void) {
+export function autosaver(report: (e: unknown) => void, limit = 30_000) {
   type Job = { key: string; write: () => Promise<void> };
   let waiting: Job | null = null;
   let shown: string | null = null;
   /** The last change of each item: an earlier one is never written after it, nor any once the item is deleted. */
   const newest = new Map<string, Job>();
   const old = (job: Job) => newest.get(job.key) !== job;
-  let saving = Promise.resolve();
-  // One at a time, or a slow save lands over a later one.
-  const run = (job: Job) => void (saving = saving.then(() => (old(job) ? undefined : job.write())).catch((e) => {
+  /** The save under way per item. One at a time, or a slow one lands over a later one. */
+  const saving = new Map<string, Promise<void>>();
+  /** One that never answers counts as failed, or nothing after it would be saved. */
+  const answered = (write: Job["write"]) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("Saving took too long.")), limit); });
+    return Promise.race([write(), late]).finally(() => clearTimeout(timer));
+  };
+  const run = (job: Job) => void saving.set(job.key, (saving.get(job.key) ?? Promise.resolve()).then(() => (old(job) ? undefined : answered(job.write))).catch((e) => {
     if (old(job)) return;
     if (shown === job.key) waiting = job;
     else report(e);
