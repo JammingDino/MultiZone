@@ -115,6 +115,12 @@ pub fn refit(was: &[Value], now: &[Value], own_run: bool, log: &[Value]) -> Vec<
     out
 }
 
+/// Can what a run did not be told to its steps any more? Steps without ids (from the list in Settings) are known by their
+/// number only: once one the run got to isn't what it was, a step may have been taken out or put in before it.
+pub fn lost_track(was: &[Value], now: &[Value], log: &[Value]) -> bool {
+    now.iter().all(|s| s["id"].is_null()) && log.iter().enumerate().skip(1).any(|(i, e)| !blank(e) && now.get(i - 1) != was.get(i - 1))
+}
+
 /// What can start now, as step numbers, after marking in `log` what the run went past.
 pub fn ready(steps: &[Value], log: &mut [Value]) -> Vec<usize> {
     let mut out = vec![];
@@ -198,14 +204,15 @@ pub fn event_text(event: &Value) -> String {
     event.as_object().map_or_else(String::new, |o| o.iter().filter(|(k, v)| *k != "trigger" && !v.is_null()).map(|(_, v)| words(v)).collect::<Vec<_>>().join("\n"))
 }
 
-/// Give every step a lasting id once one has one, so numbers can move without anything losing its step.
-pub fn with_ids(mut steps: Vec<Value>) -> Vec<Value> {
+/// Give every step a lasting id once one has one, so numbers can move without anything losing its step. `was`: the steps
+/// as they were, whose ids a new one never gets.
+pub fn with_ids(mut steps: Vec<Value>, was: &[Value]) -> Vec<Value> {
     if steps.iter().all(|s| s["id"].is_null()) {
         return steps;
     }
     for i in 0..steps.len() {
         if steps[i]["id"].is_null() {
-            let taken = |id: &str| id == "s1" || steps.iter().any(|s| s["id"] == id);
+            let taken = |id: &str| id == "s1" || steps.iter().chain(was).any(|s| s["id"] == id);
             let id = std::iter::once(format!("s{}", i + 2)).chain((1..).map(|k| format!("s{}-{k}", i + 2))).find(|id| !taken(id)).unwrap_or_default();
             steps[i]["id"] = json!(id);
         }
@@ -389,11 +396,14 @@ mod tests {
     #[test]
     fn a_run_finds_its_steps_again_after_they_were_changed() {
         let was = vec![json!({ "type": "run", "prompt": "q" })];
-        let now = with_ids(vec![json!({ "type": "run", "prompt": "new", "id": "k1" }), json!({ "type": "run", "prompt": "q", "id": "s2" })]);
+        let now = with_ids(vec![json!({ "type": "run", "prompt": "new", "id": "k1" }), json!({ "type": "run", "prompt": "q", "id": "s2" })], &was);
         let log = refit(&was, &now, true, &[done("a"), done("b")]);
         assert_eq!((log[0]["output"].as_str(), log[1]["status"].as_str(), log[2]["output"].as_str()), (Some("a"), Some("later"), Some("b")));
-        let ids = with_ids(vec![json!({ "type": "approval" }), json!({ "type": "approval", "id": "s2" })]);
+        let ids = with_ids(vec![json!({ "type": "approval" }), json!({ "type": "approval", "id": "s2" })], &[]);
         assert_eq!((ids[0]["id"].as_str(), number_of(&ids, "s2")), (Some("s2-1"), Some(3)));
-        assert!(with_ids(vec![json!({ "type": "approval" })])[0].get("id").is_none(), "an older one stays as it was");
+        assert!(with_ids(vec![json!({ "type": "approval" })], &[])[0].get("id").is_none(), "an older one stays as it was");
+        // Step 3 was taken out and another put at the end: it is a new one, not the one that ran.
+        let was = [json!({ "type": "run", "id": "s2" }), json!({ "type": "run", "id": "s3" })];
+        assert_eq!(with_ids(vec![was[0].clone(), json!({ "type": "run" })], &was)[1]["id"], "s3-1");
     }
 }

@@ -339,14 +339,15 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         Err(_) if input.unfinished && KINDS.contains(&&kind[..]) => input.config.clone().unwrap_or_else(|| json!({})),
         c => c?,
     };
-    let steps = flow::with_ids(input.steps.clone().unwrap_or_default());
+    let old = match &input.id {
+        Some(id) => get_row(db, id).await?,
+        None => None,
+    };
+    let steps = flow::with_ids(input.steps.clone().unwrap_or_default(), &old.as_ref().map(Row::steps).unwrap_or_default());
     check_steps(&steps)?;
     // An unknown key is refused when it is new; one an automation already stores is only warned about (config_warnings),
     // so saving the rest of an old automation still works.
-    let stored = match &input.id {
-        Some(id) => get_row(db, id).await?.map(|o| unknown_config_keys(&o.kind, &o.config())).unwrap_or_default(),
-        None => vec![],
-    };
+    let stored = old.as_ref().map(|o| unknown_config_keys(&o.kind, &o.config())).unwrap_or_default();
     let fresh: Vec<String> = unknown_config_keys(&kind, &config).into_iter().filter(|k| !stored.contains(k)).collect();
     if !fresh.is_empty() {
         return Err(bad(format!("nothing was saved: {}", describe_unknown(&kind, &fresh).join(" "))));
@@ -362,10 +363,6 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
             return Err(bad(format!("There is no {what} {id}.")));
         }
     }
-    let old = match &input.id {
-        Some(id) => get_row(db, id).await?,
-        None => None,
-    };
     if old.as_ref().is_some_and(|o| o.kind != kind) {
         return Err(bad("A trigger's kind can't change; make a new one."));
     }
@@ -1530,7 +1527,7 @@ async fn take_answer(db: &SqlitePool, run_id: &str, approve: bool, note: Option<
 }
 
 /// A run that goes on after it waited or failed does what the automation says now, as it always did, with each entry of
-/// its log kept by its step. Not while another path of it is at work or asks, nor when what it says now can't run. `at`:
+/// its log kept by its step. Not while another path of it is at work or asks, nor when what it says now can't run or which step is which can't be told. `at`:
 /// the entry it goes on from, and where that is now.
 async fn refreshed(tx: &mut sqlx::SqliteConnection, run: &RunRow, log: Vec<Value>, at: Option<usize>) -> AppResult<(Option<String>, Vec<Value>, usize)> {
     let t: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM triggers WHERE id = ?1")).bind(&run.trigger_id).fetch_optional(&mut *tx).await?;
@@ -1540,7 +1537,7 @@ async fn refreshed(tx: &mut sqlx::SqliteConnection, run: &RunRow, log: Vec<Value
     let there = at.map_or(Some(1), |i| flow::number_of(&now, &flow::id_of(&was, i + 1)));
     let busy = log.iter().enumerate().any(|(i, e)| Some(i) != at && (flow::working(e) || flow::asking(e)));
     match there {
-        Some(n) if !busy && flow::missing(&t.prompt, &now).is_none() => Ok((Some(t.flow()), flow::refit(&was, &now, !t.prompt.is_empty(), &log), n - 1)),
+        Some(n) if !busy && !flow::lost_track(&was, &now, &log) && flow::missing(&t.prompt, &now).is_none() => Ok((Some(t.flow()), flow::refit(&was, &now, !t.prompt.is_empty(), &log), n - 1)),
         _ => same(log),
     }
 }

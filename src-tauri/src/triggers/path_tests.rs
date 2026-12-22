@@ -194,6 +194,36 @@ async fn taking_a_cut_off_call_as_done_holds_when_the_automation_was_changed_mea
     assert!(tries_again(&plain, Some("no"), 3, 3) && !tries_again(&plain, Some("no"), 4, 3) && !tries_again(&plain, Some(STOPPED), 1, 3) && !tries_again(&plain, None, 1, 3));
 }
 
+/// Steps as the list in Settings saves them, without ids: which is which is told by their number only.
+#[tokio::test]
+async fn a_step_put_in_or_taken_out_in_settings_makes_a_retry_skip_or_repeat_nothing() {
+    let db = db().await;
+    let step = |p: &str| json!({ "type": "run", "prompt": p });
+    let steps = |v: Vec<Value>| TriggerInput { kind: "webhook".into(), prompt: "p".into(), steps: Some(v), ..Default::default() };
+    // (steps when it is tried again, what those steps then are, how they stand)
+    let (a, b, c) = (step("a"), step("b"), step("c"));
+    for (now, runs, stand) in [
+        (vec![b.clone(), c.clone()], vec![a.clone(), b.clone(), c.clone()], ["done", "done", "running", "later"].as_slice()), // "a" was done; "b" is not
+        (vec![step("new"), a.clone(), b.clone(), c.clone()], vec![a.clone(), b.clone(), c.clone()], &["done", "done", "running", "later"]),
+        (vec![a.clone(), step("b, put right"), c.clone()], vec![a.clone(), step("b, put right"), c.clone()], &["done", "done", "running", "later"]), // the usual: what failed was mended
+        (vec![a.clone(), c.clone()], vec![a.clone(), c.clone()], &["done", "done", "running"]),
+    ] {
+        let t = upsert(&db, steps(vec![a.clone(), b.clone(), c.clone()])).await.unwrap();
+        let run = fire_at(&db, &t.id, "s").await;
+        for (at, status) in [(0, "done"), (1, "done"), (2, "failed")] {
+            claim(&db, &run, false).await.unwrap();
+            set(&db, &run, at, status, "x").await;
+        }
+        claim(&db, &run, false).await.unwrap();
+        upsert(&db, TriggerInput { id: Some(t.id.clone()), ..steps(now) }).await.unwrap();
+        begin_again(&db, &run).await.unwrap();
+        claim(&db, &run, false).await.unwrap();
+        let r = run_row(&db, &run).await.unwrap();
+        assert_eq!(get_row(&db, &t.id).await.unwrap().unwrap().as_of(&r).steps(), runs);
+        assert_eq!(stands(&db, &run).await.1, words(stand));
+    }
+}
+
 #[tokio::test]
 async fn an_unfinished_automation_is_kept_switched_off_and_never_runs() {
     let db = db().await;
