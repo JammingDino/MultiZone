@@ -298,6 +298,24 @@ async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
     assert!(!asks("made").await, "and now on yours");
 }
 
+#[tokio::test]
+async fn saving_a_schedule_leaves_its_clock_alone_unless_the_times_changed() {
+    let db = db().await;
+    let mk = |id: Option<String>, minutes: i64, prompt: &str, enabled| TriggerInput { id, kind: "schedule".into(), prompt: prompt.into(), config: Some(json!({ "repeat": "interval", "intervalMinutes": minutes })), enabled, ..Default::default() };
+    let t = upsert(&db, mk(None, 30, "p", None)).await.unwrap();
+    let id = Some(t.id.clone());
+    let due = |db: SqlitePool, id: String| async move { get_row(&db, &id).await.unwrap().unwrap().state()["nextRunAt"].as_i64().unwrap() };
+    let soon = json!({ "nextRunAt": now_ts() + 60_000 });
+    save_state(&db, &t.id, &soon, None).await;
+    upsert(&db, mk(id.clone(), 30, "other words", None)).await.unwrap();
+    assert_eq!(due(db.clone(), t.id.clone()).await, soon["nextRunAt"], "still in a minute");
+    upsert(&db, mk(id.clone(), 40, "other words", Some(false))).await.unwrap();
+    assert!(due(db.clone(), t.id.clone()).await > now_ts() + 30 * 60_000, "other times");
+    save_state(&db, &t.id, &soon, None).await;
+    upsert(&db, mk(id, 40, "other words", Some(true))).await.unwrap();
+    assert!(due(db.clone(), t.id.clone()).await > now_ts() + 30 * 60_000, "switched on: from now");
+}
+
 /// The database of an app that already had 440 when 430 and 460 came.
 #[tokio::test]
 async fn a_database_that_is_ahead_gets_what_it_lacks() {

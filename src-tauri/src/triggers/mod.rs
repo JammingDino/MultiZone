@@ -377,9 +377,11 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         ("webhook", _) => Some(token()),
         _ => None,
     };
-    // A changed schedule starts its clock again; a poller keeps its bookmark.
+    // A changed schedule starts its clock again, as one switched on does (every save would put "every 30 minutes" off); a
+    // poller keeps its bookmark.
     let mut state = old.as_ref().map(|o| o.state()).unwrap_or_else(|| json!({}));
-    if kind == "schedule" {
+    let ticking = old.as_ref().is_some_and(|o| o.enabled && o.config() == config) && state["nextRunAt"].is_i64();
+    if kind == "schedule" && !ticking {
         let weekdays: Vec<u32> = serde_json::from_value(config["weekdays"].clone()).unwrap_or_default();
         state["nextRunAt"] = json!(crate::schedule::next_after(config["repeat"].as_str().unwrap_or(""), config["intervalMinutes"].as_i64(), config["timeOfDay"].as_str(), &weekdays, Local::now()));
     }
