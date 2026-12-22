@@ -192,8 +192,8 @@ impl Drop for Cdp {
 }
 
 impl Cdp {
-    /// `downloads` counts the downloads the page began (see [`Session::dl`]).
-    async fn connect(ws_url: &str, downloads: Arc<AtomicU64>, hands: Arc<Hands>) -> Result<Self, String> {
+    /// `downloads` hears of the downloads the page began (see [`Session::dl`]).
+    async fn connect(ws_url: &str, downloads: Arc<Downloads>, hands: Arc<Hands>) -> Result<Self, String> {
         let (ws, _) = tokio_tungstenite::connect_async(ws_url)
             .await
             .map_err(|e| format!("could not connect to the browser: {e}"))?;
@@ -263,11 +263,11 @@ impl Cdp {
                     }
                     let _ = t.send(Message::text(msg.to_string()));
                 } else if v["method"] == "Page.downloadWillBegin" {
-                    downloads.fetch_add(1, Ordering::Relaxed);
-                    // A saved file is taken into the chat's files, so what a page may not open it may not save either.
-                    if let Some(url) = v["params"]["url"].as_str().filter(|u| closed_page(u).is_some()) {
-                        tracing::warn!("the agent's browser was stopped from saving {url}");
-                        let _ = t.send(Message::text(json!({ "id": 0, "method": "Browser.cancelDownload", "params": { "guid": v["params"]["guid"] } }).to_string()));
+                    downloads.begun.fetch_add(1, Ordering::Relaxed);
+                    if let Some(msg) = no_download(&v) {
+                        downloads.closed.store(true, Ordering::Relaxed);
+                        tracing::warn!("the agent's browser was stopped from saving {}", v["params"]["url"]);
+                        let _ = t.send(Message::text(msg.to_string()));
                     }
                 }
             }
@@ -346,7 +346,7 @@ pub struct Session {
     /// Where the browser saves downloads until we take them into the chat's files.
     dl_dir: PathBuf,
     /// Downloads the browser has begun (all tabs).
-    dl: Arc<AtomicU64>,
+    dl: Arc<Downloads>,
     /// The frame the last click landed in: where typing goes.
     focus: Option<String>,
     /// The tabs, cookies and half-filled forms of the visible window, kept in memory so that
@@ -427,7 +427,7 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
     std::fs::create_dir_all(&profile).map_err(|e| format!("could not make a browser profile: {e}"))?;
     let dl_dir = profile.join("mz-downloads");
     let _ = std::fs::create_dir_all(&dl_dir);
-    let dl: Arc<AtomicU64> = Default::default();
+    let dl: Arc<Downloads> = Default::default();
     let hands = Arc::new(Hands { chat: chat_id.to_string(), ..Default::default() });
     let (child, cdp, port, target_id) = match launch(&exe, &profile, false, &dl_dir, &dl, &hands).await {
         Ok(c) => c,
@@ -454,7 +454,7 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
 }
 
 /// Start the browser on `profile` (as a window when `hands.shown` says so) and connect to its first tab.
-async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(tokio::process::Child, Cdp, u16, String), String> {
+async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &Arc<Downloads>, hands: &Arc<Hands>) -> Result<(tokio::process::Child, Cdp, u16, String), String> {
     // The profile may hold the last run's port file; the new browser rewrites it.
     let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
     let mut child = tokio::process::Command::new(exe)
@@ -476,7 +476,7 @@ async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &A
     }
 }
 
-async fn connect(child: &mut tokio::process::Child, exe: &Path, profile: &Path, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(Cdp, u16, String), String> {
+async fn connect(child: &mut tokio::process::Child, exe: &Path, profile: &Path, dl_dir: &Path, dl: &Arc<Downloads>, hands: &Arc<Hands>) -> Result<(Cdp, u16, String), String> {
     let port_file = profile.join("DevToolsActivePort");
     let failed = |what: String| {
         let name = exe.file_name().unwrap_or(exe.as_os_str()).to_string_lossy();
@@ -500,7 +500,7 @@ async fn connect(child: &mut tokio::process::Child, exe: &Path, profile: &Path, 
 }
 
 /// A DevTools connection to one tab (the first, or `want`).
-async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<AtomicU64>, hands: &Arc<Hands>) -> Result<(Cdp, String), String> {
+async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<Downloads>, hands: &Arc<Hands>) -> Result<(Cdp, String), String> {
     let mut found = None;
     for _ in 0..50 {
         found = page_targets(port).await.into_iter().find(|t| want.is_none_or(|w| t.id == w));
@@ -1222,7 +1222,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
     s.last_used = Instant::now();
     let mut out = json!({});
     let mut image = None;
-    let begun0 = s.dl.load(Ordering::Relaxed);
+    let begun0 = s.dl.begun.load(Ordering::Relaxed);
     match tool {
         "browser_open" => {
             let url = args["url"].as_str().unwrap_or("").trim();
@@ -1569,6 +1569,12 @@ fn upload_path_in(name: &str, attachments: &[(String, String)], project: Option<
     Ok(real)
 }
 
+/// A saved file is taken into the chat's files, so what a page may not open it may not save either: the word that ends such a download.
+fn no_download(event: &Value) -> Option<Value> {
+    closed_page(event["params"]["url"].as_str()?)?;
+    Some(json!({ "id": 0, "method": "Browser.cancelDownload", "params": { "guid": event["params"]["guid"] } }))
+}
+
 /// Why a `file:` page may not open: the app's own files, and what is never uploaded.
 fn closed_page(url: &str) -> Option<String> {
     let p = crate::own_data::file_url(url)?;
@@ -1594,6 +1600,14 @@ fn sensitive(real: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<&'
     None
 }
 
+/// What the page's downloads have come to, told by the browser's own events.
+#[derive(Default)]
+struct Downloads {
+    begun: AtomicU64,
+    /// One was of a file no page may open ([`no_download`]).
+    closed: AtomicBool,
+}
+
 #[derive(Debug, Default)]
 struct Scan {
     kept: Vec<(PathBuf, u64)>,
@@ -1604,8 +1618,9 @@ struct Scan {
 }
 
 /// What is in the browser's download folder: finished files, the ones over `cap`
-/// (deleted, even half-written) and whether any is still coming.
-fn scan_downloads(dir: &Path, cap: u64) -> Scan {
+/// (deleted, even half-written) and whether any is still coming. `closed`: a page went for a file it may not have, and a small one can be
+/// whole before the browser hears no. Nothing here says which it is, so every finished one is deleted.
+fn scan_downloads(dir: &Path, cap: u64, closed: bool) -> Scan {
     let mut sc = Scan::default();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(m) = e.metadata() else { continue };
@@ -1619,6 +1634,8 @@ fn scan_downloads(dir: &Path, cap: u64) -> Scan {
             sc.too_big.push((name.trim_end_matches(".crdownload").to_string(), m.len()));
         } else if temp {
             sc.busy = true;
+        } else if closed {
+            let _ = std::fs::remove_file(e.path());
         } else {
             sc.kept.push((e.path(), m.len()));
         }
@@ -1630,10 +1647,13 @@ fn scan_downloads(dir: &Path, cap: u64) -> Scan {
 /// Returns `(saved, refused)` as JSON for the step card.
 async fn take_downloads(db: &SqlitePool, chat_id: &str, s: &Session, begun0: u64) -> (Vec<Value>, Vec<Value>) {
     let (mut saved, mut refused) = (vec![], vec![]);
-    let start = Instant::now();
+    let (start, mut closed) = (Instant::now(), false);
     loop {
-        let sc = scan_downloads(&s.dl_dir, DOWNLOAD_CAP);
-        let started = s.dl.load(Ordering::Relaxed) > begun0;
+        if s.dl.closed.swap(false, Ordering::Relaxed) && !std::mem::replace(&mut closed, true) {
+            refused.push(json!({ "name": "file", "size": 0, "why": "the page tried to save a file from a place with saved keys or from MultiZone's own data, so what this step downloaded was deleted" }));
+        }
+        let sc = scan_downloads(&s.dl_dir, DOWNLOAD_CAP, closed);
+        let started = s.dl.begun.load(Ordering::Relaxed) > begun0;
         let got = !sc.kept.is_empty() || !sc.too_big.is_empty();
         for (name, size) in sc.too_big {
             refused.push(json!({ "name": name, "size": size, "why": format!("over the {} MB limit; deleted", DOWNLOAD_CAP / 1024 / 1024) }));
@@ -1965,6 +1985,15 @@ mod tests {
         assert!(open.is_empty(), "{open:#?}");
         let fine = crate::secret_places::test_home().join(".zshrc");
         assert!(closed_page(&format!("file://{}", fine.display())).is_none() && closed_page("https://a.b/c").is_none() && closed_page("about:blank").is_none());
+        // Nor does a page save one: that download is ended by its own id, and no other is.
+        let saves = |url: &str| no_download(&json!({ "method": "Page.downloadWillBegin", "params": { "url": url, "guid": "g1" } }));
+        let end = saves(&format!("file://{key}")).expect("a download of saved keys is ended");
+        assert!(end["method"] == "Browser.cancelDownload" && end["params"]["guid"] == "g1", "{end}");
+        assert!(saves(&format!("file://{}", fine.display())).is_none() && saves("https://a.b/c.zip").is_none() && saves("blob:https://a.b/1").is_none());
+        // One that was whole before the browser heard no is not taken into the chat.
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("credentials"), "x").unwrap();
+        assert!(scan_downloads(d.path(), 100, true).kept.is_empty() && !d.path().join("credentials").exists());
     }
 
     #[test]
@@ -1974,7 +2003,7 @@ mod tests {
         std::fs::write(d.path().join("big.bin"), vec![0u8; 101]).unwrap();
         std::fs::write(d.path().join("growing.zip.crdownload"), vec![0u8; 5]).unwrap();
         std::fs::write(d.path().join("huge.iso.crdownload"), vec![0u8; 500]).unwrap();
-        let sc = scan_downloads(d.path(), 100);
+        let sc = scan_downloads(d.path(), 100, false);
         assert_eq!(sc.kept.len(), 1);
         assert!(sc.kept[0].0.ends_with("small.csv") && sc.kept[0].1 == 10);
         assert!(sc.busy, "a partial file under the cap means a download is still coming");
