@@ -11,13 +11,16 @@ export function readUnsent<T>(): Record<string, T> {
   } catch { return {}; }
 }
 
-/** shortcut: past the storage's few MB (big pictures) they stay in memory only; use the database if that is missed. */
+/**
+ * shortcut: past the storage's few MB (big pictures) they stay in memory only; use the database if that is missed. The
+ * message holds its files twice, as sent and as staged (for Edit instead); what is sent is kept first.
+ */
 export function keepUnsent<T>(all: Record<string, T>, locked: (chatId: string) => boolean) {
   const keep = Object.fromEntries(Object.entries(all).filter(([id]) => !locked(id)));
+  const put = (skip?: string) => localStorage.setItem(KEY, JSON.stringify(keep, (k, v) => (k === skip ? undefined : v)));
   try {
-    if (Object.keys(keep).length) localStorage.setItem(KEY, JSON.stringify(keep));
-    else localStorage.removeItem(KEY);
-  } catch {
-    try { localStorage.removeItem(KEY); } catch { /* storage is off */ }
-  }
+    localStorage.removeItem(KEY);
+    if (!Object.keys(keep).length) return;
+    try { put(); } catch { put("attachments"); }
+  } catch { /* storage is off, or full */ }
 }

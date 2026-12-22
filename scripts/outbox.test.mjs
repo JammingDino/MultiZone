@@ -45,8 +45,12 @@ test("held messages are on this device, except a locked chat's", async () => {
   assert.deepEqual(readUnsent(), { a: { text: "hello" } });
   keepUnsent({}, () => false);
   assert.equal(disk.size, 0);
-  localStorage.setItem = () => { throw new Error("full"); };
-  keepUnsent({ a: { text: "big" } }, () => false);
+  const { setItem } = localStorage;
+  localStorage.setItem = (k, v) => { if (v.length > 40) throw new Error("full"); setItem(k, v); };
+  keepUnsent({ a: { text: "big", attachments: ["x".repeat(40)] } }, () => false);
+  assert.deepEqual(readUnsent(), { a: { text: "big" } }, "what is sent is kept first");
+  keepUnsent({ a: { text: "x".repeat(50) } }, () => false);
+  assert.equal(disk.size, 0, "an older message is not left to be sent instead");
   disk.set("ui.unsent", "not json");
   assert.deepEqual(readUnsent(), {});
 });
