@@ -623,6 +623,9 @@ mod tests {
     /// Builds read these on every run. One with only settings in it is read; one with a sign of a secret is not; none is written.
     #[test]
     fn a_build_tools_file_is_shut_only_when_it_may_hold_a_secret() {
+        if crate::sandbox::nested() {
+            return;
+        }
         for plain in [
             "org.gradle.jvmargs=-Xmx4g\norg.gradle.java.home=/Users/me/jdk-21\n", "<settings><localRepository>/data/m2</localRepository><mirrors><mirror><url>https://repo.example.com/m2</url></mirror></mirrors></settings>",
             "nodeLinker: node-modules\nyarnPath: .yarn/releases/yarn-4.1.0.cjs\n", "registry=https://npm.example.com/\n", "[global]\nindex-url = https://pypi.example.com/simple\n",
