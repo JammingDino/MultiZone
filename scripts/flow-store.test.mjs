@@ -111,8 +111,9 @@ test("what wasn't saved as the page went is back when it is opened again, unless
   const d = await open(false, [], new Map([[key, JSON.stringify({ ...left, flow: { ...left.flow, name: "N" } })]]));
   assert.deepEqual([d.name(), await d.said(), d.kept.size], ["N", undefined, 0]);
   // Changed since: theirs, and yours with Undo.
-  const e = await open(false, [], new Map([[key, JSON.stringify({ ...left, sig: "older" })]]));
+  const e = await open(false, [], new Map([[key, JSON.stringify({ ...left, base: 0 })]]));
   assert.deepEqual([e.name(), e.f.get().back[0].name, e.kept.size], ["N", "N2", 0]);
+  assert.match(await e.said(), /^It was changed since/);
 });
 test("a save that fails as the tab closes is kept, and one that works leaves nothing behind", async () => {
   for (const refuses of [["save"], []]) {
@@ -141,6 +142,12 @@ test("yes to a run that waits goes after the save; no and Stop don't wait for it
   assert.deepEqual(calls, ["save", "answer"]);
   f.change(named("More")); f.stop(); f.answer({ n: 1 }, false); await said();
   assert.deepEqual(calls.slice(2), ["stop", "answer"]);
+});
+test("what another window left unsaved goes with the automation when it is deleted", async () => {
+  const { f, drop, read, kept } = await open(false, []);
+  f.live(); kept.set("mz.flow.unsaved.t", JSON.stringify({ base: 1, flow: f.get().flow }));
+  drop(); read();
+  assert.equal(kept.size, 0);
 });
 test("one deleted elsewhere is never made again unasked; asked, it is a new one, off, with what you typed", async () => {
   for (const heard of [true, false]) { // the board hears of it first, or the save finds out
