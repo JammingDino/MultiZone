@@ -582,7 +582,11 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
                 d.lines = vec![format!("The new version is set off in another way ({} instead of {}), so it is added beside yours, switched off. Yours stays as it is.", short(&said(&item["kind"]), 40), said(&now["kind"]))];
                 continue;
             }
-            d.lines.push(if d.on { "It is on here and stays on: the next run does it the new way. A run that is going finishes the old way." } else { "It is off here and stays off." }.into());
+            d.lines.push(match (d.on, d.edited) {
+                (true, false) => "It is on here and stays on: its next run does the new version. A run that is going finishes the old one.",
+                (true, true) => "It is on here and stays on: if you take the new one, its next run does that.",
+                _ => "It is off here and stays off.",
+            }.into());
             d.lines.push("Your zones, project, folder, sign-ins and limits stay as you set them.".into());
         }
     }
@@ -992,6 +996,14 @@ fn what_to_do(d: &ItemDiff, choices: &HashMap<String, String>) -> Do {
     }
 }
 
+/// An agent's update may not change what an automation that is on does: the user agrees to that, in the preview.
+fn refuse_running(items: &[ItemDiff], choices: &HashMap<String, String>) -> AppResult<()> {
+    match items.iter().find(|d| d.on && d.status == "changed" && what_to_do(d, choices) == Do::Replace) {
+        Some(d) => Err(AppError::Invalid(format!("nothing was updated: the automation “{}” is switched on, and what it does would change. The user updates this pack, in the zone library under From your library, where they see what changes", d.name))),
+        None => Ok(()),
+    }
+}
+
 /// Update an installed pack to the library's version. Items the pack changed and
 /// the user didn't edit are updated; an edited one keeps the user's version
 /// unless `choices["kind:packId"]` is `"theirs"` (or `"both"`: the new one is added
@@ -1003,8 +1015,8 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
     if !prev.up_to_date && seen.is_some_and(|s| s != prev.seen) {
         return Err(changed_since());
     }
-    if let Some(d) = prev.items.iter().find(|d| from_agent && d.on && d.status == "changed" && what_to_do(d, choices) == Do::Replace) {
-        return Err(AppError::Invalid(format!("nothing was updated: the automation “{}” is switched on, and what it does would change. The user updates this pack, in the zone library under From your library, where they see what changes", d.name)));
+    if from_agent {
+        refuse_running(&prev.items, choices)?;
     }
     let mut out = UpdateResult { version: prev.to_version.clone(), ..Default::default() };
     if prev.up_to_date {
@@ -1422,6 +1434,7 @@ mod tests {
         let v2 = whole(&["one"], next);
         let d = compare(&db, &rec, &v2).await.unwrap();
         let ad = of(&d, "automation");
+        assert!(refuse_running(&d, &HashMap::new()).is_err(), "not for an agent while it is on");
         assert!(ad.on && !ad.edited, "none of that is a change to what the pack brought: {ad:?}");
         let said = ad.lines.join("\n");
         for want in ["It no longer stops to ask you “Send it?”", "New step 3: runs in the zone “Sender” “tell”", "What sets it off: Globs changed: “*” → “*.pdf”", "stays on", "“p” → “p, and more”"] {
@@ -1442,6 +1455,7 @@ mod tests {
         assert_eq!(crate::triggers::get(&db, &a).await.unwrap().unwrap().prompt, "p, and more");
         // Off, it is written and stays off.
         crate::triggers::set_enabled(&db, &a, false).await.unwrap();
+        assert!(refuse_running(&compare(&db, &rec, &v2).await.unwrap(), &HashMap::new()).is_ok());
         put_automation(&db, &a, &v1["automations"][0], &HashMap::new(), &here).await.unwrap();
         assert!(!crate::triggers::get(&db, &a).await.unwrap().unwrap().enabled);
     }
