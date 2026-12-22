@@ -760,7 +760,7 @@ mod live_fake {
         assert!(fetch(&db, &http).await.0.is_empty(), "already stored mail is not fetched again");
 
         // An automation on new mail: each once, whatever order they come back in, and none from before its first look.
-        let row = |kind: &str, config: Value, state: Value| {
+        let row = |kind: &'static str, config: Value, state: Value| {
             let db = db.clone();
             async move {
                 let t = crate::triggers::upsert(&db, crate::triggers::TriggerInput { kind: kind.into(), prompt: "p".into(), config: Some(config), ..Default::default() }).await.unwrap();
@@ -773,11 +773,7 @@ mod live_fake {
         for i in 0..32 {
             fakes::add_mail(&f, "a@example.com", &format!("n{i}"), "x");
         }
-        f.lock().unwrap().mail.push((900, format!("X-Got: {}
-From: a@example.com
-Subject: labelled later
-
-x", now - 86_400_000)));
+        f.lock().unwrap().mail.push((900, format!("X-Got: {}\nFrom: a@example.com\nSubject: labelled later\n\nx", now - 86_400_000)));
         let (mut state, mut told) = (first.bookmark, vec![]);
         for _ in 0..5 {
             let found = poll_gmail(&db, &http, &row("gmail", json!({}), state).await, None, now).await.unwrap();

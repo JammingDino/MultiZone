@@ -5702,8 +5702,8 @@ mod watched_tests {
         }
         let sub = TurnOverride { agent_driven: true, ..Default::default() };
         // Shell sandbox = Always, in the user's chat; Off, in an automation's.
-        crate::sandbox::record("w-mine", true);
-        crate::sandbox::record("w-auto", false);
+        crate::sandbox::record("w-mine", true, Default::default());
+        crate::sandbox::record("w-auto", false, Default::default());
         note_watched(&db, "w-mine", &TurnOverride::default()).await;
         note_watched(&db, "w-mine-sub", &sub).await;
         assert!(!nobody_watches("w-mine") && !nobody_watches("w-mine-sub"));

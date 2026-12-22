@@ -2223,7 +2223,7 @@ mod tests {
         assert_eq!((t.daily_cap_usd, t.retries, t.backoff_seconds), (Some(0.5), 2, 1));
         let row = get_row(&db, &t.id).await.unwrap().unwrap();
         assert!(!cap_reached(&db, &row).await);
-        let mut add = |id: &str, ago_ms: i64, micros: i64| {
+        let add = |id: &str, ago_ms: i64, micros: i64| {
             let (db, tid, id) = (db.clone(), t.id.clone(), id.to_string());
             async move {
                 sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, cost_micros) VALUES (?1, ?2, ?3, 's', 'done', ?4)")
