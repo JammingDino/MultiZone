@@ -573,8 +573,8 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
     let find = |kind: &str, id: &str| tracked.iter().find(|t| t.kind == kind && t.pack_id == id).and_then(|t| Some((t, here.get(&format!("{kind}:{}", t.local_id))?)));
     // What is new says what it is and what it will be called, as an install does (both lists go by kind, then id).
     let added = subpack(new, |k, id| diffs.iter().any(|d| d.status == "added" && d.kind == k && d.pack_id == id));
-    let said = packs::preview_against(&added, &packs::taken(db).await?).items;
-    for (d, i) in diffs.iter_mut().filter(|d| d.status == "added").zip(said) {
+    let items = packs::preview_against(&added, &packs::taken(db).await?).items;
+    for (d, i) in diffs.iter_mut().filter(|d| d.status == "added").zip(items) {
         (d.name, d.lines) = (i.install_as, vec![i.detail]);
     }
     let zones: HashMap<String, String> = diffs.iter().filter(|d| d.kind == "zone" && d.status == "added").map(|d| (d.pack_id.clone(), d.name.clone()))
