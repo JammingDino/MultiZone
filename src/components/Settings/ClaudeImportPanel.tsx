@@ -132,7 +132,7 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
           <Loader2 size={12} className="animate-spin" /> Looking…
         </p>
       )}
-      {nothing && <p className="text-xs text-[var(--color-text-muted)]">Nothing to bring over.</p>}
+      {nothing && <p className="text-xs text-[var(--color-text-muted)]">Nothing to bring over from Claude Code.</p>}
 
       {found && found.agents.length > 0 && (
         <Group title="Agents → zones" icon={<Bot size={13} />}>

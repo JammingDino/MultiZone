@@ -111,7 +111,7 @@ export function KnowledgeTab() {
   }
 
   async function clearAll() {
-    if (!(await ask({ name: "Global knowledge index", action: "Clear", detail: "Every indexed document is removed; the embedding settings are kept." }))) return;
+    if (!(await ask({ name: "What was read from your files", action: "Clear", detail: "Chats can't search your files until you read the folder again. The files themselves stay." }))) return;
     await api.clearGlobalKnowledge();
     await reload();
     setSummary(null);
@@ -120,14 +120,14 @@ export function KnowledgeTab() {
   return (
     <div className="flex flex-col gap-4">
       {askDialog}
-      <section>
+      <section data-search="index|indexing|indexed documents|clear index|rebuild|chunks">
         <h3 className="mb-1 text-sm font-medium">Knowledge</h3>
-        <p className="text-xs text-[var(--color-text-muted)]">Let chats search your own files, and set up the one search over everything.</p>
+        <p className="text-xs text-[var(--color-text-muted)]">Let chats search your own files.</p>
       </section>
 
       {/* Default directory + global index: a phone has no folders */}
       {!phoneStandalone() && (
-      <section className={CARD}>
+      <section data-search="index|re-index|chunks|documents" className={CARD}>
         <h4 className="text-sm font-medium">Your files</h4>
         <p className="mb-2.5 text-xs text-[var(--color-text-muted)]">Chats search this folder with the model below.</p>
         <div className="mb-2 flex items-center gap-2">
@@ -152,33 +152,33 @@ export function KnowledgeTab() {
             disabled={indexing || !configured || !dir || dirty}
             title={
               !dir ? "Choose a folder first."
-                : !configured ? "Set an embedding provider and model first."
-                : dirty ? "Apply the embedding change first."
-                : "Read the folder and (re)index it."
+                : !configured ? "Pick a provider and model below first."
+                : dirty ? "Apply the model change below first."
+                : "Read the folder's files so chats can search them."
             }
             className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}
           >
             {indexing ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-            {indexing ? "Indexing…" : (kb && kb.documentCount > 0 ? "Re-index" : "Index folder")}
+            {indexing ? "Reading…" : (kb && kb.documentCount > 0 ? "Read again" : "Read the folder")}
           </button>
           {kb && kb.documentCount > 0 && (
             <button onClick={clearAll} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]">
-              Clear index
+Forget these files
             </button>
           )}
           {kb && (
             <span className="text-2xs text-[var(--color-text-muted)]">
               {kb.documentCount > 0
-                ? <>{kb.documentCount} document{kb.documentCount === 1 ? "" : "s"} · {kb.chunkCount} chunk{kb.chunkCount === 1 ? "" : "s"}{kb.dimensions ? ` · ${kb.dimensions}-dim` : ""}{kb.indexedAt ? ` · indexed ${new Date(kb.indexedAt).toLocaleString()}` : ""}</>
-                : "Not indexed yet."}
+                ? <>{kb.documentCount} file{kb.documentCount === 1 ? "" : "s"}, {kb.chunkCount} passage{kb.chunkCount === 1 ? "" : "s"}{kb.indexedAt ? ` · read ${new Date(kb.indexedAt).toLocaleString()}` : ""}</>
+                : "Not read yet."}
             </span>
           )}
         </div>
 
         {summary && (
           <div className="mt-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-2xs text-[var(--color-text-muted)]">
-            Indexed {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}, failed {summary.failed}
-            {summary.totalChunks ? ` · ${summary.totalChunks} new chunks` : ""}.
+            Read {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}, failed {summary.failed}
+            {summary.totalChunks ? ` · ${summary.totalChunks} new passages` : ""}.
             {summary.errors.length > 0 && (
               <ul className="mt-1 list-inside list-disc text-[var(--color-danger-ink)]">
                 {summary.errors.slice(0, 8).map((e, i) => <li key={i} className="truncate" title={e}>{e}</li>)}
@@ -194,7 +194,7 @@ export function KnowledgeTab() {
         {docs.length > 0 && (
           <div className="mt-2">
             <button onClick={() => setShowDocs((v) => !v)} className="text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-              {showDocs ? "Hide" : "Show"} indexed documents ({docs.length})
+              {showDocs ? "Hide" : "Show"} the files read ({docs.length})
             </button>
             {showDocs && (
               <div className="mt-1.5 flex max-h-48 flex-col gap-1 overflow-y-auto">
@@ -210,7 +210,7 @@ export function KnowledgeTab() {
         )}
 
         <div className="mt-2 border-t border-[var(--color-border)] pt-1.5">
-          <ToggleRow label="Keep the index up to date" description="Re-reads files in the folder when they change." checked={!!appSettings.autoReindex} onChange={() => setAppSettings({ autoReindex: !appSettings.autoReindex })} />
+          <ToggleRow label="Read files again when they change"  checked={!!appSettings.autoReindex} onChange={() => setAppSettings({ autoReindex: !appSettings.autoReindex })} />
           <ToggleRow label="On in new chats" description="Chats can search these files from the first message. A project can turn it off." checked={!!appSettings.knowledgeDefaultEnabled} onChange={() => setAppSettings({ knowledgeDefaultEnabled: !appSettings.knowledgeDefaultEnabled })} />
         </div>
       </section>
@@ -245,9 +245,9 @@ export function KnowledgeTab() {
             {/* Not a save button: applying this *discards* the existing index,
                 because the vectors belong to the old model's space. It stays an
                 explicit press for the same reason a delete does. */}
-            <span>Applying this discards the index and rebuilds it with the new model.</span>
+            <span>This reads every file again with the new model.</span>
             <button onClick={saveConfig} disabled={savingCfg} className={`shrink-0 rounded px-2 py-1 ${PRIMARY_ACTION}`}>
-              {savingCfg ? "Applying…" : "Apply & rebuild"}
+              {savingCfg ? "Applying…" : "Apply and read again"}
             </button>
           </div>
         )}

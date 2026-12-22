@@ -47,7 +47,7 @@ type Step =
 
 const TITLES: Record<Step["k"], string> = {
   model: "Connect a model service", provider: "Model service", whose: "Whose key is this?", link: "What is at this address?",
-  tools: "Connect a tool", server: "Connect a tool", serverDone: "Tool server", serverEdit: "Tool server", google: "Gmail & Calendar", search: "Web search",
+  tools: "Connect a tool", server: "Connect a tool", serverDone: "MCP server", serverEdit: "MCP server", google: "Gmail & Calendar", search: "Web search",
 };
 
 type State = "ok" | "bad" | "wait" | "busy" | "off";
@@ -162,7 +162,7 @@ function StepView({ step, go }: { step: Step; go: (s: Step | null) => void }) {
           <p className="mb-3 break-all font-mono text-xs">{step.url}</p>
           <div className="grid gap-2 sm:grid-cols-3">
             <Tile icon={<Boxes size={17} />} name="Models" hint="It answers chats" onClick={() => go({ k: "model", value: { name: hostOf(step.url), baseUrl: step.url } })} />
-            <Tile icon={<Wrench size={17} />} name="Tools" hint="An MCP server" onClick={() => go({ k: "server", draft: { name: hostOf(step.url), transport: "sse", url: step.url, command: "", env: "", headers: "" }, rest: [], of: 1 })} />
+            <Tile icon={<Wrench size={17} />} name="Tools" hint="It gives zones tools" onClick={() => go({ k: "server", draft: { name: hostOf(step.url), transport: "sse", url: step.url, command: "", env: "", headers: "" }, rest: [], of: 1 })} />
             <Tile icon={<Search size={17} />} name="Web search" hint="A SearXNG" onClick={() => go({ k: "search", url: step.url })} />
           </div>
         </>
@@ -185,7 +185,7 @@ function StepView({ step, go }: { step: Step; go: (s: Step | null) => void }) {
           {step.draft && (
             <Said>
               {step.of > 1 ? `${step.of - step.rest.length} of ${step.of}. ` : ""}
-              {step.draft.transport === "stdio" ? "This starts a program on your computer. Check it, then add it; it runs only once you approve." : "This is a tool server. Check it, then add it."}
+              {step.draft.transport === "stdio" ? "This starts a program on your computer. Check it, then add it; it runs only once you approve." : "This is an MCP server: it gives zones tools. Check it, then add it."}
             </Said>
           )}
           <McpServerEditor embedded key={step.rest.length} server={null} initial={step.draft} onDone={(id) => void toServer(id, step.rest, step.of)} onCancel={() => go(null)} />
@@ -195,7 +195,7 @@ function StepView({ step, go }: { step: Step; go: (s: Step | null) => void }) {
       return server
         ? <ServerStep key={server.id} server={server} next={step.rest[0]?.name} edit={() => go({ k: "serverEdit", id: server.id })}
             done={() => go(step.rest.length ? { k: "server", draft: step.rest[0], rest: step.rest.slice(1), of: step.of } : null)} />
-        : <p className={`text-sm ${MUTED}`}>That tool server is gone.</p>;
+        : <p className={`text-sm ${MUTED}`}>That MCP server is gone.</p>;
     case "serverEdit":
       return server ? <McpServerEditor embedded server={server} onDone={() => void toServer(server.id)} onCancel={() => void toServer(server.id)} /> : null;
     case "google":
@@ -575,7 +575,7 @@ function PasteBox({ go }: { go: (s: Step) => void }) {
       case "mcp": return go({ k: "server", draft: p.servers[0], rest: p.servers.slice(1), of: p.servers.length });
       case "catalog":
         // Only adds entries to the catalog; installing one is still the user's press.
-        await api.importConnectors({ json: p.json }).catch(reportError("Couldn't read those entries"));
+        await api.importConnectors({ json: p.json }).catch(reportError("Couldn't read those servers"));
         return go({ k: "tools" });
       case "google": return ALONE ? setWhy("Google sign-in is set up on your computer.") : go({ k: "google", pasted: p.client });
       case "search": return go({ k: "search", url: p.url });

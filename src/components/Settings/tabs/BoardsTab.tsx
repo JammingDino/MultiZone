@@ -28,8 +28,8 @@ export function BoardsTab() {
       </section>
       <section data-search="handle|small button|notebook|phone">
         <h3 className="mb-1 text-sm font-medium">Panels</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Each folds from its edge. Ctrl+\ (Cmd+\ on a Mac) hides or shows all.</p>
-        <ToggleRow label="Clear the board" description="Only the board, plus one button to bring panels back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Which show around a board. Ctrl+\ (Cmd+\ on a Mac) hides or shows all of them.</p>
+        <ToggleRow label="Clear the board of panels" description="Only the board, and one button to bring them back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
         <ToggleRow label="Tools" description="Along the bottom." checked={s.boardToolsShown} onChange={(boardToolsShown) => set({ boardToolsShown })} />
         <ToggleRow label="Colour and style" description="On the right, when there is something to style. On a phone, the colour button beside the tools." checked={s.boardStyleShown} onChange={(boardStyleShown) => set({ boardStyleShown })} />
         <ToggleRow label="Style details" description="Opacity, pressure, fill, arrange and the rest, beside the colours." checked={s.boardStyleMore} onChange={(boardStyleMore) => set({ boardStyleMore })} />
@@ -50,7 +50,7 @@ export function BoardsTab() {
           onChange={(boardRightClick) => set({ boardRightClick })}
           options={[
             ["menu", "Open a menu", "Click for a menu; drag to select."],
-            ["erase", "Erase", "Drag over a drawing to rub it out."],
+            ["erase", "Erase", "Drag over a drawing to erase it."],
             ["pan", "Pan", "Drag to move the board."],
             ["select", "Select", "Drag a box around items."],
             ["none", "Nothing"],
@@ -58,7 +58,7 @@ export function BoardsTab() {
         />
         <div className="mt-3">
           <ToggleRow label="Hold for the menu" description="Hold a finger still to open the menu. Slide to an item and let go." checked={s.boardHoldMenu} onChange={(boardHoldMenu) => set({ boardHoldMenu })} />
-          <ToggleRow label="Hold the pen for the menu" description="A still pen opens the menu too. Holding at a stroke's end is shape snap." checked={s.boardHoldPen} onChange={(boardHoldPen) => set({ boardHoldPen })} />
+          <ToggleRow label="Hold the pen for the menu" description="Hold the pen still to open it. Holding at the end of a line still snaps the shape." checked={s.boardHoldPen} onChange={(boardHoldPen) => set({ boardHoldPen })} />
           <SliderRow label="Hold for" value={s.boardHoldDelay} min={200} max={1500} step={50} display={`${s.boardHoldDelay} ms`} onChange={(boardHoldDelay) => set({ boardHoldDelay })} />
           <ToggleRow label="Keep the tool" description="Off: the shape you drew is selected after drawing." checked={s.boardStickyTools} onChange={(boardStickyTools) => set({ boardStickyTools })} />
         </div>
@@ -110,8 +110,8 @@ export function BoardsTab() {
             display={s.boardHoldMs === 0 ? "Off" : `${s.boardHoldMs} ms`}
             onChange={(boardHoldMs) => set({ boardHoldMs })}
           />
-          <ToggleRow label="Fast ink" description="Turn off if the line flickers as you write." checked={s.boardFastInk} onChange={(boardFastInk) => set({ boardFastInk })} />
-          <ToggleRow label="Scribble to erase" description="Scrub over a drawing to rub it out." checked={s.boardScribbleErase} onChange={(boardScribbleErase) => set({ boardScribbleErase })} />
+          <ToggleRow label="Faster ink" description="Turn off if the line flickers as you write." checked={s.boardFastInk} onChange={(boardFastInk) => set({ boardFastInk })} />
+          <ToggleRow label="Scribble to erase" description="Scribble over a drawing to erase it." checked={s.boardScribbleErase} onChange={(boardScribbleErase) => set({ boardScribbleErase })} />
         </div>
       </section>
       <section>
@@ -119,13 +119,13 @@ export function BoardsTab() {
         <OptionCards
           value={s.boardEraser}
           onChange={(boardEraser) => set({ boardEraser })}
-          options={[["object", "Takes the whole stroke"], ["partial", "Rubs out only what it touches"]]}
+          options={[["object", "Takes the whole stroke"], ["partial", "Erases only what it touches"]]}
         />
       </section>
-      <section data-search="snap|guides|grid|dots|undo|ruler|protractor">
+      <section data-search="snap|guides|grid|dots|undo|ruler|protractor|smart guides">
         <h3 className="mb-1 text-sm font-medium">Selection</h3>
         <div className="flex flex-col gap-3">
-          <ToggleRow label="Smart guides" description="Lines up with nearby edges and middles." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
+          <ToggleRow label="Line things up" description="Shows when an edge or middle meets a nearby one." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
           <OptionCards value={s.boardActionBar} onChange={(boardActionBar) => set({ boardActionBar })} options={[["touch", "Action bar on touch", "Copy, delete and arrange, over the selection."], ["always", "Action bar always"], ["off", "No action bar"]]} />
           <ToggleRow label="Snap to grid" description="Plain and lined paper have no grid." checked={s.boardSnapGrid} onChange={(boardSnapGrid) => set({ boardSnapGrid })} />
           <ToggleRow label="Snap to points" description="Starts and ends on the ends, corners and middles of nearby shapes." checked={s.boardSnapPoints} onChange={(boardSnapPoints) => set({ boardSnapPoints })} />
@@ -138,7 +138,7 @@ export function BoardsTab() {
         <div className="flex flex-col gap-3">
           <OptionCards value={s.boardExportTheme} onChange={(boardExportTheme) => set({ boardExportTheme })} options={[["auto", "Match the app", "Ink and paper as the app shows them."], ["light", "Light"], ["dark", "Dark"]]} />
           <OptionCards value={s.boardExportClear ? 1 : 0} onChange={(v) => set({ boardExportClear: v === 1 })} options={[[1, "Transparent background", "Only what is on the board."], [0, "Paper colour"]]} />
-          <OptionCards value={s.boardExportScale} onChange={(boardExportScale) => set({ boardExportScale })} options={[[1, "PNG 1×"], [2, "PNG 2×", "192 dpi at the board's size: sharp on most screens."], [3, "PNG 3×"], [4, "PNG 4×"]]} />
+          <OptionCards value={s.boardExportScale} onChange={(boardExportScale) => set({ boardExportScale })} options={[[1, "PNG 1×"], [2, "PNG 2×", "Sharp on most screens."], [3, "PNG 3×"], [4, "PNG 4×"]]} />
           <OptionCards value={s.boardExportMargin} onChange={(boardExportMargin) => set({ boardExportMargin })} options={[[0, "No margin"], [24, "Margin S"], [48, "Margin M"], [96, "Margin L"]]} />
           <OptionCards value={s.boardExportPaper} onChange={(boardExportPaper) => set({ boardExportPaper })} options={[["actual", "PDF at actual size"], ["a4", "Fitted to A4"], ["a3", "Fitted to A3"], ["letter", "Fitted to Letter"]]} />
           <OptionCards value={s.boardExportDpi} onChange={(boardExportDpi) => set({ boardExportDpi })} options={[[150, "PDF pictures 150 dpi"], [200, "200 dpi"], [300, "300 dpi"]]} />
@@ -168,9 +168,9 @@ export function BoardsTab() {
       <Limits />
       <section data-search="chat cards|grid|live|updates a second|battery|ready|real chat">
         <h3 className="mb-1 text-sm font-medium">Chat cards</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">How often a chat on a board shows its new words. Fewer is easier on the battery; the chat you are in stays live.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">How often a chat on a board shows its new words. Fewer saves battery. The chat you are in is always live.</p>
         <OptionCards value={s.gridCardUpdatesPerSecond} onChange={(gridCardUpdatesPerSecond) => set({ gridCardUpdatesPerSecond })} options={[2, 4, 10].concat([2, 4, 10].includes(s.gridCardUpdatesPerSecond) ? [] : [s.gridCardUpdatesPerSecond]).map((n): [number, string] => [n, `${n} times a second${n === 4 ? " (usual)" : ""}`])} />
-        <p className="mb-2 mt-4 text-xs text-[var(--color-text-muted)]">How many chat cards and windows are real at once: the last you used, and windows you zoom in on. The rest stay still cards and pictures, which cost next to nothing.</p>
+        <p className="mb-2 mt-4 text-xs text-[var(--color-text-muted)]">How many cards and windows are live at once. The rest are still pictures, which use almost nothing.</p>
         <OptionCards value={s.gridLiveWindows ?? 4} onChange={(gridLiveWindows) => set({ gridLiveWindows })} options={[2, 4, 8].concat([2, 4, 8].includes(s.gridLiveWindows ?? 4) ? [] : [s.gridLiveWindows]).map((n): [number, string] => [n, `${n} ready${n === 4 ? " (usual)" : ""}`])} />
       </section>
     </div>
@@ -218,7 +218,7 @@ function PenSetups() {
             <input aria-label={`Name of pen ${n + 1}`} value={p.name} maxLength={40} onChange={(e) => put(p.id, { name: e.target.value })}
               className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
             <span className="text-[var(--color-text-muted)]">{p.tool === "pen" ? "Pen" : "Highlighter"}, {["thin", "medium", "thick"][p.size]}{p.nib === "chisel" ? ", chisel" : ""}{p.pressure === false || p.pressure === 0 ? ", no pressure" : ""}</span>
-            <button type="button" aria-label={`Forget ${p.name}`} onClick={() => set({ boardPens: pens.filter((q) => q.id !== p.id) })} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Forget</button>
+            <button type="button" aria-label={`Remove ${p.name}`} onClick={() => set({ boardPens: pens.filter((q) => q.id !== p.id) })} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Remove</button>
           </li>
         ))}
       </ul>

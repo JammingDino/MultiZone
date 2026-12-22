@@ -8,6 +8,7 @@ import * as api from "@/lib/tauri";
 import type { Memory } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { breadcrumb, groupMemories, isTopic, moveTargets, scopeKey, topicOptions, treeOf, type TopicNode } from "@/lib/memoryScopes";
+import { More } from "@/components/common/ClampText";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ChangedNote, GoneNote, NumberField } from "../controls";
 
@@ -280,15 +281,16 @@ export function MemoryTab() {
   return (
     <div className="flex flex-col gap-6">
       {askDialog}
-      <section data-search="topic cap|entry cap|pinned">
+      <section data-search="topic cap|entry cap|pinned|topic map|token budget|max entries|max topics|scope">
         <h3 className="mb-1 text-sm font-medium">Memory</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Facts zones with the <span className="font-mono">Memory</span> tool save. Pinned ones go with every
-          message; the rest only when a message is about them. Each lives in one place: the app (every chat), a
-          project (its chats) or a chat (only that conversation). The model picks; move one to change who sees it.
-          Facts can sit under topics, which the model files them into. What a locked chat remembered stays hidden
-          until the chat is opened.
+        <p className="text-xs text-[var(--color-text-muted)]">
+          Facts your zones saved. Pinned ones go with every message, the rest when a message is about them.
         </p>
+        <More className="mb-3 mt-1">
+          Only zones with the Memory tool save them. Each is kept for the whole app (every chat), a project (its chats)
+          or one chat. The model picks; move one to change who sees it. The model can file facts under topics. What a
+          locked chat remembered stays hidden until the chat is opened.
+        </More>
         <ToggleRow
           label="Model can save memories"
           description="Off, it can still read and forget them, and only you add new ones."
@@ -296,27 +298,27 @@ export function MemoryTab() {
           onChange={(v) => setAppSettings({ memoryAutoSave: v })}
         />
         <ToggleRow
-          label="Topic map in prompt"
-          description="Lists top-level topics so the model can open one and file facts under it."
+          label="Show the model your topics"
+          description="The main ones, so it can open one and file facts under it."
           checked={appSettings.memoryMap !== false}
           onChange={(v) => setAppSettings({ memoryMap: v })}
         />
         <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
           <label className="flex items-center gap-2">
-            <span className="text-[var(--color-text-muted)]">Token budget per message</span>
+            <span className="text-[var(--color-text-muted)]">Tokens a message may spend on memories</span>
             <NumberField value={budget} min={0} max={20000} onCommit={(v) => setAppSettings({ memoryBudgetTokens: v })} />
           </label>
           <label className="flex items-center gap-2">
-            <span className="text-[var(--color-text-muted)]">Max entries per scope</span>
+            <span className="text-[var(--color-text-muted)]">Most memories in each place</span>
             <NumberField value={limit} min={1} onCommit={(v) => setAppSettings({ memoryScopeLimit: v })} />
           </label>
           <label className="flex items-center gap-2">
-            <span className="text-[var(--color-text-muted)]">Max topics per scope</span>
+            <span className="text-[var(--color-text-muted)]">Most topics in each place</span>
             <NumberField value={topicLimit} min={1} onCommit={(v) => setAppSettings({ memoryTopicLimit: v })} />
           </label>
         </div>
         <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-          Pinned memories count first. Past the cap the oldest unpinned facts go; topics never do.
+          Pinned memories count first. When a place is full, its oldest unpinned memories are deleted. Topics never are.
         </p>
       </section>
 

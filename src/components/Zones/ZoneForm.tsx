@@ -1522,7 +1522,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                 </div>
                 {approvalsOpen && (
                   <div className="mt-2">
-                    <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
+                    <p className="mb-2 text-2xs text-[var(--color-text-muted)]">For this zone only. Default follows Settings → Approvals.</p>
                     <ApprovalsEditor value={approvals} onChange={setApprovals} />
                   </div>
                 )}

@@ -34,7 +34,7 @@ export function ChatTab() {
     <div className="flex flex-col gap-6">
       <section>
         <h3 className="mb-1 text-sm font-medium">Base zone <HelpLink topic="zones" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Answers Quick Chat.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Answers Quick chats.</p>
         <SettingSelect
           label="Base zone"
           value={appSettings.baseZoneId ?? ""}
@@ -51,7 +51,7 @@ export function ChatTab() {
         </SettingSelect>
         {zones.length === 0 && (
           <p className="mt-2 text-xs text-[var(--color-text-muted)]">
-            No zones yet — create one from "Configure Zones".
+            No zones yet . Make one in Zones, above.
           </p>
         )}
       </section>
@@ -143,12 +143,12 @@ export function ChatTab() {
           ]}
         />
       </section>
-      <section data-search="activity rail|thinking|tool steps">
+      <section data-search="activity rail|thinking|tool steps|auto-generate chat titles|expand reasoning">
         <h3 className="mb-2 text-sm font-medium">Messages</h3>
         <div className="flex flex-col gap-2">
           <ToggleRow
-            label="Auto-generate chat titles"
-            description="Names a chat from its first response."
+            label="Name chats automatically"
+            description="From the first answer."
             checked={appSettings.autoTitle}
             onChange={(v) => setAppSettings({ autoTitle: v })}
           />
@@ -159,8 +159,8 @@ export function ChatTab() {
             onChange={(v) => setAppSettings({ compactSteps: v })}
           />
           <ToggleRow
-            label="Expand reasoning by default"
-            description="Off: collapsed once the answer is done."
+            label="Show thinking open"
+            description="Off: it folds away once the answer is done."
             checked={appSettings.expandThinkingByDefault}
             onChange={(v) => setAppSettings({ expandThinkingByDefault: v })}
           />
@@ -212,7 +212,7 @@ export function ChatTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Goals</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          How many workers a goal that isn't code may run at once, and the free disk space under which no new worker starts (code goals stay at two).
+          Workers at once in a goal that isn't code (a code goal has two). With less disk space free than this, no new worker starts.
         </p>
         <div className="flex flex-wrap items-start gap-6">
           <label className="flex flex-col gap-1">
@@ -220,7 +220,7 @@ export function ChatTab() {
             <NumberField value={appSettings.goalMaxWorkers} min={1} max={12} onCommit={(goalMaxWorkers) => setAppSettings({ goalMaxWorkers })} />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-xs text-[var(--color-text-muted)]">Keep free, GB (0: no guard)</span>
+            <span className="text-xs text-[var(--color-text-muted)]">Disk space to keep free, GB (0: none)</span>
             <NumberField value={appSettings.goalMinFreeGb} min={0} max={1000} onCommit={(goalMinFreeGb) => setAppSettings({ goalMinFreeGb })} />
           </label>
           <label className="flex flex-col gap-1">
@@ -236,7 +236,7 @@ export function ChatTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Changed files</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          What each turn changed in the chat's folders, including files made by commands.
+          What each answer changed in the chat's folders, including files made by commands.
         </p>
         <OptionCards
           value={appSettings.changedFilesShow === "tool" ? "tool" : "dropdown"}
@@ -274,9 +274,9 @@ export function ChatTab() {
           ]}
         />
       </section>
-      <section>
-        <h3 className="mb-1 text-sm font-medium">OCR fallback</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">For models that can't see images.</p>
+      <section data-search="ocr|images|recognition|ocr fallback">
+        <h3 className="mb-1 text-sm font-medium">Reading text in pictures</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">For models that can't see pictures. The language of the text, as a three-letter code: eng for English.</p>
         <input
           type="text"
           aria-label="Text recognition language"
@@ -287,8 +287,8 @@ export function ChatTab() {
           className="w-32 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
         />
       </section>
-      <section>
-        <h3 className="mb-3 text-sm font-medium">Default file directory</h3>
+      <section data-search="directory|working directory|default file directory|no default directory">
+        <h3 className="mb-3 text-sm font-medium">Default folder</h3>
         <div className="flex items-center gap-2">
           {onComputer() && (
 <button
@@ -311,7 +311,7 @@ export function ChatTab() {
               </button>
             </div>
           ) : (
-            <span className="text-xs text-[var(--color-text-muted)]">No default directory set</span>
+            <span className="text-xs text-[var(--color-text-muted)]">None chosen</span>
           )}
         </div>
       </section>
@@ -325,24 +325,24 @@ export function ApprovalsTab() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   return (
     <div className="flex flex-col gap-6">
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Tool auto-approval</h3>
+      <section data-search="auto-approval|tool approval|approve|tool auto-approval|no approval prompts|safe + moderate">
+        <h3 className="mb-1 text-sm font-medium">What runs without asking</h3>
 
         <OptionCards
           layout="column"
           value={appSettings.autoApproveLevel}
           onChange={(autoApproveLevel) => setAppSettings({ autoApproveLevel })}
           options={[
-            ["all",          "Everything",          "No approval prompts."],
-            ["safe_moderate","Safe + moderate",     "Dangerous tools ask first."],
+            ["all",          "Everything",          "Nothing asks first."],
+            ["safe_moderate","Safe and moderate",     "Dangerous tools ask first."],
             ["safe",         "Safe only",           "Moderate and dangerous tools ask first."],
-            ["none",         "Nothing",             "Every tool call asks first."],
+            ["none",         "Nothing",             "Every tool asks first."],
           ]}
         />
       </section>
-      <section>
+      <section data-search="inherit">
         <h3 className="mb-1 text-sm font-medium">By kind of work</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Inherit follows the level above.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Default follows the level above.</p>
         <ApprovalCategoryGrid
           value={appSettings.approvals}
           onChange={(approvals) => setAppSettings({ approvals })}
@@ -350,7 +350,7 @@ export function ApprovalsTab() {
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Command rules</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">One prefix per line. Longest match wins. A command run through <code>sudo</code>, <code>bash -c</code>, <code>xargs</code> or <code>find -exec</code> is judged too (<code>find -delete</code> as <code>rm</code>), and a line whose commands can’t be read (<code>python3 -c</code>, <code>| sh</code>) is never run unasked by an allow.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">One per line: how the command starts. If two match, the longer one counts. A command run through <code>sudo</code>, <code>bash -c</code>, <code>xargs</code> or <code>find -exec</code> is checked too (<code>find -delete</code> as <code>rm</code>), and a line whose commands can’t be read (<code>python3 -c</code>, <code>| sh</code>) is never run unasked by an allow.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <PrefixList
             label="Run without asking"
@@ -373,7 +373,7 @@ export function ApprovalsTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Where edits may land</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          One folder per line; <code>{"{project}"}</code> is the chat's project, <code>{"{granted}"}</code> each folder or file handed to it. Longest match wins.
+          One folder per line; <code>{"{project}"}</code> is the chat's project, <code>{"{granted}"}</code> each folder or file handed to it. If two match, the longer one counts.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <PrefixList
@@ -402,12 +402,12 @@ export function ApprovalsTab() {
           />
         </div>
       </section>
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Review file edits before they land</h3>
+      <section data-search="stage|diff|review queue|hold|review file edits|staged edits">
+        <h3 className="mb-1 text-sm font-medium">See edits before they are made</h3>
 
         <ToggleRow
-          label="Stage file edits for review"
-          description="Writes queue as a diff you apply."
+          label="Hold edits until you apply them"
+          description="Each one waits in Review, showing what would change."
           checked={appSettings.reviewQueue}
           onChange={(v) => setAppSettings({ reviewQueue: v })}
         />
@@ -422,15 +422,15 @@ export function AgentsTab() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   return (
     <div className="flex flex-col gap-6">
-      <section data-search="loop|steps|backstop">
-        <h3 className="mb-1 text-sm font-medium">Max task length</h3>
+      <section data-search="loop|steps|backstop|max task length|steps per response">
+        <h3 className="mb-1 text-sm font-medium">Most steps in an answer</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          The most tool steps one response may take.
+          At this many the model wraps up. You can ask it to go on.
         </p>
         <div className="flex items-center gap-3">
           <input
             type="number"
-            aria-label="Max task length"
+            aria-label="Most steps in an answer"
             min={4}
             max={1000}
             value={appSettings.maxToolSteps}
@@ -442,13 +442,13 @@ export function AgentsTab() {
             }}
             className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
           />
-          <span className="text-xs text-[var(--color-text-muted)]">steps per response (4–1000)</span>
+          <span className="text-xs text-[var(--color-text-muted)]">steps (4 to 1000)</span>
         </div>
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Longest command</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          The longest one shell command may run. Default 2 minutes; Stop ends one at any time.
+          A command is stopped after this long. Stop ends one at any time.
         </p>
         <div className="flex items-center gap-3">
           <input
@@ -470,23 +470,23 @@ export function AgentsTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           {IS_MAC
             ? "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords."
-            : "Not on this OS yet: commands run with your normal rights."}
+            : "Not on this computer's system yet: commands run with your normal rights."}
         </p>
         <OptionCards
           value={appSettings.shellSandbox ?? "unattended"}
           onChange={(shellSandbox) => setAppSettings({ shellSandbox })}
           options={[
-            ["unattended", "Unattended runs", "On for scheduled runs, compete and their sub-agents; off in ordinary chats."],
-            ["always", "Always", "Every agent command runs sandboxed."],
+            ["unattended", "Unattended runs", "On for scheduled runs, compete and their sub-agents. Off in ordinary chats."],
+            ["always", "Always", "Every command an agent runs."],
             ["off", "Off", "Commands run with your normal rights."],
           ]}
         />
         <SandboxPlaces />
       </section>
-      <section data-search="timeout|hang|stuck|no answer|unattended">
-        <h3 className="mb-1 text-sm font-medium">Silent provider</h3>
+      <section data-search="timeout|hang|stuck|no answer|unattended|silent provider">
+        <h3 className="mb-1 text-sm font-medium">When a model goes quiet</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          An unattended run gives up on a model that sends nothing for this long, then retries or fails as in any outage. Local models get longer for long prompts. Your own chats keep waiting.
+          A run nobody is watching gives up after this long, then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.
         </p>
         <div className="flex items-center gap-3">
           <input
@@ -494,7 +494,7 @@ export function AgentsTab() {
             min={0}
             max={240}
             step={1}
-            aria-label="Give up on a silent provider after, in minutes"
+            aria-label="Give up on a quiet model after, in minutes"
             value={appSettings.unattendedSilenceMinutes}
             onChange={(e) => {
               const n = Number(e.target.value);
@@ -541,7 +541,7 @@ export function AgentsTab() {
       <section data-search="cat -n|line_numbers|tool config">
         <h3 className="mb-1 text-sm font-medium">Reading files</h3>
         <ToggleRow
-          label="Number read lines"
+          label="Number the lines"
           description="Helps smaller models point at the right line when editing."
           checked={appSettings.readLineNumbers}
           onChange={(v) => setAppSettings({ readLineNumbers: v })}
@@ -550,24 +550,24 @@ export function AgentsTab() {
       <section data-search="tools_on_demand|tool config|heavy tools">
         <h3 className="mb-1 text-sm font-medium">Tools on demand</h3>
         <ToggleRow
-          label="Heavy tools on demand"
-          description="Big tools are described briefly until the model asks. Smaller requests."
+          label="Send big tools only when needed"
+          description="The model gets one line about each until it asks. Uses fewer tokens."
           checked={appSettings.toolsOnDemand}
           onChange={(v) => setAppSettings({ toolsOnDemand: v })}
         />
       </section>
-      <section data-search="json|misspelled|quoted|replay">
+      <section data-search="json|misspelled|quoted|replay|repair tool calls|looping reply|stop a looping reply">
         <h3 className="mb-1 text-sm font-medium">When a step goes wrong</h3>
         <ToggleRow
-          label="Repair tool calls"
-          description="Fixes broken JSON, misspelled tool names and numbers sent as text."
+          label="Fix broken tool calls"
+          description="Such as a misspelled tool name or a missing bracket."
           checked={appSettings.repairToolCalls}
           onChange={(v) => setAppSettings({ repairToolCalls: v })}
         />
         {appSettings.repairToolCalls && (
           <ToggleRow
-            label="Run text tool calls"
-            description="For small local models that write a call in their reply. Off by default: a call merely quoted from a web page, file, email or guest would run too. Approvals still apply."
+            label="Run tool calls written as text"
+            description="For small local models. Risky: a call quoted from a web page, file, email or guest would run too. Approvals still apply."
             checked={appSettings.rescueTextCalls}
             onChange={(v) => setAppSettings({ rescueTextCalls: v })}
           />
@@ -579,8 +579,8 @@ export function AgentsTab() {
           onChange={(v) => setAppSettings({ correctiveNudge: v })}
         />
         <ToggleRow
-          label="Stop a looping reply"
-          description="Cuts off a reply that repeats itself or writes calls as text."
+          label="Stop an answer that loops"
+          description="Cuts off an answer that repeats itself or writes tool calls as text."
           checked={appSettings.replyGuard}
           onChange={(v) => setAppSettings({ replyGuard: v })}
         />
@@ -588,7 +588,7 @@ export function AgentsTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Rolling context</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Drops the oldest messages past this size. 0 is off.
+          Past this size the model stops seeing the oldest messages. You still do. 0 is off.
         </p>
         <div className="flex items-center gap-3">
           <input
@@ -606,10 +606,10 @@ export function AgentsTab() {
           <span className="text-xs text-[var(--color-text-muted)]">tokens</span>
         </div>
       </section>
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Smart compaction</h3>
+      <section data-search="smart compaction|compact|strip">
+        <h3 className="mb-1 text-sm font-medium">Trimming old tool output</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Trims old tool output by rule, with no model call.
+          Free: no model is used. The chat itself stays whole.
         </p>
         <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-muted)]">
           <label className="flex items-center gap-2">
@@ -645,26 +645,26 @@ export function AgentsTab() {
         </div>
         <div className="flex flex-col gap-2">
           <ToggleRow
-            label="Drop results of repeated calls"
+            label="Drop repeated results"
             description="A file read twice keeps only the newer read."
             checked={appSettings.smartCompact.dedupe}
             onChange={(v) => setAppSettings({ smartCompact: { ...appSettings.smartCompact, dedupe: v } })}
           />
           <ToggleRow
-            label="Strip old thinking"
+            label="Drop old thinking"
 
             checked={appSettings.smartCompact.stripThinking}
             onChange={(v) => setAppSettings({ smartCompact: { ...appSettings.smartCompact, stripThinking: v } })}
           />
         </div>
       </section>
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Session token limit</h3>
+      <section data-search="session|spend">
+        <h3 className="mb-1 text-sm font-medium">Chat token limit</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">A chat and its sub-agents stop here. 0 is off.</p>
         <div className="flex items-center gap-3">
           <input
             type="number"
-            aria-label="Session token limit"
+            aria-label="Chat token limit"
             min={0}
             step={100000}
             value={appSettings.maxSessionTokens}
@@ -678,7 +678,7 @@ export function AgentsTab() {
           />
           <span className="text-xs text-[var(--color-text-muted)]">
             {appSettings.maxSessionTokens > 0
-              ? `tokens per session (${(appSettings.maxSessionTokens / 1_000_000).toFixed(2)}M)`
+              ? `tokens a chat (${(appSettings.maxSessionTokens / 1_000_000).toFixed(2)}M)`
               : "no limit"}
           </span>
         </div>
@@ -694,7 +694,7 @@ export function AgentsTab() {
         />
       </section>
       <PromptSectionDefaults />
-      <section data-search="approve|looks good|go ahead">
+      <section data-search="approve|looks good|go ahead|automatic|skip approval|full planning prompt">
         <h3 className="mb-1 text-sm font-medium">Plan mode</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Whether the model may start plan mode itself. You can always use /plan.
@@ -703,14 +703,14 @@ export function AgentsTab() {
           value={appSettings.planEntry}
           onChange={(planEntry) => setAppSettings({ planEntry })}
           options={[
-            ["auto",   "Automatic",       "The model switches to plan mode whenever it thinks the work needs a plan."],
+            ["auto",   "Automatic",       "It plans first when it thinks the work needs it."],
             ["ask",    "Ask first",       "The model can ask to switch, and you approve or decline."],
             ["manual", "Only when I ask", "The model never switches by itself."],
           ]}
         />
         <div className="mt-3">
           <ToggleRow
-            label="Approve plan by reply"
+            label="Approve a plan by replying"
             description="A short “approve” or “go ahead” approves it; more text is feedback."
             checked={appSettings.planApproveByMessage}
             onChange={(v) => setAppSettings({ planApproveByMessage: v })}
@@ -719,8 +719,8 @@ export function AgentsTab() {
         {appSettings.planEntry === "ask" && (
           <div className="mt-3">
             <ToggleRow
-              label="Skip approval when asked"
-              description="If you ask for a plan, the model plans straight away."
+              label="Plan at once when I ask for a plan"
+              description="It doesn't ask to switch first."
               checked={appSettings.planAskedSkipsApproval}
               onChange={(v) => setAppSettings({ planAskedSkipsApproval: v })}
             />
@@ -729,8 +729,8 @@ export function AgentsTab() {
         {appSettings.planEntry !== "manual" && (
           <div className="mt-3">
             <ToggleRow
-              label="Full planning prompt"
-              description="Off sends one line instead (~270 tokens less)."
+              label="Full planning instructions"
+              description="Off: one line instead, about 270 tokens less."
               checked={appSettings.planOfferFull}
               onChange={(v) => setAppSettings({ planOfferFull: v })}
             />
@@ -775,13 +775,13 @@ export function AgentsTab() {
           value={appSettings.zoneAsk}
           onChange={(zoneAsk) => setAppSettings({ zoneAsk })}
           options={[
-            ["concurrent", "Answer at once", "The asked zone answers beside its own reply — two runs of it at once."],
+            ["concurrent", "Answer at once", "The asked zone answers beside its own reply, so it runs twice at once."],
             ["wait", "Finish first", "The asked zone finishes its own reply, then answers."],
             ["off", "Off", "Zones in a chat can't ask each other."],
           ]}
         />
       </section>
-      <section data-search="compete|winner|restore|never edit">
+      <section data-search="compete|winner|restore|never edit|automatic|spawn">
         <h3 className="mb-2 text-sm font-medium">Sub-agents</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           For zones that don't choose. On a smaller plan, pick Only when I ask.
@@ -796,21 +796,21 @@ export function AgentsTab() {
         />
         <div className="mt-3">
           <ToggleRow
-            label="Automatic compete runs"
-            description="The lead's pick is applied without asking you. Restore is always available; Never edit still asks."
+            label="Compete: use the lead's pick without asking"
+            description="You can always restore. Files under Never edit still ask."
             checked={appSettings.competeAutoPick}
             onChange={(v) => setAppSettings({ competeAutoPick: v })}
           />
         </div>
       </section>
-      <section data-search="background|composer">
+      <section data-search="background|composer|message box">
         <h3 className="mb-2 text-sm font-medium">Reviewer</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          A read-only agent checks file changes and flags problems. Fix puts its prompt in the composer.
+          A read-only agent checks file changes and flags problems. Fix puts what to do in the message box.
         </p>
         <ToggleRow
           label="Review file changes"
-          description="Off by default. Each review is a paid model call on the provider below."
+          description="Each review costs a call to the model below."
           checked={!!appSettings.reviewDefault?.enabled}
           onChange={(enabled) => setAppSettings({ reviewDefault: { ...(appSettings.reviewDefault ?? {}), enabled } })}
         />
@@ -820,8 +820,9 @@ export function AgentsTab() {
           </div>
         )}
       </section>
-      <section>
-        <h3 className="mb-2 text-sm font-medium">Subagent depth limit</h3>
+      <section data-search="subagent depth|depth limit|team context|subagent depth limit">
+        <h3 className="mb-1 text-sm font-medium">Sub-agents of sub-agents</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">How many levels deep. 1: a zone's helpers can't start their own.</p>
         <OptionCards
           align="center"
           value={appSettings.subchatDepthLimit || 3}
@@ -830,8 +831,8 @@ export function AgentsTab() {
         />
         <div className="mt-3">
           <ToggleRow
-            label="Show team context"
-            description="Adds sub-agents to the meter."
+            label="Count sub-agents in the context meter"
+            
             checked={appSettings.teamContextMeter !== false}
             onChange={(v) => setAppSettings({ teamContextMeter: v })}
           />

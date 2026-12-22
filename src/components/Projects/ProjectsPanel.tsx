@@ -598,7 +598,7 @@ function ProjectForm({
           ].filter(Boolean).join(" · ")}>
             <div>
               <ApprovalsEditor value={approvals} onChange={setApprovals} withPlanEntry />
-              <p>Inherit does as Settings → Approvals says. A zone with its own rules keeps them.</p>
+              <p>Default does as Settings → Approvals says. A zone with its own rules keeps them.</p>
             </div>
             <label className="block">
               <span className="mz-pj-label">Tokens a chat may use</span>
@@ -736,7 +736,7 @@ function KnowledgeSection({ project }: { project: Project }) {
   }
 
   async function clearAll() {
-    if (!(await ask({ name: `${project.name}’s knowledge index`, action: "Clear", detail: "Every indexed document is removed; the embedding settings are kept." }))) return;
+    if (!(await ask({ name: `${project.name}’s files`, action: "Forget", detail: "Chats can't search them until you read the folder again. The files themselves stay." }))) return;
     await api.clearProjectKnowledge(project.id);
     await refreshProjects();
     await reload();
@@ -744,7 +744,7 @@ function KnowledgeSection({ project }: { project: Project }) {
   }
 
   async function removeDoc(id: string, path: string) {
-    if (!(await ask({ name: path, action: "Remove", detail: "It leaves the index until Read again finds it in the folder again." }))) return;
+    if (!(await ask({ name: path, action: "Remove", detail: "Chats can't search it until you press Read again. The file itself stays." }))) return;
     await api.removeKnowledgeDocument(id);
     await refreshProjects();
     await reload();
@@ -791,8 +791,8 @@ function KnowledgeSection({ project }: { project: Project }) {
           <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-500" />
           <span>
             {indexed
-              ? "Applying this discards the current index and rebuilds it with the new model."
-              : "Apply the embedding settings, then read the folder."}
+              ? "This reads every file again with the new model."
+              : "Apply the model, then read the folder."}
           </span>
         </div>
       )}
@@ -812,8 +812,8 @@ function KnowledgeSection({ project }: { project: Project }) {
           disabled={indexing || !configured || dirty || !hasDir}
           title={
             !hasDir ? "Choose the project's folder first."
-              : !configured ? "Choose an embedding provider and model first."
-              : dirty ? "Apply the embedding change first."
+              : !configured ? "Pick a provider and model above first."
+              : dirty ? "Apply the model change above first."
               : "Read the folder's files again."
           }
           className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
@@ -854,8 +854,8 @@ function KnowledgeSection({ project }: { project: Project }) {
       {/* Last run summary */}
       {summary && (
         <div className="mb-2 text-2xs text-[var(--color-text-muted)]">
-          Indexed {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}
-          {summary.failed > 0 ? `, failed ${summary.failed}` : ""} · {summary.totalChunks} new chunks.
+          Read {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}
+          {summary.failed > 0 ? `, failed ${summary.failed}` : ""} · {summary.totalChunks} new passages.
           {summary.errors.length > 0 && (
             <ul className="mt-1 list-disc pl-4 text-[var(--color-danger-ink)]">
               {summary.errors.slice(0, 5).map((e, i) => <li key={i}>{e}</li>)}
@@ -873,7 +873,7 @@ function KnowledgeSection({ project }: { project: Project }) {
             onClick={() => setShowDocs((v) => !v)}
             className="text-2xs text-[var(--color-accent)] hover:underline"
           >
-            {showDocs ? "Hide" : "Show"} indexed documents ({docs.length})
+            {showDocs ? "Hide" : "Show"} the files read ({docs.length})
           </button>
           {showDocs && (
             <div className="mt-1 max-h-44 overflow-y-auto rounded border border-[var(--color-border)]">
@@ -887,12 +887,12 @@ function KnowledgeSection({ project }: { project: Project }) {
                   {d.status === "error" ? (
                     <span className="shrink-0 text-2xs text-[var(--color-danger-ink)]" title={d.error ?? ""}>error</span>
                   ) : (
-                    <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">{d.chunkCount} ch.</span>
+                    <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">{d.chunkCount} {d.chunkCount === 1 ? "passage" : "passages"}</span>
                   )}
                   <button
                     onClick={() => void removeDoc(d.id, d.path)}
                     className="shrink-0 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-danger-ink)] group-hover:opacity-100"
-                    title="Remove from index"
+                    title="Stop searching this file"
                   >
                     <X size={11} />
                   </button>
@@ -963,7 +963,7 @@ function TagsTab({
                 isNew ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               }`}
             >
-              <Plus size={12} /> New Tag
+              <Plus size={12} /> New tag
             </button>
           </div>
           <div className="flex-1 overflow-y-auto py-1">
@@ -1047,7 +1047,7 @@ function TagForm({
 
   const [ask, askDialog] = useConfirmDelete();
   async function onDelete() {
-    if (!tag || !(await ask({ name: tag.name, detail: "It comes off every chat that has it, and its context snippet is deleted. This can't be undone." }))) return;
+    if (!tag || !(await ask({ name: tag.name, detail: "It comes off every chat that has it, and its note to the model is deleted. This can't be undone." }))) return;
     await api.deleteTag(tag.id);
     dropSave();
     onDeleted();
@@ -1070,8 +1070,8 @@ function TagForm({
 
         <label className="mb-3 block">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">
-            Context snippet
-            <span className="ml-2 font-normal text-[var(--color-text-muted)]">(injected when enabled on a chat)</span>
+            Note to the model
+            <span className="ml-2 font-normal text-[var(--color-text-muted)]">(sent in chats that have this tag)</span>
           </div>
           <textarea value={contextSnippet} onChange={(e) => setContextSnippet(e.target.value)} rows={6}
             className="input font-mono text-xs"
