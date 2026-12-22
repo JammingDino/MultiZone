@@ -271,11 +271,16 @@ pub async fn queue_enabled(db: &SqlitePool) -> bool {
 /// Normalised absolute key, matching the checkpoint store's so the same file
 /// named three ways is one row. By its real path: a link put in its place later is another file ([`moved`]).
 fn key(path: &Path) -> String {
-    let s = crate::own_data::real(path).to_string_lossy().replace('\\', "/");
-    if cfg!(windows) { s.to_lowercase() } else { s }
+    key_text(&crate::own_data::real(path), cfg!(windows))
 }
 
-/// The stored path leads somewhere else now: a folder on the way, or the file, has become a link since it was queued.
+fn key_text(real: &Path, windows: bool) -> String {
+    let s = crate::grants::strip_verbatim(real).to_string_lossy().replace('\\', "/");
+    if windows { s.to_lowercase() } else { s }
+}
+
+/// The stored path leads somewhere else than it says: a folder on the way, or the file, has become a link since it was queued. A change
+/// queued before real paths were stored reads the same if its project was opened through a link: where that led isn't known, so it doesn't pass.
 fn moved(path: &str) -> bool {
     Path::new(path).is_symlink() || key(Path::new(path)) != path
 }
@@ -513,7 +518,7 @@ pub async fn apply_change(
     // "Apply anyway" is for a file someone edited, never for another file than the one that was looked at.
     let (own, own_name): (String, String) = sqlx::query_as("SELECT path, display_path FROM staged_edits WHERE id = ?1").bind(id).fetch_one(db).await?;
     if let Some(path) = std::iter::once(&own).chain(siblings.iter().map(|s| &s.1)).find(|p| moved(p)) {
-        let detail = format!("{path} leads to another file than when this change was queued (a link is in its place), so nothing was written. Discard the change and ask for it again.");
+        let detail = format!("{path} leads to another file: a link has taken its place since this change was queued, or it was queued before an update of the app. Nothing was written. Discard the change and ask for it again.");
         let rest = siblings.iter().filter(|s| s.0 != id).map(|s| (s.0.as_str(), &s.3));
         return Ok(std::iter::once((id, &own_name)).chain(rest)
             .map(|(sid, name)| ApplyOutcome { id: sid.into(), display_path: name.clone(), outcome: "failed".into(), detail: Some(detail.clone()) })
@@ -926,6 +931,28 @@ mod tests {
             assert_eq!(std::fs::read_to_string(kept.join("a.txt")).ok().as_deref(), there.then_some("the user's\n"), "{tag}");
             let shown = list(&db, "c").await.unwrap();
             assert!(shown[0].diverged && !format!("{:?}", shown[0].diff).contains("the user's"), "{tag}: {:?}", shown[0].diff);
+        }
+    }
+
+    /// Changes queued before real paths were stored, by the name the tool was given.
+    #[tokio::test]
+    async fn a_change_queued_before_the_update_applies_unless_its_path_goes_through_a_link() {
+        for (real, older) in [(r"\\?\C:\Users\X\Code\A.txt", "c:/users/x/code/a.txt"), (r"\\?\UNC\srv\share\A.txt", "//srv/share/a.txt"), (r"C:\Users\X\a.txt", "c:/users/x/a.txt")] {
+            assert_eq!(key_text(Path::new(real), true), older);
+        }
+        let (dir, db) = (crate::own_data::real(&workspace("older")), pool().await);
+        std::fs::create_dir(dir.join("real")).unwrap();
+        let row = |id: &'static str, path: PathBuf| {
+            sqlx::query("INSERT INTO staged_edits (id, chat_id, path, display_path, tool, existed, content, created_at) VALUES (?1, 'c', ?2, 'a.txt', 'write', 0, 'x', 0)").bind(id).bind(path.to_string_lossy().replace('\\', "/")).execute(&db)
+        };
+        row("plain", dir.join("real/a.txt")).await.unwrap();
+        assert_eq!(apply(&db, "plain", None, false).await.unwrap().outcome, "applied");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+            row("linked", dir.join("link/b.txt")).await.unwrap();
+            let out = apply(&db, "linked", None, true).await.unwrap();
+            assert!(out.outcome == "failed" && out.detail.unwrap().contains("queued before an update") && !dir.join("real/b.txt").exists());
         }
     }
 
