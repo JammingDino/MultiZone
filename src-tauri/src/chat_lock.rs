@@ -171,6 +171,8 @@ impl Holder {
 
 tokio::task_local! {
     static HOLDER: Holder;
+    /// Set while a call an agent makes through `app_control` is served.
+    static AGENT: bool;
 }
 
 /// Whose unlocks apply to the code running now. The API's lock layer sets it
@@ -187,10 +189,19 @@ pub fn as_holder<F: Future>(holder: Holder, fut: F) -> impl Future<Output = F::O
     HOLDER.scope(holder, fut)
 }
 
+pub fn as_agent<F: Future>(fut: F) -> impl Future<Output = F::Output> {
+    AGENT.scope(true, fut)
+}
+
+/// Does an agent's own call to the app run this now? What it sends is then not the user's message.
+pub fn by_agent() -> bool {
+    AGENT.try_with(|b| *b).unwrap_or(false)
+}
+
 /// `fut`, run as whoever is running now — for a `tokio::spawn` inside a turn
 /// or a request, which would otherwise start a task without the scope.
 pub fn carry<F: Future>(fut: F) -> impl Future<Output = F::Output> {
-    as_holder(current_holder(), fut)
+    AGENT.scope(by_agent(), as_holder(current_holder(), fut))
 }
 
 // ─── Session unlocks ──────────────────────────────────────────────────────────

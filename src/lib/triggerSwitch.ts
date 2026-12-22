@@ -6,6 +6,9 @@ export function switchSource<T extends { name: string; prompt: string; zoneId?: 
 /** What a new automation catches up on until the form says otherwise (as `new_catch_up` in triggers/mod.rs). */
 export const newCatchUp = (kind: string): number => (["folder", "imap", "gmail", "github"].includes(kind) ? 5 : 0);
 
+/** What a deleted automation saved as a new one no longer has. */
+export const newAlso = (kind: string): string | undefined => (kind === "webhook" ? "It gets a new web address." : kind === "imap" || kind === "github" ? `Type the ${kind === "imap" ? "app password" : "token"} again.` : undefined);
+
 /** What an automation can do about the things that happen while MultiZone is closed: a switch for the sources that can look back, else how it is. */
 export function whileClosed(kind: string, config: Record<string, any>): { catchUp: string } | { note: string } {
   const look = (what: string, off = "they are not run for.") => ({ catchUp: `When MultiZone starts again, run for ${what}. The newest come first; the rest are listed in the run history, not run. Off: ${off}` });

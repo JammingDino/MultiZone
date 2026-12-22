@@ -8,7 +8,7 @@ import type { Message } from "@/lib/types";
 import { UserMessage, BotTurnView } from "@/components/Message/Message";
 import { RemotePictures } from "@/components/Renderers/Markdown";
 import { ActionsReady } from "@/components/Message/MessageActions";
-import { TurnErrorNotice } from "./TurnErrorNotice";
+import { AsksFirstLine, TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
 import { groupThread, textOf, type RenderUnit } from "@/lib/grouping";
 import { closeFind, findHits, openFind, rangesIn, stepHit, useFind } from "@/lib/chatFind";
@@ -665,6 +665,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           {/* A failed turn saves no message, so its explanation lives outside
               the unit list — otherwise the turn renders as nothing at all. */}
           <WatchWhileInFront chatId={chatId} />
+          <AsksFirstLine chatId={chatId} />
           <TurnErrorNotice chatId={chatId} />
           {/* A run stopped by the spend limit (0.14.3) — a question with
               actions rather than a report, so it sits below the transcript it

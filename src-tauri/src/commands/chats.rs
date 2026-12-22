@@ -820,6 +820,8 @@ async fn copy_messages_and_attachments(
     dst: &str,
     through_ts: i64,
 ) -> AppResult<std::collections::HashMap<String, String>> {
+    // A chat that asks first (Run once) is copied with that: the copy's last turn can be made again as it stands.
+    sqlx::query("INSERT OR IGNORE INTO asks_first (chat_id, lasts) SELECT ?2, lasts FROM asks_first WHERE chat_id = ?1").bind(src).bind(dst).execute(db).await?;
     // Copy messages up to and including the pivot. Each gets a fresh primary key;
     // tool_call_id is the model-supplied id (not a row PK) so copying it verbatim
     // keeps tool calls matched within the branch. Map old→new ids for attachments.
