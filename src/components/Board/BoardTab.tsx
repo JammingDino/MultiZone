@@ -3877,7 +3877,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!at) return { l: 0, t: 0, r: 0, b: 0 };
     const reach = (q: string, f: (b: DOMRect) => number) => { const b = wrapRef.current!.querySelector(q)?.getBoundingClientRect(); return b?.width ? Math.max(0, f(b)) + 8 : 0; };
     const beside = notebookTakes ? (NOTEBOOK_W + EDGE) * uiK : 0, left = shown.notebookSide === "left" ? beside : 0;
-    return { l: left, t: (over + (needs.length && !narrow ? 34 : 0)) * uiK, r: Math.max(beside - left, reach('aside[aria-label="Style"]', (b) => at.right - b.left)), b: under * uiK };
+    const style = (f: (b: DOMRect) => number) => reach('aside[aria-label="Style"]', f); // at the right; on a phone across the bottom
+    return { l: left, t: (over + (needs.length && !narrow ? 34 : 0)) * uiK, r: Math.max(beside - left, phone ? 0 : style((b) => at.right - b.left)), b: Math.max(under * uiK, phone ? style((b) => at.bottom - b.top) : 0) };
   };
   const line = roomLine(room, refused);
   /** Raise the size limit to the next step that holds the board (0: the next step above this limit) and save what was refused. */

@@ -288,3 +288,11 @@ test("far out each thing says as much as fits its room, in whole lines of 12 px 
   assert.ok(farPlan(96, 40, { title: "Pick a colour", word: 9 }).lines, "one that needs you, however far out, keeps its name");
   assert.deepEqual([isFar(260, 0.44), isFar(260, 0.5), isFar(60, 1)], [true, false, false]);
 });
+
+test("however much of the board the bars and panels cover, the view it goes to is one you can see", () => {
+  const b = { x: 300, y: 200, w: 440, h: 320 };
+  for (const W of [0, 40, 390, 1600]) for (const H of [0, 40, 700]) for (const r of [0, 380, 400, 2000]) for (const t of [0, 690, 900]) for (const z of [0.05, 1, 6]) {
+    const clear = { l: 0, t, r, b: 60 }, v = { x: 0, y: 0, z };
+    for (const to of [landingView(b, W, H, v, clear, true, 1.5), landingView(b, W, H, v, clear, false), readingView(b, W, H, v, clear)]) if (to) assert.ok(to.z > 0 && [to.x, to.y, to.z].every(Number.isFinite), JSON.stringify([W, H, clear, z, to]));
+  }
+});

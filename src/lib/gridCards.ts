@@ -250,11 +250,12 @@ export const LIVE_DEFAULT = 4;
  * enough to read (`min`, on screen); else zoomed in until it is, and centred between the bars with room round it. `null`: no need to move.
  */
 export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, clear: Clear = { l: 0, t: 0, r: 0, b: 0 }, pad = 48, min = READ_MIN): { x: number; y: number; z: number } | null {
+  if (W - clear.l - clear.r <= 84 || H - clear.t - clear.b <= 84) clear = { l: 0, t: 0, r: 0, b: 0 }; // nothing left between them
   const sx = v.x + c.x * v.z, sy = v.y + c.y * v.z, sw = c.w * v.z, sh = c.h * v.z;
   const big = sw >= min[0] && sh >= min[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
   if (big && inSight) return null;
   const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
-  const z = big ? Math.min(v.z, fit) : Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1, v.z));
+  const z = Math.max(0.01, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1, v.z)));
   return { x: L + w / 2 - (c.x + c.w / 2) * z, y: T + h / 2 - (c.y + c.h / 2) * z, z };
 }
 
@@ -267,13 +268,14 @@ export const READ_ZOOM = 0.65;
  * Just out of sight, it slides over at the same zoom, unless the place was chosen (`chosen`).
  */
 export function landingView(b: Box, W: number, H: number, v: View, { l, t: top, r, b: bottom }: Clear, chosen: boolean, most = 1): View | null {
+  if (W - l - r <= 84 || H - top - bottom <= 84) l = top = r = bottom = 0; // nothing left between them
   const M = 12, room = H - top - bottom, across = W - l - r, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
   const sx = v.x + b.x * v.z, sy = v.y + b.y * v.z, sw = b.w * v.z, sh = b.h * v.z;
   if (v.z >= READ_ZOOM * most && sw <= across && sh <= room) {
     const x = slide(sx, sw, l, W - r), y = slide(sy, sh, top, H - bottom);
     return chosen || (x === sx && y === sy) ? null : { x: v.x + x - sx, y: v.y + y - sy, z: v.z };
   }
-  const z = Math.min(most, (across - 2 * M) / b.w, (room - 2 * M) / b.h);
+  const z = Math.max(0.01, Math.min(most, (across - 2 * M) / b.w, (room - 2 * M) / b.h));
   const at = (size: number, lo: number, span: number) => lo + Math.max(M, (span - size) / 2);
   return { x: at(b.w * z, l, across) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
 }
