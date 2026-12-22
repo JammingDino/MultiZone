@@ -118,7 +118,7 @@ export function toneCss(p: GridPalette): string {
 .mz-goal{--goal-lit:${work.edge};--goal-amber:${needs.edge}}`;
 }
 
-const OTHERS = ":is(.mz-wg,.mz-wn,.mz-rc,.mz-goal,.mz-gc-live[data-tab])";
+const OTHERS = ":is(.mz-wg,.mz-wn,.mz-rc,.mz-goal,.mz-gc-live[data-tab],.fe)";
 /** The look's own colours as CSS: `--gl-…`, and each state's word and chip on this look's grounds, on every card that is not a chat. */
 export function lookCss(look: GridLook, p: GridPalette): string {
   const c = lookColours(look, p), dark = p.mode === "dark";

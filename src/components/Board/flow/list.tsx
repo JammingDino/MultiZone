@@ -3,9 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GripVertical, Plus } from "lucide-react";
 import { phoneStandalone } from "@/lib/remote/phone";
+import type { Trigger } from "@/lib/types";
 import { readAutos } from "../chatCards";
 import { Sheet } from "../PhoneSheets";
-import { Adder, Asks, FlowBar, RunOnce } from "./bar";
+import { Adder, Asks, FlowBar, Gone, RunOnce } from "./bar";
 import { lineTone } from "./canvas";
 import { LinkLayer, flowKeys, follow, nodeEl, openAdd, pressPort, spotAt, stepKeys, useOpenFocus } from "./link";
 import { checkWords, endSpot, into, landing, nameOf, order, outOf, portsOf, spotAfter, spotKey, spotOf, stepOf, type Flow, type Step } from "./model";
@@ -96,8 +97,8 @@ function Steps() {
   );
 }
 
-export function FlowSheet({ id, onOpen, onClose }: { id: string; onOpen: (chat: string) => void; onClose: () => void }) {
-  const away = phoneStandalone(), [F] = useState(() => makeFlow(id, null, onOpen));
+export function FlowSheet({ id, onOpen, renewed, onClose }: { id: string; onOpen: (chat: string) => void; renewed: (from: string, to: Trigger) => void; onClose: () => void }) {
+  const away = phoneStandalone(), [F] = useState(() => makeFlow(id, null, onOpen, renewed));
   useEffect(() => { if (!away) readAutos([id]); return F.live(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once
   return <FlowCtx.Provider value={F}><Body away={away} onClose={onClose} /></FlowCtx.Provider>;
 }
@@ -111,6 +112,7 @@ function Body({ away, onClose }: { away: boolean; onClose: () => void }) {
         <Steps />
         {!open && <div className="fe-phonebar"><button type="button" className="fe-btn" onClick={() => openAdd(F, endSpot(f, sel), innerWidth / 2, innerHeight / 2)}><Plus size={18} strokeWidth={2} />Add</button><RunOnce /></div>}
       </div>}
+      {gone && <div className="fe fe-phone" data-phone><Gone /></div>}
     </Sheet>
     {createPortal(<div className="fe fe-over" data-phone><LinkLayer /><Adder phone /><Asks phone /></div>, document.body)}
   </>);

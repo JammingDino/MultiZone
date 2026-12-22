@@ -35,6 +35,8 @@ export interface FlowBoard {
 }
 export interface FlowState {
   t: Trigger | null; gone: boolean; runs: TriggerRun[];
+  /** Deleted elsewhere while it was open here: as it last was. */
+  was: Trigger | null;
   flow: Flow; back: Flow[]; fwd: Flow[]; key: string; keyAt: number;
   sel: string | null; open: string | null; adding: Adding | null; link: Link | null; drop: string | null;
   /** The run it shows; "": the last one, null: none. */
@@ -53,8 +55,9 @@ const THEIRS = "it was changed in another window meanwhile, and shows that now. 
 const OFF = "Off. Nothing runs until you turn it on";
 const needsPassword = (t: Trigger) => (t.kind === "imap" || t.kind === "github") && !t.hasPassword;
 
-export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: string) => void) {
-  const store = createStore<FlowState>(() => ({ t: null, gone: false, runs: [], flow: EMPTY, back: [], fwd: [], key: "", keyAt: 0, sel: null, open: null, adding: null, link: null, drop: null, shown: "", ask: null, note: null, test: null }));
+/** `renewed`: a deleted automation was saved as a new one, which takes its place. */
+export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: string) => void, renewed: (from: string, to: Trigger) => void = () => {}) {
+  const store = createStore<FlowState>(() => ({ t: null, gone: false, was: null, runs: [], flow: EMPTY, back: [], fwd: [], key: "", keyAt: 0, sel: null, open: null, adding: null, link: null, drop: null, shown: "", ask: null, note: null, test: null }));
   const get = store.getState, set = store.setState;
   const sent: string[] = [];
   /** `sig` and `base`: the version what is here comes from; `stamp`: the newest one seen. `saving`: writes that are on their way. */
@@ -77,7 +80,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   const came = (t: Trigger) => {
     const s = sigOf(t), first = !stamp;
     stamp = t.updatedAt;
-    set({ t, gone: false });
+    set({ t, gone: false, was: null });
     if (s === sig) { base = t.updatedAt; return; }
     if (dirty || saving) return; // changed elsewhere meanwhile: the save finds out
     sig = s; base = t.updatedAt;
@@ -97,10 +100,22 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     later();
     say("What wasn't saved before is back", true);
   };
+  /** It was deleted elsewhere: what is here stays, and makes a new automation only when that is asked for. */
+  const left = () => {
+    window.clearTimeout(timer);
+    dirty = false; keep();
+    set((x) => ({ gone: true, t: null, was: x.t ?? x.was, open: null, adding: null, link: null, ask: null }));
+  };
+  const asNew = () => {
+    const { was, flow } = get();
+    if (!was) return;
+    set({ was: null }); // one press, one automation
+    api.upsertTrigger({ ...toInput(flow, was), id: undefined, enabled: false, unfinished: true }).then((t) => renewed(id, t), (e) => { set({ was }); failed("Not saved")(e); });
+  };
   const sync = () => {
     const { t, gone, runs } = autoFor(id);
     set({ runs });
-    if (!t) { if (gone) set({ gone, t: null }); return; }
+    if (!t) { if (gone) left(); return; }
     if (t.updatedAt >= stamp) came(t); // else read before the last save here
   };
   const say = (text: string, undo = false) => set({ note: { text, undo, n: Date.now() } });
@@ -115,13 +130,13 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     const write = () => { const { t, flow } = get(); return api.upsertTrigger({ ...toInput(flow, t!), ...more, updatedAt: base, ...(needsPassword(t!) && !more.password ? { unfinished: true } : {}) }); };
     return (going = going.then(async () => {
       const { t } = get();
-      if (!t) { saving--; dirty = mine; return; }
+      if (!t) { saving--; dirty = mine && !get().gone; return; }
       let now: Trigger;
       try {
         now = await write().catch(async (e) => {
           if (!isStale(e)) throw e;
           const t = (await api.listTriggers()).find((x) => x.id === id), flow = get().flow;
-          if (!t) throw e;
+          if (!t) { left(); throw e; }
           if ((mine || dirty) && sigOf(t) !== sig && !holds(t, flow)) {
             if (over) throw e;
             window.clearTimeout(timer);
@@ -133,7 +148,9 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
           return write();
         });
       } catch (e) {
-        saving--; dirty = true; keep();
+        saving--;
+        if (get().gone) { keep(); return; }
+        dirty = true; keep();
         if (over) reportError(`The last change to "${get().flow.name || "an automation"}" isn't saved. It is kept on this device and is back when you open it`)(e); else failed("Not saved")(e);
         return;
       }
@@ -232,7 +249,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   sync();
   return {
     id, board, openChat, store, get, set, root: null as HTMLElement | null,
-    say, change, undo, redo, setStep, join, hand, addStep, moveStep, takeOut, cut, turn, runOnce, retry, answer, stop, shownRun, wrong, save,
+    say, change, undo, redo, setStep, join, hand, addStep, moveStep, takeOut, cut, asNew, turn, runOnce, retry, answer, stop, shownRun, wrong, save,
     fit(np: Record<string, [number, number]>, size: [number, number], pos: Record<string, [number, number]>) {
       if (!get().t) return;
       const now = JSON.stringify(np); if (now !== sent.at(-1)) sent.push(now);

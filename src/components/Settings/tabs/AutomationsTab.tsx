@@ -1,4 +1,4 @@
-import { newCatchUp, switchSource, whileClosed } from "../../../lib/triggerSwitch";
+import { newAlso, newCatchUp, switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
 import { Check, ExternalLink, History, LayoutDashboard, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X, Zap } from "lucide-react";
@@ -294,7 +294,7 @@ export function AutomationsTab() {
           )}
           <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
           <ChangedNote show={changed && !gone} />
-          <GoneNote show={gone} also={draft.kind === "webhook" ? "It gets a new web address." : draft.kind === "imap" || draft.kind === "github" ? `Type the ${draft.kind === "imap" ? "app password" : "token"} again.` : undefined} />
+          <GoneNote show={gone} also={newAlso(draft.kind)} />
           <div className="mt-3 flex gap-2">
             <button onClick={save} disabled={!draft.prompt.trim() && !draft.steps?.length} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50">{gone ? "Save as new" : "Save"}</button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>

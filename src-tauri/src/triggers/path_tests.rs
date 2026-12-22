@@ -434,6 +434,10 @@ async fn a_change_made_on_an_older_version_is_refused_and_one_that_names_none_is
     assert_eq!(get(&db, &first.id).await.unwrap().unwrap().prompt, "theirs");
     assert_eq!(upsert(&db, mk(&first.id, "mine", Some(theirs.updated_at))).await.unwrap().prompt, "mine");
     assert_eq!(upsert(&db, mk(&first.id, "any", None)).await.unwrap().prompt, "any");
+    // Deleted meanwhile: a late save doesn't make it again.
+    delete(&db, &first.id).await.unwrap();
+    assert!(upsert(&db, mk(&first.id, "late", Some(1))).await.unwrap_err().to_string().starts_with("stale:"));
+    assert!(get(&db, &first.id).await.unwrap().is_none());
 }
 
 /// The database of an app that already had 440 when 430 and 460 came.

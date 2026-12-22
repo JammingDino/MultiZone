@@ -1769,6 +1769,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
     setNote(`Put "${t.name}" on the board`);
   };
+  /** A deleted automation was saved as a new one: that is what its frame shows now. */
+  const renewAuto = (from: string, t: Trigger) => {
+    commit(strokes.current.map((it) => (it.t === "auto" && it.trigger === from ? { ...it, trigger: t.id } : it)));
+    setNote("Saved as a new automation, switched off");
+  };
   /** Puts a widget on the board with its top-left at (x, y): a list of chats, what needs you, today's spend or a goal's progress. */
   const putWidget = (kind: WidgetKind, filter: WidgetFilter | undefined, x: number, y: number) => {
     const [w, h] = WIDGET_SIZE[kind] ?? [380, 320];
@@ -3903,7 +3908,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className="mz-gc-live-in" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !layerOpen()) { e.preventDefault(); e.stopPropagation(); leaveCard(true); } }}>
           {l.tab ? <WindowInCard tab={l.tab} chat={l.chat} /> : <ChatInCard chatId={l.chat} />}
         </div>, l.body, l.key))}
-      {flowHosts.map((h) => createPortal(<BoardFlow host={h} board={flowBoard} openChat={openChat} made={(k, F) => { if (F) flows.current.set(k, F); else flows.current.delete(k); }} />, h.body, h.key))}
+      {flowHosts.map((h) => createPortal(<BoardFlow host={h} board={flowBoard} openChat={openChat} renewed={renewAuto} made={(k, F) => { if (F) flows.current.set(k, F); else flows.current.delete(k); }} />, h.body, h.key))}
       {reviewCards.map((r) => createPortal( // the chat's own approval, question or review queue, or the goal's card; Esc gives the keys back
         <div className="mz-rc-in" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !layerOpen()) { e.preventDefault(); e.stopPropagation(); wrapRef.current?.focus({ preventScroll: true }); } }}>
           <ReviewBody kind={r.kind} chat={r.chat} card={r.card} settled={() => { if (r.chat) restage(r.chat); }} />
@@ -3923,7 +3928,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {places.length > 0 && !present && <div className="contents" style={{ visibility: underSheet }}><PlaceBar i={Math.min(hop, places.length - 1)} n={places.length} name={placeName(places[Math.min(hop, places.length - 1)]!)} onHop={(d) => hopTo((hop + d + places.length) % places.length)}
         onAll={() => { const cv = canvasRef.current; if (cv) go(fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 2)); }} /></div>}
       {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
-      {autoSheet && <FlowSheet key={autoSheet} id={autoSheet} onClose={() => setAutoSheet(null)} onOpen={(c) => { setAutoSheet(null); openChat(c); }} />}
+      {autoSheet && <FlowSheet key={autoSheet} id={autoSheet} renewed={(from, to) => { renewAuto(from, to); setAutoSheet(to.id); }} onClose={() => setAutoSheet(null)} onOpen={(c) => { setAutoSheet(null); openChat(c); }} />}
       {needSheet && <NeedsSheet chat={needSheet.chat} title={needSheet.title} onClose={() => setNeedSheet(null)} onOpen={() => { const c = needSheet.chat; setNeedSheet(null); openChat(c); }} />}
       {chatList && narrow && (() => { // needs you, working, the rest; a tap opens the chat full screen, Back comes back here
         const g = chatsByState(cardRows), row = (r: CardRow) => (

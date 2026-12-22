@@ -18,7 +18,8 @@ console.error = () => {}; // reportError also logs what it shows, here with the 
 let opened = 0;
 /** A flow on automation `on`/off, the app refusing the commands in `refuses`; `calls` is what the app was told to do. `kept`: what this device holds. */
 async function open(on, refuses, kept = new Map()) {
-  const calls = [], handed = [], hears = {};
+  const calls = [], handed = [], hears = {}, renewed = [];
+  let dead = false;
   let t = { id: "t", name: "N", kind: "webhook", config: {}, prompt: "p", zoneId: null, projectId: null, retries: 0, steps: [], enabled: on, maxPerHour: 5, dailyCapUsd: null, updatedAt: 1 };
   const does = (name, fn = () => null) => async (...a) => { if (refuses.includes(name)) throw new Error("no"); calls.push(name); return fn(...a); };
   globalThis.window = globalThis;
@@ -26,19 +27,20 @@ async function open(on, refuses, kept = new Map()) {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });
   globalThis.app = {
     upsertTrigger: does("save", ({ unfinished, updatedAt, ...i }) => {
+      if (!i.id) return { ...i, id: "new" };
       assert.ok(!("enabled" in i), "a save says nothing about the switch");
-      if (updatedAt !== t.updatedAt) throw new Error("conflict: stale: changed meanwhile");
+      if (dead || updatedAt !== t.updatedAt) throw new Error("conflict: stale: changed meanwhile");
       return (t = { ...t, ...i, updatedAt: t.updatedAt + 1, missing: unfinished ? "something" : null, enabled: t.enabled && !unfinished });
     }),
-    listTriggers: async () => [t], setTriggerEnabled: does("switch", (_, enabled) => (t = { ...t, enabled, updatedAt: t.updatedAt + 1 })),
+    listTriggers: async () => (dead ? [] : [t]), setTriggerEnabled: does("switch", (_, enabled) => (t = { ...t, enabled, updatedAt: t.updatedAt + 1 })),
     fireTrigger: does("run"), retryTriggerRun: does("retry"), answerTriggerApproval: does("answer"), stopTriggerRun: does("stop"),
   };
-  globalThis.cards = { autoFor: () => ({ t, gone: false, runs: [{ id: "r", status: "failed", steps: [] }] }), autoWatch: new Set(), readAutos() {} };
+  globalThis.cards = { autoFor: () => ({ t: dead ? null : t, gone: dead, runs: [{ id: "r", status: "failed", steps: [] }] }), autoWatch: new Set(), readAutos() {} };
   const { makeFlow } = await import("data:text/javascript;base64," + Buffer.from(`${outputFiles[0].text}\n//${++opened}`).toString("base64")); // a module of its own: it keeps the app it was loaded with
-  const f = makeFlow("t", { hand: (...a) => handed.push(a) }, () => {});
+  const f = makeFlow("t", { hand: (...a) => handed.push(a) }, () => {}, (...a) => renewed.push(a));
   const said = async () => { await new Promise((r) => setTimeout(r, 5)); return f.get().note?.text; };
   const elsewhere = (x) => { t = { ...t, ...x, updatedAt: t.updatedAt + 1 }; }; // another window's change, or the app's own
-  return { f, calls, handed, said, refuses, kept, hears, elsewhere, now: () => t, read: () => globalThis.cards.autoWatch.forEach((w) => w()), name: () => f.get().flow.name };
+  return { f, calls, handed, renewed, drop: () => { dead = true; }, said, refuses, kept, hears, elsewhere, now: () => t, read: () => globalThis.cards.autoWatch.forEach((w) => w()), name: () => f.get().flow.name };
 }
 
 test("after a save that failed nothing of the old version is turned on, retried or handed on", async () => {
@@ -139,4 +141,17 @@ test("yes to a run that waits goes after the save; no and Stop don't wait for it
   assert.deepEqual(calls, ["save", "answer"]);
   f.change(named("More")); f.stop(); f.answer({ n: 1 }, false); await said();
   assert.deepEqual(calls.slice(2), ["stop", "answer"]);
+});
+test("one deleted elsewhere is never made again unasked; asked, it is a new one, off, with what you typed", async () => {
+  for (const heard of [true, false]) { // the board hears of it first, or the save finds out
+    const { f, calls, said, drop, read, renewed, kept } = await open(true, []);
+    f.live(); f.change(named("Mine")); drop();
+    if (heard) read(); else await f.save();
+    await said();
+    assert.deepEqual([f.get().t, f.get().gone, calls.length, kept.size], [null, true, heard ? 0 : 1, 0]);
+    f.asNew(); f.asNew(); await said();
+    assert.equal(renewed.length, 1, "one press, one automation");
+    const [from, to] = renewed[0];
+    assert.deepEqual([from, to.id, to.name, to.enabled, to.updatedAt], ["t", "new", "Mine", false, undefined]);
+  }
 });

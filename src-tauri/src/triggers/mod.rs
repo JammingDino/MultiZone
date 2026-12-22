@@ -349,6 +349,9 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         Some(id) => get_row(db, id).await?,
         None => None,
     };
+    if old.is_none() && input.updated_at.is_some() {
+        return Err(AppError::Conflict("stale: this automation was deleted meanwhile, so nothing was saved. Without updatedAt it is made again.".into()));
+    }
     let steps = flow::with_ids(input.steps.clone().unwrap_or_default(), &old.as_ref().map(Row::steps).unwrap_or_default());
     check_steps(&steps)?;
     // An unknown key is refused when it is new; one an automation already stores is only warned about (config_warnings),

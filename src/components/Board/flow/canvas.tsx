@@ -3,9 +3,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Plus } from "lucide-react";
+import type { Trigger } from "@/lib/types";
 import { useApp } from "@/store/app";
 import { flowRows, type FlowHost } from "../chatCards";
-import { Adder, Asks, FlowBar } from "./bar";
+import { Adder, Asks, FlowBar, Gone } from "./bar";
 import { LinkLayer, flowKeys, follow, nodeEl, pressPort, openAdd, spotAt, stepKeys, useOpenFocus } from "./link";
 import { HEAD, NODE, into, landing, nameOf, needs, outOf, places, portsOf, spotAfter, spotKey, spotOf, stepOf, type Port, type Step, TOKEN } from "./model";
 import { Acts, Badges, Chip, Pills, StepEditor, asking, iconOf, plain, sayStep, toneOf, useStepDid, useZoneColour } from "./parts";
@@ -177,13 +178,13 @@ export function lineTone(dids: ReturnType<typeof didsOf> | undefined, l: { from:
 }
 
 /** The flow of an automation frame, put into it by the board (BoardTab.tsx). */
-export function BoardFlow({ host, board, openChat, made }: { host: FlowHost; board: (key: string) => FlowBoard; openChat: (chat: string) => void; made: (key: string, F: FlowApi | null) => void }) {
-  const [F] = useState(() => makeFlow(host.it.trigger, board(host.key), openChat)), t = useFlowOf(F), z = useSyncExternalStore(host.zoom.sub, () => host.zoom.z);
+export function BoardFlow({ host, board, openChat, renewed, made }: { host: FlowHost; board: (key: string) => FlowBoard; openChat: (chat: string) => void; renewed: (from: string, to: Trigger) => void; made: (key: string, F: FlowApi | null) => void }) {
+  const [F] = useState(() => makeFlow(host.it.trigger, board(host.key), openChat, renewed)), t = useFlowOf(F), z = useSyncExternalStore(host.zoom.sub, () => host.zoom.z);
   useEffect(() => { made(host.key, F); const off = F.live(); return () => { made(host.key, null); off(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once for its frame
   useEffect(() => F.placed(host.it.np ?? {}), [host.it.np, F]);
   const over = useFlowOn(F); // the board is asked for a step, a line or an answer
-  if (!t) return null;
   const rows = flowRows(HEAD * z);
+  if (!t) return <FlowCtx.Provider value={F}>{!!rows && <div className="fe" data-flow={host.it.trigger}><Gone /></div>}{over && createPortal(<div className="fe fe-over"><Asks /></div>, document.body)}</FlowCtx.Provider>;
   return (
     <FlowCtx.Provider value={F}>
       <div className="fe" data-flow={host.it.trigger} onKeyDown={(e) => { flowKeys(F, e); if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); F.board!.leave(); } }}>

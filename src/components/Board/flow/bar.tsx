@@ -5,6 +5,8 @@ import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import type { TriggerRun } from "@/lib/types";
+import { newAlso } from "@/lib/triggerSwitch";
+import { GoneNote } from "@/components/Settings/controls";
 import { AddPanel } from "../AddPanel";
 import { RUN_WORD } from "../chatCards";
 import { ON, endSpot, onWords, stepOf } from "./model";
@@ -113,6 +115,12 @@ export function RunOnce() {
 }
 
 /** Asks before anything that spends more, beside what was pressed; and says what was done, with a way back. */
+/** What an automation says that was deleted elsewhere while it was open here, as its form in Settings does. */
+export function Gone() {
+  const F = useF(), was = useFlow((s) => s.was);
+  return was && <div className="fe-gone"><GoneNote show also={newAlso(was.kind)} /><button type="button" className={MAIN} onClick={F.asNew}>Save as new</button></div>;
+}
+
 export function Asks({ phone }: { phone?: boolean }) {
   const F = useF(), ask = useFlow((s) => s.ask), note = useFlow((s) => s.note), yes = useRef<HTMLButtonElement>(null), from = useRef<Element | null>(null), box = useRef<HTMLDivElement>(null);
   const no = () => F.set({ ask: null });
