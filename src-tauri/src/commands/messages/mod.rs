@@ -1142,6 +1142,19 @@ pub(crate) async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()
     found.map(|_| ()).ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))
 }
 
+pub(crate) const BUSY: &str = "This chat is still working: stop it, or wait for it to finish, then try again.";
+
+/// Claim the chat for a new turn; None when one is running. Looked at and taken under one lock, so two can't both begin.
+async fn take_turn(streams: &RwLock<HashMap<String, Arc<AtomicBool>>>, chat_id: &str) -> Option<Arc<AtomicBool>> {
+    let mut held = streams.write().await;
+    if held.contains_key(chat_id) {
+        return None;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    held.insert(chat_id.to_string(), cancel.clone());
+    Some(cancel)
+}
+
 pub async fn run_regenerate_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -1151,11 +1164,7 @@ pub async fn run_regenerate_entry(
     // Every turn reads the transcript into a model, so a locked chat runs none
     // until the user opens it — whoever asks (window, API, scheduler).
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    ctx.active_streams
-        .write()
-        .await
-        .insert(chat_id.to_string(), cancel.clone());
+    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = run_regenerate(ctx, sink, chat_id, cancel.clone()).await;
@@ -1236,11 +1245,7 @@ pub async fn run_regenerate_participant_entry(
         require_participant(&ctx.db, chat_id, z).await?;
     }
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    ctx.active_streams
-        .write()
-        .await
-        .insert(chat_id.to_string(), cancel.clone());
+    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = match &zone_id {
@@ -1354,10 +1359,9 @@ pub async fn run_send_entry(
         // — the same thing the composer does on purpose — and delivered when
         // the turn ends. Only text can be held (the queue carries text and hidden
         // text), so a send with attachments is refused with a reason instead.
-        {
-            let held = ctx.active_streams.write().await;
-            if held.contains_key(chat_id) {
-                drop(held);
+        let cancel = match take_turn(&ctx.active_streams, chat_id).await {
+            Some(cancel) => cancel,
+            None => {
                 // A shared chat's guest message is not queued: it would run later as the host's own (no guest name, no
                 // cost to the guest) after the guest page was told "sent". Say so on the stream; the page shows it and frees Send.
                 if !queues_when_busy(&ov) {
@@ -1400,12 +1404,7 @@ pub async fn run_send_entry(
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
                 return Ok(());
             }
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        ctx.active_streams
-            .write()
-            .await
-            .insert(chat_id.to_string(), cancel.clone());
+        };
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
         // Held for this one turn: what it costs is the guest's (`share::charge`).
@@ -1527,7 +1526,6 @@ async fn run_send(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))?;
     let shown = parts.iter().any(|p| !matches!(p, InputPart::HiddenText { .. } | InputPart::HiddenImage { .. }));
-    crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
 
     // Resolve the mode now (honouring any override) so we fail fast before
     // persisting. Smart/Simple both just need a usable default provider+model
@@ -1615,6 +1613,8 @@ async fn run_send(
 
     let user_msg_id = new_id();
     let user_now = now_ts();
+    // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
+    crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
     sqlx::query(
         "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
          VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
@@ -6264,5 +6264,13 @@ mod guest_busy_tests {
         let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into(), icon: None }), ..TurnOverride::default() };
         assert!(!queues_when_busy(&guest));
         assert!(queues_when_busy(&TurnOverride::default()));
+    }
+
+    #[tokio::test]
+    async fn of_many_turns_that_begin_at_once_in_a_chat_one_does() {
+        let streams = Arc::new(RwLock::new(HashMap::new()));
+        let all = (0..32).map(|_| { let s = streams.clone(); tokio::spawn(async move { take_turn(&s, "c").await.is_some() }) });
+        assert_eq!(futures_util::future::join_all(all).await.into_iter().filter(|r| *r.as_ref().unwrap()).count(), 1);
+        assert!(take_turn(&streams, "c").await.is_none() && take_turn(&streams, "d").await.is_some());
     }
 }

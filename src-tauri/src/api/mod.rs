@@ -1421,6 +1421,8 @@ async fn send_message(
         // A caller blocked on `?wait=true` is a script, not someone at the window.
         unattended: q.wait,
         sandbox: body.sandbox,
+        // Sent for a zone: not the user's own message.
+        not_yours: body.sender_zone_id.is_some(),
         ..TurnOverride::default()
     };
     let board = match &body.board {
@@ -1647,6 +1649,10 @@ async fn regenerate(
         return waited(&st, &chat_id, start, None).await;
     }
 
+    // Refused here with words; the stream below would only end at once.
+    if st.active_streams.read().await.contains_key(&chat_id) {
+        return Err(AppError::Conflict(crate::commands::messages::BUSY.into()).into());
+    }
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let sink = StreamSink::api(st.app.clone(), tx);
     tokio::spawn(crate::chat_lock::carry(async move {
