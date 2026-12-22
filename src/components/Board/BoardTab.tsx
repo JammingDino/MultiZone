@@ -1520,10 +1520,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw: () => redraw(),
       reviews: (l) => {
         setReviewCards(l);
-        const o = opened.current, cv = canvasRef.current;
-        if (!o || !cv || view.current !== o.v || performance.now() - o.at > 5000) return; // a board just opened, not moved yet: the review cards that came after it are in sight too, if they are drawn that far out
-        const all = fitClear([...strokes.current, ...(cards.current?.reviewItems() ?? [])], cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
-        if (cards.current?.reviewItems(all.z).length) { o.v = view.current = all; redraw(); }
+        const o = opened.current;
+        if (!o || view.current !== o.v || performance.now() - o.at > 5000) return; // a board just opened, not moved yet: the review cards that came after it are in sight too, if they are drawn that far out
+        o.v = view.current = fitAll(24, openZoom()); redraw();
       },
       look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current, clear.current()); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
@@ -2186,10 +2185,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
     return true;
   };
+  /** Everything on the page in sight, clear of the bars, and the review cards beside their cards: all of them, or where that is too far out to draw any, the first, with the rest below it. */
+  const fitAll = (margin: number, cap: number): View => {
+    const w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0, revs = cards.current?.reviewItems() ?? [], fit = (l: BoardItem[]) => fitClear([...strokes.current, ...l], w, h, clear.current(), margin, cap);
+    return [revs, revs.slice(0, 1)].map(fit).find((v) => cards.current?.reviewItems(v.z).length) ?? fit([]);
+  };
   const fitNow = () => { // as the original's Shift+1: the selection if there is one, else everything, clear of the bars, at most 200%; an empty page goes to 100% where it is
     const w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0, these = sel.current.length ? chosen() : strokes.current;
-    const all = sel.current.length ? these : [...these, ...(cards.current?.reviewItems() ?? [])], fit = (l: BoardItem[]) => fitClear(l, w, h, clear.current(), Math.min(48, w / 16), 2), wide = fit(all); // review cards beside their cards too, if they are drawn that far out
-    go(these.length ? (all === these || cards.current?.reviewItems(wide.z).length ? wide : fit(these)) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
+    const margin = Math.min(48, w / 16);
+    go(sel.current.length ? fitClear(these, w, h, clear.current(), margin, 2) : these.length ? fitAll(margin, 2) : zoomAt(view.end, w / 2, h / 2, 1 / view.end.z));
   };
   /** A colour for the next note, and for the notes selected now. */
   const pickNoteColour = (bg: string) => {
