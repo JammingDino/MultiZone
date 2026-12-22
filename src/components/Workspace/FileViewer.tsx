@@ -15,6 +15,7 @@ import { openPdf, drawPdfPage, findInPdf, type PdfDoc } from "@/lib/pdf";
 import type { PdfMatch, PdfRect } from "@/lib/pdfSearch";
 import type { FileText as FileTextData } from "@/lib/types";
 import { errorText } from "@/lib/errors";
+import { draftOf, keepDraft } from "@/lib/drafts";
 import { ErrorNote } from "@/components/common/ErrorNote";
 
 /**
@@ -76,6 +77,11 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
   );
 }
 
+/** What was typed into this file here and not saved, with the file's time when it was read. */
+function unsavedIn(path: string): { modifiedMs: number | null; text: string } | null {
+  try { return JSON.parse(draftOf(`file:${path}`)); } catch { return null; }
+}
+
 /**
  * One file, as a document tab in the main column (0.17.9, moved 0.18).
  *
@@ -130,8 +136,11 @@ export function FileViewer({ path }: { path: string }) {
     if (viewOnlyKind(path)) return;
     api.readWorkspaceFile(path)
       .then((f) => {
-        setFile(f);
-        setDraft(f.content);
+        // Unsaved words from before (the pane moved, the window went narrow, a reload), over the file they were typed in:
+        // one that has changed since is refused at Save.
+        const was = unsavedIn(path);
+        setFile(was ? { ...f, modifiedMs: was.modifiedMs } : f);
+        setDraft(was?.text ?? f.content);
         setSaveError(null);
         setNewer(false);
       })
@@ -143,6 +152,9 @@ export function FileViewer({ path }: { path: string }) {
   }, [load]);
 
   const dirty = file !== null && draft !== file.content;
+  useEffect(() => {
+    if (file?.path === path) keepDraft(`file:${path}`, dirty ? JSON.stringify({ modifiedMs: file.modifiedMs, text: draft }) : "");
+  }, [file, path, draft, dirty]);
 
   const save = useCallback(async (over = false) => {
     if (!file || !dirty || saving) return;
@@ -167,7 +179,11 @@ export function FileViewer({ path }: { path: string }) {
   useViewBadge(dirty || null);
   // Ctrl+W is one slip away from Ctrl+S; closing must not drop an unsaved edit.
   const [ask, askDialog] = useConfirmDelete();
-  useCloseGuard(() => !dirty || ask({ name, action: "Close without saving", detail: "Your changes to it are lost." }));
+  useCloseGuard(async () => {
+    if (dirty && !(await ask({ name, action: "Close without saving", detail: "Your changes to it are lost." }))) return false;
+    keepDraft(`file:${path}`, "");
+    return true;
+  });
 
   const paneRef = useCtrlWheelZoom(setZoom);
   const name = file?.name ?? path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
@@ -197,7 +213,7 @@ export function FileViewer({ path }: { path: string }) {
             {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
           </Action>
         )}
-        <Action title="Re-read from disk" onClick={async () => { if (!dirty || (await ask({ name, action: "Re-read", detail: "Your unsaved changes to it are lost." }))) load(); }}>
+        <Action title="Re-read from disk" onClick={async () => { if (!dirty || (await ask({ name, action: "Re-read", detail: "Your unsaved changes to it are lost." }))) { keepDraft(`file:${path}`, ""); load(); } }}>
           <RefreshCw size={12} />
         </Action>
       </div>
@@ -208,7 +224,7 @@ export function FileViewer({ path }: { path: string }) {
             saveError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"
           }`}
         >
-          {saveError ? `Couldn't save. ${saveError}` : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
+          {newer ? "Not saved: something else changed this file after you opened it." : saveError ? `Couldn't save. ${saveError}` : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
           {saveError && newer && (
             <button onClick={() => save(true)} disabled={saving} className="rounded border border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text)] hover:bg-[var(--color-panel-hover)] coarse:min-h-11 coarse:px-3">
               Save mine over it

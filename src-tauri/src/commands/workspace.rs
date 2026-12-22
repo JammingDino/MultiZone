@@ -340,13 +340,15 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     if !p.is_file() {
         return Err(AppError::Invalid(format!("{path} is not an existing file")));
     }
+    // By name: digits in a path (an error code, to `lib/errors.ts`) had this read as a server's fault.
+    let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let now = read_workspace_file(path.clone()).await?.modified_ms;
     if modified_ms.is_some() && now != modified_ms {
-        return Err(AppError::Conflict(format!("{path} was changed by something else after it was opened here. Nothing was saved.")));
+        return Err(AppError::Conflict(format!("{} was changed by something else after it was opened here. Nothing was saved.", name(p))));
     }
     let was = tokio::fs::read(p).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
     let bytes = encode_as(&was, &content).ok_or_else(|| {
-        AppError::Invalid(format!("{path} is not in an encoding this editor can write (UTF-8 or UTF-16), so saving would damage it. Nothing was saved."))
+        AppError::Invalid(format!("{} is not in an encoding this editor can write (UTF-8 or UTF-16), so saving would damage it. Nothing was saved.", name(p)))
     })?;
     crate::util::atomic::write_async(p.to_path_buf(), bytes)
         .await
