@@ -167,8 +167,12 @@ export const isGuestsLimit = (message: string) => message.includes("for all its 
 export function failedAnswer(message: string, fallback: Fallback, lane?: string, shared?: boolean): FriendlyError {
   const f = friendlyError(message, fallback);
   const limit = isGuestsLimit(message);
-  if (limit && shared === false) return { ...f, hint: "Sharing has stopped, so this can't go on. You can ask the question yourself.", action: null };
+  const stopped = shared === false;
   // What a zone says to another's `ask_zone` belongs to the answer that asked: there is nothing to restart by itself.
-  if (lane?.includes("~")) return { ...f, hint: limit ? "Raise it under Share, then retry the answer that asked for this one." : f.hint, action: f.action === "retry" ? null : f.action };
-  return limit ? { ...f, hint: `Raise it under Share, then press Retry to ${lane ? "run this answer again" : "go on from here"}.`, action: "retry" } : f;
+  if (lane?.includes("~")) return { ...f, hint: limit ? `${stopped ? "Sharing has stopped. Retry" : "Raise it under Share, then retry"} the answer that asked for this one.` : f.hint, action: f.action === "retry" ? null : f.action };
+  if (!limit) return f;
+  const hint = stopped
+    ? "Sharing has stopped, so there is no limit now. Retry still answers the guest, with only the tools guests get."
+    : `Raise it under Share, then press Retry to ${lane ? "run this answer again" : "go on from here"}.`;
+  return { ...f, hint, action: "retry" };
 }

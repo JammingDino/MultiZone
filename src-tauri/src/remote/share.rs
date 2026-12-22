@@ -49,6 +49,9 @@ pub const GUEST_SAFE: &[&str] =
 
 pub const CLI_REFUSAL: &str =
     "This chat is shared, and its zone runs a command-line agent that uses its own tools, which a guest must not reach. Pick a zone with an ordinary provider, or stop sharing.";
+/// The same once sharing has stopped, for a guest's question answered again.
+pub const CLI_REFUSAL_UNSHARED: &str =
+    "A guest asked this, and the zone runs a command-line agent that uses its own tools, which a guest's question must not reach. Pick a zone with an ordinary provider, or ask the question yourself.";
 
 /// Default daily cap for a share's guests together, in dollars (`shareGuestDailyCapUsd`).
 const DEFAULT_CAP_USD: f64 = 1.0;
@@ -657,10 +660,10 @@ pub async fn copy_steers(db: &SqlitePool, from: &str, to: &str, ids: &HashMap<St
     Ok(())
 }
 
-/// The guest whose question the shared chat ends on, removed since or not: to answer it again is their turn, on the host's
-/// key and out of the share's limit, so refused with the same words once that is spent.
+/// The guest whose question the chat ends on, removed since or not: to answer it again is their turn, on the host's key and
+/// out of the share's limit, so refused with the same words once that is spent. Once sharing has stopped there is no limit,
+/// but the question is still a guest's: it gets a guest's tools and view, never the host's.
 pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<GuestRef>> {
-    let Some(share) = active(db, chat_id).await? else { return Ok(None) };
     let last: Option<(Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT author_id, author, author_icon FROM messages m WHERE chat_id = ?1 AND role = 'user'
                AND (edited OR NOT EXISTS (SELECT 1 FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer' AND json_extract(detail, '$.message') = m.id))
@@ -670,8 +673,10 @@ pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<Gue
             .await?;
     // A message from before ids were kept has only the name: still a guest's.
     let Some((id, Some(name), icon)) = last else { return Ok(None) };
-    if over_cap(share_spent(db, &share.id, &today()).await?, share.daily_cap_micros) {
-        return Err(AppError::Other(cap_message(share.daily_cap_micros)));
+    if let Some(share) = active(db, chat_id).await? {
+        if over_cap(share_spent(db, &share.id, &today()).await?, share.daily_cap_micros) {
+            return Err(AppError::Other(cap_message(share.daily_cap_micros)));
+        }
     }
     Ok(Some(GuestRef { id: id.unwrap_or_default(), name, icon, own_key: None }))
 }
@@ -685,11 +690,6 @@ pub fn cap_message(cap_micros: i64) -> String {
         "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow.{CAP_HINT}",
         cap_micros as f64 / 1e6
     )
-}
-
-/// Is this error the guests' daily limit?
-pub fn is_cap_message(m: &str) -> bool {
-    m.ends_with(CAP_HINT)
 }
 
 /// Ends [`cap_message`], and like [`KEY_HINT`] marks an error every guest may read in full.
@@ -1829,7 +1829,7 @@ fn guest_payload(payload: String, shown: &HashSet<String>) -> Option<String> {
         // A provider's error can name the host's account, address or files: the guest only learns that it failed.
         // What became of a guest's own key, and that the share's day is spent, is for them to know.
         Ok(mut v) if v.pointer("/event/type").is_some_and(|t| t == "error") => {
-            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || is_cap_message(m)).unwrap_or_default().to_string();
+            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || m.ends_with(CAP_HINT)).unwrap_or_default().to_string();
             v["event"] = json!({ "type": "error", "message": say });
             Some(v.to_string())
         }
@@ -2141,7 +2141,7 @@ mod tests {
         assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "the limit is the guests', not the host's");
         end(&db, "c-again").await.unwrap();
         sqlx::query("DELETE FROM messages WHERE id = 'm3'").execute(&db).await.unwrap();
-        assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "sharing stopped: nobody reads along");
+        assert_eq!(asked_again(&db, "c-again").await.unwrap().expect("sharing stopped: still a guest's question, with no limit left to hold it").id, g.id);
     }
 
     #[test]
