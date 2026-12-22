@@ -408,14 +408,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         "" => prompt.chars().take(40).collect(),
         n => n.to_string(),
     };
-    if let Some(p) = &password {
-        crate::secret_store::set(db, &password_key(&id), p).await?;
-    }
     let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
     let done = sqlx::query(
         "INSERT INTO triggers (id, name, kind, zone_id, project_id, prompt, config, steps, enabled, secret, max_per_hour, state, created_at, updated_at,
                                retries, backoff_seconds, daily_cap_micros, carry_on, catch_up, run_name)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+          WHERE ?20 IS NULL OR EXISTS (SELECT 1 FROM triggers WHERE id = ?1)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, zone_id = excluded.zone_id, project_id = excluded.project_id,
             prompt = excluded.prompt, config = excluded.config, steps = excluded.steps, enabled = excluded.enabled,
             secret = excluded.secret, max_per_hour = excluded.max_per_hour, state = excluded.state,
@@ -447,6 +445,14 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .await?;
     if done.rows_affected() == 0 {
         return Err(AppError::Conflict("stale: this automation was changed meanwhile, so nothing was saved. Read it again first.".into()));
+    }
+    if let Some(p) = &password {
+        if let Err(e) = crate::secret_store::set(db, &password_key(&id), p).await {
+            if old.is_none() {
+                sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(&id).execute(db).await?; // an error means nothing was made
+            }
+            return Err(e);
+        }
     }
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
 }
@@ -942,7 +948,7 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
         let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into()))) {
             Ok(capped) => capped,
             Err(e) => {
-                let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3")
+                let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
                     .bind(e.to_string())
                     .bind(format!("$[{at}]"))
                     .bind(&run_id)
@@ -956,10 +962,23 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     });
 }
 
-/// Write entry `at` of a run's log, leaving the others to their own paths.
-async fn put_entry(db: &SqlitePool, run_id: &str, at: usize, entry: &Value) -> AppResult<()> {
-    sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json(?2)) WHERE id = ?3").bind(format!("$[{at}]")).bind(entry.to_string()).bind(run_id).execute(db).await?;
-    Ok(())
+/// Write entry `at` of a run's log, leaving the others to their own paths. False, and nothing written: the step was stopped
+/// meanwhile, or the run is gone.
+async fn put_entry(db: &SqlitePool, run_id: &str, at: usize, entry: &Value) -> AppResult<bool> {
+    let sql = "UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json(?2)) WHERE id = ?3 AND json_extract(steps_log, ?1 || '.status') IN ('running', 'retrying')";
+    Ok(sqlx::query(sql).bind(format!("$[{at}]")).bind(entry.to_string()).bind(run_id).execute(db).await?.rows_affected() > 0)
+}
+
+/// Entry `at` is at work in `chat` from now on, which Stop then ends: until here it ends the step itself (`end_tries`).
+/// False: it did, or the run is gone.
+async fn take_up(db: &SqlitePool, run_id: &str, at: usize, chat: &str) -> AppResult<bool> {
+    let sql = "UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), steps_log = json_remove(json_set(steps_log, ?2 || '.chatId', ?1), ?2 || '.retryAt')
+                WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IN ('running', 'retrying')";
+    Ok(sqlx::query(sql).bind(chat).bind(format!("$[{at}]")).bind(run_id).execute(db).await?.rows_affected() > 0)
+}
+
+async fn at_work(db: &SqlitePool, run_id: &str, at: usize) -> bool {
+    run_row(db, run_id).await.is_ok_and(|r| r.log().get(at).is_some_and(flow::working))
 }
 
 /// What a run says when the cap stopped it between two steps.
@@ -1154,7 +1173,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         entry["status"] = json!("waiting");
         entry["message"] = json!(message);
         entry["at"] = json!(now_ts());
-        put_entry(&db, &run.id, at, &entry).await?;
+        if !put_entry(&db, &run.id, at, &entry).await? {
+            return Ok(false);
+        }
         let title = format!("\"{}\" is waiting for you", t.name);
         let short: String = message.chars().take(200).collect();
         changed(app, json!({ "id": t.id, "runId": run.id, "approval": { "title": title, "message": short } }));
@@ -1174,7 +1195,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         None => false,
     };
     entry["status"] = json!("running");
-    put_entry(&db, &run.id, at, &entry).await?;
+    if !put_entry(&db, &run.id, at, &entry).await? {
+        return Ok(false);
+    }
     let mut attempts: Vec<Value> = entry["attempts"].as_array().cloned().unwrap_or_default();
     let mut cost: i64 = attempts.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
     // Booked when the run was picked up.
@@ -1197,6 +1220,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
                 };
                 match ran {
                     Ok((c, a, f)) => (Some(c), a, f),
+                    Err(_) if !at_work(&db, &run.id, at).await => return Ok(false),
                     Err(e) => (None, String::new(), Some(e.to_string())),
                 }
             }
@@ -1213,7 +1237,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
                 waiting["attempts"] = json!(attempts);
                 waiting["error"] = json!(failed);
                 waiting["retryAt"] = json!(now_ts() + wait * 1000);
-                put_entry(&db, &run.id, at, &waiting).await?;
+                if !put_entry(&db, &run.id, at, &waiting).await? {
+                    return Ok(false);
+                }
                 changed(app, json!({ "id": t.id, "runId": run.id }));
                 if !wait_for_try(&db, &run.id, at, wait * 1000).await {
                     return Ok(false);
@@ -1240,7 +1266,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         waiting["retryAt"] = json!(now_ts() + wait * 1000);
         waiting["at"] = json!(now_ts());
         waiting.as_object_mut().map(|o| o.remove("chatId"));
-        put_entry(&db, &run.id, at, &waiting).await?;
+        if !put_entry(&db, &run.id, at, &waiting).await? {
+            return Ok(false);
+        }
         // Retries cost money too: a failing step can't spend past the cap, nor can two paths together.
         let broke = !manual && match t.daily_cap_micros {
             Some(cap) => spent_today(&db, &t.id).await + not_booked(&db, &run.id).await >= cap,
@@ -1264,7 +1292,8 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             over[k] = entry[k].clone();
         }
     }
-    sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = json_set(steps_log, ?3, json(?4)), cost_micros = cost_micros + ?5, resumes = 0, error = COALESCE(?6, error) WHERE id = ?7")
+    let ended = sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = json_set(steps_log, ?3, json(?4)), cost_micros = cost_micros + ?5, resumes = 0, error = COALESCE(?6, error)
+                              WHERE id = ?7 AND json_extract(steps_log, ?3 || '.status') IN ('running', 'retrying')")
         .bind(&chat_id)
         .bind(&cut)
         .bind(format!("$[{at}]"))
@@ -1274,6 +1303,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         .bind(&run.id)
         .execute(&db)
         .await?;
+    if ended.rows_affected() == 0 {
+        return Ok(false); // stopped meanwhile, and booked there
+    }
     if let Some(c) = &chat_id {
         restart::forget(&db, &run.id, c).await?;
     }
@@ -1371,6 +1403,9 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
     if there == 0 {
         return Err(AppError::Other("The chat of this step was deleted, so it can't carry on.".into()));
     }
+    if !take_up(&state.db, &run.id, step, &chat).await? {
+        return Err(AppError::Other(STOPPED.into()));
+    }
     let since = match restart::left_at(&state.db, &chat).await? {
         // Nothing was asked of a model yet: this try begins anew.
         restart::Left::NotBegun => {
@@ -1403,15 +1438,10 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     }
     // The row links to its chat while it runs, not only at the end.
     // So does the step, which is also how a run the app closed on is charged (`close_cut_off`).
-    sqlx::query(
-        "UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1),
-            steps_log = json_set(json_insert(steps_log, ?3, json('{\"type\":\"run\",\"status\":\"running\"}')), ?3 || '.chatId', ?1) WHERE id = ?2",
-    )
-    .bind(&chat.id)
-    .bind(&run.id)
-    .bind(format!("$[{step}]"))
-    .execute(&state.db)
-    .await?;
+    if !take_up(&state.db, &run.id, step, &chat.id).await? {
+        sqlx::query("DELETE FROM chats WHERE id = ?1").bind(&chat.id).execute(&state.db).await?;
+        return Err(AppError::Other(STOPPED.into()));
+    }
     if let Some(g) = preload_group(&t.kind) {
         // Refused (not in the zone's tools) just leaves the group held back, as before.
         crate::tools::load_tools::run(&json!({ "group": g }), &state.db, &chat.id, zone_id.as_deref()).await;
@@ -1589,7 +1619,7 @@ async fn wait_for_try(db: &SqlitePool, run_id: &str, at: usize, ms: i64) -> bool
         let ended = ENDED.notified();
         tokio::pin!(ended);
         ended.as_mut().enable(); // before looking, so nothing that ends it in between is missed
-        if !run_row(db, run_id).await.is_ok_and(|r| r.log().get(at).is_some_and(flow::working)) {
+        if !at_work(db, run_id, at).await {
             return false;
         }
         tokio::select! {
@@ -1612,7 +1642,8 @@ pub async fn stop(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
     Ok(as_run(run, name.unwrap_or_default()))
 }
 
-/// End the steps of a run that wait for their next try. Gives the chats of those that are at work.
+/// End the steps of a run that have no chat at work: they wait for their next try, or a model judges their condition.
+/// Gives the chats of those that do.
 async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_optional(&mut *tx).await?.ok_or_else(|| AppError::NotFound(format!("trigger run {run_id}")))?;
@@ -1621,15 +1652,15 @@ async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
     }
     let (mut log, mut chats, mut spent) = (run.log(), vec![], 0);
     for e in log.iter_mut().filter(|e| flow::working(e)) {
-        if e["retryAt"].as_i64().is_some_and(|t| t > now_ts()) {
+        if let Some(c) = e["chatId"].as_str().filter(|_| e["retryAt"].is_null()) {
+            chats.push(c.to_string());
+        } else {
             // Its tries are booked as when it ends by itself.
             let cost: i64 = e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum();
             spent += cost - e["charged"].as_i64().unwrap_or(0);
             e["costMicros"] = json!(cost);
             e["status"] = json!("stopped");
             e["error"] = json!(STOPPED);
-        } else if let Some(c) = e["chatId"].as_str() {
-            chats.push(c.to_string());
         }
     }
     sqlx::query("UPDATE trigger_runs SET steps_log = ?1, cost_micros = cost_micros + ?2 WHERE id = ?3").bind(Value::Array(log).to_string()).bind(spent).bind(run_id).execute(&mut *tx).await?;

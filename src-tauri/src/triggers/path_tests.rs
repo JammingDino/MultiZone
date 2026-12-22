@@ -19,11 +19,16 @@ async fn fire_at(db: &SqlitePool, t: &str, source: &str) -> String {
     sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, flow) VALUES (?1, ?2, 1, ?3, '{}', 'running', ?4)").bind(&id).bind(t).bind(source).bind(row.flow()).execute(db).await.unwrap();
     id
 }
+/// Entry `at` as it is given, whatever it was.
+async fn lay(db: &SqlitePool, run: &str, at: usize, e: &Value) -> AppResult<()> {
+    sqlx::query("UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json(?2)) WHERE id = ?3").bind(format!("$[{at}]")).bind(e.to_string()).bind(run).execute(db).await?;
+    Ok(())
+}
 async fn set(db: &SqlitePool, run: &str, at: usize, status: &str, out: &str) {
     let mut e = run_row(db, run).await.unwrap().log()[at].clone();
     e["status"] = json!(status);
     e["output"] = json!(out);
-    put_entry(db, run, at, &e).await.unwrap();
+    lay(db, run, at, &e).await.unwrap();
 }
 async fn stands(db: &SqlitePool, run: &str) -> (String, Vec<String>) {
     let r = run_row(db, run).await.unwrap();
@@ -129,7 +134,7 @@ async fn a_failed_path_is_retried_alone_and_the_cap_holds_both() {
     for (k, v) in [("status", json!("failed")), ("message", json!("Send it?")), ("answeredAt", json!(5))] {
         said[k] = v;
     }
-    put_entry(&db, &run, 1, &said).await.unwrap();
+    lay(&db, &run, 1, &said).await.unwrap();
     set(&db, &run, 2, "done", "c").await;
     claim(&db, &run, false).await.unwrap();
     assert_eq!(stands(&db, &run).await, ("failed".into(), words(&["done", "failed", "done"])));
@@ -181,7 +186,7 @@ async fn taking_a_cut_off_call_as_done_holds_when_the_automation_was_changed_mea
     claim(&db, &run, false).await.unwrap();
     set(&db, &run, 0, "done", "a").await;
     claim(&db, &run, false).await.unwrap();
-    put_entry(&db, &run, 1, &json!({ "type": "run", "id": "pay", "status": "cut_off", "canRepeat": true, "chatId": "c" })).await.unwrap();
+    lay(&db, &run, 1, &json!({ "type": "run", "id": "pay", "status": "cut_off", "canRepeat": true, "chatId": "c" })).await.unwrap();
     sqlx::query("UPDATE trigger_runs SET status = 'waiting' WHERE id = ?1").bind(&run).execute(&db).await.unwrap();
     upsert(&db, TriggerInput { id: Some(t.id.clone()), ..steps(vec![step("new"), step("pay")]) }).await.unwrap();
 
@@ -254,7 +259,7 @@ async fn run_in(db: &SqlitePool, t: &str, id: &str, source: &str) -> String {
     if source == ONCE {
         restart::ask_always(db, id).await.unwrap();
     }
-    put_entry(db, &run, 0, &json!({ "type": "run", "status": "running", "chatId": id })).await.unwrap();
+    lay(db, &run, 0, &json!({ "type": "run", "status": "running", "chatId": id })).await.unwrap();
     run
 }
 
@@ -439,7 +444,7 @@ async fn a_run_that_keeps_being_cut_off_asks_on_the_step_that_comes_next() {
     claim(&db, &run, false).await.unwrap();
     set(&db, &run, 0, "done", "a").await;
     claim(&db, &run, false).await.unwrap();
-    put_entry(&db, &run, 1, &json!({ "type": "split", "id": "q", "status": "done", "output": "no", "condition": { "result": false } })).await.unwrap();
+    lay(&db, &run, 1, &json!({ "type": "split", "id": "q", "status": "done", "output": "no", "condition": { "result": false } })).await.unwrap();
     sqlx::query("UPDATE trigger_runs SET resumes = ?1 WHERE id = ?2").bind(restart::MAX_PICK_UPS).bind(&run).execute(&db).await.unwrap();
     assert!(restart::pick_up(&db, &run_row(&db, &run).await.unwrap()).await.unwrap().asks);
     assert_eq!(stands(&db, &run).await, ("waiting".into(), words(&["done", "done", "off", "off", "cut_off"])));
@@ -453,7 +458,7 @@ async fn a_step_that_waits_to_try_again_is_stopped_and_deleted() {
         let t = two_paths(&db, false).await;
         let run = fire_at(&db, &t.id, "s").await;
         claim(&db, &run, false).await.unwrap();
-        put_entry(&db, &run, 0, &json!({ "type": "run", "status": "retrying", "retryAt": now_ts() + 60_000, "attempts": [{ "chatId": "c", "costMicros": 7 }] })).await.unwrap();
+        lay(&db, &run, 0, &json!({ "type": "run", "status": "retrying", "retryAt": now_ts() + 60_000, "attempts": [{ "chatId": "c", "costMicros": 7 }] })).await.unwrap();
         let waits = { let (db, run) = (db.clone(), run.clone()); tokio::spawn(async move { wait_for_try(&db, &run, 0, 60_000).await }) };
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!waits.is_finished());
@@ -469,6 +474,69 @@ async fn a_step_that_waits_to_try_again_is_stopped_and_deleted() {
         assert!(!again);
         assert!(deleted || wait_for_try(&db, &fire_at(&db, &t.id, "s").await, 0, 1).await == false, "a run without that step");
     }
+}
+
+/// Stop reaches a step that has no chat at work: a model judges its "only if", or its wait for the next try is just over.
+/// What it was about to do is not done, and the stop stays written.
+#[tokio::test]
+async fn a_step_with_no_chat_yet_is_stopped_and_does_not_begin() {
+    let waited = json!({ "type": "run", "status": "retrying", "retryAt": now_ts() - 1, "attempts": [{ "chatId": "c", "costMicros": 7 }] });
+    // The provider didn't answer after a restart: its chat waits too.
+    let offline = json!({ "type": "run", "status": "retrying", "retryAt": now_ts() - 1, "chatId": "c", "attempts": [{ "chatId": "b", "costMicros": 7 }] });
+    for (left, cost) in [(json!({ "type": "run", "status": "running" }), 0), (waited, 7), (offline, 7)] {
+        let db = db().await;
+        let run = fire_at(&db, &two_paths(&db, false).await.id, "s").await;
+        claim(&db, &run, false).await.unwrap();
+        lay(&db, &run, 0, &left).await.unwrap();
+        assert!(end_tries(&db, &run).await.unwrap().is_empty(), "no turn to stop");
+        assert!(!put_entry(&db, &run, 0, &json!({ "type": "run", "status": "running" })).await.unwrap());
+        assert!(!take_up(&db, &run, 0, "new").await.unwrap());
+        claim(&db, &run, false).await.unwrap();
+        let r = run_row(&db, &run).await.unwrap();
+        assert_eq!((stands(&db, &run).await, r.cost_micros, r.chat_id), (("stopped".into(), words(&["stopped"])), cost, None));
+    }
+    // One whose chat took it up is stopped by its chat, and its end is written by the step.
+    let db = db().await;
+    let run = fire_at(&db, &two_paths(&db, false).await.id, "s").await;
+    claim(&db, &run, false).await.unwrap();
+    lay(&db, &run, 0, &json!({ "type": "run", "status": "retrying", "retryAt": now_ts() - 1 })).await.unwrap();
+    assert!(take_up(&db, &run, 0, "new").await.unwrap());
+    assert_eq!(end_tries(&db, &run).await.unwrap(), ["new"]);
+    assert!(at_work(&db, &run, 0).await);
+}
+
+/// It is deleted in the instant between a save's look at it and its write.
+#[tokio::test]
+async fn a_save_never_makes_again_what_is_deleted_as_it_writes() {
+    std::env::set_var("MULTIZONE_SECRETS", "db");
+    let file = std::env::temp_dir().join(format!("mz-late-save-{}.db", uuid::Uuid::new_v4()));
+    let how = sqlx::sqlite::SqliteConnectOptions::new().filename(&file).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+    let db = SqlitePool::connect_with(how).await.unwrap();
+    crate::db::MIGRATOR.run(&db).await.unwrap();
+    let mk = |t: Option<&Trigger>| TriggerInput { id: t.map(|t| t.id.clone()), updated_at: t.map(|t| t.updated_at), kind: "webhook".into(), prompt: "p".into(), ..Default::default() };
+    let t = upsert(&db, mk(None)).await.unwrap();
+    let mut deletes = db.begin_with(crate::db::WRITE).await.unwrap(); // the save can read, and waits to write
+    let save = { let (db, input) = (db.clone(), mk(Some(&t))); tokio::spawn(async move { upsert(&db, input).await }) };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(&t.id).execute(&mut *deletes).await.unwrap();
+    deletes.commit().await.unwrap();
+    assert!(save.await.unwrap().unwrap_err().to_string().starts_with("stale:"));
+    assert!(get(&db, &t.id).await.unwrap().is_none());
+    db.close().await;
+    for end in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{end}", file.display()));
+    }
+}
+
+#[tokio::test]
+async fn a_refused_save_leaves_the_password_as_it_was() {
+    let db = db().await;
+    let mk = |id: Option<String>, password: &str, updated_at| TriggerInput { id, kind: "imap".into(), prompt: "p".into(), config: Some(json!({ "host": "h", "username": "u" })), password: Some(password.into()), updated_at, ..Default::default() };
+    let t = upsert(&db, mk(None, "first", None)).await.unwrap();
+    assert!(upsert(&db, mk(Some(t.id.clone()), "late", Some(t.updated_at - 1))).await.is_err());
+    assert_eq!(crate::secret_store::get(&db, &password_key(&t.id)).await.unwrap().as_deref(), Some("first"));
+    upsert(&db, mk(Some(t.id.clone()), "second", Some(t.updated_at))).await.unwrap();
+    assert_eq!(crate::secret_store::get(&db, &password_key(&t.id)).await.unwrap().as_deref(), Some("second"));
 }
 
 #[tokio::test]
