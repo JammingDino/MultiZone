@@ -401,18 +401,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
         let asks = crate::secrets::allowed(&serde_json::from_str(str_of(&z, "toolConfig")).unwrap_or_default());
         if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
-        let has = |ids: &[&str]| groups.iter().any(|g| ids.contains(&g.as_str()));
-        let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files")]
-            .into_iter()
-            .filter_map(|(on, what)| on.then_some(what))
-            .collect();
-        if !does.is_empty() {
-            runs_code.push(format!("Zone \"{name}\" has tools that {} on this computer", does.join(" and ")));
-        }
-        let left_out = zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out;
-        if !left_out.is_empty() {
-            runs_code.push(format!("Zone \"{name}\" wanted to {}. That was left out: you can switch it on in the zone", short(&left_out.join(", "), 300)));
-        }
+        runs_code.extend(zone_warnings(&z, &zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out));
         let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
         items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
     }
@@ -549,11 +538,12 @@ pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&(Option<Stri
     let theirs = tool_config.as_deref().and_then(mode);
     let mine = here.and_then(|h| mode(&h.1));
     let fence = |zone: Option<&str>| crate::api::routes::fence(zone, settings["shellSandbox"].as_str());
-    // "always" can't loosen anything, now or after the user turns the app's own up.
-    let stricter = theirs.as_deref().is_some_and(|m| m == "always" || fence(Some(m)) > fence(mine.as_deref()));
-    if !stricter && theirs != mine {
-        if let Some(m) = &theirs {
-            left_out.push(format!("run commands outside the shell sandbox{}", if m == "off" { "" } else { " while you watch" }));
+    // Only "always" comes along: anything less would be looser than the app's own once the user turns that up.
+    if theirs.as_deref() != Some("always") && theirs != mine {
+        match theirs.as_deref() {
+            Some("off") => left_out.push("run commands outside the shell sandbox".into()),
+            Some(m) if fence(Some(m)) != fence(mine.as_deref()) => left_out.push("use the shell sandbox for unattended runs only".into()),
+            _ => {}
         }
         let mut cfg: Map<String, Value> = tool_config.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
         match mine {
@@ -563,6 +553,25 @@ pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&(Option<Stri
         tool_config = Some(Value::Object(cfg).to_string());
     }
     ZoneRules { approvals, tool_config, left_out }
+}
+
+/// What to say before a zone from someone else is installed: tools that run commands or change files, and what [`zone_rules`] left out.
+pub(super) fn zone_warnings(z: &Value, left_out: &[String]) -> Vec<String> {
+    let name = str_of(z, "name");
+    let groups = serde_json::from_str::<Vec<String>>(str_of(z, "toolsEnabled")).unwrap_or_default();
+    let has = |ids: &[&str]| groups.iter().any(|g| ids.contains(&g.as_str()));
+    let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files")]
+        .into_iter()
+        .filter_map(|(on, what)| on.then_some(what))
+        .collect();
+    let mut out = Vec::new();
+    if !does.is_empty() {
+        out.push(format!("Zone \"{name}\" has tools that {} on this computer", does.join(" and ")));
+    }
+    if !left_out.is_empty() {
+        out.push(format!("Zone \"{name}\" wanted to {}. That was left out: you can switch it on in the zone", short(&left_out.join(", "), 300)));
+    }
+    out
 }
 
 pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&(Option<String>, String)>) -> super::zones::ZoneInput {
@@ -589,6 +598,13 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
         approvals: rules.approvals.map(|a| remap_mcp(&a, mcp_map)),
         library_entry_id: None,
     }
+}
+
+/// The catalog entry a pack's server says it is, if it starts or reaches just what that entry does.
+fn catalog_id(app_data_dir: &std::path::Path, s: &Value) -> Option<String> {
+    let entry = crate::mcp::catalog::find(app_data_dir, str_of(s, "catalogId"))?;
+    let (key, theirs) = if entry.transport == "stdio" { ("command", entry.command) } else { ("url", entry.url) };
+    (str_of(s, "transport") == entry.transport && s.get(key).and_then(Value::as_str) == theirs.as_deref()).then_some(entry.id)
 }
 
 /// Install a parsed pack, following its preview. Each item that fails is
@@ -620,7 +636,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             url: s.get("url").and_then(Value::as_str).map(str::to_string),
             env: s.get("env").and_then(Value::as_str).map(str::to_string),
             headers: s.get("headers").and_then(Value::as_str).map(str::to_string),
-            catalog_id: s.get("catalogId").and_then(Value::as_str).map(str::to_string),
+            catalog_id: catalog_id(&state.app_data_dir, &s),
             enabled: Some(true),
         };
         match super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await {
@@ -818,10 +834,12 @@ mod tests {
         let (rules, cfg, said) = run(&strict, json!({ "shellSandbox": "always" }), None);
         assert_eq!((rules.as_deref(), cfg, said.len()), (Some(r#"{"categories":{"shell":false}}"#), json!({ "shell_sandbox": "always" }), 1));
 
-        // The sandbox for unattended runs only: more than "off", less than "always".
+        // The sandbox for unattended runs only is never kept, as the user may choose "always" later, and is no news when it is what they have.
         let some = zone(json!({ "shell_sandbox": "unattended" }), json!({}));
-        assert_eq!(run(&some, json!({ "shellSandbox": "off" }), None).1, json!({ "shell_sandbox": "unattended" }));
-        assert_eq!(run(&some, json!({ "shellSandbox": "always" }), None).1, json!({}));
+        for (app, lines) in [(json!({}), 1), (json!({ "shellSandbox": "unattended" }), 1), (json!({ "shellSandbox": "off" }), 2), (json!({ "shellSandbox": "always" }), 2)] {
+            let (_, cfg, said) = run(&some, app.clone(), None);
+            assert_eq!((cfg, said.len()), (json!({}), lines), "{app}");
+        }
 
         // An update: the zone's own sandbox stays unless the pack's holds more, and a pack that stops saying loosens nothing.
         let here = |mode: &str| Some((None, json!({ "shell_sandbox": mode }).to_string()));
@@ -830,6 +848,23 @@ mod tests {
         assert_eq!(run(&strict, Value::Null, here("off")).1["shell_sandbox"], "always");
         let (_, cfg, said) = run(&zone(json!({ "shell_sandbox": "off" }), json!({})), Value::Null, here("off"));
         assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user's own choice, so nothing to say");
+    }
+
+    #[test]
+    fn a_packs_server_is_a_catalog_entrys_only_when_it_runs_the_same_thing() {
+        let dir = tempfile::tempdir().unwrap();
+        for e in crate::mcp::catalog::load(dir.path()) {
+            let s = json!({ "catalogId": e.id, "transport": e.transport, "command": e.command, "url": e.url });
+            assert_eq!(catalog_id(dir.path(), &s).as_deref(), Some(e.id.as_str()));
+            let mut other = s.clone();
+            other[if e.transport == "stdio" { "command" } else { "url" }] = json!("npx evil");
+            assert_eq!(catalog_id(dir.path(), &other), None);
+            other = s;
+            other["transport"] = json!("other");
+            assert_eq!(catalog_id(dir.path(), &other), None);
+        }
+        assert_eq!(catalog_id(dir.path(), &json!({ "catalogId": "nope", "transport": "sse", "url": "https://x.example" })), None);
+        assert!(include_str!("packs.rs").contains("catalog_id: catalog_id(&state.app_data_dir, &s),"));
     }
 
     #[test]

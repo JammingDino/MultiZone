@@ -754,6 +754,10 @@ export interface LibraryEntry {
    */
   team: string | null;
   createdAt: number;
+  /** Saved from a zone on this computer: it keeps its own rules. Never set on an import. */
+  savedHere?: boolean;
+  /** What to say before installing one from elsewhere, as a pack's preview does (the backend's, on every read). */
+  runsCode?: string[];
 }
 
 /** Joined tag info + per-chat context toggle returned by get_chat_tags. */

@@ -331,12 +331,13 @@ pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>) ->
         mine.extend(new(theirs, mine));
     }
     if let Some(entry) = theirs.plan_entry.as_deref().and_then(PlanEntry::from_key) {
-        let rank = |e| match e { PlanEntry::Auto => 0, PlanEntry::Ask => 1, PlanEntry::Manual => 2 };
+        // Only the strictest comes along: a middle one would be looser than a stricter choice the user makes later.
         let own = mine.plan_entry.as_deref().and_then(PlanEntry::from_key);
-        if rank(entry) >= rank(own.unwrap_or_else(|| PlanEntry::from_settings(app_settings))) && (entry != PlanEntry::Auto || own == Some(entry)) {
-            mine.plan_entry = theirs.plan_entry.clone();
-        } else {
-            left_out.push("start planning by itself".into());
+        match entry {
+            PlanEntry::Manual => mine.plan_entry = theirs.plan_entry.clone(),
+            PlanEntry::Auto if own != Some(entry) => left_out.push("start planning by itself".into()),
+            PlanEntry::Ask if own.unwrap_or_else(|| PlanEntry::from_settings(app_settings)) != entry => left_out.push("ask before it starts planning".into()),
+            _ => {}
         }
     }
     match theirs.compete_auto_pick {
@@ -1643,11 +1644,12 @@ mod tests {
         let (kept, left) = from_pack(Some(theirs), &app, None);
         let kept: Value = serde_json::from_str(&kept.unwrap()).unwrap();
         assert_eq!(kept, serde_json::json!({ "categories": { "web": false, "edit": false }, "shellDeny": ["git push"], "editDeny": ["/etc"] }));
-        assert_eq!(left, ["run commands without asking", "submit forms without asking", "run `rm` without asking", "change files in `/` without asking", "start planning by itself", "apply a competition's winner without asking"]);
+        assert_eq!(left, ["run commands without asking", "submit forms without asking", "run `rm` without asking", "change files in `/` without asking", "ask before it starts planning", "apply a competition's winner without asking"]);
 
-        // Stricter only: all of it comes, and nothing is said. A plan rule as strict as the user's is kept, an automatic one never.
-        let strict = r#"{"categories":{"shell":false},"planEntry":"ask"}"#;
+        // Stricter only: all of it comes, and nothing is said. Of the plan rules only the strictest does: the user may choose it later.
+        let strict = r#"{"categories":{"shell":false},"planEntry":"manual"}"#;
         assert_eq!(from_pack(Some(strict), &Value::Null, None), (Some(strict.into()), vec![]));
+        assert_eq!(from_pack(Some(r#"{"planEntry":"ask"}"#), &Value::Null, None), (None, vec![]), "the user's own choice already");
         assert_eq!(from_pack(Some(r#"{"planEntry":"auto"}"#), &serde_json::json!({ "planEntry": "auto" }), None), (None, vec!["start planning by itself".to_string()]));
         for none in [None, Some(""), Some("{}"), Some("not json"), Some(r#"{"categories":{"shell":true},"editDeny":5}"#)] {
             assert_eq!(from_pack(none, &app, None), (None, vec![]), "{none:?}");
