@@ -395,10 +395,10 @@ export class ChatCards {
     spendWatch.add(onSpend);
     this.unsub.push(() => spendWatch.delete(onSpend));
     const press = (ev: Event) => { this.down = ev.type === "pointerdown"; if (!this.down && this.revWait) release(); };
-    const release = () => { if (!this.revWait) return; this.revWait = false; this.revSig = ""; this.changed(); };
+    const release = () => { if (!this.revWait) return; this.revWait = false; this.revSig = null; this.changed(); };
     window.addEventListener("pointerdown", press, true); window.addEventListener("pointerup", press, true); window.addEventListener("pointercancel", press, true); window.addEventListener("focusout", release, true);
     this.unsub.push(() => { for (const t of ["pointerdown", "pointerup", "pointercancel"]) window.removeEventListener(t, press, true); window.removeEventListener("focusout", release, true); });
-    const onStaged = () => { this.revSig = ""; this.changed(); };
+    const onStaged = () => { this.revSig = null; this.changed(); };
     stagedWatch.add(onStaged);
     this.unsub.push(() => stagedWatch.delete(onStaged));
     const onRows = (chat: string) => { for (const c of this.cards.values()) if (c.it.chat === chat) { c.want = true; this.dirty.add(c); } this.kick(); };
@@ -606,7 +606,7 @@ export class ChatCards {
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
     if (fresh.length) this.askedBefore(fresh);
     if (moved || this.cards.size !== this.listN) this.spread();
-    this.revSig = ""; // whatever moved may lie where a review card was
+    this.revSig = null; // whatever moved may lie where a review card was
     this.listN = -1; // moved, added or taken off: the list is made again
     this.changed();
     this.kick();
@@ -775,7 +775,8 @@ export class ChatCards {
   // ── Review cards (step 5) ──
 
   private revs = new Map<string, Rev>();
-  private revSig = "";
+  /** What was last placed; null: place them again. (Not "", which says that nothing waits.) */
+  private revSig: string | null = null;
   private revHeld = false;
   private down = false; private revWait = false;
 
@@ -1797,7 +1798,7 @@ export class ChatCards {
       const show = sw >= READ_MIN[0] && sh >= READ_MIN[1] && sx < this.W && sy < this.H && sx + sw > 0 && sy + sh > 0;
       if (show !== l.shown) {
         if (!show && win) this.keepPicture(l); // the picture it leaves behind is what it showed just now
-        l.shown = show; l.el.dataset.shown = show ? "1" : "0"; this.revSig = ""; queueMicrotask(() => this.syncReviews());
+        l.shown = show; l.el.dataset.shown = show ? "1" : "0"; this.revSig = null; queueMicrotask(() => this.syncReviews());
         const u = (c ?? win)!;
         u.covered = show; u.el.style.visibility = show ? "hidden" : "";
         if (!show) {
