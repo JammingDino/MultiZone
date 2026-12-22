@@ -1527,7 +1527,7 @@ pub(crate) async fn read_for_test(args: &Value, zone_config: &Value, project_dir
 /// Resolve a path and check it against the allowed roots, returning the error
 /// JSON the tools return verbatim when it fails. Shared by every file tool so
 /// the scoping rules can't drift between them.
-fn checked_path(
+pub(crate) fn checked_path(
     path: &str,
     zone_config: &Value,
     project_dir: Option<&str>,

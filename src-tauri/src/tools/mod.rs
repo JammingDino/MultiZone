@@ -742,12 +742,14 @@ async fn dispatch_inner(
     // default, and one settings read decides, so an ordinary chat pays nothing.
     if crate::review::queue_enabled(db).await {
         if crate::review::is_reviewable(name) {
-            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, project_dir).await;
+            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, zone_config, project_dir).await;
         }
         if name == "read" {
             if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
-                let resolved = filesystem::resolve_path(path, project_dir);
-                if let Some(text) = crate::review::staged_content(db, chat_id, &resolved).await {
+                // Anything else is the tool's to refuse, below.
+                let resolved = filesystem::opens(name, path, zone_config, project_dir);
+                let staged = match &resolved { Some(p) => crate::review::staged_content(db, chat_id, p).await, None => None };
+                if let (Some(resolved), Some(text)) = (resolved, staged) {
                     return Ok(serde_json::json!({
                         "path": resolved.to_string_lossy(),
                         "content": text,

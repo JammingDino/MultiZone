@@ -757,6 +757,7 @@ async fn narrowed_arguments(
     chat_id: &str,
     name: &str,
     arguments: &str,
+    zone_config: &Value,
     project_dir: Option<&str>,
     hunks: &[usize],
 ) -> String {
@@ -764,7 +765,7 @@ async fn narrowed_arguments(
         Ok(v) => v,
         Err(_) => return arguments.to_string(),
     };
-    match crate::review::proposal(db, chat_id, name, &args, project_dir).await {
+    match crate::review::proposal(db, chat_id, name, &args, zone_config, project_dir).await {
         Some(Ok(p)) => crate::review::narrow_arguments(name, &args, &p, hunks).to_string(),
         _ => arguments.to_string(),
     }
@@ -4509,6 +4510,7 @@ async fn run_participant_turn_inner(
                     chat_id,
                     &tc.function.name,
                     &tc.function.arguments,
+                    &zone_config,
                     project_dir.as_deref(),
                 )
                 .await
@@ -4580,6 +4582,7 @@ async fn run_participant_turn_inner(
                     chat_id,
                     &tc.function.name,
                     &tc.function.arguments,
+                    &zone_config,
                     project_dir.as_deref(),
                     hunks,
                 )
