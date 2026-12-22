@@ -1963,6 +1963,18 @@ mod tests {
                 wrong.push(format!("asked for ordinary {id} {how}: {asked:?}"));
             }
         }
+        // Typing in a search box and pressing Enter, by either way the agent can.
+        for args in [json!({ "field": "q", "text": "boots", "enter": true }), json!({ "text": "boots", "enter": true })] {
+            open().await;
+            js("document.getElementById('q').focus()".into()).await;
+            if let Some(asked) = submit_check(chat, "browser_type", &args.to_string()).await {
+                wrong.push(format!("asked for a search {args}: {asked}"));
+            }
+            act(&db, chat, "browser_type", &args, &env).await.unwrap();
+            if !js("location.search".into()).await.as_str().is_some_and(|q| q.contains("boots")) && !js("(window.hits||[]).join()".into()).await.as_str().is_some_and(|h| h.contains("search")) {
+                wrong.push(format!("the search {args} did not run"));
+            }
+        }
         // Only addresses of pages open: a script as an address runs nothing.
         for url in ["javascript://%0Awindow.hits.push('address')", "JavaScript://x/%0Awindow.hits.push('address')", " java\tscript://%0Awindow.hits.push('address')", "chrome://version"] {
             let r = act(&db, chat, "browser_open", &json!({ "url": url }), &env).await;
