@@ -2320,11 +2320,11 @@ body,
 /* A narrow pane (BT 9 suggestion 5): the chat header keeps the meter's ring
    and the zone's icon, so the tab keeps its room. The number and the zone's
    name stay on the tooltips (the name also in the button's accessible name).
+   30rem: two panes beside the sidebar and Files on a laptop are ~27rem each,
+   where the title and the zone's name both ended in "…".
    Below 220 px the meter goes too; Context in the sections pane has it. */
-@container mz-tabbar (max-width: 22.5rem) {
-  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
-    flex-shrink: 0;
-  }
+@container mz-tabbar (max-width: 30rem) {
+  .mz-share-label,
   .mz-meter-num,
   .mz-zone-note,
   .mz-zone-chev {
@@ -2338,12 +2338,14 @@ body,
     clip-path: inset(50%);
   }
 }
-/* Polish round 14: at ~420 px the title, meter number, "Share" and zone fought and "Share" was cut to "Shar". */
-@container mz-tabbar (max-width: 30rem) {
-  .mz-share-label,
-  .mz-meter-num {
-    display: none;
+@container mz-tabbar (max-width: 22.5rem) {
+  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
+    flex-shrink: 0;
   }
+}
+/* The phone's row under the tabs: the ring says what the number is, and the zone's name fits. */
+.mz-phone-chatbar .mz-meter-num > :first-child:not(:only-child) {
+  display: none;
 }
 @container mz-tabbar (max-width: 13.75rem) {
   .mz-meter {
