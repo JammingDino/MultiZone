@@ -3491,7 +3491,7 @@ async fn run_participant_turn_inner(
         // silent through a long build.
         let quiet = crate::llm::streaming::Quiet::new(if nobody_watches(chat_id) && !cli {
             let minutes = crate::limit_resume::app_setting(&ctx.db, "unattendedSilenceMinutes").await.as_f64();
-            crate::llm::streaming::silence_limit(minutes, crate::llm::thinking::is_local_server(&provider.base_url), measure.input_tokens.max(0) as u64)
+            crate::llm::streaming::silence_limit(minutes, crate::llm::streaming::own_server(&provider.base_url), measure.input_tokens.max(0) as u64)
         } else {
             None
         });

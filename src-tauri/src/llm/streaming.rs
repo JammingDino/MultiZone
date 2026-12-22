@@ -225,6 +225,11 @@ impl Quiet {
     }
 }
 
+/// Is the model on the user's own machines? One on Tailscale is.
+pub fn own_server(base_url: &str) -> bool {
+    crate::llm::thinking::is_local_server(base_url) || crate::brain::is_local(base_url)
+}
+
 /// The limit for a run nobody watches. A server on the user's own machine sends nothing while it reads the prompt,
 /// so a long one gets the time a slow computer needs for it (50 tokens a second) on top.
 pub fn silence_limit(minutes: Option<f64>, local: bool, prompt_tokens: u64) -> Option<std::time::Duration> {
@@ -608,6 +613,10 @@ mod tests {
 
     #[test]
     fn an_unattended_run_waits_ten_minutes_and_longer_for_a_local_model_with_a_long_prompt() {
+        for own in ["http://100.101.2.3:8000/v1", "http://mini.tail1234.ts.net:1234/v1", "http://localhost:1234/v1", "http://box.lan/v1"] {
+            assert!(own_server(own), "{own}");
+        }
+        assert!(!own_server("https://api.example.com/v1") && !own_server("http://100.200.1.1/v1"));
         let mins = |m, local, t| silence_limit(m, local, t).map(|d| d.as_secs() / 60);
         assert_eq!((mins(None, false, 90_000), mins(None, true, 90_000), mins(Some(0.0), true, 9)), (Some(10), Some(40), None));
         assert!(crate::commands::messages::resume::transient_message(&Quiet::new(silence_limit(Some(240.0), false, 0)).message()), "an outage, so it is tried again");
