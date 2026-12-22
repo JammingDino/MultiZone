@@ -225,7 +225,7 @@ pub fn over_cap(spent_micros: i64, cap_micros: i64) -> bool {
 
 fn usd_to_micros(usd: f64) -> AppResult<i64> {
     if !usd.is_finite() || usd < 0.0 {
-        return Err(AppError::Invalid("capUsd is dollars a day per guest, 0 or more".into()));
+        return Err(AppError::Invalid("capUsd is dollars a day for all guests together, 0 or more".into()));
     }
     Ok((usd * 1e6).round() as i64)
 }
@@ -844,6 +844,10 @@ pub fn valid_key(key: &str) -> Result<&str, &'static str> {
 
 /// The provider this chat's turns run on: (id, name, host the key would go to).
 async fn key_target(db: &SqlitePool, chat_id: &str) -> Result<(crate::db::models::Provider, String, String), String> {
+    let smart: Option<bool> = sqlx::query_scalar("SELECT smart_routing FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.map_err(|e| e.to_string())?;
+    if smart == Some(true) {
+        return Err("this chat picks a zone for each message, and the next one may run on another provider, so it can't take your key".into());
+    }
     let (_, provider) = crate::commands::messages::effective_zone_and_provider(db, chat_id).await.map_err(|e| e.to_string())?;
     let host = key_host(&provider.base_url).map_err(str::to_string)?;
     let name = provider.name.clone();
@@ -2049,6 +2053,8 @@ mod tests {
             .execute(&db).await.unwrap();
         let (provider, name, host) = key_target(&db, "other").await.unwrap();
         assert_eq!((provider.id.as_str(), name.as_str(), host.as_str()), ("p", "Mock", "127.0.0.1"));
+        sqlx::query("UPDATE chats SET smart_routing = 1 WHERE id = 'c'").execute(&db).await.unwrap();
+        assert!(key_target(&db, "c").await.is_err(), "a Smart chat may pick another provider next time");
         let share = start(&db, "other", Some(1.0), None).await.unwrap();
         let (_, g, _) = join(&db, &share.code, "Kim", None, false).await.unwrap();
         assert!(join(&db, &share.code, "Web", None, true).await.is_err(), "a network-only share's code doesn't work on the public link");
