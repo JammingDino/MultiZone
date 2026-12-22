@@ -318,7 +318,7 @@ pub mod windows {
             .filter(|(k, _)| k.as_str() != MAIN)
             .map(|(k, (l, _))| json!({ "window": k, "bounds": bounds(app, k), "layout": l }))
             .collect();
-        let _ = std::fs::write(path, serde_json::to_vec_pretty(&list).unwrap_or_default());
+        let _ = crate::util::atomic::write(&path, &serde_json::to_vec_pretty(&list).unwrap_or_default());
     }
 
     static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -222,7 +222,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open} — always [] for the API token"),
     r("POST", "/api/chat-locks/activity", "Report the person's activity on this device ({} keeps its unlocks open; the phone sends it at most every 30 s while one is open), or {\"idle\":true} to close them all now. Only ever the caller's own unlocks"),
     r("GET", "/api/chats/:id/messages", "Every message in a chat, oldest first; ?last=N gives only the newest N"),
-    r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only; optional clientId: a repeat of an id seen on that chat in the last 10 minutes is not run again); streams SSE unless ?wait=true. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn. With ?wait=true the answer has `largeParts` [{index, chars, estTokens}] for any text part over ~100k tokens (chars/4, the estimate the window's chip warns at); nothing is refused. A turn that fails answers 502 (the provider failed) or 500 with {error, messages}. {board: {id, page?, items?}} attaches a drawing board: the chat shows a board card (title, page) and the model gets a hidden note, pointing at board_read when the chat's zone has the boards tools, else carrying the board's text (page is 1-based; items are item ids you point at; the picture itself is sent by the window only, so over the API the model reads the board as text). Alone it is a whole message; an unknown board is 404, a page off the board 400. Optional `sandbox`: true or false runs this turn's bash and execute_code in the shell sandbox or not, beating the zone's `shell_sandbox` and app_settings `shellSandbox` (macOS only; elsewhere a tool result says \"sandbox\": \"unavailable\")"),
+    r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only; optional clientId: a repeat of an id whose message that chat took in the last 40 days is not run again, and one still being taken in answers 409: ask again; optional replaces: a message id, for an edit sent again: that message and all after it are deleted as this one is saved, and kept if this one is refused; 409 while the chat is answering); streams SSE unless ?wait=true. The answer comes once the message is saved or queued: one that is refused answers an error status with {error}, not 200 with an error event, and stores nothing. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn. With ?wait=true the answer has `largeParts` [{index, chars, estTokens}] for any text part over ~100k tokens (chars/4, the estimate the window's chip warns at); nothing is refused. A turn that fails answers 502 (the provider failed) or 500 with {error, messages}. {board: {id, page?, items?}} attaches a drawing board: the chat shows a board card (title, page) and the model gets a hidden note, pointing at board_read when the chat's zone has the boards tools, else carrying the board's text (page is 1-based; items are item ids you point at; the picture itself is sent by the window only, so over the API the model reads the board as text). Alone it is a whole message; an unknown board is 404, a page off the board 400. Optional `sandbox`: true or false runs this turn's bash and execute_code in the shell sandbox or not, beating the zone's `shell_sandbox` and app_settings `shellSandbox` (macOS only; elsewhere a tool result says \"sandbox\": \"unavailable\")"),
     r("PATCH", "/api/chats/:id/messages/:messageId", "Replace a message's text in place"),
     r("DELETE", "/api/chats/:id/messages/from", "Delete a message and everything after it ({messageId})"),
     r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages ({zoneId})"),
@@ -311,7 +311,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
     r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
-    r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`)"),
+    r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`, optional `modifiedMs`: the one GET gave; 409 if the file changed since). Its encoding and line ends stay as they were; 400 for a file that is not UTF-8 or UTF-16 text"),
     r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
     r("GET", "/api/chats/:id/usage", "Estimated context carried by this chat's session"),
 
@@ -552,6 +552,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB"),
     r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path})"),
+    r("GET", "/api/chats/:id/kept-edits", "Count your own versions of the chat's file kept in the mirror folder ({count}): locking or deleting the chat removes them (?branches=true counts its branches' too, as a lock does)"),
     r("GET", "/api/mirror/old", "Count the app's copies left in a folder the mirror used to write to (?dir=)"),
     r("DELETE", "/api/mirror/old", "Delete the app's copies from a folder the mirror used to write to (?dir=)"),
 ];
@@ -1010,6 +1011,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("packs::open_install_link", Route("POST /api/packs/link")),
     ("packs::install_pack", Route("POST /api/packs/install")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
+    ("mirror::kept_edits", Route("GET /api/chats/:id/kept-edits -> count")),
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
     ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
     ("chat_import::import_chats", Route("POST /api/import/chats")),
@@ -2647,13 +2649,16 @@ pub async fn read_workspace_file(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WriteFileBody {
     path: String,
     content: String,
+    #[serde(default)]
+    modified_ms: Option<u64>,
 }
 
 pub async fn write_workspace_file(Json(body): Json<WriteFileBody>) -> ApiResult<Response> {
-    Ok(Json(commands::workspace::write_workspace_file(body.path, body.content).await?).into_response())
+    Ok(Json(commands::workspace::write_workspace_file(body.path, body.content, body.modified_ms).await?).into_response())
 }
 
 pub async fn fix_diagram(
@@ -4700,6 +4705,16 @@ pub async fn patch_theme(
 pub async fn mirror_all(State(st): State<ApiState>) -> ApiResult<Response> {
     let n = commands::mirror::mirror_all_chats(app_state(&st)).await?;
     Ok(Json(json!({ "mirrored": n })).into_response())
+}
+
+/// `?branches=true` counts the branches' too.
+pub async fn kept_edits(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let n = commands::mirror::kept_edits(app_state(&st), id, Some(q.get("branches").is_some_and(|b| b == "true"))).await?;
+    Ok(Json(json!({ "count": n })).into_response())
 }
 
 /// `?dir=` — the app's copies left in a folder the mirror used to write to.

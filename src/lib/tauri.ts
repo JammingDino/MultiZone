@@ -867,6 +867,7 @@ export const pagePrintWorks = () => !isTauri() || !/Mac|Android/.test(navigator.
 export const allowPreview = (path: string, project?: string | null) =>
   invoke<string | null>("allow_preview", { path, project: project ?? null });
 
+/** Not for an edit sent again: that is `replaces` on {@link sendMessage}, which keeps them if the send is refused. */
 export const deleteMessagesFrom = (chatId: string, messageId: string) =>
   invoke<void>("delete_messages_from", { chatId, messageId });
 export const getMessages = (chatId: string) =>
@@ -926,12 +927,13 @@ export const fixDiagram = (args: {
 /**
  * Send a message. `override` applies to this turn only (the chat's stored zone
  * is untouched): `zoneId` "__simple__" forces a Quick turn, any other id picks
- * a one-off zone; `model` overrides the resolved zone's model.
+ * a one-off zone; `model` overrides the resolved zone's model. `replaces` is
+ * the message an edit is sent in place of: it and all after it go once this one is saved.
  */
 export const sendMessage = (
   chatId: string,
   parts: InputPart[],
-  override?: { zoneId?: string | null; model?: string | null; clientId?: string },
+  override?: { zoneId?: string | null; model?: string | null; clientId?: string; replaces?: string },
 ) => {
   noteLocalSend(chatId);
   return invoke<void>("send_message", {
@@ -940,6 +942,7 @@ export const sendMessage = (
     overrideZoneId: override?.zoneId ?? null,
     overrideModel: override?.model ?? null,
     clientId: override?.clientId,
+    replaces: override?.replaces,
   });
 };
 export const regenerateResponse = (chatId: string) =>
@@ -1008,8 +1011,9 @@ export const chatWorkingDir = (chatId: string) =>
 export const listDir = (path: string) => invoke<DirEntry[]>("list_dir", { path });
 export const readWorkspaceFile = (path: string) =>
   invoke<FileText>("read_workspace_file", { path });
-export const writeWorkspaceFile = (path: string, content: string) =>
-  invoke<FileText>("write_workspace_file", { path, content });
+/** `modifiedMs`: the file's time as it was read, so one changed since is refused rather than written over. */
+export const writeWorkspaceFile = (path: string, content: string, modifiedMs?: number | null) =>
+  invoke<FileText>("write_workspace_file", { path, content, modifiedMs });
 
 // Paths handed to a chat (0.19.3) — see `src-tauri/src/grants.rs`.
 export const listChatPaths = (chatId: string) =>
@@ -1283,6 +1287,8 @@ export const installPack = (pack: import("./packs").Pack) => invoke<import("./pa
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");
+/** Your own versions of a chat's file, kept in the mirror folder, that a lock or a delete takes along. */
+export const keptEdits = (chatId: string, branches: boolean) => invoke<number>("kept_edits", { chatId, branches });
 export const oldMirrorCopies = (dir: string) => invoke<number>("old_mirror_copies", { dir });
 export const deleteOldMirrorCopies = (dir: string) => invoke<number>("delete_old_mirror_copies", { dir });
 /** What an import of conversations from another app found and did (`POST /api/import/chats`). */

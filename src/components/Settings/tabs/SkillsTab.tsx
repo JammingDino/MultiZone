@@ -439,8 +439,8 @@ function SkillEditor({
       await refreshSkills();
       setSaveError(null);
     } catch (e) {
-      console.error("skill autosave failed", e);
       setSaveError(e);
+      throw e;
     } finally { setSaving(false); }
   } : null, [name, description, content, enabled]);
 

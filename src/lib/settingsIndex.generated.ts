@@ -2014,10 +2014,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Plaintext markdown storage",
-    "description": "Every chat as an editable.md file, synced both ways.",
+    "description": "Every chat as an editable.md file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as \"your edit\".",
     "keywords": [
       "Store chats as markdown",
-      "Files sync two-way with the database.",
+      "Files are written again as each chat changes.",
       "Choose an output folder below to start.",
       "Choose folder…",
       "Stop mirroring",

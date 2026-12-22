@@ -42,6 +42,7 @@ import { MOD } from "@/lib/shortcuts";
 import { boardTime } from "@/lib/speed";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { useBoardSound } from "./useBoardSound";
 import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
@@ -1014,6 +1015,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
     setMeta(metaRef.current);
   };
+  const [askSound, soundDialog] = useConfirmDelete();
   const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, events: recEvents, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
 
   const commit = useCallback((to: BoardItem[]) => {
@@ -2138,6 +2140,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const pasteSpot = useRef<[number, number] | null>(null); // where Paste here was asked for, when only a Ctrl+V may read the clipboard
   const onPaste = (e: React.ClipboardEvent) => {
+    if (elsewhere(e)) return;
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .fe")) return; // into the chat in a card, or the Chat tool's box
     const words = e.clipboardData.getData("text/plain");
     if (isFlowchart(words) && !edit && !inField(e)) { e.preventDefault(); void addFlowchart(words); return; }
@@ -3569,7 +3572,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     api.updateBoard(boardId, patch, SOURCE).then(() => { if (unread) return takeRef.current(); }).catch((e) => setState(plainError(e)));
   };
 
+  /** From a dialog opened here but drawn over the whole app: its keys reach here through React, and are not the board's. */
+  const elsewhere = (e: React.SyntheticEvent) => !e.currentTarget.contains(e.target as Node);
   const onKey = (e: React.KeyboardEvent) => {
+    if (elsewhere(e)) return;
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .mz-rc, .fe")) return; // the chat in a card (or a review card) has the keys until Esc
     if (e.key !== "Escape" && inField(e)) return; // typed in a panel's field: its own, whatever is held with it
     if (presenting.current) {
@@ -3872,7 +3878,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               </>
             )}
             <span className="text-xs tabular-nums text-[var(--color-text-muted)]">{clock(sound.mode === "idle" ? sound.ms : sound.pos)}</span>
-            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
+            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={async () => { if (await askSound({ name: "Recording", detail: "The sound can't be brought back. What you drew stays." })) void sound.remove(); }} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
           </span>
         );
   const foldTop = <EdgeTab inline side="top" what="board actions" open onToggle={() => setApp({ boardTopShown: false })} className="" />;
@@ -3989,7 +3995,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     <div className="flex min-h-0 flex-1"> {/* the board, and the Add panel when it is docked beside it */}
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
       onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (moreOpen && !t.closest('[data-board-more], [aria-label="More"]')) setMoreOpen(false); if (tight && detailsOn && t === canvasRef.current) setDetailsAway(true); if (chatList && t === canvasRef.current) setChatList(false); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); if (addOpen && addMode === "pop" && !t.closest('[data-board-add], [aria-haspopup="dialog"]')) showAdd(false); }}
-      onKeyUp={(e) => { if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .fe")) return; if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
+      onKeyUp={(e) => { if (elsewhere(e) || (e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .fe")) return; if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { const t = e.dataTransfer.types; if (t.includes("text/plain") || t.includes("Files")) e.preventDefault(); }}
       onDrop={(e) => {
@@ -4024,6 +4030,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
       <div ref={cardsHost} className="mz-gc-host" />
+      {soundDialog}
       <div ref={emptyHost} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
       {liveCards.map((l) => createPortal( // the real chat in each card that has one ready; Esc gives the keys back (and glides back)

@@ -174,7 +174,7 @@ pub async fn upsert_library_entry(
 
     entry.tool_config = crate::secrets::keep_list(&entry.tool_config, "");
     let path = entry_path(&dir, &entry.id)?;
-    std::fs::write(&path, serde_json::to_string_pretty(&entry)?)?;
+    crate::util::atomic::write(&path, serde_json::to_string_pretty(&entry)?.as_bytes())?;
     Ok(held(entry, &packs::app_settings(&state.db).await?))
 }
 

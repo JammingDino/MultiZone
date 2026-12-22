@@ -5,7 +5,7 @@ import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
 import { draftOf, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
-import { lockRoot } from "@/lib/chatLock";
+import { keepable } from "@/lib/chatLock";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
@@ -88,7 +88,8 @@ interface InputBarProps {
 export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const [text, setText] = useState(() => draftOf(chatId));
   // Not for a chat under a lock: what is typed there is not left readable (`pruneDrafts` drops one locked later).
-  useEffect(() => { if (!lockRoot(useApp.getState().chats, chatId)) keepDraft(chatId, text); }, [text]);
+  const mayKeep = useApp((s) => keepable(s.chats, chatId));
+  useEffect(() => { if (mayKeep || !text) keepDraft(chatId, text); }, [text, mayKeep]);
   useEffect(() => watchDraft(chatId, (was, now) => setText((cur) => (cur === was ? now : cur))), [chatId]);
   // A tall editor for reading a long prompt back before it goes (0.18.1).
   const [expanded, setExpanded] = useState(false);
@@ -516,15 +517,16 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       // The phone could not reach its computer: the message never left. Hold it,
       // visibly ("Will send when connected"), and it goes once, when the network is back.
       if (down?.kind === "computer" && sentParts.length > 0) {
-        useApp.getState().holdUnsent(chatId, { parts: sentParts, opts: sentOpts, text: savedText.trim() || "(attachment)", at: Date.now() });
+        useApp.getState().holdUnsent(chatId, { parts: sentParts, opts: sentOpts, text: savedText.trim() || "(attachment)", attachments: savedPending, at: Date.now() });
         return;
       }
       // The model could not be reached: the message is already in the chat, and
       // putting it back in the box would send it twice. Retry on the card resumes.
       if (down?.kind === "model") return;
       setText((cur) => (cur.trim() ? cur : savedText));
-      if (!lockRoot(useApp.getState().chats, chatId)) returnDraft(chatId, savedText); // the box may be gone by now
+      if (keepable(useApp.getState().chats, chatId)) returnDraft(chatId, savedText); // the box may be gone by now
       tray.setPending((cur) => (cur.length ? cur : savedPending));
+      if (/too large to send/.test(String(e))) reportError("Couldn't send your message")(e); // it never reached the chat, so no card says it
     }
   }
 

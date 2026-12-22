@@ -251,11 +251,11 @@ export function DataTab() {
       {/* Markdown two-way sync (0.7.2) */}
       <section>
         <h3 className="mb-1 text-sm font-medium">Plaintext markdown storage</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file, synced both ways.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as "your edit".</p>
 
         <ToggleRow
           label="Store chats as markdown"
-          description={mirrorDir ? "Files sync two-way with the database." : "Choose an output folder below to start."}
+          description={mirrorDir ? "Files are written again as each chat changes." : "Choose an output folder below to start."}
           checked={mirrorOn}
           onChange={toggleMirror}
         />

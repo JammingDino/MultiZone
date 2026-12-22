@@ -99,7 +99,7 @@ What the app must do. Stated as requirements; the release plan tracks which are 
 
 ### Interoperability & data
 - A **local HTTP API** (bound to `127.0.0.1`, bearer-token auth) must expose the same agentic loop as the GUI for external scripts.
-- Chats may be exported as Markdown or themed PDF, and optionally mirrored to `.md` files on disk with two-way sync.
+- Chats may be exported as Markdown or themed PDF, and optionally mirrored to `.md` files on disk; an edit made there while the app is open flows back, any other is kept beside the file.
 - All persistent state lives in local SQLite; user-facing preferences must survive app updates.
 
 ---

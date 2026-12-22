@@ -7,7 +7,7 @@
 //! from the Settings UI via the `apply_api_settings` command.
 
 use crate::commands::messages::{
-    run_regenerate_entry, run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride,
+    run_regenerate_entry, run_send_entry, sent_before, EngineCtx, InputPart, StreamSink, TurnOverride,
 };
 use crate::commands::{new_id, now_ts};
 use crate::db::models::{Chat, ChatZone, Message, Project, Tag, Zone};
@@ -267,6 +267,10 @@ pub(crate) struct FromAgent;
 /// What a guest's board save may weigh (the shared board's own limit is fixed: 8 MB).
 pub(crate) const BOARD_BODY: usize = 32 << 20;
 
+/// A message carries its pictures and pages inside it; axum's own 2 MB refused two photos. The window checks the same size
+/// first (`MOST_SENT` in transport.ts).
+const MESSAGE_BODY: usize = 256 << 20;
+
 /// A board's request body may weigh what a board may (Settings → Boards) and room for the rest; 0 there is no limit.
 /// Its pictures don't count towards the board's limit, but a client that sends them inline sends them here.
 /// shortcut: a fixed 256 MB for inline pictures; size it from the board itself if real boards come near it.
@@ -387,7 +391,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/unlock", post(h::unlock_chat))
         .route("/api/chat-locks", get(h::chat_lock_status))
         .route("/api/chat-locks/activity", post(h::chat_lock_activity))
-        .route("/api/chats/:id/messages", get(get_messages).post(send_message))
+        .route("/api/chats/:id/messages", get(get_messages).post(send_message).layer(axum::extract::DefaultBodyLimit::max(MESSAGE_BODY)))
         .route("/api/chats/:id/research", get(h::list_research).post(start_research))
         .route("/api/research/:id", get(h::get_research))
         .route("/api/research/:id/stop", post(h::stop_research))
@@ -752,6 +756,7 @@ fn build_router(state: ApiState) -> Router {
         // The other half of the frontend's one seam: `listen`, as a stream.
         .route("/api/events", get(events::events))
         .route("/api/mirror", post(h::mirror_all))
+        .route("/api/chats/:id/kept-edits", get(h::kept_edits))
         .route("/api/mirror/old", get(h::old_mirror_copies).delete(h::delete_old_mirror_copies))
         .route("/api/import/chats", post(h::import_chats))
         .route("/api/import/chats/upload", post(h::import_chats_upload).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
@@ -1300,37 +1305,33 @@ struct SendBody {
     /// `shellSandbox` (docs/SANDBOX.md). Unset: the settings decide.
     #[serde(default)]
     sandbox: Option<bool>,
+    /// Edit & resend: the message this one takes the place of. It and all after it go when this one is saved.
+    #[serde(default)]
+    replaces: Option<String>,
 }
 
-/// True the first time a (chat, client id) is seen within ten minutes. In memory: a restart
-/// forgets, which only matters if a phone retries across one. shortcut: no row column, add if that bites.
-fn first_send_seen() -> &'static std::sync::Mutex<Vec<(String, std::time::Instant)>> {
-    static SEEN: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
-    &SEEN
+/// The sends (chat, `clientId`) not decided yet: neither saved nor refused.
+fn sending() -> std::sync::MutexGuard<'static, std::collections::HashSet<(String, String)>> {
+    static SENDING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(String, String)>>> = std::sync::LazyLock::new(Default::default);
+    SENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Forgets a client id on drop unless disarmed: a send refused before anything was stored (unknown board,
-/// bad body, unknown zone) must not make the sender's retry look like a repeat.
-struct SendGuard(Option<(String, String)>);
+/// Holds a client id until its message is taken or refused.
+struct SendGuard((String, String));
 impl Drop for SendGuard {
     fn drop(&mut self) {
-        if let Some((chat, id)) = self.0.take() {
-            let key = format!("{chat}\n{id}");
-            first_send_seen().lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| *k != key);
-        }
+        sending().remove(&self.0);
     }
 }
 
-fn first_send(chat_id: &str, client_id: &str) -> bool {
-    let mut seen = first_send_seen().lock().unwrap_or_else(|e| e.into_inner());
-    let now = std::time::Instant::now();
-    seen.retain(|(_, t)| now.duration_since(*t) < std::time::Duration::from_secs(600));
-    let key = format!("{chat_id}\n{client_id}");
-    if seen.iter().any(|(k, _)| *k == key) {
-        return false;
+/// The guard for a client id's send; None once its message is stored, and a conflict before that is decided.
+async fn first_send(db: &SqlitePool, chat_id: &str, client_id: &str) -> Result<Option<SendGuard>, AppError> {
+    let key = (chat_id.to_string(), client_id.to_string());
+    if !sending().insert(key.clone()) {
+        return Err(AppError::Conflict("this message is still being taken in: ask again in a moment".into()));
     }
-    seen.push((key, now));
-    true
+    let guard = SendGuard(key); // held while looking, so one stored meanwhile is seen
+    Ok((!sent_before(db, chat_id, client_id).await?).then_some(guard))
 }
 
 /// `{id, page?, items?}`: which board, which 1-based page, and the ids of the
@@ -1417,15 +1418,76 @@ fn resolve_parts(body: SendBody, board: Option<InputPart>) -> Result<Vec<InputPa
     )))
 }
 
+/// Is this event the one that says the message was taken: saved, or queued behind the running turn?
+fn took_message(line: &str) -> bool {
+    // Unescaped quotes can't be part of a message's own words.
+    line.contains(r#""type":"user_message_saved""#) || line.contains(r#""type":"pending_queued""#)
+}
+
+/// Run a send, handing each event on with whether it is the one that says the message was taken. `guard` goes with the
+/// run, not with the request: a caller that hangs up early must still find out by sending again.
+async fn watched(
+    run: impl std::future::Future<Output = Result<(), AppError>>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    guard: Option<SendGuard>,
+    mut on: impl FnMut(String, bool),
+) -> Result<(), AppError> {
+    let mut guard = Some(guard);
+    let mut pass = |line: String| {
+        let now = guard.is_some() && took_message(&line);
+        if now {
+            guard = None; // it is stored: the database knows a repeat
+        }
+        on(line, now);
+    };
+    tokio::pin!(run);
+    let ran = loop {
+        tokio::select! {
+            Some(line) = events.recv() => pass(line),
+            ran = &mut run => break ran,
+        }
+    };
+    while let Ok(line) = events.try_recv() {
+        pass(line);
+    }
+    ran
+}
+
+/// A streamed send: its events, and an `answer` once the message was taken or refused. Answering 200 before that told a
+/// phone whose message was refused that it was sent, and it threw the words away.
+async fn relay(
+    run: impl std::future::Future<Output = Result<(), AppError>>,
+    mut events: tokio::sync::mpsc::UnboundedReceiver<String>,
+    out: tokio::sync::mpsc::UnboundedSender<String>,
+    answer: tokio::sync::oneshot::Sender<Result<(), AppError>>,
+    guard: Option<SendGuard>,
+) {
+    let mut answer = Some(answer);
+    let ran = watched(run, &mut events, guard, |line, taken| {
+        if taken {
+            let _ = answer.take().unwrap().send(Ok(()));
+        }
+        let _ = out.send(line);
+    })
+    .await;
+    if let Some(answer) = answer {
+        let _ = answer.send(ran);
+    }
+    while let Some(line) = events.recv().await {
+        let _ = out.send(line);
+    }
+}
+
 async fn send_message(
     State(st): State<ApiState>,
     Path(chat_id): Path<String>,
     Query(q): Query<SendQuery>,
     Json(body): Json<SendBody>,
 ) -> ApiResult<Response> {
-    let mut guard = SendGuard(None);
+    let mut guard = None;
     if let Some(id) = body.client_id.as_deref().filter(|i| !i.is_empty()) {
-        if !first_send(&chat_id, id) {
+        guard = first_send(&st.db, &chat_id, id).await?;
+        if guard.is_none() {
             if q.wait {
                 return Ok(Json(json!({"duplicate": true})).into_response());
             }
@@ -1434,7 +1496,6 @@ async fn send_message(
                 .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
             return Ok(Sse::new(none).into_response());
         }
-        guard.0 = Some((chat_id.clone(), id.to_string()));
     }
     let sender_zone_id = body.sender_zone_id.clone();
     let turn = TurnOverride {
@@ -1443,6 +1504,8 @@ async fn send_message(
         // A caller blocked on `?wait=true` is a script, not someone at the window.
         unattended: q.wait,
         sandbox: body.sandbox,
+        replaces: body.replaces.clone(),
+        client_id: body.client_id.clone().filter(|i| !i.is_empty()),
         // Sent for a zone: not the user's own message.
         not_yours: body.sender_zone_id.is_some(),
         ..TurnOverride::default()
@@ -1479,17 +1542,17 @@ async fn send_message(
         .map_err(AppError::from)?;
     }
 
-    guard.0 = None; // accepted: from here a repeat of this id is a repeat
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let sink = StreamSink::api(st.app.clone(), tx);
     if q.wait {
         // Blocking: run to completion, then return the turn's new primary messages.
         let start = now_ts();
-        let sink = StreamSink::tauri(st.app.clone());
         // Spawned and then awaited, not run in place: a caller that hangs up
         // (a client timeout) would otherwise drop the turn halfway through,
         // leaving a tool approval waiting on a turn that no longer exists.
         let id = chat_id.clone();
         tokio::spawn(crate::chat_lock::carry(async move {
-            run_send_entry(&ctx, &sink, &id, parts, turn).await
+            watched(run_send_entry(&ctx, &sink, &id, parts, turn), &mut events, guard, |_, _| {}).await
         }))
         .await
         .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
@@ -1498,13 +1561,12 @@ async fn send_message(
     }
 
     // Streaming: feed the same event envelopes the GUI gets over SSE.
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let sink = StreamSink::api(st.app.clone(), tx);
-    // Carried into the task: the turn runs as the device that sent it.
-    tokio::spawn(crate::chat_lock::carry(async move {
-        // Dropping `sink` (and thus the sender) when this finishes ends the SSE.
-        let _ = run_send_entry(&ctx, &sink, &chat_id, parts, turn).await;
-    }));
+    let (out, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (answer, accepted) = tokio::sync::oneshot::channel();
+    // Carried into the task: the turn runs as the device that sent it. Dropping `sink` when the run finishes ends the SSE.
+    let run = async move { run_send_entry(&ctx, &sink, &chat_id, parts, turn).await };
+    tokio::spawn(crate::chat_lock::carry(relay(run, events, out, answer, guard)));
+    accepted.await.map_err(|_| AppError::Other("the turn stopped unexpectedly".into()))??;
 
     let stream = UnboundedReceiverStream::new(rx)
         .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
@@ -1741,16 +1803,81 @@ async fn resume(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_same_client_id_twice_stores_one_message() {
-        use super::first_send;
-        assert!(first_send("dup-chat", "id-1"));
-        assert!(!first_send("dup-chat", "id-1"), "a repeat is not run again");
-        assert!(first_send("dup-chat", "id-2") && first_send("other-chat", "id-1"));
+    async fn a_chat() -> sqlx::SqlitePool {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 1, 1), ('other', 'O', 1, 1)").execute(&db).await.unwrap();
+        db
+    }
+
+    async fn stored(db: &sqlx::SqlitePool, id: &str) {
+        sqlx::query("INSERT INTO sent_ids (chat_id, client_id, sent_at) VALUES ('c', ?1, 1)").bind(id).execute(db).await.unwrap();
+    }
+
+    /// A streamed send answered 200 before the message was saved: a phone whose message was refused threw the words away.
+    #[tokio::test]
+    async fn a_streamed_send_that_is_refused_is_not_answered_as_sent() {
+        use super::{first_send, relay, took_message, AppError};
+        let db = a_chat().await;
+        let send = |id: &'static str, said: &'static [&'static str], ends: Result<(), AppError>| {
+            let db = db.clone();
+            async move {
+                let guard = first_send(&db, "c", id).await.unwrap();
+                assert!(guard.is_some());
+                let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+                let (out, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let (answer, answered) = tokio::sync::oneshot::channel();
+                let run = async move { said.iter().for_each(|l| tx.send(l.to_string()).unwrap()); drop(tx); ends };
+                relay(run, events, out, answer, guard).await;
+                let mut lines = 0;
+                while rx.recv().await.is_some() { lines += 1 }
+                (answered.await.unwrap(), lines, first_send(&db, "c", id).await.is_ok())
+            }
+        };
+        let saved = r#"{"chat_id":"c","event":{"type":"user_message_saved"}}"#;
+        assert!(took_message(saved) && !took_message(r#"{"type":"token","text":"\"type\":\"user_message_saved\""}"#));
+        let (answer, _, decided) = send("r1", &[r#"{"event":{"type":"error"}}"#], Err(AppError::Invalid("no model".into()))).await;
+        assert!(matches!(answer, Err(AppError::Invalid(_))) && decided, "refused, and a second try is let in");
+        static OK: &[&str] = &[r#"{"event":{"type":"research"}}"#, r#"{"chat_id":"c","event":{"type":"user_message_saved"}}"#, r#"{"event":{"type":"error"}}"#];
+        let (answer, lines, _) = send("r2", OK, Err(AppError::Other("later".into()))).await;
+        assert!(answer.is_ok() && lines == 3, "saved: the answer that failed later is the stream's to tell");
+    }
+
+    #[tokio::test]
+    async fn the_same_client_id_twice_stores_one_message() {
+        use super::{first_send, AppError};
+        let db = a_chat().await;
+        let first = first_send(&db, "c", "id-1").await.unwrap();
+        assert!(first.is_some());
+        assert!(matches!(first_send(&db, "c", "id-1").await, Err(AppError::Conflict(_))), "not stored yet, so not answered as stored");
+        stored(&db, "id-1").await;
+        drop(first);
+        assert!(first_send(&db, "c", "id-1").await.unwrap().is_none(), "a repeat is not run again");
+        assert!(first_send(&db, "c", "id-2").await.unwrap().is_some() && first_send(&db, "other", "id-1").await.unwrap().is_some());
         // a send refused before it was stored gives its id back
-        assert!(first_send("g-chat", "g1"));
-        drop(super::SendGuard(Some(("g-chat".into(), "g1".into()))));
-        assert!(first_send("g-chat", "g1"), "the retry of a refused send runs");
+        drop(first_send(&db, "c", "g1").await.unwrap());
+        assert!(first_send(&db, "c", "g1").await.unwrap().is_some(), "the retry of a refused send runs");
+    }
+
+    /// `?wait=true`: a refused send kept its id, so the retry was answered as stored. A repeat of one saved is known while its
+    /// turn still runs.
+    #[tokio::test]
+    async fn a_waiting_send_holds_its_id_only_until_it_is_decided() {
+        use super::{first_send, watched, AppError};
+        let db = a_chat().await;
+        for (id, said, decided) in [("w1", r#"{"event":{"type":"research"}}"#, false), ("w2", r#"{"event":{"type":"user_message_saved"}}"#, true)] {
+            let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let guard = first_send(&db, "c", id).await.unwrap();
+            let again = db.clone();
+            let run = async move {
+                tx.send(said.to_string()).unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                assert_eq!(first_send(&again, "c", id).await.is_ok(), decided, "{id}");
+                Err(AppError::Invalid("no".into()))
+            };
+            assert!(watched(run, &mut events, guard, |_, _| {}).await.is_err());
+            assert!(first_send(&db, "c", id).await.is_ok());
+        }
     }
     #[test]
     fn a_board_note_points_at_the_tools_or_carries_the_text() {

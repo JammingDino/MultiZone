@@ -233,6 +233,8 @@ pub struct TurnOverride {
     /// Which continue message after a usage limit this turn is (0.23.0), 0
     /// for any other turn: a refused continue counts towards the cap.
     pub limit_attempt: i64,
+    /// The sender's own id for this message (`clientId`), kept with it so that one sent again is known (`sent_before`).
+    pub client_id: Option<String>,
     /// This turn's message carries on the last one (a usage-limit continue),
     /// so it keeps that message's ask for agents.
     pub continues: bool,
@@ -256,6 +258,9 @@ pub struct TurnOverride {
     pub cost_stop: Option<(i64, i64)>,
     /// A Run once hands its answer to this chat: the turn asks before what has an effect (`triggers::restart::begin_turn`).
     pub asks_first: bool,
+    /// Edit & resend: this message and all after it go in the same step that saves the new one, so a send that is refused
+    /// leaves them as they were.
+    pub replaces: Option<String>,
     /// Not the user's own message, though nothing else here says so: an agent sent it through the app's API. It leaves a
     /// chat that asks first as it is.
     pub not_yours: bool,
@@ -888,9 +893,17 @@ fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<P
     out
 }
 
+/// Put `text` in place of a message's own words. Its pictures, sound and files stay.
+async fn set_text(db: &SqlitePool, message_id: &str, text: String) -> AppResult<()> {
+    let was: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1").bind(message_id).fetch_one(db).await?;
+    let content = crate::commands::mirror::with_text(&was, &text)?;
+    sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2").bind(&content).bind(message_id).execute(db).await?;
+    Ok(())
+}
+
 /// Replace a message's text content in place and flag it as user-edited.
-/// Used by "edit AI response": the new text becomes the message's sole text
-/// part, `edited` is set so the UI can show the marker, and the chat's
+/// Used by "edit AI response": the new text becomes the message's one text
+/// part (its other parts stay), `edited` is set so the UI can show the marker, and the chat's
 /// `updated_at` bumps. Returns the updated message. History/order is untouched,
 /// so a later branch from this message copies the edited content verbatim.
 #[tauri::command]
@@ -912,13 +925,8 @@ pub async fn update_message(
         crate::events::record(&state.db, &chat_id, None, None, "message_edited", "A message was edited", None).await;
     }
 
-    let content_json = serde_json::to_string(&vec![ContentPart::Text { text }])?;
     let now = now_ts();
-    sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2")
-        .bind(&content_json)
-        .bind(&message_id)
-        .execute(&state.db)
-        .await?;
+    set_text(&state.db, &message_id, text).await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
         .bind(now)
         .bind(&chat_id)
@@ -1352,10 +1360,12 @@ pub async fn send_message(
     parts: Vec<InputPart>,
     override_zone_id: Option<String>,
     override_model: Option<String>,
+    replaces: Option<String>,
 ) -> AppResult<()> {
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app);
     let ov = TurnOverride {
+        replaces,
         zone_id: override_zone_id.filter(|s| !s.is_empty()),
         model: override_model.filter(|s| !s.trim().is_empty()),
         // A person is on the other end of this one, including when they send
@@ -1438,6 +1448,9 @@ pub async fn run_send_entry(
                         _ => has_media = true,
                     }
                 }
+                if ov.replaces.is_some() {
+                    return Err(AppError::Conflict("This chat is still answering. Stop it or wait for it to finish, then send the edit.".into()));
+                }
                 if has_media {
                     return Err(AppError::Other(
                         "This chat is still working on the previous message. Wait for it to finish before sending attachments."
@@ -1460,6 +1473,10 @@ pub async fn run_send_entry(
                     asks,
                 );
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
+                // It is queued whatever happens here: at worst a repeat isn't known as one.
+                if let Ok(mut db) = ctx.db.acquire().await {
+                    let _ = note_sent(&mut db, chat_id, &ov).await;
+                }
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
                 return Ok(());
             }
@@ -1603,6 +1620,9 @@ async fn run_send(
     .fetch_optional(&ctx.db)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))?;
+    if let Some(id) = &ov.replaces {
+        crate::commands::chats::sent_at(&mut *ctx.db.acquire().await?, chat_id, id).await?;
+    }
     let shown = parts.iter().any(|p| !matches!(p, InputPart::HiddenText { .. } | InputPart::HiddenImage { .. }));
 
     // Resolve the mode now (honouring any override) so we fail fast before
@@ -1696,25 +1716,11 @@ async fn run_send(
     let user_now = now_ts();
     // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
     crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
-    sqlx::query(
-        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
-         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
-    )
-    .bind(&user_msg_id)
-    .bind(chat_id)
-    .bind(&content_json)
-    .bind(user_now)
-    .bind(agents_asked)
-    .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
-    .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
-    .bind(ov.guest.as_ref().and_then(|g| g.icon.as_deref()))
-    .execute(&ctx.db)
-    .await?;
-    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
-        .bind(user_now)
-        .bind(chat_id)
-        .execute(&ctx.db)
-        .await?;
+    let removed = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
+    if let Some((from, ids)) = removed {
+        crate::commands::chats::note_removed(&ctx.db, chat_id, from, ids.len()).await;
+        sink.emit(chat_id, StreamPayload::AnswerRemoved { ids });
+    }
 
     let user_msg = sqlx::query_as::<_, Message>(&format!(
         "SELECT {MSG_COLS} FROM messages WHERE id = ?1"
@@ -1726,6 +1732,57 @@ async fn run_send(
 
     run_turn(ctx, sink, chat_id, ov, cancel).await;
     Ok(())
+}
+
+/// Remember a sent message by its sender's id. A phone offers one it holds for 30 days (`unsentStore.ts`).
+async fn note_sent(db: &mut sqlx::SqliteConnection, chat_id: &str, ov: &TurnOverride) -> AppResult<()> {
+    let Some(id) = &ov.client_id else { return Ok(()) };
+    sqlx::query("DELETE FROM sent_ids WHERE sent_at < ?1").bind(now_ts() - 40 * 24 * 3600_000).execute(&mut *db).await?;
+    sqlx::query("INSERT OR IGNORE INTO sent_ids (chat_id, client_id, sent_at) VALUES (?1, ?2, ?3)").bind(chat_id).bind(id).bind(now_ts()).execute(&mut *db).await?;
+    Ok(())
+}
+
+/// Was a message with this id saved in (or queued for) this chat before?
+pub async fn sent_before(db: &SqlitePool, chat_id: &str, client_id: &str) -> AppResult<bool> {
+    let found = sqlx::query_scalar::<_, i64>("SELECT 1 FROM sent_ids WHERE chat_id = ?1 AND client_id = ?2").bind(chat_id).bind(client_id);
+    Ok(found.fetch_optional(db).await?.is_some())
+}
+
+/// Save a sent message and, for an edit sent again, delete what it replaces: all of it or nothing, so an error here always
+/// means nothing was sent. The write lock is taken before the first read; another chat answering would refuse it after.
+/// Returns what was deleted: from when, and which messages.
+async fn save_sent(
+    db: &SqlitePool,
+    chat_id: &str,
+    ov: &TurnOverride,
+    id: &str,
+    now: i64,
+    content: &str,
+    agents_asked: bool,
+) -> AppResult<Option<(i64, Vec<String>)>> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let removed = match &ov.replaces {
+        Some(id) => Some(crate::commands::chats::remove_from(&mut tx, chat_id, id).await?),
+        None => None,
+    };
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
+         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
+    )
+    .bind(id)
+    .bind(chat_id)
+    .bind(content)
+    .bind(now)
+    .bind(agents_asked)
+    .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
+    .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
+    .bind(ov.guest.as_ref().and_then(|g| g.icon.as_deref()))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now).bind(chat_id).execute(&mut *tx).await?;
+    note_sent(&mut tx, chat_id, ov).await?;
+    tx.commit().await?;
+    Ok(removed)
 }
 
 /// Approve the chat's waiting plan when the user's reply reads as approving it
@@ -5831,6 +5888,18 @@ mod approval_queue_tests {
 mod tests {
     use super::*;
 
+    /// Edit answer put one text part in place of everything the message held.
+    #[tokio::test]
+    async fn a_text_edit_keeps_the_pictures_and_files() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query(r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'assistant', '[{"type":"text","text":"a cta"},{"type":"image_url","image_url":{"url":"data:x"}}]', 1)"#).execute(&db).await.unwrap();
+        super::set_text(&db, "m", "a cat".into()).await.unwrap();
+        let (content, edited): (String, bool) = sqlx::query_as("SELECT content, edited FROM messages WHERE id = 'm'").fetch_one(&db).await.unwrap();
+        assert!(content.contains("a cat") && !content.contains("a cta") && content.contains("data:x") && edited, "{content}");
+    }
+
     /// The card and the bar trust `submits`, and show a call by the fields its tool takes: a model can write neither for them.
     #[test]
     fn an_approval_shows_the_real_call_whatever_fields_the_model_adds() {
@@ -6555,6 +6624,48 @@ mod tests {
         assert!(crate::tools::ask_zone::offer(&pool, "c1", "za").await.is_none(), "switched off");
     }
 
+}
+
+#[cfg(test)]
+mod save_sent_tests {
+    use super::*;
+
+    /// Another chat writes between the look at the message being replaced and its deletion: SQLite refuses that at once
+    /// ("database is locked"), unless the lock was taken first.
+    #[tokio::test]
+    async fn an_edit_sent_while_another_chat_answers_waits_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 1, 1), ('other', 'O', 1, 1)",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('old', 'c', 'user', '[]', 10), ('reply', 'c', 'assistant', '[]', 20)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let mut answers = db.begin_with(crate::db::WRITE).await.unwrap();
+        let save = {
+            let db = db.clone();
+            tokio::spawn(async move {
+                let ov = TurnOverride { replaces: Some("old".into()), client_id: Some("c1".into()), ..Default::default() };
+                save_sent(&db, "c", &ov, "new", 30, "[]", false).await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('x', 'other', 'assistant', '[]', 5)").execute(&mut *answers).await.unwrap();
+        answers.commit().await.unwrap();
+        assert_eq!(save.await.unwrap().unwrap().unwrap().1.len(), 2);
+        let left: Vec<String> = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = 'c'").fetch_all(&db).await.unwrap();
+        assert_eq!(left, ["new"]);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT updated_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap(), 30);
+        assert!(sent_before(&db, "c", "c1").await.unwrap() && !sent_before(&db, "other", "c1").await.unwrap());
+        // Refused (what it replaces is gone): not remembered, so the next try runs.
+        let ov = TurnOverride { replaces: Some("old".into()), client_id: Some("c2".into()), ..Default::default() };
+        assert!(save_sent(&db, "c", &ov, "new2", 40, "[]", false).await.is_err());
+        assert!(!sent_before(&db, "c", "c2").await.unwrap());
+        db.close().await;
+    }
 }
 
 #[cfg(test)]

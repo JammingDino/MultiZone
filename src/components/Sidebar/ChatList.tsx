@@ -14,7 +14,8 @@ import { boardTab, chatTab, openTab, type TabLayout } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
-import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
+import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes } from "@/components/Chat/LockGate";
 import { useZoneById } from "@/lib/zoneById";
 const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
@@ -74,6 +75,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   const [boarding, setBoarding] = useState(false);
   const [exporting, setExporting] = useState(false);
   // The lock dialogs outlive the menu that opened them.
+  const [askDelete, deleteDialog] = useConfirmDelete();
   const [lockDialog, setLockDialog] = useState<{ chatId: string; remove: boolean } | null>(null);
   const [deleteLocked, setDeleteLocked] = useState<string | null>(null);
   // Every chat, not just this section's: a lock is inherited from a parent
@@ -148,9 +150,11 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   }
 
   async function onDelete(chatId: string) {
+    setMenu(null);
+    const kept = await api.keptEdits(chatId, false).catch(() => 0);
+    if (kept && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: `${keptGoes(kept)} This can't be undone.` }))) return;
     await api.deleteChat(chatId);
     await refreshChats();
-    setMenu(null);
   }
 
   async function onRegenerate(chatId: string) {
@@ -287,6 +291,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
       {lockDialog && (lockDialog.remove
         ? <RemoveLockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />
         : <LockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />)}
+      {deleteDialog}
       {deleteLocked && <DeleteLockedDialog chatId={deleteLocked} onClose={() => setDeleteLocked(null)} />}
 
       {menu && (

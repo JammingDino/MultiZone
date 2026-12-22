@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { Columns2, Copy, ImageDown, Package, Pencil, SquarePlus, Trash2, Users } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import type { Board } from "@/lib/types";
 import { boardTab, navigate, openTab } from "@/lib/tabLayout";
 import { openPacks } from "@/lib/packs";
 import { phoneNow } from "@/lib/mobileLayout";
@@ -46,6 +47,11 @@ export async function duplicateBoard(id: string) {
   useApp.getState().updateTabLayout((l) => openTab(l, boardTab(copy.id)));
 }
 
+/** What deleting a board takes, and what it leaves. */
+export const whatGoes = (b: Pick<Board, "joined">) => b.joined
+  ? "Only your copy goes, with its recording and meeting notes. The board stays with its host."
+  : "Its drawing, pages, versions and recording go, with any meeting notes and their reminders. If it was shared, its links stop and the guests' chat goes too. Chats, goals, automations and files shown on it stay.";
+
 /** Mounted once: the menu, and the two dialogs it opens. */
 export function BoardOptionsHost() {
   const ask = useBoardOptions((s) => s.ask);
@@ -54,7 +60,7 @@ export function BoardOptionsHost() {
   const close = () => useBoardOptions.setState({ ask: null });
   const { id, title } = board;
   if (ask.mode === "delete") {
-    return <ConfirmDelete name={title} detail="The drawing is deleted with it." onCancel={close}
+    return <ConfirmDelete name={title} detail={whatGoes(board)} onCancel={close}
       onConfirm={() => { close(); void api.deleteBoard(id).catch(reportError("Couldn't delete the board")); }} />;
   }
   if (ask.mode === "rename") return <RenameBoard key={id} id={id} title={title} onClose={close} />;

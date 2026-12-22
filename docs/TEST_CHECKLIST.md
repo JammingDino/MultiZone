@@ -113,7 +113,7 @@ Needs an embedding provider (OpenAI, or Ollama serving `nomic-embed-text`).
 
 - [ ] Markdown export: frontmatter correct, sub-agent conversations nested
 - [ ] PDF export: theme matches, one continuous page, tool calls and diagrams present
-- [ ] Markdown mirror on: a chat writes a `.md`; an external edit to that file flows back
+- [ ] Markdown mirror on: a chat writes a `.md`; an edit to that file while the app is open flows back; one made while it was closed is kept beside it as `… (your edit …).md` when the chat is next written
 - [ ] Settings export → import on a second profile reproduces zones, skills, MCP servers
 - [ ] Database stats load; **Compact the database** (or `POST /api/data/vacuum`) reports the size before and after, and is refused while a chat is working
 

@@ -1085,6 +1085,7 @@ export function McpServerEditor({
       await refreshMcpServers();
     } catch (e) {
       setError(String(e));
+      throw e;
     } finally { setSaving(false); }
   } : null, [name, transport, command, url, env, headers, enabled]);
 

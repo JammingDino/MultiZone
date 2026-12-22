@@ -9,7 +9,7 @@ import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { phoneNow } from "@/lib/mobileLayout";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
 import { SIDEBAR_ROW } from "./ChatList";
-import { openBoardMenu } from "./BoardOptions";
+import { openBoardMenu, whatGoes } from "./BoardOptions";
 
 /** Open a board's tab in the focused pane. */
 export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
@@ -84,7 +84,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
     }
   };
   const remove = async (id: string, title: string) => {
-    if (!(await ask({ name: title, detail: "The drawing is deleted with it." }))) return;
+    if (!(await ask({ name: title, detail: whatGoes(boards.find((b) => b.id === id) ?? {}) }))) return;
     try {
       await api.deleteBoard(id);
     } catch (e) {

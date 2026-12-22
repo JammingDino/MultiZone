@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Loader2, Lock } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
@@ -171,6 +171,9 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
   );
 }
 
+/** Said before a lock or a delete that takes the user's own versions of the chat's file along. */
+export const keptGoes = (n: number) => `${n === 1 ? "Your edited copy" : `Your ${n} edited copies`} of its file in the Markdown folder will be deleted too.`;
+
 /** "Lock chat…": the app password (creating it the first time) or its own. */
 export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
   const appPasswordSet = useChatLocks((s) => s.appPasswordSet);
@@ -180,6 +183,8 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [kept, setKept] = useState(0);
+  useEffect(() => void api.keptEdits(chatId, true).then(setKept, () => {}), [chatId]);
   // Typing a password is only needed when one is being made.
   const making = mode === "chat" || !appPasswordSet;
   const ready = !making || (password.length > 0 && password === confirm);
@@ -235,6 +240,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
               ? " Forget it and only the app password (if set before locking) can open this."
               : " Forget the app password and the chat is lost: nobody can decrypt it."}
           </p>
+          {kept > 0 && <p className="text-xs text-[var(--color-text)]">{keptGoes(kept)}</p>}
           {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">

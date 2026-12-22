@@ -684,15 +684,15 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
    * write then would copy them onto the new zone. The reset effect refills them
    * in the same commit cycle, which cancels that timer long before it fires.
    */
-  useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
+  const dropSave = useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
     setSaving(true);
     try {
       await step.save(zone.id, buildPayload(), api.upsertZone);
       await refreshZones();
       setSaveError(null);
     } catch (e) {
-      console.error("zone autosave failed", e);
       setSaveError(e);
+      throw e;
     } finally {
       setSaving(false);
     }
@@ -706,6 +706,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   async function handleDelete() {
     if (!zone) return;
     await api.deleteZone(zone.id);
+    dropSave();
     onDeleted();
   }
 

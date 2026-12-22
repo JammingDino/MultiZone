@@ -626,6 +626,39 @@ fn read_rec(path: &Path) -> Option<Vec<f32>> {
     Some(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32).collect())
 }
 
+/// Recordings whose audio could not be kept (a full disk), until the next Stop, a quit or the notebook's delete.
+static UNSAVED: Mutex<std::collections::BTreeMap<String, Vec<f32>>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// One recording is stopped or replaced at a time: a second Stop while the first is saving found nothing to save, and showed
+/// the notebook as ready without its words.
+static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn nothing_held(id: &str) -> AppResult<()> {
+    if UNSAVED.lock().unwrap().contains_key(id) { return Err(AppError::Conflict("the last recording is not saved yet: press Stop to try again".into())); }
+    Ok(())
+}
+
+/// Keep a recording's audio, or hold it for the next Stop. Returns how many samples it has.
+fn save_recording(data_dir: &Path, id: &str, samples: Vec<f32>) -> AppResult<usize> {
+    let path = audio_path(data_dir, id);
+    let kept = std::fs::create_dir_all(path.parent().unwrap())
+        .map_err(AppError::from)
+        .and_then(|()| Ok(crate::util::atomic::write(&path, &crate::commands::voice::encode_wav(&samples)?)?));
+    let n = samples.len();
+    if let Err(e) = kept {
+        UNSAVED.lock().unwrap().insert(id.to_string(), samples);
+        return Err(e);
+    }
+    UNSAVED.lock().unwrap().remove(id);
+    Ok(n)
+}
+
+/// A recording whose audio was never kept: cut off by a close, or by a save that failed.
+fn cut_off(data_dir: &Path, id: &str) -> Option<Vec<f32>> {
+    let held = UNSAVED.lock().unwrap().remove(id);
+    held.or_else(|| read_rec(&rec_path(data_dir, id))).filter(|s| s.len() >= RATE / 2)
+}
+
 /// Was the notebook deleted, or its board? A read that fails doesn't say so.
 async fn gone(db: &SqlitePool, id: &str) -> bool {
     matches!(sqlx::query_scalar::<_, i64>("SELECT 1 FROM notebooks WHERE id = ?").bind(id).fetch_optional(db).await, Ok(None))
@@ -783,6 +816,7 @@ pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
     let st = app.state::<AppState>();
     let nb = get(&st.db, id).await?;
     let _ = std::fs::remove_file(audio_path(&st.app_data_dir, id));
+    UNSAVED.lock().unwrap().remove(id);
     sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
     // Its pages on the board go too: the transcript and the bench photos are drawn there.
     let board = boards::get(&st.db, &nb.board_id).await?;
@@ -815,13 +849,10 @@ fn decode_wav(bytes: &[u8]) -> AppResult<Vec<f32>> {
 }
 
 /// Keep `samples` as the notebook's audio, and start transcribing.
-async fn keep_audio(app: &AppHandle, id: &str, samples: &[f32]) -> AppResult<Notebook> {
+async fn keep_audio(app: &AppHandle, id: &str, samples: Vec<f32>) -> AppResult<Notebook> {
     if samples.len() < RATE / 2 { return Err(AppError::Invalid("the recording is shorter than half a second".into())); }
     let st = app.state::<AppState>();
-    let path = audio_path(&st.app_data_dir, id);
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    crate::util::atomic::write(&path, &crate::commands::voice::encode_wav(samples)?)?;
-    let ms = (samples.len() * 1000 / RATE) as i64;
+    let ms = (save_recording(&st.app_data_dir, id, samples)? * 1000 / RATE) as i64;
     sqlx::query("UPDATE notebooks SET has_audio = 1, audio_ms = ?1, segments = '[]', summary = NULL, updated_at = ?2 WHERE id = ?3").bind(ms).bind(now_ts()).bind(id).execute(&st.db).await?;
     let _ = std::fs::remove_file(rec_path(&st.app_data_dir, id));
     // New audio is a new transcript: what was said in the old one (and any mark on it) goes with it.
@@ -852,7 +883,10 @@ pub async fn set_audio(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
             decode_wav(&p.bytes).map_err(|_| AppError::Invalid(format!("{name}: only WAV can be read without ffmpeg{}", p.note.map(|n| format!(" ({n})")).unwrap_or_default())))?
         }
     };
-    keep_audio(app, id, &samples).await
+    let _saving = SAVING.lock().await;
+    nothing_held(id)?;
+    // Not held: the sender still has this one, and there is no Stop to press.
+    keep_audio(app, id, samples).await.inspect_err(|_| { UNSAVED.lock().unwrap().remove(id); })
 }
 
 /// The kept audio as `{mime, ms, src (a data URL)}`, for the player.
@@ -1176,6 +1210,8 @@ fn rec_key(id: &str) -> String { format!("notebook:{id}") }
 pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_page: bool) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
     get(&st.db, id).await?;
+    let _saving = SAVING.lock().await;
+    nothing_held(id)?;
     if !in_page {
         let mut sessions = st.voice_sessions.lock().await;
         if !sessions.is_empty() { return Err(AppError::Invalid("the microphone is already recording (dictation or another notebook)".into())); }
@@ -1193,20 +1229,21 @@ pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_
 
 /// Stop recording, keep the audio, and transcribe it.
 pub async fn record_stop(app: &AppHandle, id: &str) -> AppResult<Notebook> {
+    let _saving = SAVING.lock().await;
     let st = app.state::<AppState>();
     let Some(handle) = st.voice_sessions.lock().await.remove(&rec_key(id)) else {
         // A page's recording that ended without its audio (the page failed or went away): stop showing it as recording.
         let nb = get(&st.db, id).await?;
         if nb.status != "recording" { return Err(AppError::NotFound(format!("notebook {id} is not recording"))); }
         // One made on this computer that a close, or a save that failed, cut off: what is on disk.
-        if let Some(samples) = read_rec(&rec_path(&st.app_data_dir, id)).filter(|s| s.len() >= RATE / 2) {
-            return keep_audio(app, id, &samples).await;
+        if let Some(samples) = cut_off(&st.app_data_dir, id) {
+            return keep_audio(app, id, samples).await;
         }
         return set_status(app, id, if nb.segments.is_empty() { "new" } else { "ready" }, "", None).await;
     };
     live_clear(id);
     let samples = tokio::task::spawn_blocking(move || crate::audio::stop_capture(handle)).await.map_err(|e| AppError::Other(format!("capture failed to stop: {e}")))??;
-    keep_audio(app, id, &samples).await
+    keep_audio(app, id, samples).await
 }
 
 /// Seconds recorded so far and the input level, while recording.
@@ -1634,6 +1671,22 @@ mod tests {
         append_rec(&path, &[-1.0, 2.0]).unwrap();
         let back = read_rec(&path).unwrap();
         assert!(back.iter().zip([0.0, 0.5, -1.0, 1.0]).all(|(a, b)| (a - b).abs() < 1e-3) && back.len() == 4, "{back:?}");
+    }
+
+    /// With the disk full, Stop could not keep the audio and dropped it: only what had reached the disk before was left.
+    #[test]
+    fn a_recording_that_could_not_be_saved_is_still_there_for_the_next_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        append_rec(&rec_path(dir.path(), "full"), &vec![0.1; RATE]).unwrap();
+        std::fs::write(dir.path().join("shut"), "").unwrap(); // a file where a folder must be: every write under it fails
+        assert!(save_recording(&dir.path().join("shut"), "full", vec![0.1; RATE * 3]).is_err());
+        assert!(matches!(nothing_held("full"), Err(AppError::Conflict(_))), "other audio put in its place would drop it");
+        assert_eq!(cut_off(dir.path(), "full").unwrap().len(), RATE * 3, "all of it, not the part on disk");
+        assert_eq!(cut_off(dir.path(), "full").unwrap().len(), RATE, "handed over once");
+        assert!(nothing_held("full").is_ok());
+        assert_eq!(save_recording(dir.path(), "full", vec![0.1; RATE * 3]).unwrap(), RATE * 3);
+        assert!(audio_path(dir.path(), "full").exists());
+        assert!(cut_off(dir.path(), "none").is_none());
     }
 
     #[test]
