@@ -19,9 +19,9 @@ export function HistoryPanel({ boardId, onBefore, onRestored, onCopied }: { boar
       <div className="flex gap-1.5">
         <input aria-label="Name this version" value={label} placeholder="Name this version (optional)" maxLength={100} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void keep(); }}
           className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
-        <button type="button" onClick={() => void keep()} className="shrink-0 rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Keep this</button>
+        <button type="button" onClick={() => void keep()} className="shrink-0 rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Keep this</button>
       </div>
-      {error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{error}</p>}
+      {error && <p role="alert" className="text-[var(--color-danger-ink,#e5484d)]">{error}</p>}
       {list && !list.length && <p className="text-[var(--color-text-muted)]">No versions yet. One is kept before the first save after five quiet minutes, and before a restore; older ones are thinned out (every one from the last hour, one every three hours for a day, one a day for a fortnight, one a week for eight weeks).</p>}
       <ol aria-label="Versions" className="flex flex-col gap-1">
         {list?.map((v) => (

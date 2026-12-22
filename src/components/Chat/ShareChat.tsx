@@ -170,7 +170,7 @@ function JoinBoardDialog({ start, onClose }: { start: string; onClose: () => voi
         <label className="flex flex-col gap-1">Your name, as the others see it
           <input className={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={40} data-join-name />
         </label>
-        {err && <p role="alert" className="text-[var(--color-danger,#c0392b)]">{err}</p>}
+        {err && <p role="alert" className="text-[var(--color-danger-ink,#c0392b)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
           <button type="submit" className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`} disabled={busy || !link.trim() || !name.trim()} data-join-go>
@@ -242,7 +242,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
         ))}
         {st.busy && <div className="text-2xs text-[var(--color-text-muted)]" data-host-busy>The host's agent is answering…</div>}
       </div>
-      {st.notice && <p role="alert" data-host-notice className="px-3 pb-1 text-xs text-[var(--color-danger,#e5484d)]">{st.notice}</p>}
+      {st.notice && <p role="alert" data-host-notice className="px-3 pb-1 text-xs text-[var(--color-danger-ink,#e5484d)]">{st.notice}</p>}
       {!st.canEdit && !st.notice && <p className="px-3 pb-1 text-xs text-[var(--color-text-muted)]">The host made you view-only: you can read along but not ask.</p>}
       <form className="flex gap-2 border-t border-[var(--color-border)] p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <input className={`${INPUT} flex-1`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask the host's agent…" maxLength={4000} data-host-text />
@@ -293,10 +293,10 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
         </button>
       )}
       <button type="button" data-joined-leave onClick={() => void leave()} title="Remove this board and forget its link; the host's board is untouched"
-        className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-danger,#e5484d)] hover:text-[var(--color-danger,#e5484d)]">
+        className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-danger,#e5484d)] hover:text-[var(--color-danger-ink,#e5484d)]">
         Leave
       </button>
-      {err && <span className="text-[var(--color-danger,#e5484d)]">{err}</span>}
+      {err && <span className="text-[var(--color-danger-ink,#e5484d)]">{err}</span>}
       {dialog}
     </span>
   );
@@ -408,7 +408,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                       <span className={`h-2 w-2 rounded-full ${g.here ? "bg-[var(--color-success,#3a3)]" : "bg-[var(--color-border)]"}`} title={g.here ? "Here now" : "Away"} />
                       <PersonAvatar id={g.id} icon={g.icon} className="h-5 w-5 rounded" />
                       <span className="flex-1 truncate">{g.name}</span>
-                      <span className={g.capped ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"} title={g.unpriced ? "Some of this guest's use has no price (set one in Settings → Usage), so the limit can't count it" : undefined}>
+                      <span className={g.capped ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"} title={g.unpriced ? "Some of this guest's use has no price (set one in Settings → Usage), so the limit can't count it" : undefined}>
                         ${g.spentUsd.toFixed(2)} of ${g.capUsd.toFixed(2)} today{g.capped ? " · limit reached" : ""}{g.unpriced ? " · unpriced" : ""}
                       </span>
                       {board && (
@@ -419,7 +419,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                           {g.canEdit === false ? <Eye size={13} /> : <Pencil size={13} />}
                         </button>
                       )}
-                      <button type="button" className="rounded p-0.5 hover:text-[var(--color-danger)]" title={`Remove ${g.name}: their link stops working`} aria-label={`Remove ${g.name}`}
+                      <button type="button" className="rounded p-0.5 hover:text-[var(--color-danger-ink)]" title={`Remove ${g.name}: their link stops working`} aria-label={`Remove ${g.name}`}
                         disabled={busy} onClick={() => void run(() => api.removeChatGuest(chatId, g.id))}>
                         <X size={13} />
                       </button>
@@ -438,7 +438,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
             <div className="text-xs text-[var(--color-text-muted)]">The agent here may use: {(share.guestTools ?? []).join(", ").replace(/_/g, " ") || "no tools"}.</div>
           </>
         )}
-        {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
+        {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
       </div>
       <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
         {share?.active ? (
@@ -446,7 +446,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
             <button type="button" className={SECONDARY} disabled={busy} onClick={() => void run(() => api.updateChatShare(chatId, { newCode: true }))} title="New code: the old link stops for anyone yet to join">
               New link
             </button>
-            <button type="button" className={`${SECONDARY} hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger)]`} disabled={busy} onClick={() => void run(() => api.endChatShare(chatId))} data-share-stop>
+            <button type="button" className={`${SECONDARY} hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger-ink)]`} disabled={busy} onClick={() => void run(() => api.endChatShare(chatId))} data-share-stop>
               Stop sharing
             </button>
           </>

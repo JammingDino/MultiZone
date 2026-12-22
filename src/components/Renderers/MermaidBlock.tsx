@@ -834,7 +834,7 @@ function MermaidViewport({ svg }: { svg: string }) {
         </ZoomButton>
       </div>
       {edges && <EdgeSegments {...edges} onPan={panToward} />}
-      <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-2xs text-[var(--color-text-muted)] opacity-50">
+      <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
         <Move size={10} /> drag to pan · ctrl+wheel or pinch to zoom
         {fullscreen && " · esc to exit"}
       </div>
@@ -1010,7 +1010,7 @@ function MermaidErrorView({
   return (
     <div className="my-2 rounded border border-[var(--color-danger)] bg-[var(--color-panel)] p-3 text-xs">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-[var(--color-danger)]">This diagram couldn't be drawn — its source has a mistake</span>
+        <span className="text-[var(--color-danger-ink)]">This diagram couldn't be drawn — its source has a mistake</span>
         {canRepair && (
           <button
             onClick={onRepair}

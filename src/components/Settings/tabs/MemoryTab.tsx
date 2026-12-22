@@ -114,7 +114,7 @@ export function MemoryTab() {
   const deleteButton = (m: Memory) => (
     <button
       onClick={() => remove(m).catch(reportError("Couldn't delete the memory"))}
-      className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"
+      className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]"
       title={isTopic(m) ? "Delete the topic; what is under it moves up a level" : "Delete"}
       aria-label={isTopic(m) ? "Delete topic" : "Delete memory"}
     >

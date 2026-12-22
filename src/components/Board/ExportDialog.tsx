@@ -225,7 +225,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
           </div>
           <div className="flex shrink-0 justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
             <button type="button" onClick={onClose} className="rounded-md px-3 py-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11">Cancel</button>
-            <button type="submit" disabled={busy || !sheets.length || !name.replace(EXT, "").trim()} className="rounded-md bg-[var(--color-accent)] px-4 py-1.5 font-medium text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-11">{busy ? "Saving…" : "Save…"}</button>
+            <button type="submit" disabled={busy || !sheets.length || !name.replace(EXT, "").trim()} className="rounded-md bg-[var(--color-accent-fill)] px-4 py-1.5 font-medium text-[var(--color-on-accent)] disabled:opacity-50 coarse:min-h-11">{busy ? "Saving…" : "Save…"}</button>
           </div>
         </div>
       </form>

@@ -1105,7 +1105,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                       <>
                                         {calls}× used
                                         {errors > 0 && (
-                                          <span className="text-[var(--color-danger)]"> · {errors} failed</span>
+                                          <span className="text-[var(--color-danger-ink)]"> · {errors} failed</span>
                                         )}
                                       </>
                                     )}
@@ -1564,7 +1564,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
         {zone && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />
+          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger-ink)]" />
         ) : (
           <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
             {saving ? "Saving…" : "Changes save as you make them"}
@@ -1576,7 +1576,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
         {zone && (
           <button
             onClick={() => setAskDelete(true)}
-            className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white"
+            className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
           >
             <Trash2 size={12} /> Delete
           </button>

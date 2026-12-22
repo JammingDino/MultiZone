@@ -205,7 +205,7 @@ export function useAskInChat() {
 }
 
 export const GRADES: { grade: StudyGrade; label: string; key: string; cls: string }[] = [
-  { grade: "again", label: "Again", key: "1", cls: "hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]" },
+  { grade: "again", label: "Again", key: "1", cls: "hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]" },
   { grade: "hard", label: "Hard", key: "2", cls: "hover:border-amber-500 hover:text-amber-500" },
   { grade: "good", label: "Good", key: "3", cls: "hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]" },
   { grade: "easy", label: "Easy", key: "4", cls: "hover:border-green-500 hover:text-green-500" },
@@ -363,7 +363,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
           Next <ChevronRight size={12} />
         </button>
       </div>
-      {error && <div className="text-2xs text-[var(--color-danger)]">{error}</div>}
+      {error && <div className="text-2xs text-[var(--color-danger-ink)]">{error}</div>}
     </div>
   );
 }
@@ -525,7 +525,7 @@ export function QuestionCard({
                 {done && isAnswer ? (
                   <Check size={13} className="text-green-500" />
                 ) : done && isChosen ? (
-                  <X size={13} className="text-[var(--color-danger)]" />
+                  <X size={13} className="text-[var(--color-danger-ink)]" />
                 ) : (
                   String.fromCharCode(65 + i)
                 )}
@@ -619,7 +619,7 @@ export function QuizBlock({ setId, title, questions }: QuizData) {
 const PROBE_STATUS: Record<StudyProbe["topics"][number]["status"], [string, string]> = {
   known: ["known", "border-green-500/60 text-green-600 dark:text-green-400"],
   edge: ["partly known", "border-amber-500/60 text-amber-600 dark:text-amber-400"],
-  unknown: ["to learn", "border-[var(--color-danger)]/60 text-[var(--color-danger)]"],
+  unknown: ["to learn", "border-[var(--color-danger)]/60 text-[var(--color-danger-ink)]"],
   untested: ["not checked", "border-dashed border-[var(--color-border)] text-[var(--color-text-muted)]"],
 };
 const LEVEL = ["", "basic", "working", "deep"];

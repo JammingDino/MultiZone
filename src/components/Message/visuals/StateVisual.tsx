@@ -377,7 +377,7 @@ function AppResultCard({
           className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs ${
             ok
               ? "bg-emerald-500/10 text-emerald-400"
-              : "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
+              : "bg-[var(--color-danger)]/10 text-[var(--color-danger-ink)]"
           }`}
         >
           {ok ? <Check size={10} /> : <AlertCircle size={10} />}
@@ -398,7 +398,7 @@ function AppResultCard({
       </div>
 
       {error ? (
-        <div className="px-2 py-1.5 text-2xs text-[var(--color-danger)]">{error}</div>
+        <div className="px-2 py-1.5 text-2xs text-[var(--color-danger-ink)]">{error}</div>
       ) : body != null ? (
         <div className="max-h-[280px] overflow-auto px-2 py-1.5">
           <Shaped value={body} />

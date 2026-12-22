@@ -125,7 +125,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
                   <span className="min-w-0 flex-1 truncate font-mono text-2xs text-[var(--color-text-muted)]">
                     <RootLabel path={g.path} />
                   </span>
-                  {!g.exists && <span className="shrink-0 text-2xs text-[var(--color-danger)]">stale</span>}
+                  {!g.exists && <span className="shrink-0 text-2xs text-[var(--color-danger-ink)]">stale</span>}
                 </button>
                 {g.exists && (
                   <IconButton title="Show in the file manager" onClick={() => api.revealPath(g.path).catch(reportError("Couldn't show it"))}>
@@ -211,7 +211,7 @@ function RootLabel({ path }: { path: string }) {
   if (idx < 0) return <>{path}</>;
   return (
     <>
-      <span className="opacity-60">{path.slice(0, idx + 1)}</span>
+      <span className="text-[var(--color-text-muted)]">{path.slice(0, idx + 1)}</span>
       <span className="text-[var(--color-text)]">{path.slice(idx + 1)}</span>
     </>
   );
@@ -267,7 +267,7 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
   const pad = { paddingLeft: `${depth * 14 + 26}px` };
   if (waiting) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">Waiting for macOS permission…</div>;
   if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone />;
-  if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-2xs text-[var(--color-danger)]" /></div>;
+  if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-2xs text-[var(--color-danger-ink)]" /></div>;
   if (entries === null) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">…</div>;
   if (entries.length === 0 && depth === 0) return <EmptyState icon={<FolderOpen size={16} />} title="No files yet">Files you or the agent add to this folder show up here.</EmptyState>;
   if (entries.length === 0) return <div style={pad} className="py-0.5 text-2xs italic text-[var(--color-text-muted)]">empty</div>;

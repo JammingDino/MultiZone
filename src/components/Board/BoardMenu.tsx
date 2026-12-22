@@ -90,7 +90,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
         <span aria-hidden className="pointer-events-none absolute rounded-full bg-[color-mix(in_srgb,var(--color-text)_5%,transparent)]" style={{ inset: R.d / 2 - R.hub - 4 }} />
         {tiles.map((it, i) => (
           <button key={it.label} type="button" role="menuitem" disabled={it.off} title={it.hint} onClick={() => go(it)} style={onRing(R.d, (i * 360) / tiles.length, R.tools)}
-            className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-0.5 rounded-full disabled:opacity-40 ${big ? "h-14 w-[3.75rem]" : "h-[3.25rem] w-14"} ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-text)_9%,transparent)] font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}>
+            className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-0.5 rounded-full disabled:opacity-40 ${big ? "h-14 w-[3.75rem]" : "h-[3.25rem] w-14"} ${it.danger ? "text-[var(--color-danger-ink,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-text)_9%,transparent)] font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}>
             {it.Icon && <it.Icon size={19} strokeWidth={1.75} />}<span className="text-2xs leading-tight">{it.label}</span>
           </button>
         ))}
@@ -116,7 +116,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
           <div key={n} className="grid grid-cols-4 gap-1">
             {s.items.map((it) => (
               <button key={it.label} type="button" role="menuitem" disabled={it.off} title={it.hint} onClick={() => go(it)}
-                className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : ""}`}>
+                className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 ${it.danger ? "text-[var(--color-danger-ink,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : ""}`}>
                 {it.Icon && <it.Icon size={16} />}<span className="text-2xs leading-tight">{it.label}</span>
               </button>
             ))}
@@ -126,7 +126,7 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
           <div key={n} className="flex flex-col">
             {s.items.map((it) => (
               <button key={it.label} type="button" role="menuitem" aria-haspopup={it.sub ? "menu" : undefined} disabled={it.off} onClick={() => go(it)}
-                className={`${itemCls} ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "text-[var(--color-accent)]" : ""}`}>
+                className={`${itemCls} ${it.danger ? "text-[var(--color-danger-ink,#e5484d)]" : ""} ${it.on ? "text-[var(--color-accent)]" : ""}`}>
                 {it.pic ? <Pic make={it.pic} /> : it.Icon ? <it.Icon size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
                 <span className="min-w-0 flex-1 truncate">{it.label}</span>
                 {it.hint && <span className="text-2xs text-[var(--color-text-muted)]">{it.hint}</span>}

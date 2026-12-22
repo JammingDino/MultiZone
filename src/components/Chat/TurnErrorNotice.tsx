@@ -18,7 +18,7 @@ const CARD_PRIMARY = "mz-tap flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 
 
 /** Icon in a soft tile, as the update prompt does. */
 function Tile({ tone, children }: { tone: "danger" | "amber"; children: React.ReactNode }) {
-  return <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone === "danger" ? "bg-[var(--color-danger)]/15 text-[var(--color-danger)]" : "bg-amber-400/15 text-amber-400"}`}>{children}</span>;
+  return <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone === "danger" ? "bg-[var(--color-danger)]/15 text-[var(--color-danger-ink)]" : "bg-amber-400/15 text-amber-400"}`}>{children}</span>;
 }
 
 /** Run `fn` when the network comes back or the app returns to the front. */

@@ -3751,7 +3751,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       <form className="flex flex-col gap-1" onSubmit={(e) => { e.preventDefault(); set(new FormData(e.currentTarget).get("real") as string); }}>
         <input name="real" aria-label="Its real length" title="Its real length: a number, or with mm, cm, m or in" key={`${len}-${m.unit}-${m.scale}`} defaultValue={m.unit === "px" ? "" : fmtLen(len, m)} placeholder="e.g. 2.5 m"
           onKeyDown={(e) => e.stopPropagation()} className="w-24 min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
-        <button type="submit" className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">{label}</button>
+        <button type="submit" className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">{label}</button>
       </form>
     </>);
   };
@@ -3977,7 +3977,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               {head("Result")}
               <div className="flex flex-col gap-0.5"><b className="text-sm">{fmtLen(len, m)}</b><span className="text-[var(--color-text-muted)]">at {((Math.atan2(-(y2 - y1), x2 - x1) * 180) / Math.PI).toFixed(1)}°</span></div>
               <div className="mt-1.5 flex gap-1">
-                <button type="button" onClick={() => { commit(attachDim([...strokes.current, { t: "dim", c: "ink", w: 1.5, x1, y1, x2, y2, off: -22 }], strokes.current.length, 8 / view.current.z)); clear(); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Pin to board</button>
+                <button type="button" onClick={() => { commit(attachDim([...strokes.current, { t: "dim", c: "ink", w: 1.5, x1, y1, x2, y2, off: -22 }], strokes.current.length, 8 / view.current.z)); clear(); }} className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Pin to board</button>
                 <button type="button" onClick={clear} className="rounded border border-[var(--color-border)] px-2 py-0.5">Clear</button>
               </div>
               {calibrateForm(len, "Set scale from this reading")}
@@ -4174,7 +4174,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={toggleCalc}
           className={`rounded ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator /></button>
         {sound.mode === "recording" ? (
-          <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded text-[var(--color-danger,#e5484d)]"><Mic className="animate-pulse" /><span className="text-xs">Recording</span></button>
+          <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded text-[var(--color-danger-ink,#e5484d)]"><Mic className="animate-pulse" /><span className="text-xs">Recording</span></button>
         ) : sound.ms === null ? (
           <button type="button" aria-label="Record sound" title="Record sound while you draw; playback replays the strokes in time with it" onClick={() => void sound.start()}
             className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Mic /></button>
@@ -4262,9 +4262,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <input aria-label="Pages" value={pdf.pages} onChange={(e) => setPdf({ ...pdf, pages: e.target.value })} onKeyDown={(e) => e.stopPropagation()} placeholder="1, 2-4 or all"
               className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
           </label>
-          {pdf.error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{pdf.error}</p>}
+          {pdf.error && <p role="alert" className="text-[var(--color-danger-ink,#e5484d)]">{pdf.error}</p>}
           <button type="button" disabled={!pdf.path || pdf.busy} onClick={() => void placePdf()}
-            className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50">{pdf.busy ? "Placing…" : "Place on the board"}</button>
+            className="self-end rounded bg-[var(--color-accent-fill)] px-2.5 py-1 text-[var(--color-on-accent)] disabled:opacity-50">{pdf.busy ? "Placing…" : "Place on the board"}</button>
         </div>
       )}
       {flow && (
@@ -4272,9 +4272,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <textarea aria-label="Mermaid flowchart" value={flow.code} rows={6} spellCheck={false}
             onChange={(e) => setFlow({ code: e.target.value })} onKeyDown={(e) => e.stopPropagation()}
             className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
-          {flow.error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{flow.error}</p>}
+          {flow.error && <p role="alert" className="text-[var(--color-danger-ink,#e5484d)]">{flow.error}</p>}
           <button type="button" onClick={() => void addFlowchart(flow.code)}
-            className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Add to the board</button>
+            className="self-end rounded bg-[var(--color-accent-fill)] px-2.5 py-1 text-[var(--color-on-accent)]">Add to the board</button>
         </div>
       )}
       {padOn && layerRef.current && createPortal(
@@ -4311,12 +4311,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
             ...(selN === 1 && ["text", "note", "math", "shape", "frame"].includes(chosen()[0]?.t) ? [["Edit the text", Pencil, () => startEdit(sel.current[0])] as [string, typeof Copy, () => void]] : []),
           ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
             <button key={label} type="button" aria-label={label} title={label} onClick={run}
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--color-panel-hover)] ${label === "Delete" ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-text)]"}`}><Icon size={18} /></button>
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--color-panel-hover)] ${label === "Delete" ? "text-[var(--color-danger-ink,#e5484d)]" : "text-[var(--color-text)]"}`}><Icon size={18} /></button>
           ))}
         </div>
       , layerRef.current)}
       {offline && joined && !joined.ended && (
-        <p role="status" data-board-offline className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-danger,#e5484d)]">
+        <p role="status" data-board-offline className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-danger-ink,#e5484d)]">
           Offline: your changes will be sent when {(() => { try { return new URL(joined.host).hostname; } catch { return "the host"; } })()} is back.</p>
       )}
       {note && (
@@ -4436,7 +4436,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div aria-hidden className="mz-ink-pop pointer-events-none absolute inset-0 grid place-items-center text-center">
           <div className={`flex ${coarse ? "max-w-[17rem] px-2" : "max-w-[9.5rem] px-1"} flex-col items-center gap-1 text-balance`}>
             <p className="text-sm font-medium text-[var(--color-text-muted)]">{coarse ? "Write or draw anywhere" : "Draw anywhere"}</p>
-            <p className="text-xs text-[color-mix(in_srgb,var(--color-text-muted)_75%,transparent)]">{coarse ? "Hold a finger or the pen still for the ring of tools" : "Hold the pen still for the ring of tools; right-click for everything"}</p>
+            <p className="text-xs text-[var(--color-text-muted)]">{coarse ? "Hold a finger or the pen still for the ring of tools" : "Hold the pen still for the ring of tools; right-click for everything"}</p>
           </div>
         </div>
       )}
@@ -4594,7 +4594,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
           }}
           className="min-w-0 flex-1 resize-none rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono leading-5 outline-none focus:border-[var(--color-accent)]" />
         <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
-          {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>
+          {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger-ink,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>
             {l.err ? "error" : l.out ? <button type="button" title="Use this answer" onClick={() => key(/^[A-Za-z_]\w* = /.test(l.out) ? l.out.split(" = ")[1]!.split(", ")[0]! : l.out)} className="rounded px-0.5 hover:bg-[var(--color-panel-hover)]">{l.out}</button> : "\u00a0"}</li>)}
         </ol>
       </div>
@@ -4606,7 +4606,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
       <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code>, <code>[1, 2; 3, 4]</code> and <code>int(x^2, x, 0, 3)</code>. Tap an answer to use it; on a new line, Up and Down bring back the lines above. Ctrl+Shift+K opens and closes this.</p>
       <div role="tablist" aria-label="Keypad" className="flex gap-1">
         {[...Object.keys(CALC_KEYS), "Hide"].map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t || (t === "Hide" && !tab)} onClick={() => setTab(t === "Hide" ? null : t)}
-          className={`rounded px-2 py-0.5 ${tab === t ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{t}</button>)}
+          className={`rounded px-2 py-0.5 ${tab === t ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{t}</button>)}
       </div>
       {tab && (
         <div aria-label={`${tab} keys`} className="grid grid-cols-6 gap-1" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
@@ -4614,7 +4614,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
           {[["⌫", "Delete"], ["←", "Caret left"], ["→", "Caret right"], ["↵", "New line"]].map(([k, name]) => <button key={k} type="button" aria-label={name} title={name} onClick={() => key(k === "↵" ? "\n" : k!)} className={keyCls}>{k}</button>)}
         </div>
       )}
-      <button type="button" disabled={!placed} onClick={() => onPlace(placed)} className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50">Put on the board</button>
+      <button type="button" disabled={!placed} onClick={() => onPlace(placed)} className="self-end rounded bg-[var(--color-accent-fill)] px-2.5 py-1 text-[var(--color-on-accent)] disabled:opacity-50">Put on the board</button>
     </div>
   );
 }
@@ -4654,7 +4654,7 @@ function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; 
       }}>
       <div role="radiogroup" aria-label="Dimensions" className="flex gap-1">
         {([[2, "2D", "y = f(x), a curve"], [3, "3D", "z = f(x, y), a surface"]] as const).map(([d, l, t]) => <button key={d} type="button" role="radio" aria-checked={(d === 3) === three} title={t} onClick={() => setDim(d)}
-          className={`rounded px-2 py-0.5 ${(d === 3) === three ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{l}</button>)}
+          className={`rounded px-2 py-0.5 ${(d === 3) === three ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{l}</button>)}
       </div>
       <label className="flex flex-col gap-0.5">{three ? "z = (one function of x and y a line)" : "y = (one a line; arcs: arc(x, y, r, from°, to°))"}
         <textarea name="fns" aria-label="Functions" defaultValue={g.fns.join("\n")} rows={Math.min(5, g.fns.length + 1)} spellCheck={false} onKeyDown={(e) => e.stopPropagation()}
@@ -4669,8 +4669,8 @@ function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; 
       <label className="flex items-center gap-1.5"><input name="deg" type="checkbox" defaultChecked={!!g.deg} /> sin, cos and tan take degrees</label>
       <div className="flex items-center justify-end gap-1.5">
         {!three && <button type="button" aria-pressed={arcStep > 0} title="Tap three points on the graph: where the arc starts, one it passes through, where it ends. Or type arc(centre x, centre y, radius, from°, to°)" onClick={onArc}
-          className={`rounded px-2.5 py-1 ${arcStep > 0 ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "bg-[var(--color-bg)] hover:bg-[var(--color-panel-hover)]"}`}>{arcStep > 0 ? `Arc: tap point ${arcStep} of 3` : "Draw an arc"}</button>}
-        <button type="submit" className="rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Plot</button>
+          className={`rounded px-2.5 py-1 ${arcStep > 0 ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "bg-[var(--color-bg)] hover:bg-[var(--color-panel-hover)]"}`}>{arcStep > 0 ? `Arc: tap point ${arcStep} of 3` : "Draw an arc"}</button>}
+        <button type="submit" className="rounded bg-[var(--color-accent-fill)] px-2.5 py-1 text-[var(--color-on-accent)]">Plot</button>
       </div>
     </form>
   );

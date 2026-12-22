@@ -69,7 +69,7 @@ export function TerminalVisual({
             className={`${sandbox ? "" : "ml-auto "} rounded px-1.5 py-0.5 text-2xs font-medium tabular-nums ${
               exit === 0
                 ? "bg-emerald-500/10 text-emerald-400"
-                : "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
+                : "bg-[var(--color-danger)]/10 text-[var(--color-danger-ink)]"
             }`}
           >
             exit {exit}
@@ -84,7 +84,7 @@ export function TerminalVisual({
           </div>
         )}
         <Stream text={out} />
-        <Stream text={stderr} tone="text-[var(--color-danger)]" />
+        <Stream text={stderr} tone="text-[var(--color-danger-ink)]" />
         {!out && !stderr && (
           <div className="text-[var(--color-text-muted)]">(no output)</div>
         )}

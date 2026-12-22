@@ -349,7 +349,7 @@ export function NumberField({
         }`}
       />
       {invalid && (
-        <p className="mt-1 text-2xs text-[var(--color-danger)]">
+        <p className="mt-1 text-2xs text-[var(--color-danger-ink)]">
           Enter a whole number {max !== undefined ? `between ${min} and ${max}` : `${min} or greater`}.
         </p>
       )}

@@ -989,7 +989,7 @@ function DetailView({
         </button>
         <div className="flex items-center gap-2">
           {!entry.curated && (
-            <button onClick={onDelete} disabled={busy} className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-medium text-[var(--color-text-muted)] transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50">
+            <button onClick={onDelete} disabled={busy} className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-medium text-[var(--color-text-muted)] transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               <Trash2 size={13} /> Remove
             </button>
           )}
@@ -1004,7 +1004,7 @@ function DetailView({
             </button>
           )}
           {installed ? (
-            <button onClick={onUninstall} disabled={busy} className="group flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 text-[12.5px] font-semibold text-green-500 transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50">
+            <button onClick={onUninstall} disabled={busy} className="group flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 text-[12.5px] font-semibold text-green-500 transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               <Check size={14} /> <span className="group-hover:hidden">Installed</span><span className="hidden group-hover:inline">Uninstall</span>
             </button>
           ) : (

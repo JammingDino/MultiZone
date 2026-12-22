@@ -83,7 +83,7 @@ export function SaveAsTemplate({ goalId, title, hasFolder }: { goalId: string; t
             </label>
             <p className="text-xs text-[var(--color-text-muted)]">Keeps the description, finish line, tests, cap, check-in time, workers, zones and the plan's step titles. Not the results, branches or chats. Write <code>{"{{name}}"}</code> in the text to leave a blank for next time.</p>
             {hasFolder && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep the folder</label>}
-            {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
+            {error && <p role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setOpen(false)} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
               <button type="submit" disabled={!name.trim()} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] disabled:opacity-50">Save</button>

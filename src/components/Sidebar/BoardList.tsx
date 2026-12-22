@@ -135,7 +135,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
                   className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-text)]"><Pencil size={12} /></button>
                 <button type="button" aria-label={`Delete ${b.title}`} title="Delete"
                   onClick={(e) => { e.stopPropagation(); void remove(b.id, b.title); }}
-                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-danger)]"><Trash2 size={12} /></button>
+                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-danger-ink)]"><Trash2 size={12} /></button>
               </span>
             )}
           </div>
@@ -146,7 +146,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
           Show {all.length - boards.length} more
         </button>
       )}
-      {error && <p role="alert" className="px-2 text-2xs text-[var(--color-danger)]">{error}</p>}
+      {error && <p role="alert" className="px-2 text-2xs text-[var(--color-danger-ink)]">{error}</p>}
       {dialog}
     </>
   );

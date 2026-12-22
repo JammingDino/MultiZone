@@ -194,7 +194,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
               <span
                 className={`font-mono ${
                   u.limitState === "over"
-                    ? "text-[var(--color-danger)]"
+                    ? "text-[var(--color-danger-ink)]"
                     : u.limitState === "near"
                       ? "text-amber-400"
                       : "text-[var(--color-text)]"
@@ -222,7 +222,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
             <span>{formatTokens(u.spendLimit)} limit</span>
           </div>
           {u.limitState === "over" && (
-            <p className="mt-1 text-2xs text-[var(--color-danger)]">
+            <p className="mt-1 text-2xs text-[var(--color-danger-ink)]">
               Reached. Nothing runs until the limit is raised.
             </p>
           )}

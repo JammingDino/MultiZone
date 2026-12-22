@@ -298,7 +298,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                           <span className="font-normal normal-case tracking-normal">
                             · {elapsed(t.endAt - t.startAt)}
                             {t.calls ? ` · ${t.calls} call${t.calls === 1 ? "" : "s"}` : ""}
-                            {t.problems ? <span className="text-[var(--color-danger)]"> · {t.problems} problem{t.problems === 1 ? "" : "s"}</span> : null}
+                            {t.problems ? <span className="text-[var(--color-danger-ink)]"> · {t.problems} problem{t.problems === 1 ? "" : "s"}</span> : null}
                           </span>
                         )}
                       </button>
@@ -419,7 +419,7 @@ function Stat({ label, value, danger }: { label: string; value: string | number;
   return (
     <span className="flex items-baseline gap-1">
       <span className="text-[var(--color-text-muted)]">{label}</span>
-      <span className={`font-medium tabular-nums ${danger ? "text-[var(--color-danger)]" : "text-[var(--color-text)]"}`}>{value}</span>
+      <span className={`font-medium tabular-nums ${danger ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text)]"}`}>{value}</span>
     </span>
   );
 }
@@ -640,7 +640,7 @@ function kindLabel(kind: string): string {
 function KindIcon({ kind }: { kind: string }) {
   const cls = "mt-0.5 h-3 w-3 shrink-0";
   if (kind === "tool_error" || kind === "error" || kind === "tool_failed" || kind === "turn_error" || kind === "tool_invalid")
-    return <AlertTriangle className={`${cls} text-[var(--color-danger)]`} />;
+    return <AlertTriangle className={`${cls} text-[var(--color-danger-ink)]`} />;
   if (kind === "denial" || kind === "cancelled" || kind === "runaway" || kind === "nudge" || kind === "tool_repair")
     return <Ban className={`${cls} text-amber-400`} />;
   if (kind === "file_change" || kind === "files_changed") return <FileText className={`${cls} text-[var(--color-accent)]`} />;
@@ -648,7 +648,7 @@ function KindIcon({ kind }: { kind: string }) {
     return <BookOpen className={`${cls} text-[var(--color-text-muted)]`} />;
   if (kind === "checks_passed") return <CheckCircle2 className={`${cls} text-green-500`} />;
   if (kind === "checks_failed")
-    return <AlertTriangle className={`${cls} text-[var(--color-danger)]`} />;
+    return <AlertTriangle className={`${cls} text-[var(--color-danger-ink)]`} />;
   if (kind.startsWith("plan")) return <ClipboardList className={`${cls} text-[var(--color-accent)]`} />;
   if (kind === "zone_switch" || kind === "zone_fallback") return <Users className={`${cls} text-[var(--color-text-muted)]`} />;
   if (kind === "turn_start" || kind === "turn_end")

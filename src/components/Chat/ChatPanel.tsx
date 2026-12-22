@@ -1071,7 +1071,7 @@ function ToolApprovalBanner({
             </button>
             <button
               onClick={onDeny}
-              className="rounded-lg border border-[var(--color-border)] px-5 py-2 text-[13px] coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+              className="rounded-lg border border-[var(--color-border)] px-5 py-2 text-[13px] coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
             >
               Deny
             </button>
@@ -1124,7 +1124,7 @@ function ToolApprovalBanner({
                     ? `Refuse every edit inside "${chosenPrefix}", from now on`
                     : `Refuse anything starting with "${chosenPrefix}", from now on`
                 }
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
               >
                 Never allow
               </button>
@@ -1144,7 +1144,7 @@ function ToolApprovalBanner({
               <button
                 onClick={() => addServerRule("deny")}
                 title={`Refuse every one of ${mcpServer.name}'s tools, from now on`}
-                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                className="rounded-lg border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-11 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
               >
                 Never allow
               </button>

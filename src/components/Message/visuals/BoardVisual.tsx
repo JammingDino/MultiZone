@@ -16,7 +16,7 @@ import { Shaped } from "./Shaped";
 
 const KIND_TONE: Record<string, string> = {
   decision: "text-violet-400",
-  blocked: "text-[var(--color-danger)]",
+  blocked: "text-[var(--color-danger-ink)]",
   done: "text-emerald-400",
   conflict: "text-amber-400",
   rebased: "text-[var(--color-text-muted)]",

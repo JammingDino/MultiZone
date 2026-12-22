@@ -325,7 +325,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
       {done && (
         <div className="mb-5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-4">
           <div className="flex items-center gap-3">
-            <Trophy size={22} className={pct >= 80 ? "text-green-500" : pct >= 50 ? "text-amber-500" : "text-[var(--color-danger)]"} />
+            <Trophy size={22} className={pct >= 80 ? "text-green-500" : pct >= 50 ? "text-amber-500" : "text-[var(--color-danger-ink)]"} />
             <div>
               <div className="text-2xl font-semibold tabular-nums text-[var(--color-text)]">{pct}%</div>
               <div className="text-xs text-[var(--color-text-muted)]">
@@ -781,7 +781,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
               <SheetBody source={draft} fontSize="12.5px" height="60vh" />
             </div>
           </div>
-          {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
+          {error && <p className="text-xs text-[var(--color-danger-ink)]">{error}</p>}
         </div>
       ) : (
         // Up to `cols` columns, none narrower than 260px: a sheet in a narrow

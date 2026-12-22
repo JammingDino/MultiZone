@@ -90,7 +90,7 @@ export function ActivityRail({
   const icon = active ? (
     <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />
   ) : allFailed ? (
-    <AlertCircle size={14} className="text-[var(--color-danger)]" />
+    <AlertCircle size={14} className="text-[var(--color-danger-ink)]" />
   ) : issues > 0 ? (
     <AlertTriangle size={14} className="text-amber-400" />
   ) : (
@@ -112,7 +112,7 @@ export function ActivityRail({
         </span>
         {issues > 0 && (
           <span
-            className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs tabular-nums ${allFailed ? "bg-[var(--color-danger)]/15 text-[var(--color-danger)]" : "bg-amber-400/15 text-amber-400"}`}
+            className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs tabular-nums ${allFailed ? "bg-[var(--color-danger)]/15 text-[var(--color-danger-ink)]" : "bg-amber-400/15 text-amber-400"}`}
           >
             {issueText}
           </span>
