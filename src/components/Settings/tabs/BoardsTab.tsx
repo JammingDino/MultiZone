@@ -26,10 +26,10 @@ export function BoardsTab() {
           options={[["auto", "Draws, then pans after a pen", "A finger draws until a pen is used here."], ["pan", "One finger pans", "A pen still draws."], ["draw", "One finger draws"]]}
         />
       </section>
-      <section data-search="handle|small button|notebook|phone|control size">
+      <section data-search="handle|small button|notebook|phone|control size|clear the board">
         <h3 className="mb-1 text-sm font-medium">Panels</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">What shows around a board. Ctrl+\ (Cmd+\ on a Mac) hides or shows all of them.</p>
-        <ToggleRow label="Clear the board of panels" description="Only the board, and one button to bring them back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
+        <ToggleRow label="Hide all panels" description="Only the board, and one button to bring them back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
         <ToggleRow label="Tools" description="Along the bottom." checked={s.boardToolsShown} onChange={(boardToolsShown) => set({ boardToolsShown })} />
         <ToggleRow label="Colour and style" description="On the right, when there is something to style. On a phone, the colour button beside the tools." checked={s.boardStyleShown} onChange={(boardStyleShown) => set({ boardStyleShown })} />
         <ToggleRow label="Style details" description="Opacity, pressure, fill, arrange and the rest, beside the colours." checked={s.boardStyleMore} onChange={(boardStyleMore) => set({ boardStyleMore })} />

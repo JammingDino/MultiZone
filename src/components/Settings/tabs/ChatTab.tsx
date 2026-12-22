@@ -55,7 +55,7 @@ export function ChatTab() {
         </SettingSelect>
         {zones.length === 0 && (
           <p className="mt-2 text-xs text-[var(--color-text-muted)]">
-            No zones yet . Make one in Zones, above.
+            No zones yet. Make one in Zones, above.
           </p>
         )}
       </section>

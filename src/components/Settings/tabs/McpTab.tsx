@@ -1029,10 +1029,10 @@ export function McpServerEditor({
     if (transport === "stdio" && !command.trim()) return "A server on this computer needs a command.";
     if (transport === "sse" && !url.trim()) return "A server on the web needs an address.";
     if (env.trim()) {
-      try { JSON.parse(env); } catch { return "Environment variables must be JSON, like ( {\"API_KEY\":\"…\"})."; }
+      try { JSON.parse(env); } catch { return "Environment variables must be JSON, like {\"API_KEY\":\"…\"}."; }
     }
     if (headers.trim()) {
-      try { JSON.parse(headers); } catch { return "Headers must be JSON, like ( {\"Authorization\":\"Bearer …\"})."; }
+      try { JSON.parse(headers); } catch { return "Headers must be JSON, like {\"Authorization\":\"Bearer …\"}."; }
     }
     return null;
   }

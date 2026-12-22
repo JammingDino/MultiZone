@@ -356,7 +356,7 @@ function FileRow({
                 ) : (
                   <Undo2 size={12} />
                 )}
-                {forced ? "Yes, undo" : "Revert"}
+                {forced ? "Yes, undo" : "Undo"}
               </button>
             )
           )}

@@ -146,7 +146,7 @@ export function SkillsTab() {
                     {s.authoredByZoneId && (
                       <span
                         className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-accent)]"
-                        title={`Written by the ${zoneName(s.authoredByZoneId)} zone on ${new Date(s.createdAt).toLocaleDateString()} . Read it before you turn it on`}
+                        title={`Written by the ${zoneName(s.authoredByZoneId)} zone on ${new Date(s.createdAt).toLocaleDateString()}. Read it before you turn it on`}
                       >
                         written by {zoneName(s.authoredByZoneId)}
                       </span>
