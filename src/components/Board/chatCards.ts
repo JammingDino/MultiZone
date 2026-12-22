@@ -18,7 +18,7 @@
 // what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
-import { useApp, type StreamingState, type ThemePrefs } from "@/store/app";
+import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
@@ -466,9 +466,24 @@ export class ChatCards {
 
   private has(chat: string) { for (const c of this.cards.values()) if (c.it.chat === chat) return true; return false; }
 
+  /** How much bigger than on a laptop everything here is drawn (T179): the whole layer is laid out as on one, and shown this
+   * many times the size. So a view or a point on the screen is divided by it on the way in. A transform, not `zoom`, so what
+   * the page says of where things are is the same in every browser. */
+  private ui = 1;
+  private scale() {
+    const k = cardScale();
+    if (k === this.ui) return;
+    this.ui = k;
+    this.host.classList.toggle("mz-own-scale", k > 1);
+    this.host.style.cssText = k > 1 ? `width:${100 / k}%;height:${100 / k}%;transform:scale(${k});transform-origin:0 0` : "";
+  }
+  private own(v: View): View { const k = this.ui; return { x: v.x / k, y: v.y / k, z: v.z / k }; }
+
   /** Called with every board frame: the page's items and the view. Cheap when nothing of the cards changed. */
-  sync(items: BoardItem[], v: View, W: number, H: number, where?: (it: BoardItem) => BoardItem) {
+  sync(items: BoardItem[], view: View, cw: number, ch: number, where?: (it: BoardItem) => BoardItem) {
     if (this.asleep) return;
+    this.scale();
+    const v = this.own(view), W = cw / this.ui, H = ch / this.ui;
     if (W !== this.W || H !== this.H) { this.W = W; this.H = H; this.moved = performance.now(); this.kick(); }
     if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
     if (items !== this.items) this.setItems(items);
@@ -524,15 +539,15 @@ export class ChatCards {
     ((r?.on ? r.body.querySelector("button") ?? r.el.querySelector("button") : null) ?? c?.el.querySelector("button"))?.focus({ preventScroll: true });
   }
   /** Each review card's box as a board item (a frame's shape), those drawn at zoom `z`: what "fit everything" takes in too. */
-  reviewItems(z = Infinity): BoardItem[] { return [...this.revs.values()].filter((r) => reviewReads(r, z)).map((r) => ({ t: "frame", x: r.x, y: r.y, w: r.w, h: r.h })); }
+  reviewItems(z = Infinity): BoardItem[] { return [...this.revs.values()].filter((r) => reviewReads(r, z / this.ui)).map((r) => ({ t: "frame", x: r.x, y: r.y, w: r.w, h: r.h })); }
   /** Card `key` with its review cards beside it (board units), or the first of those: what "N need you" brings into view. */
   reach(key: string): Box | null {
     const c = this.cards.get(key);
     return c ? askReach(c.it, [...this.revs.values()].filter((r) => r.chat === c.it.chat), this.W, this.H) : null;
   }
   /** The waiting card drawn at screen point (x, y), where it is bigger than its place on the board. */
-  waitingAt(x: number, y: number): BoardChat | undefined {
-    const V = this.V;
+  waitingAt(px: number, py: number): BoardChat | undefined {
+    const V = this.V, x = px / this.ui, y = py / this.ui;
     return V ? [...this.cards.values()].find((c) => c.state === "needs" && c.S && c.lv !== -1 && Math.abs(V.x + (c.it.x + c.it.w / 2) * V.z - x) * 2 < (c.sw * V.z) / c.S.z && Math.abs(V.y + (c.it.y + c.it.h / 2) * V.z - y) * 2 < (c.sh * V.z) / c.S.z)?.it : undefined;
   }
 
@@ -681,7 +696,8 @@ export class ChatCards {
   private early = new Set<HTMLElement>();
   /** The view is on its way to `to`: what will be in sight there and isn't laid out yet is laid out now, for its size there, and
    * scales as a picture until the view gets there. What is laid out already stays the picture it was. */
-  ahead(to: View) {
+  ahead(view: View) {
+    const to = this.own(view);
     if (this.asleep || !this.L || same(this.V, to)) return;
     this.aim = { ...to }; this.moved = performance.now(); // on its way from now, though the view moves with the next frame
     const mid = (c: Card) => Math.hypot(to.x + (c.it.x + c.it.w / 2) * to.z - this.W / 2, to.y + (c.it.y + c.it.h / 2) * to.z - this.H / 2);

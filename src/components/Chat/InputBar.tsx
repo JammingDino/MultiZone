@@ -659,7 +659,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                 }
               >
                 {q.mode === "steer" ? <CornerDownRight size={11} /> : <Clock size={11} />}
-                <span className="max-w-[280px] truncate">{q.text}</span>
+                <span className="max-w-[17.5rem] truncate">{q.text}</span>
                 {q.held && (
                   <button onClick={() => sendHeld(q.id, q.text)} className="shrink-0 font-medium underline hover:text-[var(--color-text)]">
                     Send now

@@ -7,7 +7,7 @@ export function ScrollBox({ className = "", testid, children }: { className?: st
   const [below, setBelow] = useState(0);
   const measure = () => {
     const e = box.current;
-    if (e) setBelow(Math.max(0, Math.ceil((e.scrollHeight - e.scrollTop - e.clientHeight - 6) / 18)));
+    if (e) setBelow(Math.max(0, Math.ceil((e.scrollHeight - e.scrollTop - e.clientHeight - 6) / (1.125 * parseFloat(getComputedStyle(document.documentElement).fontSize)))));
   };
   useLayoutEffect(() => {
     measure();

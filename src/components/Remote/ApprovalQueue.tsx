@@ -219,7 +219,7 @@ function Asked({ item }: { item: PendingApproval }) {
   const { said, call, extra } = askedOf(item.tool, item.arguments);
   return (
     <>
-      {said && <div data-testid="approval-reason" className="mt-0.5 text-[13px] [overflow-wrap:anywhere]">{said}</div>}
+      {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}
       <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>
       {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
     </>

@@ -166,8 +166,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
   if (!sidebarOpen && !docked) {
     return (
-      <aside className={asideClass} style={{ width: 48 }}>
-        <div className="flex h-12 w-full shrink-0 items-center border-b border-[var(--color-border)] pl-[9px]">
+      <aside className={asideClass} style={{ width: "3rem" }}>
+        <div className="flex h-12 w-full shrink-0 items-center border-b border-[var(--color-border)] pl-[0.5625rem]">
           <button onClick={() => setSidebarOpen(true)} title="Expand sidebar" className={`rounded-md p-1.5 ${CHROME_QUIET}`}>
             <PanelLeftOpen size={16} />
           </button>
@@ -428,7 +428,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           onClose={() => setProjectMenu(null)}
           anchorRect={pointRect(projectMenu.x, projectMenu.y)}
           zIndex={40}
-          className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+          className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
         >
           <div>
             <button

@@ -76,7 +76,7 @@ export function TerminalVisual({
           </span>
         )}
       </div>
-      <div className="max-h-[320px] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed">
+      <div className="max-h-[20rem] overflow-auto px-2 py-1.5 font-mono text-2xs leading-relaxed">
         {command && (
           <div className="flex gap-1.5">
             <span className="select-none text-[var(--color-accent)]">$</span>

@@ -270,7 +270,7 @@ export function Onboarding() {
           taller than the window then starts at the top instead of overflowing
           above it, where its header could not be scrolled back into view. */}
       <div className="absolute inset-0 flex overflow-y-auto p-4">
-      <div className="m-auto w-[460px] max-w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-6 shadow-2xl">
+      <div className="m-auto w-[28.75rem] max-w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-6 shadow-2xl">
         <div className="mb-5 flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-accent)]">
             <Layers size={18} color="white" />
@@ -485,7 +485,7 @@ export function Onboarding() {
         {showPrivacy && <PrivacyStatementModal onClose={() => setShowPrivacy(false)} />}
       </div>
       </div>
-      <style>{`.ob-input { width: 100%; border: 1px solid var(--color-border); border-radius: 6px; padding: 7px 10px; background: var(--color-bg); font-size: 13px; } @media (pointer: coarse) { .ob-input { min-height: 40px; } } .ob-input:focus { border-color: var(--color-accent); outline: none; }`}</style>
+      <style>{`.ob-input { width: 100%; border: 1px solid var(--color-border); border-radius: 0.375rem; padding: 0.4375rem 0.625rem; background: var(--color-bg); font-size: 0.8125rem; } @media (pointer: coarse) { .ob-input { min-height: 2.5rem; } } .ob-input:focus { border-color: var(--color-accent); outline: none; }`}</style>
     </div>
   );
 }

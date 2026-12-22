@@ -39,7 +39,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
         {name === "gmail_create_draft" && (
           <p className="mb-1 text-xs" data-testid="draft-subject"><span className="text-[var(--color-text-muted)]">Subject: </span>{str("subject")}{str("replyTo") && <span className="text-[var(--color-text-muted)]"> · a reply in the same thread</span>}</p>
         )}
-        <pre data-testid="outward-text" className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[12px] leading-relaxed text-[var(--color-text)]">{text}</pre>
+        <pre data-testid="outward-text" className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[0.75rem] leading-relaxed text-[var(--color-text)]">{text}</pre>
         {name === "gmail_create_draft" ? more("to", "subject", "body", "replyTo") : more("repo", "issue", name === "github_comment" ? "body" : "label")}
       </Frame>
     );
@@ -53,7 +53,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
       if (!key) break;
       return (
         <Frame icon={Terminal} title={label(name)}>
-          <WholeText text={str(key)} className="text-[12px] text-[var(--color-text)]" />
+          <WholeText text={str(key)} className="text-[0.75rem] text-[var(--color-text)]" />
           {more(key)}
         </Frame>
       );

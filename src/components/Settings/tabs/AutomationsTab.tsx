@@ -244,7 +244,7 @@ export function AutomationsTab() {
             </SettingSelect>
           </Field>
           {(!!draft.prompt || !draft.steps?.length) && <Field label="Prompt">
-            <textarea className={`${INPUT} min-h-[90px]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+            <textarea className={`${INPUT} min-h-[5.625rem]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
           </Field>}
           <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {kind.fields} {"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
 
@@ -412,14 +412,14 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
             <button className={`${ICON} ml-auto`} title="Remove this step" onClick={() => onChange(steps.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
           </div>
           {s.type === "split" ? null : s.type === "approval" ? (
-            <textarea className={`${INPUT} min-h-[50px]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
+            <textarea className={`${INPUT} min-h-[3.125rem]`} value={s.message ?? ""} onChange={(e) => patch(i, { message: e.target.value })} placeholder="What to show you" />
           ) : (
             <>
               <SettingSelect value={s.zoneId ?? ""} onChange={(v) => patch(i, { zoneId: v || null })}>
                 <option value="">— the same zone —</option>
                 {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
               </SettingSelect>
-              <textarea className={`${INPUT} mt-1 min-h-[50px]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
+              <textarea className={`${INPUT} mt-1 min-h-[3.125rem]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
               {s.ask != null && <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Asks you first: "{s.ask}"</p>}
               <label className="mt-1 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
                 Retries for this step (empty: the automation's)
@@ -498,7 +498,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
           <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} />
         </label>
       </div>
-      <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
+      <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[3.75rem] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
         onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
       </>}
       <label className="flex items-start gap-2 text-xs">
@@ -550,7 +550,7 @@ function ShowOnBoard({ id }: { id: string }) {
   return (
     <>
       <button ref={btn} title="Show on a board" aria-label="Show on a board" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={ICON}><LayoutDashboard size={14} /></button>
-      <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className="min-w-[220px] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
+      <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className="min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
         <div role="menu" aria-label="Show on a board">
           <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its steps as nodes, lit while it runs</p>
           {boards.filter((b) => !b.joined).slice(0, 10).map((b) => (

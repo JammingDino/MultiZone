@@ -5,7 +5,7 @@ const GROUPS: ShortcutGroup[] = [globalShortcutsGroup(), ...CONTEXTUAL_GROUPS];
 
 export function ShortcutsHelpModal({ onClose }: { onClose: () => void }) {
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Keyboard shortcuts</ModalTitle>} size="dialog" className="h-[560px] w-[480px]">
+    <Modal onClose={onClose} header={<ModalTitle>Keyboard shortcuts</ModalTitle>} size="dialog" className="h-[35rem] w-[30rem]">
       {/* A Tab stop of its own: nothing in it takes focus, so the arrows could not scroll it. */}
       <div tabIndex={0} role="region" aria-label="Shortcuts" className="flex-1 overflow-y-auto px-5 py-4">
         <div className="flex flex-col gap-6">

@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
-import { useApp } from "@/store/app";
+import { cardScale, useApp } from "@/store/app";
 import { inkOn } from "@/lib/color";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
@@ -133,6 +133,13 @@ const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any 
 const SAVE_MS = 40; // a change is saved this soon, however fast the next follows; a board slow to save waits 20 times as long as its saves take
 const SAVE_MAX = 500; // and never longer, nor put off longer while the pen is down: what a kill of the app can take is this and the save under way
 const HOP_TOP = 120, HOP_BOTTOM = 200; // a phone: what the bars cover at the top and bottom of the board, so a place fits in between
+/** The zoom a board opens at: as big as the rest of the app, so 150% on a 4K screen, where 100% is a small note a long way off. */
+const openZoom = () => cardScale();
+/** Where the view goes so card `b` can be used: "big enough to read" is as much bigger as the cards' words are. */
+const readAt = (b: { x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement, v: View): View | null => {
+  const k = openZoom(), to = readingView(b, cv.clientWidth / k, cv.clientHeight / k, { x: v.x / k, y: v.y / k, z: v.z / k });
+  return to && { x: to.x * k, y: to.y * k, z: to.z * k };
+};
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
@@ -339,7 +346,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** On a pane too narrow for it, the style panel covers the board: there it opens only when asked for. */
   const [styleHere, setStyleHere] = useState(false);
   /** How big the controls are, and the same for the drawing code. */
-  const [wide, setWide] = useState(1), uiK = shown.size || wide;
+  const uiK = useApp((st) => st.appSettings.boardControlSize || Math.max(1, st.uiPx / 16)); // as big as the rest of the app, unless a size is set
   const layerRef = useRef<HTMLDivElement>(null), refit = useRef(() => {});
   /** The rail's flyout that is open, and the tool each rail group last had. */
   const [fly, setFly] = useState<{ g: string; x: number; y: number } | null>(null);
@@ -494,7 +501,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     viewSaved.current = window.setTimeout(() => { // keep each page's view for the next visit
       if (presenting.current || replay.current !== null || !viewRestored.current) return; // not before the kept ones are read
       views.current[cur.current] = view.current;
-      try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, views.current[i]]] : []))))); } catch { /* private window */ }
+      try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, { ...views.current[i], ui: openZoom() }]] : []))))); } catch { /* private window */ }
     }, 600);
     const carry = strokes.carry;
     let shown = carry?.from ?? strokes.current;
@@ -1061,8 +1068,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
           viewRestored.current = true;
           hadView = false;
           try {
-            const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
-            pagesRef.current.forEach((pg, i) => { if (ok(kept[pg.id])) views.current[i] = kept[pg.id]; });
+            const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View & { ui?: number }>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
+            pagesRef.current.forEach((pg, i) => { const v = kept[pg.id]; if (!ok(v)) return; const k = v.ui! > 0 ? openZoom() / v.ui! : 1; views.current[i] = { x: v.x * k, y: v.y * k, z: v.z * k }; }); // left on a screen where the app is another size: the same part of the page, in proportion
             if (used) hadView = true;
             else if (views.current[cur.current]) { view.current = views.current[cur.current]; hadView = true; }
           } catch { /* nothing kept, or private window */ }
@@ -1077,6 +1084,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           live.current!.save();
         }
         setState("ready");
+        if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
         if (hadView === false && window.matchMedia("(max-width: 640px)").matches) { // a phone opening a board it has not seen: at the first thing, at reading size, not the whole board at a few percent
           const ps = placesOf(strokes.current), first = ps.find((p) => p.kind !== "goal") ?? ps[0], cv = canvasRef.current;
           if (first && cv) { view.current = first.kind === "goal" ? fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 1) : placeView(first, cv.clientWidth, cv.clientHeight, HOP_TOP, HOP_BOTTOM); setHop(ps.indexOf(first)); }
@@ -1211,7 +1219,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const nf = framesOf(strokes.current).length;
     frameAt.current = fit && nf ? (back ? nf - 1 : 0) : -1;
     setFrameN(frameAt.current); // stepping onto a page with frames starts at its first (or, going back, its last)
-    view.current = fit ? presentFit(strokes.current, frameAt.current, cv) : views.current[i] ?? fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 40, 1);
+    view.current = fit ? presentFit(strokes.current, frameAt.current, cv) : views.current[i] ?? fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 40, openZoom());
     sel.current = [];
     setSelN(0);
     undo.current = [];
@@ -1319,7 +1327,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setPresent(false);
     const kept = views.current[cur.current];
     if (kept) view.current = kept;
-    else window.setTimeout(() => { const cv = canvasRef.current; if (cv && !presenting.current) { view.current = fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 1); redraw(); } }, 60); // a page first seen while presenting: fitted once the board is its own size again
+    else window.setTimeout(() => { const cv = canvasRef.current; if (cv && !presenting.current) { view.current = fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, openZoom()); redraw(); } }, 60); // a page first seen while presenting: fitted once the board is its own size again
     redraw();
   };
   /** Next or previous: the next frame on this page if it has frames, else the next page. */
@@ -1388,7 +1396,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
       for (const c of [cv, inkCv.current]) if (c) { c.style.width = `${w / dpr}px`; c.style.height = `${h / dpr}px`; } // a canvas pixel is a screen pixel, at 125% and 150% too
       if (inkCv.current) (inkLine.current ??= new LiveInk(inkCv.current)).size(w, h);
       theme.current = null;
-      setWide(dpr < 1.4 && window.innerWidth >= 3000 && wrap.clientWidth >= 1200 && wrap.clientHeight >= 1100 ? 1.25 : 1); // a 4K screen at 100%: small pixels and a long way to the edges
       draw();
     };
     wake.current = () => { asleep.current = false; fit(); };
@@ -1501,7 +1508,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       wheel: (e) => canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true })),
       redraw: () => redraw(),
       reviews: setReviewCards,
-      look: (b) => { const cv = canvasRef.current, to = cv && readingView(b, cv.clientWidth, cv.clientHeight, view.current); if (to) go(to, 110); },
+      look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
       flows: setFlowHosts,
       openTab: (tab, chat) => openWindowTab(tab, chat),
@@ -1584,7 +1591,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
       if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
     }
-    const to = readingView(it, cv.clientWidth, cv.clientHeight, view.current);
+    const to = readAt(it, cv, view.current);
     if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
     if (c.enter(key) && sel.current.length) { sel.current = []; setSelN(0); redraw(); } // the chat is open, not picked: no handles or style panel over it
   };
@@ -1645,7 +1652,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     },
     look: (b, read) => {
       const cv = canvasRef.current; if (!cv) return;
-      const v = view.end, W = cv.clientWidth, H = cv.clientHeight, top = over * uiK + 12, foot = H - under * uiK - 12, k = read && v.z < 0.8 ? Math.min(1, (W - 40) / b.w) : v.z;
+      const v = view.end, W = cv.clientWidth, H = cv.clientHeight, top = over * uiK + 12, foot = H - under * uiK - 12, oz = openZoom(), k = read && v.z < 0.8 * oz ? Math.min(oz, (W - 40) / b.w) : v.z;
       const to = k === v.z ? { ...v } : zoomAt(v, v.x + (b.x + b.w / 2) * v.z, v.y + b.y * v.z, k / v.z), x0 = to.x + b.x * to.z, y0 = to.y + b.y * to.z, w = b.w * to.z, h = b.h * to.z;
       to.x += x0 < 20 ? 20 - x0 : x0 + w > W - 20 ? Math.max(20 - x0, W - 20 - x0 - w) : 0;
       to.y += y0 < top ? top - y0 : y0 + h > foot ? Math.max(top - y0, foot - y0 - h) : 0;
@@ -1702,7 +1709,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** Brings something just added into sight, big enough to read (gridCards.ts landingView); `chosen`: where it is was picked by hand. */
   const seeNew = (b: { x: number; y: number; w: number; h: number }, chosen = false) => {
-    const cv = canvasRef.current, to = cv && landingView(b, cv.clientWidth, cv.clientHeight, view.end, over * uiK, addOpen && addMode === "sheet" ? cv.clientHeight * SHEET : under * uiK, chosen);
+    const cv = canvasRef.current, to = cv && landingView(b, cv.clientWidth, cv.clientHeight, view.end, over * uiK, addOpen && addMode === "sheet" ? cv.clientHeight * SHEET : under * uiK, chosen, openZoom());
     if (!to) return;
     if (strokes.current.length <= 1) view.current = to; // alone on the board: nothing to keep your bearings by
     go(to, 110);
@@ -1812,7 +1819,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!cv || !needs.length) return;
     const v = view.current, mid = toBoard(v, cv.clientWidth / 2, cv.clientHeight / 2), order = needsOrder(needs, mid), n = order[needAt.current++ % order.length]!;
     const b = cards.current?.reach(n.key) ?? n; // the card and its review cards beside it, or just the review card where both leave it too small
-    go(fitView([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(1, v.z)));
+    go(fitView([{ t: "chat", chat: n.chat, x: b.x, y: b.y, w: b.w, h: b.h }], cv.clientWidth, cv.clientHeight, 48, Math.max(openZoom(), v.z)));
     window.setTimeout(() => cards.current?.focus(n.key), 450);
   };
 
@@ -3654,6 +3661,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
   findRef.current = find;
   cropRef.current = cropOn && selN === 1 && chosen()[0]?.t === "image";
   useEffect(() => refit.current(), [uiK]);
+  // The app grew or shrank with a board open (its window went to another screen): what is on the board does too, as when it is opened there.
+  const cardK = useApp((st) => Math.max(1, st.uiPx / 16)), hadK = useRef(cardK);
+  useLayoutEffect(() => {
+    const k = cardK / hadK.current, by = (v: View): View => ({ x: v.x * k, y: v.y * k, z: v.z * k });
+    hadK.current = cardK;
+    if (k === 1) return;
+    views.current = views.current.map((v) => v && by(v));
+    if (!presenting.current) view.current = by(view.current);
+    redraw();
+  }, [cardK, redraw]);
   const darkUi = useApp((st) => st.theme.mode) === "dark";
   const palette = tool === "highlighter" ? HIGHLIGHTER_COLOURS : darkUi ? COLOURS_DARK : COLOURS;
   const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
@@ -3773,7 +3790,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
-      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(30rem, calc(100% - ${under + over * uiK + 8}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
+      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(480px, calc(100% - ${under + over * uiK + 8}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
   );
   /** Which ends of the scrolling tool strip have more past them. */
   const ends = (el: HTMLElement) => { el.toggleAttribute("data-l", el.scrollLeft > 1); el.toggleAttribute("data-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
@@ -3915,7 +3932,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <ReviewBody kind={r.kind} chat={r.chat} card={r.card} settled={() => { if (r.chat) restage(r.chat); }} />
         </div>, r.body, r.key))}
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
-      <div ref={layerRef} data-board-controls className="pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
+      <div ref={layerRef} data-board-controls className="mz-own-scale pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
       {needs.length > 0 && !present && !narrow && ( // chats on the board waiting for you: each in turn, nearest first
         <button type="button" onClick={nextNeeding} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
           <span aria-hidden className="mz-gc-needs-dot" />{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}
@@ -3959,7 +3976,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div role="menu" aria-label="More tools" onPointerDown={(e) => e.stopPropagation()}
           ref={(el) => { if (el) el.style.left = `${Math.max(8, Math.min(el.offsetParent!.clientWidth - el.offsetWidth - 8, fly.x - el.offsetWidth / 2))}px`; }}
           style={{ bottom: fly.y, "--pop-from": "50% 100%" } as React.CSSProperties}
-          className="mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex max-w-[min(30rem,calc(100%-1rem))] flex-wrap justify-center gap-1 rounded-[1.6rem] bg-[var(--color-panel)] p-1.5">
+          className="mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex max-w-[min(480px,calc(100%-16px))] flex-wrap justify-center gap-1 rounded-[25.6px] bg-[var(--color-panel)] p-1.5">
           {GROUPS[fly.g]!.map(([t, label, Icon]) => (
             <button key={t} type="button" role="menuitemradio" aria-checked={tool === t} aria-label={label} title={label} onClick={() => pickTool(t, fly.g)} className={railCls(tool === t)}><Icon size={20} strokeWidth={1.75} /></button>
           ))}
@@ -4161,7 +4178,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
         )}
         {/* The colours and sizes, always in reach, in a slim column at the edge */}
-        <div role="group" aria-label="Colour and size" className="mz-ink pointer-events-auto flex max-h-full min-h-0 w-[3.25rem] shrink-0 flex-col items-center rounded-[1.625rem] bg-[var(--color-panel)] py-2 coarse:w-14">
+        <div role="group" aria-label="Colour and size" className="mz-ink pointer-events-auto flex max-h-full min-h-0 w-[52px] shrink-0 flex-col items-center rounded-[26px] bg-[var(--color-panel)] py-2 coarse:w-14">
           <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]">
           {inkCtx && (<>
             {palette.map((c) => inkDot(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
@@ -4202,7 +4219,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className={`grid items-end ${compact ? "grid-cols-1 gap-1.5" : "grid-cols-[auto_minmax(0,1fr)] gap-3"}`}>
         <div role="toolbar" aria-label="Zoom" className="mz-board-bar mz-ink-bare pointer-events-auto flex w-max max-w-full items-center gap-0.5 text-xs">
           <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => zoomMid(0.8)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus /></button>
-          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[3rem] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
+          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[48px] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
           <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => zoomMid(1.25)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus /></button>
           {(coarse || navigator.maxTouchPoints > 0) && (
             <button type="button" aria-label={`One finger ${fingerPans() ? "pans" : "draws"}`} aria-pressed={fingerPans()} title={fingerPans() ? "One finger moves the board; a pen draws. Press for a finger that draws." : "One finger draws. Press for a finger that moves the board, with a pen to draw."}
@@ -4234,11 +4251,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
           handle={(open, onToggle, className) => <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />} />
       )}
       {up && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
-      <div className={`pointer-events-none absolute left-2 top-2 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1${present ? " hidden" : ""}`}>
+      <div className={`pointer-events-none absolute left-2 top-2 flex w-max max-w-[calc(100%-16px)] flex-col items-start gap-1${present ? " hidden" : ""}`}>
       {topOn && (
       <div className="relative">
       <div role="toolbar" aria-label="Board actions"
-        className={`mz-board-bar mz-ink-bare pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 ${moreOpen && fewActions ? "rounded-[1.25rem]" : ""}`}>
+        className={`mz-board-bar mz-ink-bare pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 ${moreOpen && fewActions ? "rounded-[20px]" : ""}`}>
         <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!hist.u} onClick={() => step(true)}
           className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 /></button>
         <button type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.r} onClick={() => step(false)}
@@ -4332,7 +4349,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }} />}
       {(tool === "symbol" || tool === "wire") && layerRef.current && createPortal(
         <div role="toolbar" aria-label="Parts" onPointerDown={(e) => e.stopPropagation()}
-          style={{ bottom: under + 20 }} className="pointer-events-auto absolute left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto mz-ink rounded-2xl bg-[var(--color-panel)] px-1 py-1 text-xs">
+          style={{ bottom: under + 20 }} className="pointer-events-auto absolute left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto mz-ink rounded-2xl bg-[var(--color-panel)] px-1 py-1 text-xs">
           <button type="button" aria-pressed={tool === "wire"} title="Wire: drag from a terminal to a terminal (W)" onClick={() => setTool(tool === "wire" ? "symbol" : "wire")}
             className={`flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 ${tool === "wire" ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
             <svg viewBox="0 0 32 32" width={24} height={24} aria-hidden><path d="M4 22h10V10h14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /><circle cx={4} cy={22} r={2.6} fill="currentColor" /><circle cx={28} cy={10} r={2.6} fill="currentColor" /></svg>Wire
@@ -4489,7 +4506,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       </div>
       {present && (
         <div role="toolbar" aria-label="Presenting"
-          className="mz-board-bar pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 mz-ink rounded-full bg-[var(--color-panel)] text-xs opacity-70 transition-opacity focus-within:opacity-100 hover:opacity-100">
+          className="mz-board-bar pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1 mz-ink rounded-full bg-[var(--color-panel)] text-xs opacity-70 transition-opacity focus-within:opacity-100 hover:opacity-100">
           <button type="button" aria-label="Previous page" disabled={curN === 0 && frameN <= 0} onClick={() => presentStep(-1)} className="rounded-full disabled:opacity-40"><ChevronLeft /></button>
           <span aria-live="polite" className="max-w-40 truncate px-1 tabular-nums">{pageName(pages[curN] ?? pages[0], curN)} · {curN + 1} / {pages.length}{frameN >= 0 && ` · frame ${frameN + 1} / ${framesOf(strokes.current).length}`}</span>
           <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1 && (frameN < 0 || frameN >= framesOf(strokes.current).length - 1)} onClick={() => presentStep(1)} className="rounded-full disabled:opacity-40"><ChevronRight /></button>
@@ -4528,7 +4545,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {state === "ready" && up && !edit && !strokes.current.length && ( // a clean page says how to begin, and goes with the first stroke
         <div aria-hidden className="mz-ink-pop pointer-events-none absolute inset-0 grid place-items-center text-center">
-          <div className={`flex ${coarse ? "max-w-[17rem] px-2" : "max-w-[9.5rem] px-1"} flex-col items-center gap-1 text-balance`}>
+          <div className={`flex ${coarse ? "max-w-[272px] px-2" : "max-w-[152px] px-1"} flex-col items-center gap-1 text-balance`}>
             <p className="text-sm font-medium text-[var(--color-text-muted)]">{coarse ? "Write or draw anywhere" : "Draw anywhere"}</p>
             <p className="text-xs text-[color-mix(in_srgb,var(--color-text-muted)_75%,transparent)]">{coarse ? "Hold a finger or the pen still for the ring of tools" : "Hold the pen still for the ring of tools; right-click for everything"}</p>
           </div>
@@ -4536,7 +4553,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {state !== "ready" && (
         state === "loading" ? <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">Loading the board…</p>
-          : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(32rem,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
+          : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(512px,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
     </div>
     {addMode === "side" && addPanel}
@@ -4687,7 +4704,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
             }
           }}
           className="min-w-0 flex-1 resize-none rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono leading-5 outline-none focus:border-[var(--color-accent)]" />
-        <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
+        <ol aria-label="Answers" className="min-w-[112px] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
           {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>
             {l.err ? "error" : l.out ? <button type="button" title="Use this answer" onClick={() => key(/^[A-Za-z_]\w* = /.test(l.out) ? l.out.split(" = ")[1]!.split(", ")[0]! : l.out)} className="rounded px-0.5 hover:bg-[var(--color-panel-hover)]">{l.out}</button> : "\u00a0"}</li>)}
         </ol>

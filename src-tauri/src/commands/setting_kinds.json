@@ -275,6 +275,10 @@
   "always",
   "off"
  ],
+ "sideColumns": [
+  "steady",
+  "share"
+ ],
  "sidebarChatLimit": "number",
  "skillPackDirs": "array",
  "smartCompact": "object",
@@ -332,6 +336,7 @@
  "ttsSupportsCloning": "boolean",
  "ttsVoice": "string",
  "uiFontSize": "number",
+ "uiSizeAuto": "boolean",
  "updateCheckOnLaunch": "boolean",
  "usageHistory": "boolean",
  "usageNudge": "boolean",

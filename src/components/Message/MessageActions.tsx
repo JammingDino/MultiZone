@@ -274,7 +274,7 @@ function ActionBar({
 
       {rewindNote && (
         <span
-          className="max-w-[420px] truncate text-2xs text-amber-500"
+          className="max-w-[26.25rem] truncate text-2xs text-amber-500"
           title={rewindNote}
           onClick={() => setRewindNote(null)}
           role="button"
@@ -297,7 +297,7 @@ function ActionBar({
             onClose={() => setShowStats(false)}
             anchorRef={statsRef}
             side="top"
-            className="min-w-[220px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-lg"
+            className="min-w-[13.75rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-lg"
           >
             <div>
               {stats.timeToFirstTokenMs !== null && (
@@ -496,7 +496,7 @@ function TurnHistory({
 
       {note && (
         <span
-          className="max-w-[420px] truncate text-2xs text-[var(--color-text-muted)]"
+          className="max-w-[26.25rem] truncate text-2xs text-[var(--color-text-muted)]"
           title={note}
           onClick={() => setNote(null)}
           role="button"
@@ -519,7 +519,7 @@ function TurnHistory({
         onClose={() => setOpen(false)}
         anchorRef={btnRef}
         side="top"
-        className="w-[300px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2.5 text-xs shadow-lg"
+        className="w-[18.75rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2.5 text-xs shadow-lg"
       >
         <div>
           <p className="pb-1 text-2xs text-[var(--color-text-muted)]">
@@ -661,7 +661,7 @@ function RewindPrompt({
       onClose={onCancel}
       anchorRef={anchorRef}
       side="top"
-      className="w-[300px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2.5 text-xs shadow-lg"
+      className="w-[18.75rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2.5 text-xs shadow-lg"
     >
       <div>
       <p className="text-[var(--color-text)]">
@@ -750,7 +750,7 @@ function ReadAloudButton({
         </ActionButton>
         {error && errorMessageId === messageId && (
           <span
-            className="max-w-[420px] truncate text-2xs text-red-500"
+            className="max-w-[26.25rem] truncate text-2xs text-red-500"
             title={error}
             onClick={clearError}
             role="button"

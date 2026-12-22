@@ -87,7 +87,7 @@ export function PackLibrary() {
         From your library{view?.name ? ` · ${view.name}` : ""}
       </div>
       {!view?.source ? (
-        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[12.5px] text-[var(--color-text-muted)]">
+        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[0.78125rem] text-[var(--color-text-muted)]">
           Add a GitHub repo of packs to list them here.
           <LibrarySourceField onSaved={() => void load()} />
         </div>
@@ -97,7 +97,7 @@ export function PackLibrary() {
           {view.packs.map((p) => (
             <div key={p.id} className="flex items-start justify-between gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2">
               <div className="min-w-0">
-                <div className="text-[13px] font-medium">{p.name} <span className="text-2xs font-normal text-[var(--color-text-muted)]">{p.version}</span></div>
+                <div className="text-[0.8125rem] font-medium">{p.name} <span className="text-2xs font-normal text-[var(--color-text-muted)]">{p.version}</span></div>
                 {p.description && <div className="text-xs text-[var(--color-text-muted)]">{p.description}</div>}
                 {p.installedVersion && !p.updateAvailable && <div className="text-2xs text-[var(--color-text-muted)]">Installed {p.installedVersion}</div>}
               </div>

@@ -266,7 +266,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
           key={i}
           rows={block.rows}
           roots={block.chats.length}
-          first={i * BLOCK * rowHeight() < window.innerHeight}
+          first={i * BLOCK * rowHeight() * useApp.getState().uiPx < window.innerHeight}
           keep={i === Math.ceil(shown.length / BLOCK) - 1 || holds(block.ids, editingId)}
           holds={(id) => holds(block.ids, id)}
         >
@@ -434,7 +434,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
 const BLOCK = 40;
 const blocksOf = (chats: Chat[]) => Array.from({ length: Math.ceil(chats.length / BLOCK) }, (_, i) => chats.slice(i * BLOCK, (i + 1) * BLOCK));
 /** SIDEBAR_ROW's h-8, or h-10 under a finger. */
-const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 40 : 32);
+const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 2.5 : 2); // rem
 
 /**
  * A block of rows that exists while it is within a screen of the view, and is an empty box of the same height otherwise.
@@ -461,7 +461,7 @@ function Block({ rows, roots, first, keep, holds, children }: { rows: number; ro
   const open = useApp((s) => holds(s.activeChatId));
   const there = near || keep || open;
   return (
-    <div ref={el} className="flex flex-col gap-px" style={there ? undefined : { height: rows * rowHeight() + roots - 1 }}>
+    <div ref={el} className="flex flex-col gap-px" style={there ? undefined : { height: `calc(${rows * rowHeight()}rem + ${roots - 1}px)` }}>
       {there && children()}
     </div>
   );
@@ -683,7 +683,7 @@ export function ContextMenu({
   // Delete among them — were off-screen with no way to scroll to them.
   return (
     <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
-      className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
+      className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
       <div>
         {items.map((item, i) => (
           <div key={i}>
