@@ -902,6 +902,8 @@ struct Check {
     /// The command as written, and with its name normalised (`/bin/rm` →
     /// `rm`) when that differs; a deny on either refuses it.
     texts: Vec<String>,
+    /// It is run by a path outside the system's folders: `./x/git` is no `git` an allow was meant for, so only what is written is allowed.
+    own_path: bool,
     /// A plain prefix (`nohup`, `time`, …): a deny on it counts, but it needs
     /// no allow of its own — `time cargo test` is judged as `cargo test`.
     see_through: bool,
@@ -909,7 +911,8 @@ struct Check {
 
 impl Check {
     fn verdict(&self, allow: &[String], deny: &[String]) -> Option<bool> {
-        let v: Vec<Option<bool>> = self.texts.iter().map(|t| part_verdict(t, allow, deny)).collect();
+        let v: Vec<Option<bool>> =
+            self.texts.iter().enumerate().map(|(i, t)| part_verdict(t, allow, deny).filter(|yes| !yes || i == 0 || !self.own_path)).collect();
         if v.contains(&Some(false)) {
             Some(false)
         } else if v.contains(&Some(true)) {
@@ -921,8 +924,9 @@ impl Check {
 }
 
 impl Line {
-    fn add(&mut self, texts: &[String], see_through: bool) {
-        self.checks.push(Check { texts: texts.to_vec(), see_through });
+    fn add(&mut self, (texts, own_path): &(Vec<String>, bool), see_through: bool) {
+        // `./x/time cargo test` runs whatever `./x/time` is.
+        self.checks.push(Check { texts: texts.clone(), own_path: *own_path, see_through: see_through && !own_path });
     }
 }
 
@@ -1098,6 +1102,16 @@ fn command_name(word: &str) -> String {
     last.strip_suffix(".exe").map(str::to_string).unwrap_or(last)
 }
 
+/// Is this command named by a path outside the folders the system keeps its programs in? Those can't be written without the user.
+fn own_path(word: &str) -> bool {
+    const SYSTEM: &[&str] = &["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"];
+    let path = if cfg!(windows) { word.replace('\\', "/").to_lowercase() } else { word.to_string() };
+    let Some(cut) = path.rfind(['/', '\\']) else { return false };
+    let dir = &path[..cut];
+    let windows = || !dir.split('/').any(|p| p == "..") && ["c:/windows/", "c:/program files/", "c:/program files (x86)/"].iter().any(|d| path.starts_with(d));
+    !(SYSTEM.contains(&dir) || cfg!(windows) && windows())
+}
+
 /// The words after a wrapper's own options: `-x` flags skipped, and the next
 /// word too after an option in `takes_value`.
 fn after_options<'a>(words: &'a [String], takes_value: &[&str]) -> &'a [String] {
@@ -1150,6 +1164,7 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
     if normal != texts[0] {
         texts.push(normal);
     }
+    let texts = (texts, own_path(first));
     if name.contains('$') {
         out.opaque = true;
         return;
@@ -1276,6 +1291,10 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
             if let Some((_, takes_value, skip)) = SEE_THROUGH.iter().find(|(n, ..)| *n == name) {
                 out.add(&texts, true);
                 let inner = after_options(rest, takes_value);
+                // `env -P dir git` runs the `git` in there, and `env -Sx git` runs `x`.
+                if name == "env" && rest[..rest.len() - inner.len()].iter().any(|w| !w.starts_with("--") && w.starts_with('-') && w.contains(['P', 'S'])) {
+                    out.opaque = true;
+                }
                 unwrap(inner.get(*skip..).unwrap_or(&[]), next, out);
             } else {
                 out.add(&texts, false);
@@ -2236,6 +2255,22 @@ mod tests {
             assert_eq!(run_in(&ask, c), Decision::Auto, "{c}");
         }
         assert_eq!(run_in(&ask, "cat <<EOF\nhi\nEOF"), Decision::Ask, "a here-doc is not read");
+    }
+
+    /// The short name of a program run by its path counts for a deny always, and for an allow only from the system's folders.
+    #[test]
+    fn a_program_of_the_projects_own_is_not_the_one_a_rule_allows() {
+        let p = policy(&[("shell", false)], &["git", "bash", "cargo test", "./scripts/check.sh"], &["rm"]);
+        for c in ["./x/git status", "x/git status", "/tmp/git status", "'my x/git' status", "/usr/bin/../../tmp/git status", "./bash -c 'git status'", "./time cargo test", "./x/git -C sub status",
+                  "env -P ./x git status", "env -P./x git status", "env -iP./x git status", "env -S./x git status", "./env git status"] {
+            assert_eq!(run_in(&p, c), Decision::Ask, "{c}");
+        }
+        for c in ["git status", "/usr/bin/git status", "/opt/homebrew/bin/git -C sub status", "./scripts/check.sh --all", "env -i git status"] {
+            assert_eq!(run_in(&p, c), Decision::Auto, "{c}");
+        }
+        for c in ["./x/rm a", "/tmp/rm a", "./time rm a", "env -P ./x rm a"] {
+            assert!(matches!(run_in(&p, c), Decision::Deny { .. }), "{c}");
+        }
     }
 
     /// "Can't tell what this runs" is never "allowed": the allow list stands
