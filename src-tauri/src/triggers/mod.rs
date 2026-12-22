@@ -507,8 +507,11 @@ pub async fn list(db: &SqlitePool) -> AppResult<Vec<Trigger>> {
 
 /// Delete an automation with its runs. Gives the chats of the runs it cut short, for the caller to stop; None: there is no such one.
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<Option<Vec<String>>> {
-    let r = sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(id).execute(db).await?;
-    let runs: Vec<(String, String)> = sqlx::query_as("DELETE FROM trigger_runs WHERE trigger_id = ?1 RETURNING status, steps_log").bind(id).fetch_all(db).await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    // Its runs first: they go with it by themselves, and then say nothing of what they were on.
+    let runs: Vec<(String, String)> = sqlx::query_as("DELETE FROM trigger_runs WHERE trigger_id = ?1 RETURNING status, steps_log").bind(id).fetch_all(&mut *tx).await?;
+    let r = sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
     let _ = crate::secret_store::delete(db, &password_key(id)).await;
     let mut chats = vec![];
     for (_, log) in runs.iter().filter(|r| matches!(&r.0[..], "running" | "waiting")) {
