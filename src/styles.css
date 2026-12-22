@@ -2134,7 +2134,7 @@ html.glass .mz-splash-tile {
 .mz-ph .mz-ph-wide { flex: 1; } .mz-ph .mz-ph-done { padding: 0 14px 0 10px; color: var(--color-on-accent); background: var(--color-accent-fill); } .mz-ph .mz-ph-add { background: var(--color-panel-hover); }
 .mz-ph-sheet { position: absolute; z-index: 35; left: 8px; right: 8px; bottom: 8px; max-width: 480px; margin: 0 auto; max-height: calc(100% - 60px); overflow-y: auto; overscroll-behavior: contain; padding: 10px; border-radius: 22px; display: flex; flex-direction: column; gap: 10px; }
 .mz-ph-zoom { display: flex; gap: 6px; } .mz-ph-zoom button { flex: 1; min-width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 12px; background: var(--color-panel-hover); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; } .mz-ph-zoom button:last-child { flex: 0 0 44px; background: none; color: var(--color-text-muted); }
-.mz-ph-pages { display: flex; justify-content: center; }
+.mz-ph-pages { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; } .mz-ph-pages [data-joined] { justify-content: center; } .mz-ph-pages [data-joined] button { min-height: 44px; padding: 0 12px; }
 .mz-ph-pages .mz-board-bar button { min-width: 44px; height: 44px; }
 .mz-ph-style > aside { flex: 1; flex-direction: column; align-items: stretch; height: auto; } .mz-ph-style [aria-label="Style details"] { width: auto; max-height: 45vh; }
 .mz-ph-style [aria-label="Colour and size"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); width: 100%; padding: 8px; border-radius: 22px; } /* over the bar, not down the side */

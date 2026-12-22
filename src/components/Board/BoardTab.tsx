@@ -4331,7 +4331,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       )}
       {phoneOn && moreOpen && (
-        <MoreSheet zoom={Math.round(view.current.z * 100)} onZoom={zoomMid} onFit={fitNow} onClose={() => setMoreOpen(false)} pages={pageStrip()}
+        <MoreSheet zoom={Math.round(view.current.z * 100)} onZoom={zoomMid} onFit={fitNow} onClose={() => setMoreOpen(false)} pages={<>
+          {joined && !phoneStandalone() && <span onClick={(e) => { if ((e.target as Element).closest("[data-joined-ask]")) setMoreOpen(false); }}><JoinedBadge boardId={boardId} joined={joined} /></span>}
+          {pageStrip()}
+        </>}
           groups={[
             ...(drawing ? toolLists : []),
             ["Board", [act("Undo", Undo2, () => step(true), { disabled: !hist.u }), act("Redo", Redo2, () => step(false), { disabled: !hist.r }), act("Search", Search, () => openFind()),
