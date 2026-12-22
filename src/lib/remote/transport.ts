@@ -481,6 +481,9 @@ export async function renameThisDevice(name: string): Promise<void> {
   if (!res.ok) throw new Error(errorMessage(await readBody(res), res.status));
 }
 
+/** What the message routes take (`MESSAGE_BODY` in api/mod.rs). */
+const MOST_SENT = 256 * 2 ** 20;
+
 // ─── invoke ──────────────────────────────────────────────────────────────────
 
 /** How often each command was sent, for the speed report (lib/idleUse.ts). */
@@ -548,6 +551,11 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     throw new Error(`"${command}" has no route, so it cannot be used from here.`);
   }
   const { method, url, body } = buildRequest(binding, command, args, session.baseUrl);
+
+  // Refused here: the computer hangs up on a body over its limit, which looks like a lost connection and would be tried for ever.
+  if (STREAMING.has(command) && typeof body === "string" && body.length > MOST_SENT) {
+    throw new Error(`This is too large to send: ${Math.ceil(body.length / 2 ** 20)} MB with its files, and ${MOST_SENT / 2 ** 20} MB is the most. Take a file out, or send them in parts.`);
+  }
 
   // A send into a dead network would otherwise sit "sending" for the platform's
   // minute-long TCP timeout. Only turn-starting commands are deadlined: they

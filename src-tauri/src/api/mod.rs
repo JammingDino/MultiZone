@@ -267,6 +267,10 @@ pub(crate) struct FromAgent;
 /// What a guest's board save may weigh (the shared board's own limit is fixed: 8 MB).
 pub(crate) const BOARD_BODY: usize = 32 << 20;
 
+/// A message carries its pictures and pages inside it; axum's own 2 MB refused two photos. The window checks the same size
+/// first (`MOST_SENT` in transport.ts).
+const MESSAGE_BODY: usize = 256 << 20;
+
 /// A board's request body may weigh what a board may (Settings → Boards) and room for the rest; 0 there is no limit.
 /// Its pictures don't count towards the board's limit, but a client that sends them inline sends them here.
 /// shortcut: a fixed 256 MB for inline pictures; size it from the board itself if real boards come near it.
@@ -387,7 +391,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/unlock", post(h::unlock_chat))
         .route("/api/chat-locks", get(h::chat_lock_status))
         .route("/api/chat-locks/activity", post(h::chat_lock_activity))
-        .route("/api/chats/:id/messages", get(get_messages).post(send_message))
+        .route("/api/chats/:id/messages", get(get_messages).post(send_message).layer(axum::extract::DefaultBodyLimit::max(MESSAGE_BODY)))
         .route("/api/chats/:id/research", get(h::list_research).post(start_research))
         .route("/api/research/:id", get(h::get_research))
         .route("/api/research/:id/stop", post(h::stop_research))
