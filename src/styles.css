@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./assets/fonts/inter.css";
 
 /* `coarse:` — a touchscreen, not a narrow window. The two are different
    questions: a touchscreen laptop wants bigger targets at any width, and a

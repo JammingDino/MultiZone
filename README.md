@@ -371,16 +371,20 @@ Two routes are refused from inside a turn: sending or regenerating a message (a 
 
 ## Privacy
 
-Nothing is collected. No account, no telemetry, no analytics, no crash reporting, no cloud sync — there is no server to send any of it to. Chats, zones, settings and indexes live in one local SQLite file whose location Settings → Data shows you.
+No account, no telemetry, no analytics, no crash reporting. The author runs no server, so nothing you do reaches them. Chats, zones, settings and indexes are kept on your own device.
 
-What leaves the machine leaves because you sent it: a message to a cloud provider, a web search, a page fetch, a remote MCP server, or an API-based voice endpoint. Run a local model with no web tools and nothing leaves at all. Two consequences worth stating rather than burying — a cloud model sees your files when a tool reads them, and a search query is a disclosure to the engines it fans out to.
+The app talks to other computers when you set it up to: a cloud model, web search and web pages, MCP servers, voice providers, Gmail and other automations, sharing, phone sync. A cloud model sees your files when a tool reads them, and a search query goes to the search engine.
 
-Two things a short version would gloss over, so they are here as well as in the statement:
+It also does a few things without being asked:
 
-- **The app checks for updates ~2.5 seconds after launch.** A plain GET for a static manifest, no identifier, silent on failure. **Settings → Data** turns it off; with it off, MultiZone makes no network request you did not start.
-- **Provider API keys are stored in plain text** in that SQLite file — not encrypted, not in the OS keychain. Treat the database as being as sensitive as the keys.
+- **The desktop app checks GitHub for an update** shortly after it starts. Turn it off in **Settings → Data**.
+- **Opening a chat** asks its provider for its model list, and sometimes downloads a public list of model sizes from models.dev.
+- **A font you picked** (anything but Inter, which comes with the app) is downloaded from Google Fonts.
+- **Pictures linked in an answer** are loaded from their sites.
 
-The full statement is [docs/PRIVACY.md](docs/PRIVACY.md), and is also readable inside the app (Settings → Data → Read the privacy statement) without a network connection.
+**Provider API keys are stored in plain text** in the app's database, not encrypted and not in the system's keychain.
+
+The full statement, with how to turn each thing off, is [docs/PRIVACY.md](docs/PRIVACY.md). The app shows it too (Settings → Data → Read the privacy statement), without a network connection.
 
 ## Contributing
 
