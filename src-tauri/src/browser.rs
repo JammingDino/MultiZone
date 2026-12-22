@@ -937,7 +937,12 @@ fn key_act(key: &str) -> Option<Act> {
 fn clean(text: &str) -> String {
     let odd = |c: char| c.is_control() || matches!(c, '"' | '“' | '”' | '„' | '«' | '»' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
     let kept: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !odd(*c)).collect();
-    kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
+    let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    if kept.chars().count() > 60 {
+        kept.chars().take(59).chain(['…']).collect()
+    } else {
+        kept
+    }
 }
 
 /// Host (and port) of an address, and its path when asked.
@@ -2248,6 +2253,13 @@ mod tests {
         }
         close(chat).await;
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_long_label_is_cut_where_you_can_see_it() {
+        assert_eq!(clean("  Pay \u{202e}“now”\n"), "Pay now");
+        let cut = clean(&"word ".repeat(30));
+        assert!(cut.chars().count() == 60 && cut.ends_with('…'), "{cut}");
     }
 
     #[test]
