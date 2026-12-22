@@ -3,7 +3,7 @@
 // instructions, wake-ups, energy and footprint of the Rust app, the page and the process that draws, and what still runs a minute in the page.
 //
 //   node scripts/perf/resources.mjs <app-binary> [--chromium | --unlimited] [--dist <folder>] [--only "home;long chat"] [--secs 60] [--settle 12]
-//                                   [--lock ~/.local/share/multizone/heavy.lock] [--queries] [--sites] [--out f.json] [--shots <folder>] [--prof 10]
+//                                   [--lock ~/.local/share/multizone/heavy.lock] [--queries] [--sites] [--set '{"streamUnit":"word"}'] [--out f.json] [--shots <folder>] [--prof 10]
 //
 // Runs the binary on a profile of its own ("resperf", seeded once: 300 chats, 10 boards, 3 goals, 6 automations; never the user's), API on
 // 8799, the mock provider on 8796. The app's own window (WebKit on macOS) is measured; --chromium shows the page in Chromium, the engine
@@ -133,6 +133,9 @@ if (CHROMIUM) {
   pids = async () => { const mine = webkit().filter((p) => !before.has(p)), of = (re) => mine.filter((p) => re.test(kind(p))); return { rust: [app.pid], page: of(/WebContent/), gpu: of(/GPU/) }; };
 }
 
+const SET = JSON.parse(opt("set", "{}")), was = JSON.parse((await api("/settings/app_settings"))?.value ?? "{}"); // app settings for this run only, e.g. {"streamUnit":"word"}
+const setAll = (v) => Object.keys(v).length ? api("/settings/app_settings", "PATCH", v) : null;
+await setAll(SET);
 const show = (tab, how = "tab") => api("/layout/show", "POST", { tab, show: how });
 /** These tabs, rows of panes, beside the sidebar. */
 const open = (...rows) => { const at = rows.map((r, y) => split("row", `s${y}`, r.map((t, x) => group(t, y * r.length + x)))); return api("/layout", "PUT", { layout: { focused: "g0", root: { ...split("row", "root", [group("@sidebar", "side"), at.length > 1 ? split("col", "r", at) : at[0]]), sizes: [0.17, 0.83] } } }); };
@@ -210,7 +213,7 @@ for (const [name, setup, where] of STATES) {
   } finally { free(); }
   if (cover) { await b.root("Target.closeTarget", { targetId: cover }); await b.cdp("Emulation.setFocusEmulationEnabled", { enabled: true }); } else if (where === "hidden") await api("/window", "PATCH", { visible: true });
 }
-await hush();
+await hush(); await setAll(Object.fromEntries(Object.keys(SET).map((k) => [k, was[k] ?? null])));
 if (opt("out")) writeFileSync(opt("out"), JSON.stringify({ bin: BIN, chromium: CHROMIUM, secs: SECS, rows }, null, 1));
 if (b) await b.close();
 await quit(app); process.exit(0);
