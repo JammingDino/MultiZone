@@ -692,11 +692,6 @@ pub fn cap_message(cap_micros: i64) -> String {
     )
 }
 
-/// Is this error the guests' daily limit?
-pub fn is_cap_message(m: &str) -> bool {
-    m.ends_with(CAP_HINT)
-}
-
 /// Ends [`cap_message`], and like [`KEY_HINT`] marks an error every guest may read in full.
 const CAP_HINT: &str = " You can still read along, and the host can raise the limit.";
 
@@ -1834,7 +1829,7 @@ fn guest_payload(payload: String, shown: &HashSet<String>) -> Option<String> {
         // A provider's error can name the host's account, address or files: the guest only learns that it failed.
         // What became of a guest's own key, and that the share's day is spent, is for them to know.
         Ok(mut v) if v.pointer("/event/type").is_some_and(|t| t == "error") => {
-            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || is_cap_message(m)).unwrap_or_default().to_string();
+            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || m.ends_with(CAP_HINT)).unwrap_or_default().to_string();
             v["event"] = json!({ "type": "error", "message": say });
             Some(v.to_string())
         }

@@ -88,10 +88,11 @@ test("the guests' limit card offers only what can work", () => {
   assert.equal(card(limit, undefined, true).action, "retry");
   assert.match(card(limit, undefined, undefined).hint, /go on from here/, "not known yet reads as shared");
   assert.match(card(limit, "z1", true).hint, /run this answer again/);
-  for (const lane of [undefined, "z1", "z1~z2.c"]) {
-    assert.equal(card(limit, lane, false).action, null, "sharing stopped");
-    assert.match(card(limit, lane, false).hint, /Sharing has stopped.*ask the question yourself/);
+  for (const lane of [undefined, "z1"]) {
+    assert.equal(card(limit, lane, false).action, "retry", "sharing stopped");
+    assert.match(card(limit, lane, false).hint, /Sharing has stopped.*still answers the guest, with only the tools guests get/);
   }
-  assert.equal(card(limit, "z1~z2.c", true).action, null, "it belongs to the answer that asked");
+  for (const shared of [true, false]) assert.equal(card(limit, "z1~z2.c", shared).action, null, "it belongs to the answer that asked");
+  assert.doesNotMatch(card(limit, "z1~z2.c", false).hint, /Raise/);
   assert.equal(card("{oops}", undefined, false).action, "retry", "any other failure is as it was");
 });
