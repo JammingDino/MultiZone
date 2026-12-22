@@ -27,8 +27,8 @@ pub async fn make(pool: &SqlitePool, db: &Path) {
         return;
     }
     let (copy, under_way) = (db.with_file_name(COPY), db.with_file_name(UNDER_WAY));
-    // Half upgraded already: a copy of that is no way back.
-    if under_way.exists() {
+    // Half upgraded already: a copy of that is no way back. The mark alone says nothing: the copy was put back since.
+    if under_way.exists() && (copy.exists() || db.with_file_name(NOT_COPIED).exists()) {
         return;
     }
     let skipped = || {
@@ -112,7 +112,8 @@ async fn delete(file: &Path) {
 /// How to go back, for the message that says the app can't start.
 pub fn how_to_go_back(folder: &Path) -> Option<String> {
     let copy = folder.join(COPY);
-    let made: chrono::DateTime<chrono::Local> = std::fs::metadata(&copy).ok()?.modified().ok()?.into();
+    let there = std::fs::metadata(&copy).ok().filter(|m| m.len() > 0)?; // emptied where it could not be deleted
+    let made: chrono::DateTime<chrono::Local> = there.modified().ok()?.into();
     let which = if folder.join(NOT_COPIED).exists() { "an earlier update, not the last one," } else { "the last update" };
     Some(format!(
         "Your data as it was before {which} ({}) is kept in:\n{}\n\nTo go back to it, move multizone.db, multizone.db-wal and multizone.db-shm out of that folder, \
@@ -162,6 +163,10 @@ mod tests {
         sqlx::query("DELETE FROM chats").execute(&db).await.unwrap();
         make(&db, &file).await;
         assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), before);
+        // Gone back by hand: the copy is the database now, and the next upgrade needs one of its own.
+        std::fs::remove_file(&copy).unwrap();
+        make(&db, &file).await;
+        assert!(copy.exists(), "the mark that is left is not in its way");
         finished(&file);
         make(&db, &file).await;
         assert_ne!(std::fs::metadata(&copy).unwrap().modified().unwrap(), before, "the next upgrade's takes its place");
@@ -219,6 +224,7 @@ mod tests {
         delete(&file).await;
         may(0o700);
         assert_eq!(std::fs::read(&file).unwrap(), b"", "never left readable");
+        assert!(how_to_go_back(dir.path()).is_none(), "an empty one is no way back");
     }
 
     #[tokio::test]
