@@ -64,3 +64,36 @@ test("the newest change is the one tried again, and a deleted item is not writte
   await tick();
   assert.deepEqual(disk.saved, ["a2"]);
 });
+
+test("an earlier save that fails late, or lands late, never goes over a newer one", async () => {
+  const { disk, said, saver, write } = editor();
+  let settle;
+  const slow = (v, fail) => () => new Promise((ok, no) => { settle = () => (fail ? no(new Error("busy")) : (disk.saved.push(v), ok())); });
+  for (const fail of [true, false]) {
+    disk.saved.length = 0;
+    saver.next("a", slow("a1", fail), 1);
+    await tick();
+    saver.next("a", write("a2"), 1);
+    await tick();
+    settle();
+    await tick();
+    saver.leave();
+    await tick();
+    assert.equal(disk.saved.at(-1), "a2", `a1 ${fail ? "failed" : "landed"} after a2 was asked for`);
+  }
+  assert.deepEqual(said, []);
+});
+
+test("a save under way when its item is deleted doesn't bring it back", async () => {
+  const { disk, said, saver, write } = editor();
+  let refuse;
+  let tries = 0;
+  saver.next("a", () => (tries++ ? write("a1")() : new Promise((_, no) => { refuse = no; })), 1);
+  await tick();
+  saver.drop();
+  refuse(new Error("busy"));
+  await tick();
+  saver.leave();
+  await tick();
+  assert.deepEqual([disk.saved, said, tries], [[], [], 1]);
+});

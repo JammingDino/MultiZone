@@ -10,10 +10,16 @@ export function autosaver(report: (e: unknown) => void) {
   type Job = { key: string; write: () => Promise<void> };
   let waiting: Job | null = null;
   let shown: string | null = null;
-  const run = (job: Job) => void job.write().catch((e) => {
-    if (shown === job.key) waiting ??= job;
+  /** The last change of each item: an earlier one is never written after it, nor any once the item is deleted. */
+  const newest = new Map<string, Job>();
+  const old = (job: Job) => newest.get(job.key) !== job;
+  let saving = Promise.resolve();
+  // One at a time, or a slow save lands over a later one.
+  const run = (job: Job) => void (saving = saving.then(() => (old(job) ? undefined : job.write())).catch((e) => {
+    if (old(job)) return;
+    if (shown === job.key) waiting = job;
     else report(e);
-  });
+  }));
   function leave() {
     const job = waiting;
     waiting = shown = null;
@@ -22,12 +28,13 @@ export function autosaver(report: (e: unknown) => void) {
   return {
     leave,
     /** The item was deleted: writing it again would bring it back. */
-    drop() { waiting = null; },
+    drop() { waiting = null; if (shown) newest.delete(shown); },
     next(key: string | null | undefined, write: (() => Promise<void>) | null, ms: number) {
       if (shown !== (key ?? null)) leave();
       shown = key ?? null;
       if (!key || !write) return;
       const job = (waiting = { key, write });
+      newest.set(key, job);
       const timer = setTimeout(() => {
         if (waiting !== job) return;
         waiting = null;
