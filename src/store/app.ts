@@ -2631,7 +2631,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // It ran and failed: its own card says so. Refused before it began (the chat is working): the old card stays.
       if (cards(get()).some((c) => c.zoneId === zoneId)) return;
       set((s) => ({ errorsByChat: { ...s.errorsByChat, [chatId]: [...cards(s), ...own] } }));
-      reportError("Couldn't run that answer again")(e);
+      // Still at the guests' limit: the card says that already.
+      if (!isGuestsLimit(String(e))) reportError("Couldn't run that answer again")(e);
     }
   },
   async cancelLimitResume(chatId) {
