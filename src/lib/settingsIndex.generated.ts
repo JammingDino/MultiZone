@@ -1481,7 +1481,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "speech",
     "tabLabel": "Speech",
     "heading": "Speech (read aloud)",
-    "description": "Any provider with an OpenAI-compatible /audio/speech endpoint, including a local one.",
+    "description": "Any provider with an OpenAI-compatible /audio/speech address, including one on this computer.",
     "keywords": [
       "No providers yet. Add one in Providers.",
       "Provider",
@@ -1589,7 +1589,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "skills",
     "tabLabel": "Skills",
     "heading": "Installed skill folders",
-    "description": "Installed by their own installers. Edit them there.",
+    "description": "Installed by other tools. Edit them there.",
     "keywords": [
       "rescan",
       ".claude/skills",

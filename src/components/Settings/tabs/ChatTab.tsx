@@ -45,7 +45,7 @@ export function ChatTab() {
           onChange={(v) => setAppSettings({ baseZoneId: v || null })}
         >
           <option value="">
-            — none{fallbackModel ? ` (${fallbackModel}, no prompt or tools)` : ""} —
+            — none{fallbackModel ? ` (${fallbackModel}, no instructions or tools)` : ""} —
           </option>
           {zones.map((z) => (
             <option key={z.id} value={z.id}>

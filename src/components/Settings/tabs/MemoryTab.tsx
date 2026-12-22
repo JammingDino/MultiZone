@@ -303,17 +303,17 @@ export function MemoryTab() {
           checked={appSettings.memoryMap !== false}
           onChange={(v) => setAppSettings({ memoryMap: v })}
         />
-        <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
-          <label className="flex items-center gap-2">
-            <span className="text-[var(--color-text-muted)]">Tokens a message may spend on memories</span>
+        <div className="mt-2 flex flex-col gap-2 text-sm">
+          <label className="flex items-center justify-between gap-3">
+            <span>Tokens a message may spend on memories</span>
             <NumberField value={budget} min={0} max={20000} onCommit={(v) => setAppSettings({ memoryBudgetTokens: v })} />
           </label>
-          <label className="flex items-center gap-2">
-            <span className="text-[var(--color-text-muted)]">Most memories in each place</span>
+          <label className="flex items-center justify-between gap-3">
+            <span>Most memories in each place</span>
             <NumberField value={limit} min={1} onCommit={(v) => setAppSettings({ memoryScopeLimit: v })} />
           </label>
-          <label className="flex items-center gap-2">
-            <span className="text-[var(--color-text-muted)]">Most topics in each place</span>
+          <label className="flex items-center justify-between gap-3">
+            <span>Most topics in each place</span>
             <NumberField value={topicLimit} min={1} onCommit={(v) => setAppSettings({ memoryTopicLimit: v })} />
           </label>
         </div>

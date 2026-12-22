@@ -871,7 +871,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                 className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[0.8125rem] focus-within:border-[var(--color-accent)] sm:w-56"
                 title={thinkingProfile ? `${thinkingProfile.family}: ${thinkingProfile.note}` : undefined}
               >
-                <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Reasoning</span>
+                <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Thinking</span>
                 <select
                   id="zone-reasoning"
                   value={pickerValue(thinkingEnabled, thinkingEffort, reasoningOptions)}
