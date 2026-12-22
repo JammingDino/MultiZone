@@ -144,17 +144,15 @@ export function Tiles({ renderTab, renderBar }: {
   const mode = useApp((s) => s.theme.mode);
   const paneGap = useApp((s) => s.theme.paneGap);
   const paneRadius = useApp((s) => s.theme.paneRadius);
-  // The interface size (the root font size, set from these by the store before this renders) sets the smallest pane.
-  const uiSize = useApp((s) => `${s.appSettings.uiFontSize}/${s.appSettings.fontSize}/${s.appSettings.fontSizeLinked}`);
+  const uiPx = useApp((s) => s.uiPx);
   const coarse = useSyncExternalStore(onCoarse, coarseNow);
   // Tokens rather than a stylesheet rule: Trellis re-reads its gap, bar height and minimums for the layout maths only when
   // they change. In px: it reads them with parseFloat, so a rem would be taken for pixels.
   const tokens = useMemo(() => {
-    const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const min = paneMinimums(root), bar = tabBarMetrics(root, coarse);
+    const min = paneMinimums(uiPx), bar = tabBarMetrics(uiPx, coarse);
     return { ...TOKENS, ...paneTokens({ paneGap, paneRadius }), "--mz-pane-min-w": `${min.w}px`, "--mz-pane-min-h": `${min.h}px`,
       "--trellis-tabbar-height": `${bar.bar}px`, "--trellis-font-size": `${bar.font}px`, "--trellis-tab-max-width": `${bar.tabMax}px` };
-  }, [paneGap, paneRadius, uiSize, coarse]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [paneGap, paneRadius, uiPx, coarse]);
   const narrow = useIsNarrow();
   const shown = narrow ? withoutPanels(layout) : layout;
   const narrowRef = useRef(narrow);
@@ -885,7 +883,7 @@ function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
         onClose={() => setOpen(false)}
         anchorRef={ref}
         align="end"
-        className="min-w-[200px] max-w-[320px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+        className="min-w-[12.5rem] max-w-[20rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div role="menu" aria-label="More tabs">
           {cut.map((tab) => (

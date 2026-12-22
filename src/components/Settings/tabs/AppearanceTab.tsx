@@ -14,6 +14,7 @@ import { HexColorField } from "@/components/common/ColorPicker";
 import { ToggleRow } from "@/components/common/Toggle";
 import { formatCount } from "@/lib/format";
 import { NumberField, OptionCards, SettingSelect, SliderRow } from "../controls";
+import { MESSAGE_RANGE, UI_RANGE, sizesFor } from "@/lib/uiScale";
 import { StreamingMarkdown } from "@/components/Renderers/StreamingMarkdown";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
@@ -115,11 +116,10 @@ export function AppearanceTab() {
   useEffect(() => setFontInput(appSettings.fontFamily ?? ""), [appSettings.fontFamily]);
   usePresetFontPreviews();
 
-  const fontSize = typeof appSettings.fontSize === "number" ? appSettings.fontSize : 14;
+  const auto = appSettings.uiSizeAuto;
+  const uiPx = useApp((s) => s.uiPx); // an automatic size changes with the screen
+  const { ui: uiFontSize, message: fontSize } = sizesFor(appSettings, uiPx / 16);
   const linked = !!appSettings.fontSizeLinked;
-  const uiFontSize = linked
-    ? Math.round((fontSize / 14) * 16)
-    : typeof appSettings.uiFontSize === "number" ? appSettings.uiFontSize : 16;
 
   function applyFont(f: string) {
     setFontInput(f);
@@ -446,30 +446,43 @@ export function AppearanceTab() {
               </div>
             </div>
             <div className="flex flex-col gap-3">
-              <SliderRow
-                label="Message text"
-                value={fontSize}
-                min={10} max={24} step={1}
-                display={`${fontSize}px`}
-                onChange={(v) => setAppSettings({ fontSize: v })}
+              <OptionCards
+                value={auto ? "screen" : "hand"}
+                // By hand starts from what is on screen, so choosing it changes nothing by itself.
+                onChange={(v) => setAppSettings(v === "screen" ? { uiSizeAuto: true } : { uiSizeAuto: false, uiFontSize, fontSize })}
+                options={[
+                  ["screen", "Size to suit the screen", auto ? `${Math.round((uiFontSize / 16) * 100)}% on this one. Bigger on a large screen.` : "Bigger on a large screen."],
+                  ["hand", "Set the size", "The same on every screen."],
+                ]}
               />
-              <div className={linked ? "pointer-events-none opacity-50" : ""}>
-                <SliderRow
-                  label="Interface"
-                  value={uiFontSize}
-                  min={12} max={22} step={1}
-                  display={`${uiFontSize}px`}
-                  onChange={(v) => setAppSettings({ uiFontSize: v })}
-                />
-              </div>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-muted)]">
-                <input
-                  type="checkbox"
-                  checked={linked}
-                  onChange={(e) => setAppSettings({ fontSizeLinked: e.target.checked })}
-                />
-                Scale the interface with message text
-              </label>
+              {!auto && (
+                <>
+                  <SliderRow
+                    label="Message text"
+                    value={fontSize}
+                    min={MESSAGE_RANGE[0]} max={MESSAGE_RANGE[1]} step={1}
+                    display={`${fontSize}px`}
+                    onChange={(v) => setAppSettings({ fontSize: v })}
+                  />
+                  <div className={linked ? "pointer-events-none opacity-50" : ""}>
+                    <SliderRow
+                      label="Interface"
+                      value={uiFontSize}
+                      min={UI_RANGE[0]} max={UI_RANGE[1]} step={1}
+                      display={`${uiFontSize}px`}
+                      onChange={(v) => setAppSettings({ uiFontSize: v })}
+                    />
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--color-text-muted)]">
+                    <input
+                      type="checkbox"
+                      checked={linked}
+                      onChange={(e) => setAppSettings({ fontSizeLinked: e.target.checked })}
+                    />
+                    Scale the interface with message text
+                  </label>
+                </>
+              )}
             </div>
           </div>
         </section>
@@ -556,17 +569,17 @@ function LookPicture({ look }: { look: GridLook }) {
   const faint = `color-mix(in srgb, ${ink} ${filled ? 40 : 20}%, transparent)`, rule = `1px solid ${look === "ledger" ? faint : p.border}`;
   const line = look === "chat" || look === "ledger", now = filled ? c.onSolid : p.accent;
   return (
-    <div aria-hidden className="relative h-[76px] w-full overflow-hidden rounded-md p-2" style={{ background: `color-mix(in srgb, ${p.text} 6%, ${p.bg})` }}>
+    <div aria-hidden className="relative h-[4.75rem] w-full overflow-hidden rounded-md p-2" style={{ background: `color-mix(in srgb, ${p.text} 6%, ${p.bg})` }}>
       <div className="flex h-full flex-col overflow-hidden" style={{ background: filled ? c.solid : c.card, borderRadius: LOOK_RADIUS[look] / 2, border: line ? rule : undefined }}>
         <div className="flex h-3.5 shrink-0 items-center px-1.5" style={{ borderBottom: line ? rule : undefined, background: look === "chat" ? p.panel : undefined }}>
-          <span className="h-[3px] w-1/2 rounded-full" style={{ background: ink, opacity: look === "glance" ? 0.5 : 0.9 }} />
+          <span className="h-[0.1875rem] w-1/2 rounded-full" style={{ background: ink, opacity: look === "glance" ? 0.5 : 0.9 }} />
         </div>
         <span className={`shrink-0 px-1.5 font-semibold leading-tight tabular-nums ${look === "glance" ? "text-xl" : "text-xs"}`} style={{ color: ink }}>$2.18</span>
         {look === "ledger"
-          ? <div className="mt-auto flex flex-col">{[90, 60].map((w, i) => <span key={w} className="flex h-[9px] items-center px-1.5" style={{ borderTop: rule }}><i className="h-[3px]" style={{ width: `${w}%`, background: i ? faint : now }} /></span>)}</div>
+          ? <div className="mt-auto flex flex-col">{[90, 60].map((w, i) => <span key={w} className="flex h-[0.5625rem] items-center px-1.5" style={{ borderTop: rule }}><i className="h-[0.1875rem]" style={{ width: `${w}%`, background: i ? faint : now }} /></span>)}</div>
           : look === "glance"
             ? <svg viewBox="0 0 60 14" preserveAspectRatio="none" className="mt-auto h-3.5 w-full"><path d="M0 11 15 8 30 10 45 5 60 2V14H0Z" fill={now} opacity={0.25} /><path d="M0 11 15 8 30 10 45 5 60 2" fill="none" stroke={now} strokeWidth={1.5} vectorEffect="non-scaling-stroke" /></svg>
-            : <div className="mt-auto flex h-[18px] items-end gap-[3px] px-1.5 pb-1">{[35, 60, 45, 75, 100].map((h) => <i key={h} className="flex-1 rounded-t-[2px]" style={{ height: `${h}%`, background: h === 100 ? now : faint }} />)}</div>}
+            : <div className="mt-auto flex h-[1.125rem] items-end gap-[0.1875rem] px-1.5 pb-1">{[35, 60, 45, 75, 100].map((h) => <i key={h} className="flex-1 rounded-t-[2px]" style={{ height: `${h}%`, background: h === 100 ? now : faint }} />)}</div>}
       </div>
     </div>
   );
@@ -585,7 +598,7 @@ function ThemeCard({ preset, active, onPick, tabIndex }: { preset: ThemePreset; 
     boxShadow: `0 0 0 1px ${prefs.glassEnabled ? `color-mix(in srgb, ${c.text} 14%, transparent)` : c.border}`,
     backdropFilter: prefs.glassEnabled ? "blur(6px) saturate(1.5)" : undefined,
   });
-  const line = (w: string, col: string) => <div className="h-[3px] rounded-full" style={{ width: w, background: col }} />;
+  const line = (w: string, col: string) => <div className="h-[0.1875rem] rounded-full" style={{ width: w, background: col }} />;
   return (
     <button
       onClick={onPick}
@@ -596,7 +609,7 @@ function ThemeCard({ preset, active, onPick, tabIndex }: { preset: ThemePreset; 
       }`}
     >
       <div
-        className="relative h-[76px] w-full overflow-hidden rounded-md"
+        className="relative h-[4.75rem] w-full overflow-hidden rounded-md"
         style={{
           backgroundColor: c.bg,
           backgroundImage: backdropImage(prefs),
@@ -604,17 +617,17 @@ function ThemeCard({ preset, active, onPick, tabIndex }: { preset: ThemePreset; 
           "--mz-glow": prefs.mode === "light" ? "55%" : "60%",
         } as CSSProperties}
       >
-        <div className="absolute inset-x-[5px] bottom-[5px] top-[13px] flex gap-[4px]">
-          <div className="flex w-[30%] flex-col gap-[5px] rounded-[4px] p-[6px]" style={paneStyle(c.panel)}>
+        <div className="absolute inset-x-[5px] bottom-[0.3125rem] top-[0.8125rem] flex gap-[0.25rem]">
+          <div className="flex w-[30%] flex-col gap-[0.3125rem] rounded-[0.25rem] p-[0.375rem]" style={paneStyle(c.panel)}>
             {line("80%", c.textMuted)}
             {line("60%", c.textMuted)}
             {line("70%", c.textMuted)}
           </div>
-          <div className="relative flex flex-1 flex-col gap-[5px] rounded-[4px] p-[6px]" style={paneStyle(c.bg)}>
+          <div className="relative flex flex-1 flex-col gap-[0.3125rem] rounded-[0.25rem] p-[0.375rem]" style={paneStyle(c.bg)}>
             {line("85%", c.text)}
             {line("65%", c.text)}
             {line("40%", c.textMuted)}
-            <div className="absolute bottom-[5px] right-[6px] h-[7px] w-[16px] rounded-full" style={{ background: c.accent }} />
+            <div className="absolute bottom-[0.3125rem] right-[0.375rem] h-[0.4375rem] w-[1rem] rounded-full" style={{ background: c.accent }} />
           </div>
         </div>
       </div>
@@ -672,7 +685,7 @@ function BackdropPicker() {
             To
             <HexColorField value={to} onChange={(backdropTo) => setTheme({ backdropTo })} title="Gradient end" />
           </div>
-          <div className="min-w-[200px] flex-1">
+          <div className="min-w-[12.5rem] flex-1">
             <SliderRow
               label="Direction"
               value={angle}

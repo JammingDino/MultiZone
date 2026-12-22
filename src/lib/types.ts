@@ -1361,6 +1361,13 @@ export interface AppSettings {
    * with it.
    */
   uiFontSize: number;
+  /**
+   * The interface and message text at the size that suits the screen the
+   * window is on (lib/uiScale.ts), whatever the two sizes say. Off: the two
+   * sizes. A stored row without it follows the screen unless it holds a size
+   * other than 16 or 14.
+   */
+  uiSizeAuto: boolean;
   /** When true, the interface size follows the message size. */
   fontSizeLinked: boolean;
   /** Font family for message text. Empty string = Inter (default). */
@@ -2198,7 +2205,7 @@ export interface AppSettings {
   whatsNewSeenVersion: string;
 }
 
-// A 2560 px or wider screen at 1x starts at 125% (16 -> 20 px); anyone's saved choice replaces it.
+// Sizes set by hand start from 125% on a 2560 px or wider screen at 1x (16 -> 20 px).
 const BIG_SCREEN_UI_FONT_SIZE =
   typeof window !== "undefined" && window.devicePixelRatio === 1 && window.screen?.width >= 2560 ? 20 : 16;
 
@@ -2221,6 +2228,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   compactSteps: true,
   fontSize: 14,
   uiFontSize: BIG_SCREEN_UI_FONT_SIZE,
+  uiSizeAuto: true,
   fontSizeLinked: false,
   fontFamily: "",
   defaultDirectory: "",

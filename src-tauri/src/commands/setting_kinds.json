@@ -331,6 +331,7 @@
  "ttsSupportsCloning": "boolean",
  "ttsVoice": "string",
  "uiFontSize": "number",
+ "uiSizeAuto": "boolean",
  "updateCheckOnLaunch": "boolean",
  "usageHistory": "boolean",
  "usageNudge": "boolean",

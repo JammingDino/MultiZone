@@ -206,6 +206,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "(custom)",
       "Any Google Font, e.g. Source Code Pro",
       "Reset",
+      "Size to suit the screen",
+      "Bigger on a large screen.",
+      "Set the size",
+      "The same on every screen.",
       "Message text",
       "Interface",
       "Scale the interface with message text"
