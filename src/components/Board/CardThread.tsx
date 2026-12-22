@@ -43,6 +43,7 @@ export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: 
   const chars = lettersFor(w, h), view = useMemo(() => ({ chars, rows }), [chars, rows]);
   const from = units.length - firstTurns(h, units.map((u) => (u.type === "user" ? u.message.content.length : u.blocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 200), 0))).reverse());
   const lastBot = units.map((u) => u.type).lastIndexOf("bot"), guests = rows.some((m) => m.author); // no picture is fetched for what a guest can steer (MessageThread)
+  const still = !streaming && !Object.keys(lanes).length; // while it is written its end shows, as in the chat
   const wide = columns && units.some((u) => u.type === "bot" && u.perspectives.length > 0);
   return (
     <PaneChat.Provider value={chatId}><CardView.Provider value={view}><CardDrawn.Provider value={at}><RemotePictures value={!guests}><ActionsReady value={false}>
@@ -51,7 +52,7 @@ export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: 
         <div className={`mx-auto flex w-full flex-col gap-5 pb-4 pt-4 ${wide ? "" : "max-w-3xl"}`}>
           {units.map((u, i) => i >= from && (
             <KeptScope key={u.type === "user" ? u.message.id : `bot-${i}`} chat={chatId} id={u.type === "user" ? u.message.id : u.messageIds[0] ?? `bot-${i}`}>
-              <div className="flex flex-col gap-5"><Row unit={u} isLatest={i === lastBot} /></div>
+              <div className="flex flex-col gap-5" data-answer={i === lastBot && i === units.length - 1 && still ? "" : undefined}><Row unit={u} isLatest={i === lastBot} /></div>
             </KeptScope>
           ))}
           <TurnErrorNotice chatId={chatId} />

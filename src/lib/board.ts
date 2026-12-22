@@ -104,6 +104,27 @@ export function wrapText(s: string, width: number, measure: (t: string) => numbe
   return out;
 }
 
+/**
+ * How a note's words are set when it is seen from far out: at `far`, the size (in board units) that is easy to read from here, or
+ * the largest under it that all of them fit the paper at, never under `size`, their own. When all of them would be too small to
+ * read, as many as fit at three quarters of `far`, with "…", if that is two lines or more. `measure` is of `size`.
+ */
+export function noteWords(s: string, w: number, h: number, far: number, size: number, measure: (t: string) => number): { size: number; lines: string[] } {
+  const at = (f: number) => wrapText(s, (w * size) / f, measure);
+  if (far <= size) return { size, lines: at(size) };
+  const longest = Math.max(...s.split(/\s+/).map(measure)), least = far * 0.75, n = Math.floor(h / (least * 1.25));
+  for (let f = far; f > size; f *= 0.92) {
+    if (f < least && n >= 2 && (longest * least) / size <= w) {
+      const lines = at(least), last = lines[n - 1] ?? "";
+      return { size: least, lines: lines.length <= n ? lines : [...lines.slice(0, n - 1), `${last.includes(" ") ? last.replace(/\s+\S*$/, "") : last}…`] };
+    }
+    if ((longest * f) / size > w) continue; // a word is not broken to be bigger
+    const lines = at(f);
+    if (lines.length * f * 1.25 <= h) return { size: f, lines };
+  }
+  return { size, lines: at(size) };
+}
+
 /** How many rows `s` takes in a box `width` wide that breaks a word only when a row can't hold it (`overflow-wrap: anywhere`); never too few. */
 export function rowsOf(s: string, width: number, measure: (t: string) => number): number {
   let rows = 1, at = 0;

@@ -52,6 +52,7 @@ function render(items: BoardItem[], b: [number, number, number, number], paper: 
   ctx.setTransform(z, 0, 0, z, -x0 * z, -y0 * z);
   ctx.lineCap = ctx.lineJoin = "round";
   paintPaper(ctx, paper, { x: -x0 * z, y: -y0 * z, z }, cv.width, cv.height, ink);
+  detail.saved = true;
   detail.scale = z; // ink thinner than a pixel here is painted as the board paints it this far out: a plain line, many of one pen as one path
   startLabels(true);
   for (const s of items) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, units); // highlighter under the ink
@@ -69,6 +70,7 @@ function render(items: BoardItem[], b: [number, number, number, number], paper: 
   paintJunctions(ctx, items, ink);
   startLabels(false);
   detail.scale = Infinity;
+  detail.saved = false;
   for (const [it, m] of maths) { const t = it.t === "math" ? it : inlineTex(it); if (t) ctx.drawImage(m.img, t.x, t.y, m.w, m.h); }
   return new Promise((res, rej) => { try { cv.toBlob(res, "image/png"); } catch (e) { rej(e); } });
 }

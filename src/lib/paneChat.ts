@@ -23,6 +23,8 @@ export function usePaneChatId(): string | null {
  * between two draws of the card.
  */
 export const CardView = createContext<{ chars: number; rows: Message[] } | null>(null);
+/** Round a real chat inside a card: it opens where its still card stood, at the start of an answer too long for it, not at its end. */
+export const FromAnswer = createContext(false);
 /** When the card was drawn, for what counts time in it; 0 in a chat, which keeps its own clock. */
 export const CardDrawn = createContext(0);
 
