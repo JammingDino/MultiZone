@@ -1,15 +1,23 @@
 // A long thread draws only the turns on screen and a margin around them; the rest is padding of their height.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstTurns, KEEP_DRAWN, nextRange, rangeIn, spacers, THREAD_PAGE } from "../src/lib/threadWindow.ts";
+import { firstTurns, KEEP_DRAWN, nextRange, rangeIn, spacers, textHeight, THREAD_PAGE } from "../src/lib/threadWindow.ts";
 
 test("the first frame fills the window it opens in, and never more than a page", () => {
-  const long = Array(100).fill(2000); // 560 px each
-  assert.equal(firstTurns(2160, long), 5);
-  assert.equal(firstTurns(1067, long), 3);
-  assert.equal(firstTurns(300, [40, 40]), 2); // all there is
-  assert.equal(firstTurns(2160, Array(100).fill(0)), 37); // 60 px each
-  assert.equal(firstTurns(40000, long), THREAD_PAGE);
+  const long = () => 560;
+  assert.equal(firstTurns(2160, 100, long), 5);
+  assert.equal(firstTurns(1067, 100, long), 3);
+  assert.equal(firstTurns(300, 2, () => 70), 2); // all there is
+  assert.equal(firstTurns(2160, 100, () => 60), 37);
+  assert.equal(firstTurns(40000, 100, long), THREAD_PAGE);
+});
+
+test("short lines of code, table rows and formulas count as the lines they draw", () => {
+  const prose = "a".repeat(600);
+  assert.equal(textHeight(prose), 60 + 6 * 22);
+  assert.ok(textHeight(Array(50).fill("x = 1").join("\n")) > 1000); // 300 characters, a screen of code
+  assert.ok(textHeight(Array(20).fill("| a | b |").join("\n")) > 700);
+  assert.ok(textHeight("Given\n\n$$x^2$$\n\nthen") > 180);
 });
 
 test("only the turns in view and the margin are drawn", () => {

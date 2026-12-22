@@ -2,12 +2,12 @@
 // not to be clicked, as the owner's cards are (components/Board/CardThread.tsx). Loaded for the first card that is close.
 import { startTransition } from "react";
 import { createRoot } from "react-dom/client";
-import { firstTurns } from "@/lib/threadWindow";
+import { firstTurns, turnHeight } from "@/lib/threadWindow";
 import type { Unit } from "./thread";
 import { UnitView, type Author } from "./units";
 
 export function CardThread({ units, me, h }: { units: Unit[]; me: Author; h: number }) {
-  const from = units.length - firstTurns(h, units.map((u) => (u.kind === "person" ? u.msg.text.length : u.blocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 200), 0))).reverse());
+  const from = units.length - firstTurns(h, units.length, (i) => { const u = units[units.length - 1 - i]; return turnHeight(u.kind === "person" ? u.msg.text.length : u.blocks.reduce((n, b) => n + (b.kind === "text" ? b.text.length : 200), 0)); });
   return (
     <div className="mz-thread mz-card-thread px-3 text-sm">
       <div className="mx-auto flex w-full max-w-[49.5rem] flex-col gap-7 py-4">

@@ -10,13 +10,24 @@ export const THREAD_PAGE = 40;
 export const turnHeight = (chars: number) => 60 + Math.min(chars, 24000) / 4;
 
 /**
+ * The same from the text itself: a short line of code, a table row or a formula is as tall as a long line or taller, so
+ * counting characters alone drew two or three times the turns that fit (T203). Read only for the few turns that may be in
+ * the first frame.
+ */
+export function textHeight(text: string): number {
+  let px = 60;
+  for (const line of text.split("\n")) px += !line ? 12 : line.startsWith("|") ? 36 : line.startsWith("$$") ? 80 : Math.ceil(line.length / 100) * 22;
+  return px;
+}
+
+/**
  * Turns drawn in a thread's first frame: from the latest back, until their guessed heights fill a window this tall,
  * plus one. A guess that fell short is topped up from the real layout before the frame is shown.
  */
-export function firstTurns(windowHeight: number, charsFromEnd: number[]): number {
+export function firstTurns(windowHeight: number, turns: number, heightFromEnd: (i: number) => number): number {
   let n = 0;
-  for (let px = 0; n < charsFromEnd.length && n < THREAD_PAGE && px < windowHeight; n++) px += turnHeight(charsFromEnd[n]);
-  return Math.max(2, Math.min(THREAD_PAGE, n + 1, charsFromEnd.length));
+  for (let px = 0; n < turns && n < THREAD_PAGE && px < windowHeight; n++) px += heightFromEnd(n);
+  return Math.max(2, Math.min(THREAD_PAGE, n + 1, turns));
 }
 
 export type Range = { start: number; end: number };
