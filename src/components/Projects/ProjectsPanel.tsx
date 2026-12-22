@@ -176,9 +176,11 @@ function ProjectsTab({
   const selected = projects.find((p) => p.id === shownId) ?? null;
   const showForm = isNew || shownId !== null;
 
-  async function onSaveProject(_saved: Project) {
+  /** A new project opens: its New chat is what comes next. */
+  async function onSaveProject(saved: Project) {
     await onSaved();
-    closeProjectsPanel();
+    setSelectedId(saved.id);
+    setIsNew(false);
   }
 
   async function onDeleteProject() {
@@ -279,7 +281,7 @@ const toForm = (p: Project | null) => ({
   defaultZoneId: p?.defaultZoneId ?? null,
   contextSnippet: p?.contextSnippet ?? "",
   directory: p?.directory ?? null,
-  defaultContextEnabled: p?.defaultContextEnabled ?? false,
+  defaultContextEnabled: p?.defaultContextEnabled ?? true, // what you write about a project is for its chats
   lintCommand: p?.lintCommand ?? "",
   testCommand: p?.testCommand ?? "",
   studyMode: p?.studyMode ?? false,
@@ -464,7 +466,7 @@ function ProjectForm({
           {project && (
             <div className="mz-pj-acts">
               <button type="button" onClick={() => { closeProjectsPanel(); void newBoard(undefined, project.id).catch(reportError("Couldn't make a board")); }}><PenLine size={14} /> New board</button>
-              <button type="button" onClick={() => { closeProjectsPanel(); useApp.getState().triggerNewChat(project.id); }} className={`new ${PRIMARY_ACTION}`}><Plus size={14} /> New chat</button>
+              <button type="button" onClick={() => { closeProjectsPanel(); useApp.getState().triggerNewChat(project.id); void useApp.getState().setActiveChat(null); }} className={`new ${PRIMARY_ACTION}`}><Plus size={14} /> New chat</button>
             </div>
           )}
           {project && (
