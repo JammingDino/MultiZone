@@ -50,3 +50,15 @@ export function keepInStep<P extends object>() {
     },
   };
 }
+
+export type EditForm<T> = { draft: T; was: T; changed?: boolean; gone?: boolean };
+
+/**
+ * A form with a Save button, told how its item is stored `now` (undefined: deleted elsewhere). `news`: it has something
+ * to show first, so a Save waits for another press. A deleted item's form keeps what was typed and is marked `gone`.
+ */
+export function meetStored<T>(form: EditForm<T>, now: T | undefined): { form: EditForm<T>; news: boolean } {
+  if (now === undefined) return { form: { ...form, gone: true }, news: !form.gone };
+  if (!form.gone && keyOf(now) === keyOf(form.was)) return { form, news: false };
+  return { form: { draft: rebase(form.was, form.draft, now), was: now, changed: true }, news: true };
+}
