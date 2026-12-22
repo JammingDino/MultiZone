@@ -46,3 +46,19 @@ test("what is laid out once, held at its larger size, or laid out as it goes whi
   for (const [tab, want] of [["chat:1", "once"], ["@home", "once"], ["/a/b.md", "once"], ["C:\\a\\b.md", "once"], ["board:1", "held"], ["@ws:terminals", "held"], ["@ws:browser", "held"],
     ["@ws:files", "live"], ["@sidebar", "live"], ["@settings", "live"], ["goal:1", "live"], ["plan:1", "live"], ["study:x", "live"]]) assert.equal(how(tab), want, tab);
 });
+
+test("a chat and the start page take the caret in their message box when they open, not in the first button", () => {
+  const out = patchTrellis(read("dist/index.js"));
+  const from = out.indexOf("  function moveFocusInto(viewId)"), body = out.slice(from, out.indexOf("  function selectAndFocus", from));
+  const opened = (id, has) => {
+    let got = null; const el = (name) => ({ focus: () => { got = name; } });
+    const content = { querySelector: (q) => (q === "textarea[data-composer]" ? has && el("message box") : el("first control")) };
+    new Function("focusedView", "records", "panelDoms", "panelOfView", "doc", `${body}; moveFocusInto(focusedView);`)(id, new Map([[id, { content }]]), new Map(), () => null, {});
+    return got;
+  };
+  assert.equal(opened("@home", true), "message box");
+  assert.equal(opened("chat:1", true), "message box");
+  assert.equal(opened("chat:1", false), "first control");
+  assert.equal(opened("board:1", true), "first control"); // a chat card's box doesn't take the board's keys
+  assert.match(readFileSync(new URL("../src/components/Chat/HomeScreen.tsx", import.meta.url), "utf8"), /<textarea\s+ref=\{taRef\}\s+data-composer/);
+});

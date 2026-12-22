@@ -29,6 +29,9 @@
  *    `mzZoom.s` is how far it is, 0 to 1, on a spring solved for
  *    the time passed (the same at 60 and 240 Hz), so a second press turns it round where it is.
  *    A floating window can be maximized the same way (`mzFull`); Trellis only did it for docked panes.
+ * 5. The caret (23 Dec). Opening a tab focused the first control in it, which on the start page is a button above the
+ *    message box: what you typed after New chat went nowhere until a space pressed that button. A chat and the start page
+ *    now take the caret in their message box.
  *
  * Each `from` must be in Trellis exactly once, or the build and scripts/trellis-patch.test.mjs fail: when Trellis moves,
  * read what changed there before updating these.
@@ -110,6 +113,11 @@ const EDITS: [from: string, to: string][] = [
     el.addEventListener("pointermove", move);\n    el.addEventListener("pointerup", up);\n`,
   ],
   [`    d.dropLabel = "";\n    const setSlotFrom`, `    d.dropLabel = next?.kind === "dock" ? "Open beside" : "";\n    const setSlotFrom`],
+  // 5. The caret.
+  [
+    `    const target = record?.content.querySelector(\n`,
+    `    const target = /^(chat:|@home$)/.test(viewId) && record?.content.querySelector("textarea[data-composer]") || record?.content.querySelector(\n`,
+  ],
   // 4. Maximize.
   [
     `var RectSpring = class {`,
