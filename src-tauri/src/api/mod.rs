@@ -1305,35 +1305,46 @@ struct SendBody {
     replaces: Option<String>,
 }
 
-/// True the first time a (chat, client id) is seen within ten minutes. In memory: a restart
-/// forgets, which only matters if a phone retries across one. shortcut: no row column, add if that bites.
-fn first_send_seen() -> &'static std::sync::Mutex<Vec<(String, std::time::Instant)>> {
-    static SEEN: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
-    &SEEN
+/// The client ids each chat was sent, and when the message was taken: a repeat within ten minutes of that isn't run again.
+/// None while it isn't decided. In memory: a restart forgets, which only matters if a phone retries across one.
+/// shortcut: no row column, add if that bites.
+type Sends = std::collections::HashMap<(String, String), Option<std::time::Instant>>;
+fn sends() -> std::sync::MutexGuard<'static, Sends> {
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Sends>> = std::sync::LazyLock::new(Default::default);
+    SEEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Forgets a client id on drop unless disarmed: a send refused before anything was stored (unknown board,
-/// bad body, unknown zone) must not make the sender's retry look like a repeat.
+/// Holds a client id until its message is taken; dropped before that it forgets the id, so the sender's retry of a refused
+/// send isn't a repeat.
 struct SendGuard(Option<(String, String)>);
+impl SendGuard {
+    fn taken(&mut self) {
+        if let Some(key) = self.0.take() {
+            sends().insert(key, Some(std::time::Instant::now()));
+        }
+    }
+}
 impl Drop for SendGuard {
     fn drop(&mut self) {
-        if let Some((chat, id)) = self.0.take() {
-            let key = format!("{chat}\n{id}");
-            first_send_seen().lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| *k != key);
+        if let Some(key) = self.0.take() {
+            sends().remove(&key);
         }
     }
 }
 
-fn first_send(chat_id: &str, client_id: &str) -> bool {
-    let mut seen = first_send_seen().lock().unwrap_or_else(|e| e.into_inner());
-    let now = std::time::Instant::now();
-    seen.retain(|(_, t)| now.duration_since(*t) < std::time::Duration::from_secs(600));
-    let key = format!("{chat_id}\n{client_id}");
-    if seen.iter().any(|(k, _)| *k == key) {
-        return false;
+/// A client id's first send gets its guard; a repeat, None once the message is stored, and a conflict before.
+fn first_send(chat_id: &str, client_id: &str) -> Result<Option<SendGuard>, AppError> {
+    let mut seen = sends();
+    seen.retain(|_, taken| taken.is_none_or(|t| t.elapsed() < std::time::Duration::from_secs(600)));
+    let key = (chat_id.to_string(), client_id.to_string());
+    match seen.get(&key) {
+        Some(Some(_)) => Ok(None),
+        Some(None) => Err(AppError::Conflict("this message is still being taken in: ask again in a moment".into())),
+        None => {
+            seen.insert(key.clone(), None);
+            Ok(Some(SendGuard(Some(key))))
+        }
     }
-    seen.push((key, now));
-    true
 }
 
 /// `{id, page?, items?}`: which board, which 1-based page, and the ids of the
@@ -1426,33 +1437,61 @@ fn took_message(line: &str) -> bool {
     line.contains(r#""type":"user_message_saved""#) || line.contains(r#""type":"pending_queued""#)
 }
 
-/// Run a streamed send, passing its events on, and `answer` once the message was taken or refused. Answering 200 before
-/// that told a phone whose message was refused that it was sent, and it threw the words away. `guard` goes with the run,
-/// not with the request: a caller that hangs up early must still find out by sending again.
+/// Run a send, handing each event on with whether it is the one that says the message was taken. `guard` goes with the
+/// run, not with the request: a caller that hangs up early must still find out by sending again.
+async fn watched(
+    run: impl std::future::Future<Output = Result<(), AppError>>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    mut guard: SendGuard,
+    mut on: impl FnMut(String, bool),
+) -> Result<(), AppError> {
+    let mut taken = false;
+    let mut pass = |line: String, guard: &mut SendGuard| {
+        let now = !taken && took_message(&line);
+        if now {
+            taken = true;
+            guard.taken();
+        }
+        on(line, now);
+    };
+    tokio::pin!(run);
+    let ran = loop {
+        tokio::select! {
+            Some(line) = events.recv() => pass(line, &mut guard),
+            ran = &mut run => break ran,
+        }
+    };
+    while let Ok(line) = events.try_recv() {
+        pass(line, &mut guard);
+    }
+    if ran.is_ok() {
+        guard.taken();
+    }
+    ran
+}
+
+/// A streamed send: its events, and an `answer` once the message was taken or refused. Answering 200 before that told a
+/// phone whose message was refused that it was sent, and it threw the words away.
 async fn relay(
     run: impl std::future::Future<Output = Result<(), AppError>>,
     mut events: tokio::sync::mpsc::UnboundedReceiver<String>,
     out: tokio::sync::mpsc::UnboundedSender<String>,
     answer: tokio::sync::oneshot::Sender<Result<(), AppError>>,
-    mut guard: SendGuard,
+    guard: SendGuard,
 ) {
     let mut answer = Some(answer);
-    let pass = async {
-        while let Some(line) = events.recv().await {
-            if answer.is_some() && took_message(&line) {
-                guard.0 = None; // from here a repeat of this id is a repeat
-                let _ = answer.take().unwrap().send(Ok(()));
-            }
-            let _ = out.send(line);
+    let ran = watched(run, &mut events, guard, |line, taken| {
+        if taken {
+            let _ = answer.take().unwrap().send(Ok(()));
         }
-    };
-    let (result, ()) = tokio::join!(run, pass);
+        let _ = out.send(line);
+    })
+    .await;
     if let Some(answer) = answer {
-        if result.is_ok() {
-            guard.0 = None;
-        }
-        drop(guard); // forgotten before the answer goes out, or a quick second try is a repeat
-        let _ = answer.send(result);
+        let _ = answer.send(ran);
+    }
+    while let Some(line) = events.recv().await {
+        let _ = out.send(line);
     }
 }
 
@@ -1464,7 +1503,7 @@ async fn send_message(
 ) -> ApiResult<Response> {
     let mut guard = SendGuard(None);
     if let Some(id) = body.client_id.as_deref().filter(|i| !i.is_empty()) {
-        if !first_send(&chat_id, id) {
+        let Some(first) = first_send(&chat_id, id)? else {
             if q.wait {
                 return Ok(Json(json!({"duplicate": true})).into_response());
             }
@@ -1472,8 +1511,8 @@ async fn send_message(
             let none = UnboundedReceiverStream::new(tokio::sync::mpsc::unbounded_channel::<String>().1)
                 .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
             return Ok(Sse::new(none).into_response());
-        }
-        guard.0 = Some((chat_id.clone(), id.to_string()));
+        };
+        guard = first;
     }
     let sender_zone_id = body.sender_zone_id.clone();
     let turn = TurnOverride {
@@ -1519,17 +1558,17 @@ async fn send_message(
         .map_err(AppError::from)?;
     }
 
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let sink = StreamSink::api(st.app.clone(), tx);
     if q.wait {
-        guard.0 = None; // from here a repeat of this id is a repeat
         // Blocking: run to completion, then return the turn's new primary messages.
         let start = now_ts();
-        let sink = StreamSink::tauri(st.app.clone());
         // Spawned and then awaited, not run in place: a caller that hangs up
         // (a client timeout) would otherwise drop the turn halfway through,
         // leaving a tool approval waiting on a turn that no longer exists.
         let id = chat_id.clone();
         tokio::spawn(crate::chat_lock::carry(async move {
-            run_send_entry(&ctx, &sink, &id, parts, turn).await
+            watched(run_send_entry(&ctx, &sink, &id, parts, turn), &mut events, guard, |_, _| {}).await
         }))
         .await
         .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
@@ -1538,10 +1577,8 @@ async fn send_message(
     }
 
     // Streaming: feed the same event envelopes the GUI gets over SSE.
-    let (tx, events) = tokio::sync::mpsc::unbounded_channel::<String>();
     let (out, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let (answer, accepted) = tokio::sync::oneshot::channel();
-    let sink = StreamSink::api(st.app.clone(), tx);
     // Carried into the task: the turn runs as the device that sent it. Dropping `sink` when the run finishes ends the SSE.
     let run = async move { run_send_entry(&ctx, &sink, &chat_id, parts, turn).await };
     tokio::spawn(crate::chat_lock::carry(relay(run, events, out, answer, guard)));
@@ -1785,17 +1822,17 @@ mod tests {
     /// A streamed send answered 200 before the message was saved: a phone whose message was refused threw the words away.
     #[tokio::test]
     async fn a_streamed_send_that_is_refused_is_not_answered_as_sent() {
-        use super::{first_send, relay, took_message, AppError, SendGuard};
+        use super::{first_send, relay, took_message, AppError};
         async fn send(id: &str, said: &'static [&'static str], ends: Result<(), AppError>) -> (Result<(), AppError>, usize, bool) {
-            assert!(first_send("relay", id));
+            let guard = first_send("relay", id).unwrap().unwrap();
             let (tx, events) = tokio::sync::mpsc::unbounded_channel();
             let (out, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let (answer, answered) = tokio::sync::oneshot::channel();
             let run = async move { said.iter().for_each(|l| tx.send(l.to_string()).unwrap()); drop(tx); ends };
-            relay(run, events, out, answer, SendGuard(Some(("relay".into(), id.into())))).await;
+            relay(run, events, out, answer, guard).await;
             let mut lines = 0;
             while rx.recv().await.is_some() { lines += 1 }
-            (answered.await.unwrap(), lines, first_send("relay", id))
+            (answered.await.unwrap(), lines, first_send("relay", id).unwrap().is_some())
         }
         let saved = r#"{"chat_id":"c","event":{"type":"user_message_saved"}}"#;
         assert!(took_message(saved) && !took_message(r#"{"type":"token","text":"\"type\":\"user_message_saved\""}"#));
@@ -1808,14 +1845,29 @@ mod tests {
 
     #[test]
     fn the_same_client_id_twice_stores_one_message() {
-        use super::first_send;
-        assert!(first_send("dup-chat", "id-1"));
-        assert!(!first_send("dup-chat", "id-1"), "a repeat is not run again");
-        assert!(first_send("dup-chat", "id-2") && first_send("other-chat", "id-1"));
+        use super::{first_send, AppError};
+        let mut first = first_send("dup-chat", "id-1").unwrap().unwrap();
+        assert!(matches!(first_send("dup-chat", "id-1"), Err(AppError::Conflict(_))), "not stored yet, so not answered as stored");
+        first.taken();
+        drop(first);
+        assert!(first_send("dup-chat", "id-1").unwrap().is_none(), "a repeat is not run again");
+        assert!(first_send("dup-chat", "id-2").unwrap().is_some() && first_send("other-chat", "id-1").unwrap().is_some());
         // a send refused before it was stored gives its id back
-        assert!(first_send("g-chat", "g1"));
-        drop(super::SendGuard(Some(("g-chat".into(), "g1".into()))));
-        assert!(first_send("g-chat", "g1"), "the retry of a refused send runs");
+        drop(first_send("g-chat", "g1").unwrap().unwrap());
+        assert!(first_send("g-chat", "g1").unwrap().is_some(), "the retry of a refused send runs");
+    }
+
+    /// `?wait=true`: a refused send kept its id, so the retry was answered as stored. One saved whose turn failed keeps it.
+    #[tokio::test]
+    async fn a_waiting_send_that_is_refused_gives_its_id_back() {
+        use super::{first_send, watched, AppError};
+        for (id, said, again) in [("w1", r#"{"event":{"type":"error"}}"#, true), ("w2", r#"{"event":{"type":"user_message_saved"}}"#, false)] {
+            let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let guard = first_send("wait", id).unwrap().unwrap();
+            let run = async move { tx.send(said.to_string()).unwrap(); Err(AppError::Invalid("no".into())) };
+            assert!(watched(run, &mut events, guard, |_, _| {}).await.is_err());
+            assert_eq!(first_send("wait", id).unwrap().is_some(), again, "{id}");
+        }
     }
     #[test]
     fn a_board_note_points_at_the_tools_or_carries_the_text() {
