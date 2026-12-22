@@ -1,0 +1,236 @@
+//! The answer being written, kept as it grows. It used to live only in memory until its last word, so a crash or a quit
+//! lost all of it, however long it had been going. Now it is saved every [`EVERY`] beside the chat; what is still there
+//! when the app quits or starts becomes the chat's last message, and Resume carries on from it.
+//!
+//! Only for a turn somebody watches: an unattended one (an automation, a goal, a sub-agent) is run again from its last
+//! finished step after a close, and its answer is read as a whole.
+
+use crate::commands::now_ts;
+use crate::error::AppResult;
+use crate::llm::types::ContentPart;
+use sqlx::SqlitePool;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const EVERY: Duration = Duration::from_secs(2);
+
+/// What was said so far: the answer and its thinking.
+pub type Said = Arc<Mutex<(String, String)>>;
+
+pub struct Answer {
+    pub message_id: String,
+    pub chat_id: String,
+    pub turn_id: String,
+    pub zone_id: Option<String>,
+    pub active_zone_id: Option<String>,
+}
+
+/// Saves `said` every [`EVERY`] until dropped.
+pub struct Keeper(tokio::task::JoinHandle<()>);
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub fn keep(db: &SqlitePool, answer: Answer, said: Said) -> Keeper {
+    let db = db.clone();
+    Keeper(tokio::spawn(async move {
+        let mut saved = 0;
+        loop {
+            tokio::time::sleep(EVERY).await;
+            crate::util::children::hold_if_quitting().await;
+            let (content, reasoning) = said.lock().unwrap().clone();
+            if content.len() + reasoning.len() == saved {
+                continue;
+            }
+            match save(&db, &answer, &content, &reasoning).await {
+                Ok(()) => saved = content.len() + reasoning.len(),
+                Err(e) => tracing::debug!("the answer so far was not saved: {e}"),
+            }
+        }
+    }))
+}
+
+async fn save(db: &SqlitePool, a: &Answer, content: &str, reasoning: &str) -> AppResult<()> {
+    // Never after the message itself: a save already on its way when the answer ended would bring back an old copy.
+    sqlx::query(
+        "INSERT INTO partial_answers (message_id, chat_id, turn_id, zone_id, active_zone_id, content, reasoning, at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = ?1)
+         ON CONFLICT(message_id) DO UPDATE SET content = ?6, reasoning = ?7, at = ?8",
+    )
+    .bind(&a.message_id)
+    .bind(&a.chat_id)
+    .bind(&a.turn_id)
+    .bind(&a.zone_id)
+    .bind(&a.active_zone_id)
+    .bind(content)
+    .bind(reasoning)
+    .bind(now_ts())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The answer ended, however it did: its message (if it said anything) is saved.
+pub async fn done(db: &SqlitePool, message_id: &str) {
+    if let Err(e) = sqlx::query("DELETE FROM partial_answers WHERE message_id = ?1").bind(message_id).execute(db).await {
+        tracing::warn!("the answer so far was not cleared: {e}");
+    }
+}
+
+type Row = (String, String, String, Option<String>, Option<String>, String, String, i64);
+
+/// Every answer still here was cut off: make each its chat's message, and note it on the turn, which `resume` offers to
+/// carry on. At start, and on the way out (before locked chats are sealed, or it would stay readable on disk). Each by
+/// itself: one that can't be put back holds up no other.
+pub async fn recover(db: &SqlitePool) -> AppResult<()> {
+    let rows: Vec<Row> = sqlx::query_as("SELECT message_id, chat_id, turn_id, zone_id, active_zone_id, content, reasoning, at FROM partial_answers").fetch_all(db).await?;
+    for row in rows {
+        let id = row.0.clone();
+        if let Err(e) = put_back(db, row).await {
+            // A full or busy disk may be better at the next start; a row the database refuses never is.
+            let refused = matches!(&e, crate::error::AppError::Db(sqlx::Error::Database(d)) if !matches!(d.kind(), sqlx::error::ErrorKind::Other));
+            tracing::warn!("an answer cut off by a close was not put back{}: {e}", if refused { ", and is dropped" } else { "" });
+            if refused {
+                done(db, &id).await;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Its last save failed or its turn broke, and the chat went on: the zone answered again, or the exchange was deleted.
+async fn is_old(db: &SqlitePool, (_, chat, turn, zone, _, _, _, at): &Row) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM session_events WHERE chat_id = ?1 AND created_at >= ?2
+            AND (kind = 'messages_removed' OR (kind = 'turn_start' AND turn_id != ?3 AND zone_id IS ?4)))",
+    )
+    .bind(chat)
+    .bind(at)
+    .bind(turn)
+    .bind(zone)
+    .fetch_one(db)
+    .await?)
+}
+
+async fn put_back(db: &SqlitePool, row: Row) -> AppResult<()> {
+    if is_old(db, &row).await? {
+        done(db, &row.0).await;
+        return Ok(());
+    }
+    let added = match insert(db, &row, row.3.as_deref()).await {
+        // Its zone was deleted: the words are kept as the chat's own.
+        Err(crate::error::AppError::Db(sqlx::Error::Database(d))) if d.is_foreign_key_violation() => insert(db, &row, None).await?,
+        r => r?,
+    };
+    if added {
+        crate::events::record(db, &row.1, Some(&row.2), row.3.as_deref(), super::resume::CUT_OFF, "MultiZone closed part-way through this answer", None).await;
+    }
+    Ok(())
+}
+
+/// The message in and the kept copy out, both or neither. False: the message was there already.
+async fn insert(db: &SqlitePool, (id, chat, _, _, active, content, reasoning, at): &Row, zone: Option<&str>) -> AppResult<bool> {
+    let parts = if content.is_empty() { vec![] } else { vec![ContentPart::Text { text: content.clone() }] };
+    let mut tx = db.begin().await?;
+    let added = sqlx::query(
+        "INSERT OR IGNORE INTO messages (id, chat_id, role, content, reasoning, zone_id, active_zone_id, created_at)
+         VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)",
+    )
+    .bind(id)
+    .bind(chat)
+    .bind(serde_json::to_string(&parts)?)
+    .bind(Some(reasoning).filter(|r| !r.is_empty()))
+    .bind(zone)
+    .bind(active)
+    .bind(at)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    sqlx::query("DELETE FROM partial_answers WHERE message_id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(added > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_a_crash_cut_off_is_kept_and_can_be_resumed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q', 'c', 'user', '[]', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "x", None).await;
+        let answer = || Answer { message_id: "a".into(), chat_id: "c".into(), turn_id: "t1".into(), zone_id: None, active_zone_id: None };
+        save(&db, &answer(), "Half", "").await.unwrap();
+        save(&db, &answer(), "Half an answer", "hm").await.unwrap();
+
+        recover(&db).await.unwrap();
+        let (content, reasoning): (String, String) = sqlx::query_as("SELECT content, reasoning FROM messages WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert!(content.contains("Half an answer") && reasoning == "hm");
+        assert_eq!(super::super::resume::interrupted_turn(&db, "c").await.unwrap().reason, "crash", "it is no whole answer: Resume is offered");
+
+        // A save that lands after the message is there brings nothing back.
+        save(&db, &answer(), "Half", "").await.unwrap();
+        recover(&db).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages").fetch_one(&db).await.unwrap(), 2);
+        // Carried on: not offered again.
+        crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
+        assert!(super::super::resume::interrupted_turn(&db, "c").await.is_none());
+    }
+
+    async fn db() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        db
+    }
+
+    fn half(id: &str, turn: &str, zone: Option<&str>) -> Answer {
+        Answer { message_id: id.into(), chat_id: "c".into(), turn_id: turn.into(), zone_id: zone.map(String::from), active_zone_id: None }
+    }
+
+    async fn count(db: &SqlitePool, table: &str) -> i64 {
+        sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}")).fetch_one(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn one_answer_that_cannot_go_back_as_it_was_holds_up_no_other() {
+        let db = db().await;
+        save(&db, &half("a", "t1", Some("deleted zone")), "Panel half", "").await.unwrap();
+        save(&db, &half("b", "t2", None), "The other half", "").await.unwrap();
+        recover(&db).await.unwrap();
+        let kept: Vec<(String, Option<String>)> = sqlx::query_as("SELECT content, zone_id FROM messages ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(kept[0].0.contains("Panel half") && kept[0].1.is_none(), "its zone is gone, its words are not");
+        assert_eq!(count(&db, "partial_answers").await, 0, "nothing stays readable outside the chat");
+    }
+
+    /// The last save of an answer failed (a full disk), or the turn broke: its half stays behind, and the chat goes on.
+    #[tokio::test]
+    async fn an_old_half_does_not_come_back_once_the_chat_went_on() {
+        let db = db().await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "x", None).await;
+        save(&db, &half("a", "t1", None), "Old half", "").await.unwrap();
+        crate::events::record(&db, "c", Some("p1"), Some("z"), "turn_start", "another zone's turn, beside it", None).await;
+        crate::events::record(&db, "c", Some("t2"), None, "turn_start", "x", None).await;
+        recover(&db).await.unwrap();
+        assert_eq!((count(&db, "messages").await, count(&db, "partial_answers").await), (0, 0), "answered again since");
+
+        save(&db, &half("b", "t2", None), "Removed half", "").await.unwrap();
+        crate::events::record(&db, "c", None, None, "messages_removed", "x", None).await;
+        recover(&db).await.unwrap();
+        assert_eq!((count(&db, "messages").await, count(&db, "partial_answers").await), (0, 0), "the exchange was deleted");
+
+        tokio::time::sleep(Duration::from_millis(3)).await;
+        crate::events::record(&db, "c", Some("t3"), None, "turn_start", "x", None).await;
+        save(&db, &half("d", "t3", None), "Live half", "").await.unwrap();
+        crate::events::record(&db, "c", Some("p2"), Some("z"), "turn_start", "another zone's turn, beside it", None).await;
+        recover(&db).await.unwrap();
+        assert_eq!(count(&db, "messages").await, 1, "the last turn's half is kept");
+    }
+}

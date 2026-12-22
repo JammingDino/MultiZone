@@ -798,6 +798,7 @@ function ChatPane({ chatId }: { chatId: string }) {
           className={`mz-view-in mz-delay-60 ${floatComposer ? "absolute inset-x-0 bottom-0 z-10" : "shrink-0"}`}
         >
           <InputBar
+            key={activeChat.id}
             chatId={activeChat.id}
             disabled={inputDisabled}
             ref={inputRef}

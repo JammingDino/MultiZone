@@ -609,6 +609,54 @@ fn announce(app: &AppHandle, nb: &Notebook) {
     let _ = app.emit("notebooks-changed", json!({ "id": nb.id, "boardId": nb.board_id, "status": nb.status }));
 }
 
+/// A recording being made on this computer, as it grows: 16 kHz mono 16-bit samples, no header. Gone once the WAV is kept.
+fn rec_path(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("notebooks").join(format!("{id}.rec"))
+}
+
+fn append_rec(path: &Path, samples: &[f32]) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let bytes: Vec<u8> = samples.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes()).collect();
+    std::fs::File::options().create(true).append(true).open(path)?.write_all(&bytes)
+}
+
+fn read_rec(path: &Path) -> Option<Vec<f32>> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32).collect())
+}
+
+/// Was the notebook deleted, or its board? A read that fails doesn't say so.
+async fn gone(db: &SqlitePool, id: &str) -> bool {
+    matches!(sqlx::query_scalar::<_, i64>("SELECT 1 FROM notebooks WHERE id = ?").bind(id).fetch_optional(db).await, Ok(None))
+}
+
+/// Write a recording on this computer down as it is made: it was only in memory until Stop, so a crash or a quit lost the
+/// whole meeting.
+fn keep_safe(app: &AppHandle, id: &str) {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move {
+        let st = app.state::<AppState>();
+        let (path, mut from) = (rec_path(&st.app_data_dir, &id), 0);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            // Nobody can stop it any more, and it grows by 115 MB an hour.
+            if gone(&st.db, &id).await {
+                if let Some(h) = st.voice_sessions.lock().await.remove(&rec_key(&id)) {
+                    let _ = tokio::task::spawn_blocking(move || crate::audio::cancel_capture(h)).await;
+                }
+                let _ = std::fs::remove_file(&path);
+                break;
+            }
+            let Some((samples, total)) = st.voice_sessions.lock().await.get(&rec_key(&id)).map(|h| h.tail(from)) else { break };
+            match append_rec(&path, &samples) {
+                Ok(()) => from = total,
+                Err(e) => tracing::warn!("notebook {id}: this recording is not being kept on disk: {e}"),
+            }
+        }
+    });
+}
+
 async fn set_status(app: &AppHandle, id: &str, status: &str, progress: &str, error: Option<&str>) -> AppResult<Notebook> {
     let db = &app.state::<AppState>().db;
     sqlx::query("UPDATE notebooks SET status = ?1, progress = ?2, error = ?3, updated_at = ?4 WHERE id = ?5").bind(status).bind(progress).bind(error).bind(now_ts()).bind(id).execute(db).await?;
@@ -772,9 +820,10 @@ async fn keep_audio(app: &AppHandle, id: &str, samples: &[f32]) -> AppResult<Not
     let st = app.state::<AppState>();
     let path = audio_path(&st.app_data_dir, id);
     std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(&path, crate::commands::voice::encode_wav(samples)?)?;
+    crate::util::atomic::write(&path, &crate::commands::voice::encode_wav(samples)?)?;
     let ms = (samples.len() * 1000 / RATE) as i64;
     sqlx::query("UPDATE notebooks SET has_audio = 1, audio_ms = ?1, segments = '[]', summary = NULL, updated_at = ?2 WHERE id = ?3").bind(ms).bind(now_ts()).bind(id).execute(&st.db).await?;
+    let _ = std::fs::remove_file(rec_path(&st.app_data_dir, id));
     // New audio is a new transcript: what was said in the old one (and any mark on it) goes with it.
     edit_entries(&st.db, id, |es| { forget_said(es); Ok(()) }).await?;
     start_processing(app, id, false).await
@@ -828,17 +877,31 @@ pub async fn delete_audio(app: &AppHandle, id: &str) -> AppResult<Notebook> {
     Ok(nb)
 }
 
-/// Audio files whose notebook is gone (its board was deleted) are removed at start.
+/// At start: a notebook the last close found recording or being written up goes on from there (it said "Recording" or
+/// "Transcribing" for good), and audio files whose notebook is gone (its board was deleted) are removed.
 pub fn sweep(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let st = app.state::<AppState>();
+        let left: Vec<(String, String)> = sqlx::query_as("SELECT id, status FROM notebooks WHERE status IN ('recording', 'transcribing', 'summarising')").fetch_all(&st.db).await.unwrap_or_default();
+        for (id, status) in left {
+            let r = if status == "recording" { record_stop(&app, &id).await } else { start_processing(&app, &id, status == "summarising").await };
+            if let Err(e) = r {
+                tracing::warn!("notebook {id}, left {status}: {e}");
+                // Still on disk (no room to keep it, say): it stays "Recording", and Stop tries again.
+                if rec_path(&st.app_data_dir, &id).exists() { continue; }
+                let _ = set_status(&app, &id, "failed", "", Some(&plain_reason(&e))).await;
+            }
+        }
         let Ok(dir) = std::fs::read_dir(st.app_data_dir.join("notebooks")) else { return };
-        let keep: HashSet<String> = sqlx::query_scalar("SELECT id FROM notebooks WHERE has_audio = 1").fetch_all(&st.db).await.unwrap_or_default().into_iter().collect();
+        // Not known is not gone: a read that fails removes nothing.
+        let Ok(all) = sqlx::query_as::<_, (String, bool)>("SELECT id, has_audio FROM notebooks").fetch_all(&st.db).await else { return };
         for f in dir.flatten() {
             let p = f.path();
-            if p.extension().is_some_and(|e| e == "wav") && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| !keep.contains(s)) {
-                let _ = std::fs::remove_file(p);
+            let (Some(id), Some(ext)) = (p.file_stem().and_then(|s| s.to_str()), p.extension().and_then(|e| e.to_str())) else { continue };
+            let wanted = all.iter().any(|(n, has_audio)| n == id && (*has_audio || ext == "rec"));
+            if matches!(ext, "wav" | "rec") && !wanted {
+                let _ = std::fs::remove_file(&p);
             }
         }
     });
@@ -1117,8 +1180,10 @@ pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_
         let mut sessions = st.voice_sessions.lock().await;
         if !sessions.is_empty() { return Err(AppError::Invalid("the microphone is already recording (dictation or another notebook)".into())); }
         let handle = tokio::task::spawn_blocking(move || crate::audio::start_capture(device)).await.map_err(|e| AppError::Other(format!("capture failed to start: {e}")))??;
+        let _ = std::fs::remove_file(rec_path(&st.app_data_dir, id));
         sessions.insert(rec_key(id), handle);
         drop(sessions);
+        keep_safe(app, id);
         live_words(app, id);
     }
     edit_entries(&st.db, id, |es| { for e in es.iter_mut() { e.ms = None; } Ok(()) }).await?;
@@ -1133,6 +1198,10 @@ pub async fn record_stop(app: &AppHandle, id: &str) -> AppResult<Notebook> {
         // A page's recording that ended without its audio (the page failed or went away): stop showing it as recording.
         let nb = get(&st.db, id).await?;
         if nb.status != "recording" { return Err(AppError::NotFound(format!("notebook {id} is not recording"))); }
+        // One made on this computer that a close, or a save that failed, cut off: what is on disk.
+        if let Some(samples) = read_rec(&rec_path(&st.app_data_dir, id)).filter(|s| s.len() >= RATE / 2) {
+            return keep_audio(app, id, &samples).await;
+        }
         return set_status(app, id, if nb.segments.is_empty() { "new" } else { "ready" }, "", None).await;
     };
     live_clear(id);
@@ -1295,6 +1364,16 @@ async fn save_segments(db: &SqlitePool, id: &str, segs: &[Seg]) -> AppResult<()>
     Ok(())
 }
 
+/// How long to wait for one 30-second part, and for the write-up: far more than a slow computer needs. Without an
+/// end, a server that takes the audio and never answers leaves the notebook "Transcribing" with every button off.
+const PART_MINUTES: u64 = 10;
+const WRITE_UP_MINUTES: u64 = 30;
+
+async fn in_time<T>(minutes: u64, who: &str, work: impl std::future::Future<Output = T>) -> AppResult<T> {
+    tokio::time::timeout(std::time::Duration::from_secs(minutes * 60), work).await
+        .map_err(|_| AppError::Other(format!("{who} did not answer in {minutes} minutes: the audio and the transcript so far are kept, try again")))
+}
+
 async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
     let st = app.state::<AppState>();
     let db = &st.db;
@@ -1311,7 +1390,8 @@ async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
         // A dropped part is tried again, not the whole recording.
         let mut tries = 0;
         let t = loop {
-            match crate::stt_api::transcribe_via_provider(&st.http, &url, key.as_deref(), &model, wav.clone(), "notebook.wav", lang.as_deref(), true).await {
+            let part = crate::stt_api::transcribe_via_provider(&st.http, &url, key.as_deref(), &model, wav.clone(), "notebook.wav", lang.as_deref(), true);
+            match in_time(PART_MINUTES, "the transcriber", part).await? {
                 Ok(t) => break t,
                 Err(e) if tries < 2 => { tries += 1; tracing::warn!("notebook {id} part {} failed, trying again: {e}", i + 1); }
                 Err(e) => return Err(AppError::Other(format!("transcribing part {} of {n} failed: {e}", i + 1))),
@@ -1398,7 +1478,7 @@ Answer with ONLY a JSON object, no other words:\n\
 Use empty lists when there are none. Refer to people as the transcript does. Speaker numbers can be wrong when two voices are alike, so when the talk shows who someone is (\"Karen, can you…\" then an answer, \"I'm Samantha\", \"thanks, Daniel\"), use that name for \"who\" and in the summary instead of \"Speaker N\".{}\n\nTranscript:\n{transcript}{readings}",
         if readings.is_empty() { "" } else { " The summary also gives the readings taken (below the transcript): what was read, the values, and how they changed." }
     );
-    let reply = crate::project_setup::complete(&st.db, &st.http, None, prompt, 2048).await?;
+    let reply = in_time(WRITE_UP_MINUTES, "the model", crate::project_setup::complete(&st.db, &st.http, None, prompt, 2048)).await??;
     parse_summary(&reply).ok_or_else(|| AppError::Other(format!("the model's answer was not the write-up asked for: {}", reply.chars().take(200).collect::<String>())))
 }
 
@@ -1537,6 +1617,24 @@ mod tests {
 
     fn seg(start: i64, end: i64, speaker: usize, text: &str) -> Seg { Seg { start, end, speaker, text: text.into(), label: None } }
     fn ts(start: f64, end: f64, text: &str) -> TranscriptSegment { serde_json::from_value(json!({"start": start, "end": end, "text": text})).unwrap() }
+
+    #[tokio::test]
+    async fn a_transcriber_that_never_answers_is_given_up_on() {
+        let e = in_time(0, "the transcriber", std::future::pending::<()>()).await.unwrap_err();
+        assert!(plain_reason(&e).starts_with("the transcriber did not answer"), "{e}");
+    }
+
+    /// What the recorder writes down as it goes reads back as the recording, in order.
+    #[test]
+    fn a_recording_is_on_disk_as_it_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = rec_path(dir.path(), "n");
+        assert!(read_rec(&path).is_none());
+        append_rec(&path, &[0.0, 0.5]).unwrap();
+        append_rec(&path, &[-1.0, 2.0]).unwrap();
+        let back = read_rec(&path).unwrap();
+        assert!(back.iter().zip([0.0, 0.5, -1.0, 1.0]).all(|(a, b)| (a - b).abs() < 1e-3) && back.len() == 4, "{back:?}");
+    }
 
     #[test]
     fn a_failed_notebook_shows_the_reason_not_the_error_type() {
@@ -1884,6 +1982,20 @@ mod tests {
         for v in &mut a[RATE * 8..RATE * 8 + RATE / 5] { *v = 0.0; } // a pause at 8 s
         let c = live_cut(&a).unwrap();
         assert!((RATE * 8..RATE * 8 + RATE / 5).contains(&c), "cut at {c}");
+    }
+
+
+    #[tokio::test]
+    async fn a_recording_ends_with_its_notebook() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('b', 'B', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, created_at, updated_at) VALUES ('n', 'b', 'N', 0, 0)").execute(&db).await.unwrap();
+        assert!(!gone(&db, "n").await);
+        sqlx::query("DELETE FROM boards").execute(&db).await.unwrap();
+        assert!(gone(&db, "n").await, "its board was deleted");
+        db.close().await;
+        assert!(!gone(&db, "n").await, "not readable is not gone");
     }
 
     #[test]

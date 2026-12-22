@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useKept } from "@/lib/kept";
+import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -413,6 +415,7 @@ interface Props {
 
 export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   const [name, setName] = useState("");
+  const [unmade, setUnmade] = useKept<ReturnType<typeof buildPayload> | null>("zone.new", null);
   const [providerId, setProviderId] = useState<string | null>(null);
   const [model, setModel] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -511,23 +514,30 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     setRawOpen(false);
   }, [zone?.id]);
 
-  // Reset form when switching zones (keyed on zone id, not object reference).
+  // Reset form when switching zones (keyed on zone id, not object reference), and take in a change to this one made
+  // elsewhere (an agent, another window), under what is typed here and not saved yet.
+  const [step] = useState(() => keepInStep<ReturnType<typeof buildPayload>>());
+  const shown = useRef<string | undefined>(undefined);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (zone) {
-      setName(zone.name);
-      setProviderId(zone.providerId);
-      setModel(zone.model);
-      setSystemPrompt(zone.systemPrompt ?? "");
-      setTemperature(zone.temperature);
-      setMaxTokens(zone.maxTokens?.toString() ?? "");
-      setTopP(zone.topP?.toString() ?? "");
+    const news = step.arrived(zone, buildPayload);
+    if (zone && !news) return;
+    // A new zone not made yet comes back as it was left.
+    const from = news ?? unmade;
+    if (from) {
+      setName(from.name);
+      setProviderId(from.providerId);
+      setModel(from.model);
+      setSystemPrompt(from.systemPrompt ?? "");
+      setTemperature(from.temperature);
+      setMaxTokens(from.maxTokens?.toString() ?? "");
+      setTopP(from.topP?.toString() ?? "");
       try {
-        setTools(JSON.parse(zone.toolsEnabled));
+        setTools(JSON.parse(from.toolsEnabled));
       } catch {
         setTools([]);
       }
-      const tc = zone.toolConfig || "{}";
+      const tc = from.toolConfig || "{}";
       setToolConfig(tc);
       try {
         const parsed = JSON.parse(tc);
@@ -538,14 +548,14 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             : {},
         );
       } catch { /* ignore */ }
-      setThinkingEnabled(zone.thinkingEnabled ?? true);
-      setThinkingEffort(zone.thinkingEffort ?? "medium");
-      setIncludeThinkingInContext(zone.includeThinkingInContext ?? false);
-      setIsLeader(zone.isLeader ?? false);
-      setFallbackZoneId(zone.fallbackZoneId ?? null);
-      setApprovals(parseApprovals(zone.approvals));
-      setIcon(zone.icon ?? null);
-      setAccentColor(zone.accentColor ?? null);
+      setThinkingEnabled(from.thinkingEnabled ?? true);
+      setThinkingEffort(from.thinkingEffort ?? "medium");
+      setIncludeThinkingInContext(from.includeThinkingInContext ?? false);
+      setIsLeader(from.isLeader ?? false);
+      setFallbackZoneId(from.fallbackZoneId ?? null);
+      setApprovals(parseApprovals(from.approvals));
+      setIcon(from.icon ?? null);
+      setAccentColor(from.accentColor ?? null);
     } else {
       setName("");
       // New zones follow the chat's model (0.20.0); pinning one is a choice.
@@ -568,8 +578,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
       setIcon(null);
       setAccentColor(null);
     }
-    setOpenGroups({});
-  }, [zone?.id, providers]);
+    if (!zone || shown.current !== zone.id) setOpenGroups({});
+    shown.current = zone?.id;
+  }, [zone?.id, zone?.updatedAt, providers]);
 
   useEffect(() => {
     if (!providerId) return;
@@ -628,12 +639,30 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     };
   }
 
+  // Only once something is typed, and until it is made or emptied again.
+  const typed = useRef(false), made = useRef(false);
+  useEffect(() => {
+    if (zone) { made.current = false; return; }
+    if (made.current) return;
+    const now = !!(name.trim() || systemPrompt.trim());
+    if (now) setUnmade(buildPayload());
+    else if (typed.current) setUnmade(null);
+    typed.current = now;
+  }, [
+    zone, name, providerId, model, systemPrompt, temperature, maxTokens, topP,
+    tools, toolConfig, descOverrides, ttsVoice, thinkingEnabled, thinkingEffort,
+    includeThinkingInContext, isLeader, fallbackZoneId, approvals, icon, accentColor,
+  ]);
+
   /** Create a new zone. Editing an existing one saves itself — see below. */
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      onSaved(await api.upsertZone(buildPayload()));
+      const saved = await api.upsertZone(buildPayload());
+      made.current = true;
+      setUnmade(null);
+      onSaved(saved);
     } finally {
       setSaving(false);
     }
@@ -657,7 +686,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
     setSaving(true);
     try {
-      await api.upsertZone(buildPayload());
+      await step.save(zone.id, buildPayload(), api.upsertZone);
       await refreshZones();
       setSaveError(null);
     } catch (e) {
