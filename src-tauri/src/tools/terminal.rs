@@ -1130,7 +1130,7 @@ pub async fn start(
     Ok(v.to_string())
 }
 
-pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, zone_config: &Value) -> AppResult<String> {
     let session = crate::tools::teamwork::session_root(db, chat_id).await?;
     let Some(id) = s(args, "terminal_id") else {
         return Ok(json!({ "error": "terminal_id is required", "error_kind": "invalid_args" }).to_string());
@@ -1139,6 +1139,9 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<St
         Ok(t) => t,
         Err(e) => return Ok(e.to_string()),
     };
+    if crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE && !term.sandboxed {
+        return Ok(json!({ "error": "this terminal runs outside the shell sandbox, and this run's commands are sandboxed: start your own with terminal_start. Nothing was typed.", "error_kind": "denied" }).to_string());
+    }
     let input = args.get("input").and_then(|v| v.as_str()).unwrap_or("");
 
     // The delay is the whole point of the parameter: it lets the program reach the
@@ -1913,6 +1916,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_sandboxed_terminal_writes_only_where_allowed() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-term-{}", std::process::id()));
         let (proj, other, out) = (base.join("proj"), base.join("other"), base.join("outside"));
         for d in [&proj, &other, &out] {
@@ -1941,11 +1947,27 @@ mod tests {
         let refused = run(prof(&cfg(&[])), touch(&out)).await;
         assert!(!out.join("f.txt").exists(), "{refused}");
         let why = refused["sandbox_blocked"].as_str().expect("a clear message");
-        assert!(why.contains("sandbox-allow") && refused["sandbox_allow_folder"] == out.to_string_lossy().as_ref(), "{refused}");
+        assert!(why.contains("Folders sandboxed commands may write in") && refused["sandbox_allow_folder"] == out.to_string_lossy().as_ref(), "{refused}");
         let allowed = run(prof(&cfg(&[&out])), touch(&out)).await;
         assert!(allowed.get("sandbox_blocked").is_none() && out.join("f.txt").exists(), "{allowed}");
         let free = run(None, touch(&other)).await;
         assert!(free.get("sandbox").is_none() && other.join("f.txt").exists(), "an unsandboxed terminal is unchanged: {free}");
+
+        // One the user opened (or an earlier run without the fence) takes nothing from a sandboxed run.
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = spawn_terminal("t".into(), None, "bash", Some(cwd.clone()), "s-open".into(), None).await.expect("spawn");
+        registry().lock().await.insert(t.id.clone(), t.clone());
+        let typed = json!({ "terminal_id": t.id, "input": format!("touch {}/typed.txt", other.display()) });
+        let no = write(&typed, &db, "s-open", &cfg(&[])).await.unwrap();
+        assert!(no.contains("Nothing was typed"), "{no}");
+        let yes = write(&typed, &db, "s-open", &json!({})).await.unwrap();
+        for _ in 0..50 {
+            if other.join("typed.txt").exists() { break; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(other.join("typed.txt").exists(), "{yes}");
+        registry().lock().await.remove(&t.id);
         let _ = std::fs::remove_dir_all(base);
     }
 }

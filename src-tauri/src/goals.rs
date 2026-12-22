@@ -905,7 +905,7 @@ pub enum Merge {
 
 /// Merge `branch` into the branch checked out in `goal_dir`, gated by `test_command`.
 /// The goal worktree is the engine's: anything left in it is discarded first.
-pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str>, limit: Duration) -> AppResult<Merge> {
+pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str>, limit: Duration, zone_config: &Value) -> AppResult<Merge> {
     git(goal_dir, &["reset", "-q", "--hard"]).await?;
     git(goal_dir, &["clean", "-fdq"]).await?;
     let ahead = git(goal_dir, &["rev-list", "--count", &format!("HEAD..{branch}")]).await?;
@@ -926,7 +926,7 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
         return Ok(Merge::Conflict(files.split_whitespace().collect::<Vec<_>>().join(", ")));
     }
     if let Some(cmd) = test_command.map(str::trim).filter(|c| !c.is_empty()) {
-        let run = crate::compete::run_tests(goal_dir, cmd, limit).await;
+        let run = crate::compete::run_tests(goal_dir, cmd, limit, zone_config).await;
         if !run.passed() {
             git(goal_dir, &["reset", "-q", "--hard"]).await?;
             return Ok(Merge::TestsFailed(run.tail));
@@ -1496,7 +1496,11 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     }
     let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
     let gdir = goal_dir(app, &goal).await?;
-    let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT).await?;
+    // The tests are code the workers wrote: sandboxed as the goal's turns are.
+    let ov = goal_turn(&goal);
+    let run = crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.unattended, ..Default::default() };
+    let fence = crate::sandbox::own_run(&db, goal.lead_chat_id.as_deref().unwrap_or(""), run).await;
+    let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT, &fence).await?;
     let back = match outcome {
         Merge::Merged(stat) => {
             let now = now_ts();
@@ -2279,10 +2283,10 @@ mod tests {
     fn goal_turns_are_autonomous_for_the_sandbox() {
         let on = goal_turn(&goal());
         assert!(on.autonomous && on.sandbox.is_none(), "the zone's or app's setting decides");
-        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous }));
+        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous, ..Default::default() }));
         let off = goal_turn(&Goal { sandboxed: false, ..goal() });
         assert_eq!(off.sandbox, Some(false), "a goal that turned it off beats \"always\"");
-        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true }));
+        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true, ..Default::default() }));
     }
 
     #[test]
@@ -2365,21 +2369,21 @@ mod tests {
         sh(&gdir, "git add -A");
 
         sh(&repo, "git branch empty goal/x");
-        assert_eq!(merge_item(&gdir, "empty", check, limit).await.unwrap(), Merge::NoChange);
+        assert_eq!(merge_item(&gdir, "empty", check, limit, &Value::Null).await.unwrap(), Merge::NoChange);
 
         item("good", "a.txt", "ok\\n");
         item("bad", "a.txt", "broken\\n");
-        assert!(matches!(merge_item(&gdir, "good", check, limit).await.unwrap(), Merge::Merged(s) if s.contains("1 file changed")));
+        assert!(matches!(merge_item(&gdir, "good", check, limit, &Value::Null).await.unwrap(), Merge::Merged(s) if s.contains("1 file changed")));
         assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
 
         let head = |d: &Path| String::from_utf8(std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(d).output().unwrap().stdout).unwrap();
         let before = head(&gdir);
         // "bad" branched before "good" merged, so it conflicts on a.txt.
-        assert_eq!(merge_item(&gdir, "bad", check, limit).await.unwrap(), Merge::Conflict("a.txt".into()));
+        assert_eq!(merge_item(&gdir, "bad", check, limit, &Value::Null).await.unwrap(), Merge::Conflict("a.txt".into()));
         assert_eq!(head(&gdir), before, "a conflict leaves the goal branch as it was");
 
         sh(&repo, "git checkout -q -b breaks goal/x && printf 'nope\\n' > a.txt && git commit -qam breaks && git checkout -q main");
-        assert!(matches!(merge_item(&gdir, "breaks", check, limit).await.unwrap(), Merge::TestsFailed(_)));
+        assert!(matches!(merge_item(&gdir, "breaks", check, limit, &Value::Null).await.unwrap(), Merge::TestsFailed(_)));
         assert_eq!(head(&gdir), before, "a failed check undoes the merge");
         assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
 
@@ -2387,16 +2391,16 @@ mod tests {
         item("slow", "c.txt", "c\\n");
         let unmoved = format!("test -f c.txt && test \"$(git rev-parse HEAD)\" = {}", head(&gdir).trim());
         sh(&gdir, "git merge -q --no-ff --no-commit slow"); // as a kill mid-check leaves it
-        let Merge::Merged(stat) = merge_item(&gdir, "slow", Some(&unmoved), limit).await.unwrap() else { panic!("picked up again") };
+        let Merge::Merged(stat) = merge_item(&gdir, "slow", Some(&unmoved), limit, &Value::Null).await.unwrap() else { panic!("picked up again") };
         // … and one merged just before the close is known as merged, not as a worker that did nothing.
         let after = head(&gdir);
-        assert_eq!(merge_item(&gdir, "slow", check, limit).await.unwrap(), Merge::Merged(stat));
+        assert_eq!(merge_item(&gdir, "slow", check, limit, &Value::Null).await.unwrap(), Merge::Merged(stat));
         assert_eq!(head(&gdir), after);
 
         // Junk left in the goal worktree doesn't block the next merge.
         std::fs::write(gdir.join("junk.txt"), "x").unwrap();
         item("more", "b.txt", "b\\n");
-        assert!(matches!(merge_item(&gdir, "more", check, limit).await.unwrap(), Merge::Merged(_)));
+        assert!(matches!(merge_item(&gdir, "more", check, limit, &Value::Null).await.unwrap(), Merge::Merged(_)));
         assert!(!gdir.join("junk.txt").exists());
     }
 

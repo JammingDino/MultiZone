@@ -492,12 +492,15 @@ fn renamed_skill_md(raw: &str, name: &str) -> String {
 /// writable folders, keeping a browser profile, opening its window unattended and the saved secrets it may use. A pack neither carries nor sets them.
 pub(super) const MACHINE_KEYS: [&str; 4] = ["shell_sandbox_allow", "browser_profile", "browser_show_unattended", "secrets"];
 
-/// `toolConfig` text without [`MACHINE_KEYS`]; anything that isn't a JSON object stays as it is.
+/// `toolConfig` text without [`MACHINE_KEYS`] and the folders of this machine its file tools may reach; anything that isn't a JSON object stays as it is.
 pub(super) fn without_machine_keys(tool_config: &str) -> String {
     match serde_json::from_str::<Value>(tool_config) {
-        Ok(Value::Object(mut m)) if MACHINE_KEYS.iter().any(|k| m.contains_key(*k)) => {
+        Ok(Value::Object(mut m)) if MACHINE_KEYS.iter().any(|k| m.contains_key(*k)) || m.get("file_system").is_some_and(|f| f.get("allowed_roots").is_some()) => {
             for k in MACHINE_KEYS {
                 m.remove(k);
+            }
+            if let Some(f) = m.get_mut("file_system").and_then(Value::as_object_mut) {
+                f.remove("allowed_roots");
             }
             Value::Object(m).to_string()
         }

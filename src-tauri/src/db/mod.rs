@@ -154,6 +154,7 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
     check_not_from_newer_build(&pool).await?;
 
     MIGRATOR.run(&pool).await?;
+    crate::sandbox::store_real_folders(&pool).await?;
 
     Ok(pool)
 }

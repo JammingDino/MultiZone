@@ -351,6 +351,10 @@ async fn merge_row(
             )))
         }
     };
+    if let Some(new) = patch.get(crate::secret_places::SETTING).filter(|_| key == "app_settings") {
+        crate::secret_places::check_new(new, merged.get(crate::secret_places::SETTING), &crate::secret_places::home())
+            .map_err(|e| crate::error::AppError::Invalid(format!("nothing was saved: {e}")))?;
+    }
     // A size sent on its own is meant to be used, not held under "to suit the screen".
     let sized = ["uiFontSize", "fontSize", "fontSizeLinked"].iter().any(|k| patch.get(*k).is_some_and(|v| !v.is_null()));
     if key == "app_settings" && sized && !patch.contains_key("uiSizeAuto") {

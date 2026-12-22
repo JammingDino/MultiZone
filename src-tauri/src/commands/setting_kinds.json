@@ -251,6 +251,7 @@
  "reviewDefault": "object",
  "reviewQueue": "boolean",
  "rollingContextTokens": "number",
+ "sandboxReadAllow": "array",
  "searchJumpOpens": [
   "tab",
   "click"

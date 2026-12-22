@@ -491,7 +491,8 @@ impl Policy {
                 match shell_verdict(&cmd, &self.shell_allow, &self.shell_deny) {
                     // execute_code's code is a program, not a shell line:
                     // what it runs can't be read, so an allow can't cover it.
-                    Some(true) if tool != "execute_code" => return Decision::Auto,
+                    // Nor can one cover variables beside the command: `GIT_SSH_COMMAND` makes `git fetch` run anything.
+                    Some(true) if tool != "execute_code" && !sets_variables(arguments) => return Decision::Auto,
                     Some(false) => {
                         return Decision::Deny {
                             reason: format!(
@@ -693,7 +694,7 @@ impl PathRule {
 /// Every path an edit-category call would touch. `from`/`to` are `move_file`
 /// and `copy_file`; `path` is everything else, and a multi-file `edit` names
 /// more on its `edits` blocks.
-fn call_paths(arguments: &str) -> Vec<String> {
+pub(crate) fn call_paths(arguments: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(arguments) else {
         return Vec::new();
     };
@@ -851,6 +852,13 @@ fn shell_command(arguments: &str) -> Option<String> {
     (!cmd.is_empty()).then(|| cmd.to_string())
 }
 
+/// Does the call set variables for its command, apart from the command's own text, that no rule for it speaks for ([`harmless_variable`])?
+fn sets_variables(arguments: &str) -> bool {
+    let v: Value = serde_json::from_str(arguments).unwrap_or_default();
+    let set = |(k, v): (&String, &Value)| format!("{k}={}", v.as_str().map_or_else(|| v.to_string(), String::from));
+    v.get("env").is_some_and(|e| !e.is_null() && e.as_object().is_none_or(|o| !o.iter().map(set).all(|w| harmless_variable(&w))))
+}
+
 /// Allow (`Some(true)`), deny (`Some(false)`), or no rule (`None`).
 ///
 /// Longest match wins, so "allow `git`, deny `git push`" resolves the way it
@@ -894,6 +902,8 @@ struct Check {
     /// The command as written, and with its name normalised (`/bin/rm` →
     /// `rm`) when that differs; a deny on either refuses it.
     texts: Vec<String>,
+    /// It is run by a path outside the system's folders: `./x/git` is no `git` an allow was meant for, so only what is written is allowed.
+    own_path: bool,
     /// A plain prefix (`nohup`, `time`, …): a deny on it counts, but it needs
     /// no allow of its own — `time cargo test` is judged as `cargo test`.
     see_through: bool,
@@ -901,7 +911,8 @@ struct Check {
 
 impl Check {
     fn verdict(&self, allow: &[String], deny: &[String]) -> Option<bool> {
-        let v: Vec<Option<bool>> = self.texts.iter().map(|t| part_verdict(t, allow, deny)).collect();
+        let v: Vec<Option<bool>> =
+            self.texts.iter().enumerate().map(|(i, t)| part_verdict(t, allow, deny).filter(|yes| !yes || i == 0 || !self.own_path)).collect();
         if v.contains(&Some(false)) {
             Some(false)
         } else if v.contains(&Some(true)) {
@@ -913,8 +924,9 @@ impl Check {
 }
 
 impl Line {
-    fn add(&mut self, texts: &[String], see_through: bool) {
-        self.checks.push(Check { texts: texts.to_vec(), see_through });
+    fn add(&mut self, (texts, own_path): &(Vec<String>, bool), see_through: bool) {
+        // `./x/time cargo test` runs whatever `./x/time` is.
+        self.checks.push(Check { texts: texts.clone(), own_path: *own_path, see_through: see_through && !own_path });
     }
 }
 
@@ -933,25 +945,72 @@ fn parse(line: &str, depth: usize, out: &mut Line) {
         out.opaque = true;
         return;
     }
-    let (cmds, subs) = read_words(line);
-    for s in subs {
-        parse(&s, depth + 1, out);
+    // Not every shell takes `#` for a comment (cmd, zsh at a prompt), so a line that may have one is judged both ways.
+    let mut lost = false;
+    for comments in [true, false] {
+        let read = read_words(line, comments);
+        lost |= read.lost;
+        for s in read.subs {
+            parse(&s, depth + 1, out);
+        }
+        for words in read.cmds {
+            unwrap(&words, depth, out);
+        }
+        if !read.commented {
+            break;
+        }
     }
-    for words in cmds {
-        unwrap(&words, depth, out);
+    // What is quoted there may not be what this took for it, so a denied command is looked for as if nothing were.
+    if lost {
+        out.opaque = true;
+        line.split([';', '&', '|', '\n', '(', ')', '`']).filter(|p| *p != line).for_each(|p| parse(p, depth + 1, out));
     }
 }
 
-/// A small shell word reader: the simple commands of a line (each its words
-/// with quotes and backslashes taken out) and the text of each `$(…)` or
-/// backtick substitution, which stands in its word as `$`. shortcut: no
-/// here-doc bodies, `case` or `[[ ]]`; their lines are read as commands, which
-/// is only stricter.
-fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
+/// What [`read_words`] makes of a line.
+#[derive(Default)]
+struct Words {
+    /// The simple commands, each its words with quotes and backslashes taken out.
+    cmds: Vec<Vec<String>>,
+    /// The text of each `$(…)` or backtick substitution, which stands in its word as `$`.
+    subs: Vec<String>,
+    /// A comment was left out.
+    commented: bool,
+    /// It has something a shell may read otherwise than this does: a here-doc, `$'…'`, PowerShell's `<#` and `@'`, or a comment that
+    /// would change how the next line reads if it were none.
+    lost: bool,
+}
+
+/// The end of the comment at `i`, and whether the lines after it read otherwise if it is none.
+fn comment(c: &[char], i: usize) -> (usize, bool) {
+    let end = c[i..].iter().position(|x| *x == '\n').map_or(c.len(), |n| i + n);
+    let text = &c[i..end];
+    (end, end < c.len() && (text.iter().any(|x| matches!(x, '\'' | '"' | '`' | '\\')) || text.windows(2).any(|w| w == ['$', '('])))
+}
+
+/// `$'…'` from after its first quote: its text, and where it ends. An escape that spells a letter by number stands as `$`, like a variable.
+fn dollar_quote(c: &[char], start: usize) -> (String, usize) {
+    let (mut text, mut i) = (String::new(), start);
+    while i < c.len() && c[i] != '\'' {
+        let escaped = c[i] == '\\';
+        i += usize::from(escaped);
+        match c.get(i) {
+            Some('x' | 'u' | 'U' | 'c' | '0'..='7') if escaped => text.push('$'),
+            Some(x) => text.push(*x),
+            None => {}
+        }
+        i += 1;
+    }
+    (text, i.min(c.len()))
+}
+
+/// A small shell word reader; `comments`: an unquoted `#` where a word would start leaves out the rest of its line.
+/// shortcut: here-docs are not read, only said to be there (`lost`), and `case` and `[[ ]]` are read as commands.
+fn read_words(line: &str, comments: bool) -> Words {
     // On Windows a backslash is a path separator, not an escape.
     let escapes = !cfg!(windows);
     let c: Vec<char> = line.chars().collect();
-    let (mut cmds, mut subs, mut words) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut out, mut words) = (Words::default(), Vec::new());
     let (mut word, mut in_word, mut quote) = (String::new(), false, None::<char>);
     let end_word = |word: &mut String, in_word: &mut bool, words: &mut Vec<String>| {
         if *in_word {
@@ -959,9 +1018,12 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
             *in_word = false;
         }
     };
+    // The last thing read is a `$` of its own, not one that stands for a substitution, nor the second of `$$`.
+    let mut dollar = false;
     let mut i = 0;
     while i < c.len() {
         let ch = c[i];
+        let after_dollar = std::mem::take(&mut dollar);
         match (quote, ch) {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
             (Some('\''), _) => word.push(ch),
@@ -972,21 +1034,30 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                 }
             }
             (_, '$') if c.get(i + 1) == Some(&'(') => {
-                let end = sub_end(&c, i + 2, ')');
-                subs.push(c[i + 2..end].iter().collect());
+                let end = sub_end(&c, i + 2, ')', comments, &mut out.lost);
+                out.subs.push(c[i + 2..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
             }
             (_, '`') => {
-                let end = sub_end(&c, i + 1, '`');
-                subs.push(c[i + 1..end].iter().collect());
+                let end = sub_end(&c, i + 1, '`', comments, &mut out.lost);
+                out.subs.push(c[i + 1..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
             }
             (Some(_), _) => word.push(ch),
+            (None, '\'') if after_dollar => {
+                // Not every shell knows it (dash, cmd).
+                out.lost = true;
+                let (text, end) = dollar_quote(&c, i + 1);
+                word.pop();
+                word.push_str(&text);
+                i = end;
+            }
             (None, '\'' | '"') => {
+                out.lost |= word.ends_with('@');
                 quote = Some(ch);
                 in_word = true;
             }
@@ -995,16 +1066,27 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                 if let Some(&n) = c.get(i).filter(|n| **n != '\n') {
                     word.push(n);
                     in_word = true;
+                } else {
+                    dollar = after_dollar;
                 }
+            }
+            (None, '#') if comments && !in_word => {
+                out.commented = true;
+                let (end, matters) = comment(&c, i);
+                out.lost |= matters;
+                i = end;
+                continue;
             }
             (None, ' ' | '\t' | '\r') => end_word(&mut word, &mut in_word, &mut words),
             (None, ';' | '&' | '|' | '\n' | '(' | ')') => {
                 end_word(&mut word, &mut in_word, &mut words);
                 if !words.is_empty() {
-                    cmds.push(std::mem::take(&mut words));
+                    out.cmds.push(std::mem::take(&mut words));
                 }
             }
             (None, _) => {
+                out.lost |= matches!(ch, '<' | '#') && word.ends_with('<');
+                dollar = ch == '$' && !after_dollar;
                 word.push(ch);
                 in_word = true;
             }
@@ -1013,20 +1095,37 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
     }
     end_word(&mut word, &mut in_word, &mut words);
     if !words.is_empty() {
-        cmds.push(words);
+        out.cmds.push(words);
     }
-    (cmds, subs)
+    out
 }
 
 /// Where a substitution that starts at `start` closes (`)` with nesting and
-/// quotes, or the next backtick); the line's end if it never does.
-fn sub_end(c: &[char], start: usize, close: char) -> usize {
+/// quotes, or the next backtick); the line's end if it never does. What it isn't sure of sets `lost`.
+fn sub_end(c: &[char], start: usize, close: char, comments: bool, lost: &mut bool) -> usize {
     let (mut depth, mut quote, mut i) = (1, None::<char>, start);
+    // The character before this one, a line break after a backslash left out; an escaped one counts as a letter.
+    let mut last = ' ';
     while i < c.len() {
+        let before = std::mem::replace(&mut last, c[i]);
         match (quote, c[i]) {
-            (_, '\\') if quote != Some('\'') => i += 1,
+            (_, '\\') if quote != Some('\'') => {
+                i += 1;
+                last = if c.get(i) == Some(&'\n') { before } else { 'x' };
+            }
             (None, '`') if close == '`' => return i,
-            (None, '\'' | '"') if close == ')' => quote = Some(c[i]),
+            // After a `)` it is one only if that closed a subshell.
+            (None, '#') if comments && close == ')' && matches!(before, ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')') => {
+                let (end, matters) = comment(c, i);
+                *lost |= matters || before == ')';
+                i = end;
+                continue;
+            }
+            (None, '\'' | '"') if close == ')' => {
+                *lost |= matches!(before, '$' | '@');
+                quote = Some(c[i]);
+            }
+            (None, '<' | '#') if before == '<' => *lost = true,
             (Some(q), x) if q == x => quote = None,
             (None, '(') if close == ')' => depth += 1,
             (None, ')') if close == ')' => {
@@ -1047,6 +1146,22 @@ fn sub_end(c: &[char], start: usize, close: char) -> usize {
 fn command_name(word: &str) -> String {
     let last = word.rsplit(['/', '\\']).next().unwrap_or(word).to_lowercase();
     last.strip_suffix(".exe").map(str::to_string).unwrap_or(last)
+}
+
+/// Is this command named by a path outside the folders the system keeps its programs in? Those can't be written without the user.
+fn own_path(word: &str) -> bool {
+    own_path_on(word, cfg!(windows))
+}
+
+fn own_path_on(word: &str, windows: bool) -> bool {
+    const SYSTEM: &[&str] = &["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"];
+    // Named one by one: anyone may write in `C:\Windows\Temp`, and in some folders of `System32`.
+    const WINDOWS: &[&str] = &["c:/windows", "c:/windows/system32", "c:/windows/system32/openssh", "c:/windows/system32/windowspowershell/v1.0"];
+    let path = if windows { word.replace('\\', "/").to_lowercase() } else { word.to_string() };
+    let Some(cut) = path.rfind(['/', '\\']) else { return false };
+    let dir = &path[..cut];
+    let installed = || !dir.split('/').any(|p| p == "..") && ["c:/program files/", "c:/program files (x86)/"].iter().any(|d| path.starts_with(d));
+    !(SYSTEM.contains(&dir) || windows && (WINDOWS.contains(&dir) || installed()))
 }
 
 /// The words after a wrapper's own options: `-x` flags skipped, and the next
@@ -1084,7 +1199,11 @@ const SEE_THROUGH: &[(&str, &[&str], usize)] = &[
 
 /// One simple command: judge it and whatever it wraps.
 fn unwrap(words: &[String], depth: usize, out: &mut Line) {
-    let words = &words[words.iter().take_while(|w| is_assignment(w)).count()..];
+    let (set, words) = words.split_at(words.iter().take_while(|w| is_assignment(w)).count());
+    // Before the way out: one set on its own (`PATH=./x; git status`) is there for the commands after it.
+    if !set.iter().all(|w| harmless_variable(w)) {
+        out.opaque = true;
+    }
     let Some(first) = words.first() else { return };
     if depth > MAX_DEPTH {
         out.opaque = true;
@@ -1097,6 +1216,7 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
     if normal != texts[0] {
         texts.push(normal);
     }
+    let texts = (texts, own_path(first));
     if name.contains('$') {
         out.opaque = true;
         return;
@@ -1223,6 +1343,10 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
             if let Some((_, takes_value, skip)) = SEE_THROUGH.iter().find(|(n, ..)| *n == name) {
                 out.add(&texts, true);
                 let inner = after_options(rest, takes_value);
+                // `env -P dir git` runs the `git` in there, and `env -Sx git` runs `x`.
+                if name == "env" && rest[..rest.len() - inner.len()].iter().any(|w| !w.starts_with("--") && w.starts_with('-') && w.contains(['P', 'S'])) {
+                    out.opaque = true;
+                }
                 unwrap(inner.get(*skip..).unwrap_or(&[]), next, out);
             } else {
                 out.add(&texts, false);
@@ -1337,6 +1461,18 @@ fn is_assignment(word: &str) -> bool {
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && !name.starts_with(|c: char| c.is_ascii_digit())
     })
+}
+
+/// Variables that change how a program talks, not what it runs. Any other (`GIT_SSH_COMMAND`, `PATH`, `RUSTC_WRAPPER`, `NODE_OPTIONS`, …)
+/// may name something to run, which no rule for the command itself speaks for. `HARMLESS` in families.ts is the same list.
+fn harmless_variable(word: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "CI", "DEBUG", "VERBOSE", "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TERM", "COLUMNS", "LINES", "TZ", "LANG", "LANGUAGE", "NODE_ENV",
+        "RUST_LOG", "RUST_BACKTRACE", "RUST_TEST_THREADS", "CARGO_TERM_COLOR", "CARGO_INCREMENTAL", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PORT",
+        "SQLX_OFFLINE", "GIT_TERMINAL_PROMPT",
+    ];
+    let name = word.split('=').next().unwrap_or("");
+    NAMES.contains(&name) || name.starts_with("LC_") || matches!(word, "PAGER=cat" | "GIT_PAGER=cat")
 }
 
 /// One command against the lists: longest match wins, a tie goes to deny.
@@ -2128,11 +2264,83 @@ mod tests {
     #[test]
     fn plain_prefixes_are_see_through() {
         let p = policy(&[("shell", false)], &["cargo test", "git status"], &["nohup"]);
-        for c in ["time cargo test", "env RUST_LOG=1 cargo test", "timeout 60 cargo test --lib", "nice -n 5 time cargo test", "FOO=1 command cargo test", "/usr/bin/git status", "git -C sub status", "watch -n 2 git status"] {
+        for c in ["time cargo test", "env RUST_LOG=1 cargo test", "timeout 60 cargo test --lib", "nice -n 5 time cargo test", "CI=1 command cargo test", "/usr/bin/git status", "git -C sub status", "watch -n 2 git status"] {
             assert_eq!(run_in(&p, c), Decision::Auto, "{c}");
         }
         assert!(matches!(run_in(&p, "nohup cargo test"), Decision::Deny { .. }));
         assert_eq!(run_in(&p, "time cargo build"), Decision::Ask);
+    }
+
+    /// A variable can make an allowed command run something else, so an allow for the command is not one for that.
+    #[test]
+    fn an_allowed_command_with_variables_set_for_it_is_asked_about() {
+        let p = policy(&[("shell", false)], &["git", "env"], &["rm"]);
+        let call = |v: Value| p.decide("bash", &v.to_string(), 2, None);
+        for env in [json!({ "GIT_SSH_COMMAND": "sh -c x" }), json!({ "A": "b" }), json!("A=b"), json!({ "CI": "1", "A": "b" }), json!({ "PAGER": "cat x" }), json!({ "PAGER": "sh -c x" })] {
+            assert_eq!(call(json!({ "command": "git fetch", "env": env })), Decision::Ask, "{env}");
+        }
+        assert!(matches!(call(json!({ "command": "rm x", "env": { "A": "b" } })), Decision::Deny { .. }));
+        for v in [json!({ "command": "git fetch" }), json!({ "command": "git fetch", "env": {} }), json!({ "command": "git fetch", "env": null }), json!({ "command": "LC_ALL=C git fetch" }),
+                  json!({ "command": "git fetch", "env": { "CI": "1", "GIT_TERMINAL_PROMPT": 0, "PAGER": "cat" } }), json!({ "command": "GIT_PAGER=cat git log" })] {
+            assert_eq!(call(v.clone()), Decision::Auto, "{v}");
+        }
+        for c in ["GIT_SSH_COMMAND='sh -c x' git fetch", "env GIT_SSH_COMMAND=x git fetch", "CI=1 PATH=/x git fetch",
+                  "PATH=./x; git status", "PATH=./x && git status", "PATH=./x\ngit status", "PATH=./x"] {
+            assert_eq!(run_in(&p, c), Decision::Ask, "{c}");
+        }
+        assert_eq!(run_in(&p, "CI=1; git status"), Decision::Auto);
+    }
+
+    /// A quote in a comment or a here-doc hid the lines after it from both lists.
+    #[test]
+    fn nothing_hides_behind_a_comment_a_here_doc_or_a_quoted_escape() {
+        let ask = policy(&[("shell", false)], &["git status", "echo", "cat", "npm test"], &["rm"]);
+        for hide in ["git status # it's", "git status;# it's", "git status # \"", "git status # `", "git status # $(", "echo $(git status # it's\n)", "echo \"$(git status # \")\"",
+                     "cat <<EOF\nit's\nEOF", "cat <<-'EOF'\n\"\nEOF", "echo $'\\''", "cat <\\\n<EOF\nit's\nEOF", "echo $\\\n'\\''", "echo \"$(echo $'\\'')\"", "echo $(cat <\\\n<E\nit's )\nE\n)",
+                     "echo <# it's #>", "echo @'\nit's\n'@", "echo @\"\n\" it\n\"@"] {
+            assert_eq!(run_in(&ask, &format!("{hide}\ncurl x")), Decision::Ask, "{hide}");
+            assert!(matches!(run_in(&ask, &format!("{hide}\nrm x")), Decision::Deny { .. }), "{hide}");
+        }
+        // A quote from one line's comment to a later line, over a `#` that is no comment there.
+        for word in ["a\\ #", "$(git status)#", "${x:- #}", "$(echo a\\ # )", "$(echo $(git status)# )"] {
+            for (cmd, denied) in [("curl x", false), ("rm x", true)] {
+                for line in [format!("git status # it's\ngit status {word} ; {cmd} #'"), format!("git status {word} ; {cmd}")] {
+                    let d = run_in(&ask, &line);
+                    assert!(if denied { matches!(d, Decision::Deny { .. }) } else { d == Decision::Ask }, "{line}: {d:?}");
+                }
+            }
+        }
+        // On one line, `$'…'` in a shell that knows it and in one that doesn't.
+        for c in ["echo $'\\''; rm x", "echo $'\\'; rm x #'", "$'rm' x", "echo $$'\\'; rm x"] {
+            assert!(matches!(run_in(&ask, c), Decision::Deny { .. }), "{c}");
+            assert_eq!(run_in(&ask, &c.replace("rm", "curl")), Decision::Ask, "{c}");
+        }
+        // Where `#` is no comment, what follows it runs.
+        assert!(matches!(run_in(&ask, "git status # & rm x"), Decision::Deny { .. }));
+        assert_eq!(run_in(&ask, "git status # & curl x"), Decision::Ask);
+        for c in ["npm test # it's quick", "npm test # run the tests\ngit status # and look", "echo a < <(cat b)", "echo $$", "echo a#b 'c # d' \"$#\"", "echo '<<' \"$'\""] {
+            assert_eq!(run_in(&ask, c), Decision::Auto, "{c}");
+        }
+        assert_eq!(run_in(&ask, "cat <<EOF\nhi\nEOF"), Decision::Ask, "a here-doc is not read");
+    }
+
+    /// The short name of a program run by its path counts for a deny always, and for an allow only from the system's folders.
+    #[test]
+    fn a_program_of_the_projects_own_is_not_the_one_a_rule_allows() {
+        let p = policy(&[("shell", false)], &["git", "bash", "cargo test", "./scripts/check.sh"], &["rm"]);
+        for c in ["./x/git status", "x/git status", "/tmp/git status", "'my x/git' status", "/usr/bin/../../tmp/git status", "./bash -c 'git status'", "./time cargo test", "./x/git -C sub status",
+                  "env -P ./x git status", "env -P./x git status", "env -iP./x git status", "env -S./x git status", "./env git status"] {
+            assert_eq!(run_in(&p, c), Decision::Ask, "{c}");
+        }
+        for c in ["git status", "/usr/bin/git status", "/opt/homebrew/bin/git -C sub status", "./scripts/check.sh --all", "env -i git status"] {
+            assert_eq!(run_in(&p, c), Decision::Auto, "{c}");
+        }
+        for (c, own) in [(r"C:\Windows\System32\where.exe", false), (r"C:\Program Files\Git\cmd\git.exe", false), (r"C:\Windows\Temp\git.exe", true), (r"C:\Program Files\..\x\git.exe", true), (r".\git.exe", true), ("git.exe", false)] {
+            assert_eq!(own_path_on(c, true), own, "{c}");
+        }
+        for c in ["./x/rm a", "/tmp/rm a", "./time rm a", "env -P ./x rm a"] {
+            assert!(matches!(run_in(&p, c), Decision::Deny { .. }), "{c}");
+        }
     }
 
     /// "Can't tell what this runs" is never "allowed": the allow list stands
@@ -2167,8 +2375,8 @@ mod tests {
     /// The reader itself: quotes, escapes and substitutions.
     #[test]
     fn the_word_reader_respects_quotes() {
-        assert_eq!(read_words(r#"a "b; c" 'd|e' f"g"h"#).0, vec![vec!["a", "b; c", "d|e", "fgh"]]);
-        let (cmds, subs) = read_words("echo \"x $(rm 'a)' b)\" `ls`");
+        assert_eq!(read_words(r#"a "b; c" 'd|e' f"g"h"#, true).cmds, vec![vec!["a", "b; c", "d|e", "fgh"]]);
+        let Words { cmds, subs, .. } = read_words("echo \"x $(rm 'a)' b)\" `ls`", true);
         assert_eq!(cmds, vec![vec!["echo", "x $", "$"]]);
         assert_eq!(subs, vec!["rm 'a)' b", "ls"]);
         assert_eq!(command_name("/usr/bin/RM"), "rm");

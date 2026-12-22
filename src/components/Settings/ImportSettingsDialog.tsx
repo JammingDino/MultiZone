@@ -350,6 +350,7 @@ function keptWords(keys: string[]): string {
     k.startsWith("api") ? "its API settings"
     : k === "openIn" || k === "restoreWindow" ? "how the app opens"
     : k === "defaultDirectory" || k === "markdownMirrorDir" || k === "skillPackDirs" ? "its folders"
+    : k === "sandboxReadAllow" ? "the places agents may open keys from"
     : k === "browserPath" ? "the agent's browser"
     : k === "searxngUrl" ? "its SearXNG address"
     : k;

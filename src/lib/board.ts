@@ -104,6 +104,21 @@ export function wrapText(s: string, width: number, measure: (t: string) => numbe
   return out;
 }
 
+/** How many rows `s` takes in a box `width` wide that breaks a word only when a row can't hold it (`overflow-wrap: anywhere`); never too few. */
+export function rowsOf(s: string, width: number, measure: (t: string) => number): number {
+  let rows = 1, at = 0;
+  for (const word of s.split(/(?<= )/)) {
+    const w = measure(word.trimEnd());
+    if (at && at + w > width) { rows++; at = 0; }
+    if (w > width) {
+      // Each broken row may end up to a letter short.
+      rows += Math.ceil(w / Math.max(1, width - measure("W"))) - 1;
+      at = width;
+    } else at += measure(word);
+  }
+  return rows;
+}
+
 export const textSize = (s: string, size: number): [number, number] => {
   const lines = s.split("\n");
   return [Math.max(1, ...lines.map((l) => l.length)) * size * 0.6, lines.length * size * 1.25];

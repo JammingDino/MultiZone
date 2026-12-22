@@ -22,9 +22,10 @@ import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
-import { bounds, type View } from "@/lib/board";
+import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
 import { ChatReads, askReach, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
 import { reuseRows } from "@/lib/byId";
@@ -322,11 +323,17 @@ function scrolls(t: EventTarget | null, stop: HTMLElement, dy: number): boolean 
   return false;
 }
 
-/** A short line saying what an approval would do: the tool and its first plain argument. */
+let ruler: CanvasRenderingContext2D | null = null;
+/** How wide `text` is in `font` (its weight and size) and `el`'s family. */
+function widthOf(text: string, font: string, el: Element): number {
+  ruler ??= document.createElement("canvas").getContext("2d")!;
+  ruler.font = `${font} ${getComputedStyle(el).fontFamily}`;
+  return ruler.measureText(text).width;
+}
+
+/** A short line saying what an approval would do: the app's own reason for asking, else the tool and its command or path. */
 function approvalLine(name: string, args: string): string {
-  let what = "";
-  try { const v = JSON.parse(args) as Record<string, unknown>; what = String(Object.values(v).find((x) => typeof x === "string" && x.trim()) ?? ""); } catch { /* not JSON yet */ }
-  what = what.replace(/\s+/g, " ").trim();
+  const a = askedOf(name, args), what = (a.said || a.call).replace(/\s+/g, " ").trim();
   return `Wants to ${toolWord(name)}${what ? `: ${what.length > 140 ? what.slice(0, 139) + "…" : what}` : ""}`;
 }
 
@@ -1262,9 +1269,9 @@ export class ChatCards {
     return stateOf(c.id, { exists: true, locked: isLockedNow(s.chats, c.id, useChatLocks.getState().unlocked), streaming: s.streamingByChat[c.id] ?? null, approvals: yesOf(c.id), questions: s.questionsByChat[c.id]?.length ?? 0, unseen: fresh.has(c.id) || c.updatedAt > (seenOf()[c.id] ?? c.updatedAt) });
   }
 
-  /** What chat `c` asks, to answer on a widget `chars` wide enough for that many letters of it: a tool through the chat's own
-   * approval; a question, changes to look over, or a tool whose words would be cut, where the whole of it is. */
-  private askOf(w: WidgetEl, c: WidgetChat, chars: number): Ask {
+  /** What chat `c` asks, to answer on a widget: a tool through the chat's own approval; a question, changes to look over, or a tool whose
+   * words take more than the two `rows` styles.css shows of them, where the whole of it is. */
+  private askOf(w: WidgetEl, c: WidgetChat, rows: (s: string) => number): Ask {
     const s = useApp.getState(), a = s.pendingApprovalByChat[c.id]?.[0], q = s.questionsByChat[c.id]?.[0], ch = staged.get(c.id)?.n ?? 0;
     const open = { text: q && !a ? "Answer it" : "Look at it", run: () => { markSeen(c.id); this.opts.open(c.id); } };
     if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open };
@@ -1275,7 +1282,7 @@ export class ChatCards {
       if (!now || now.name !== a.name || now.arguments !== a.arguments) { w.drawn = ""; this.drawWidget(w); return; }
       if (performance.now() - w.asked > 400) useApp.getState().respondApproval(c.id, now.zoneId, yes).catch(reportError("Couldn't answer that"));
     };
-    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(what.length <= chars && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
+    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && rows(what) <= 2 && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
   }
 
   /** Puts in what a widget shows now; the same as last time changes nothing on the page. */
@@ -1301,12 +1308,13 @@ export class ChatCards {
         // The heights are styles.css's: an ask, a second line of its words, and the rule between two.
         const rule = look === "ledger" ? 1 : 25;
         const size = { chat: touch ? 90 : 76, glance: touch ? 105 : 97, ledger: touch ? 111 : 77, colour: touch ? 98 : 84 }[look], line = { chat: 19, glance: 24, ledger: 18, colour: 23 }[look];
-        const perLine = (w.sw - (look === "ledger" ? 135 : 36)) / { chat: 7.6, glance: 10.4, ledger: 7.2, colour: 9.4 }[look];
+        const font = { chat: "600 14px", glance: "650 19px", ledger: "600 13px", colour: "650 17px" }[look];
+        const rows = (what: string) => rowsOf(what, w.sw - (look === "ledger" ? 139 : 40), (t) => widthOf(t, font, w.title));
         if (all.length && w.lv > 0 && w.sw >= 210) {
           const asks: Ask[] = [];
           for (const c of all) {
-            const a = this.askOf(w, c, Math.floor(perLine * 1.8)); // two lines of it
-            used += size + (a.what.length > perLine ? line : 0) + (asks.length ? rule : 0);
+            const a = this.askOf(w, c, rows);
+            used += size + (rows(a.what) > 1 ? line : 0) + (asks.length ? rule : 0);
             if (used + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
             asks.push(a);
           }

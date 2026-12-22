@@ -61,26 +61,25 @@ async fn project_instructions_enabled(db: &SqlitePool) -> bool {
         .unwrap_or(true)
 }
 
-/// A whole number from `app_settings`, if set.
-async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+/// A field of `app_settings` as stored; null when unset.
+pub(crate) async fn app_settings_value(db: &SqlitePool, key: &str) -> Value {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
         .fetch_optional(db)
         .await
         .ok()
         .flatten()
         .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_u64()
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v.get(key).cloned()).unwrap_or(Value::Null)
+}
+
+/// A whole number from `app_settings`, if set.
+async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+    app_settings_value(db, key).await.as_u64()
 }
 
 /// A string from `app_settings`, if set.
 pub(crate) async fn app_settings_str(db: &SqlitePool, key: &str) -> Option<String> {
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_str().map(String::from)
+    app_settings_value(db, key).await.as_str().map(String::from)
 }
 
 /// A boolean from `app_settings`, `default` when unset — the agent loop's
@@ -771,6 +770,7 @@ async fn narrowed_arguments(
     chat_id: &str,
     name: &str,
     arguments: &str,
+    zone_config: &Value,
     project_dir: Option<&str>,
     hunks: &[usize],
 ) -> String {
@@ -778,7 +778,7 @@ async fn narrowed_arguments(
         Ok(v) => v,
         Err(_) => return arguments.to_string(),
     };
-    match crate::review::proposal(db, chat_id, name, &args, project_dir).await {
+    match crate::review::proposal(db, chat_id, name, &args, zone_config, project_dir).await {
         Some(Ok(p)) => crate::review::narrow_arguments(name, &args, &p, hunks).to_string(),
         _ => arguments.to_string(),
     }
@@ -964,7 +964,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // The shell sandbox, decided per zone: a zone switch can change it.
     let app_mode = app_settings_str(db, "shellSandbox").await;
     let on = crate::sandbox::decide(zone_config.get("shell_sandbox").and_then(Value::as_str), app_mode.as_deref(), sandbox);
-    crate::sandbox::record(chat_id, on);
+    crate::sandbox::record(chat_id, on, sandbox);
     // The run's log says what was fenced.
     if on {
         tracing::info!("shell sandbox on for chat {chat_id}: wrapped {}", crate::sandbox::wrapped_tools().join(", "));
@@ -974,6 +974,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // instead — the same call attachments make, and for the same reason:
     // extracting a PDF's own text beats OCR'ing a picture of the page.
     let vision_capable = model_vision_capable(db, model).await;
+    let read_allow = app_settings_value(db, crate::secret_places::SETTING).await;
     let bash_cap = app_settings_u64(db, "bashMaxTimeoutSecs").await;
     let line_numbers = crate::tools::filesystem::line_numbers_on(&zone_config.to_string(), app_flag(db, "readLineNumbers", true).await);
     let Some(obj) = zone_config.as_object_mut() else { return };
@@ -982,6 +983,10 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
         .as_object_mut().map(|fs| fs.insert("line_numbers".to_string(), Value::Bool(line_numbers)));
     obj.insert("vision_capable".to_string(), Value::Bool(vision_capable));
     obj.insert(crate::sandbox::ACTIVE_KEY.to_string(), Value::Bool(on));
+    // Always written, so a zone's own config can't bring one.
+    obj.insert(crate::secret_places::ALLOW_KEY.to_string(), read_allow);
+    obj.insert(crate::key_guard::APPROVED_KEY.to_string(), Value::Null);
+    obj.insert(crate::key_guard::NOBODY_KEY.to_string(), Value::Bool(sandbox.unattended || sandbox.alone));
     // The longest `timeout` a bash call may ask for (0.23.3).
     if let Some(secs) = bash_cap {
         obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));
@@ -990,6 +995,31 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     if !vision_capable {
         obj.insert("ocr_language".to_string(), Value::String(ocr_language(db).await));
     }
+}
+
+/// A call's arguments as an approval shows them, with the app's own reason for asking in `submits`. The card and the bar trust that field
+/// and pick a call's command or path by name, so what the model wrote under any name its tool doesn't take is shown apart.
+fn shown_arguments(raw: &str, reason: Option<String>, schema: Option<&Value>) -> String {
+    let mut v = match serde_json::from_str(raw) {
+        Ok(Value::Object(v)) => v,
+        _ if raw.trim().is_empty() => Default::default(),
+        // The page's JSON reader takes some text this one doesn't: as text, nothing in it is read as a field.
+        _ => serde_json::Map::from_iter([("arguments".to_string(), Value::from(raw))]),
+    };
+    if let Some(own) = schema.and_then(|s| s["properties"].as_object()).filter(|p| !p.is_empty()) {
+        let (known, other): (serde_json::Map<_, _>, serde_json::Map<_, _>) = v.into_iter().partition(|(k, _)| own.contains_key(k) || k == "arguments");
+        v = known;
+        if !other.is_empty() {
+            v.insert("other fields".into(), Value::Object(other));
+        }
+    }
+    if let Some(theirs) = v.remove("submits") {
+        v.insert("submits (from the agent)".into(), theirs);
+    }
+    if let Some(why) = reason {
+        v.insert("submits".into(), Value::String(why));
+    }
+    Value::Object(v).to_string()
 }
 
 /// Write the chat's granted paths (0.19.3, `grants`) into the turn's tool
@@ -2396,7 +2426,7 @@ async fn run_agentic_loop(
         allow_zone_switch: !ov.is_active() && is_zone_mode,
         agent_driven: ov.agent_driven,
         unattended: ov.unattended,
-        sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous },
+        sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous, ..Default::default() },
         consult_note: ov.note.clone(),
         journal: ov.journal.clone(),
         replay: ov.replay,
@@ -2993,13 +3023,16 @@ async fn run_participant_turn_inner(
     } = participant;
     let persp = persp_zone_id.as_deref();
     // A sub-agent follows the run that started it; a perspective or consult, its chat's turn.
-    if !sandbox.unattended {
-        sandbox.unattended = if agent_driven {
-            crate::sandbox::inherited(&ctx.db, chat_id).await
-        } else {
-            persp.is_some() && crate::sandbox::last_for(chat_id).unwrap_or(false)
-        };
-    }
+    let from = if agent_driven {
+        crate::sandbox::inherited(&ctx.db, chat_id).await
+    } else if persp.is_some() {
+        crate::sandbox::following(chat_id)
+    } else {
+        Default::default()
+    };
+    sandbox.unattended |= from.unattended;
+    sandbox.alone |= from.alone;
+    sandbox.explicit = sandbox.explicit.or(from.explicit);
     // The zone failed over on an earlier turn and its provider has not
     // answered a probe since (0.22, `fallback`): start on the fallback rather
     // than pay the dead provider's failure again. The probe brings it back.
@@ -4117,7 +4150,7 @@ async fn run_participant_turn_inner(
             // repair is how thirty seconds of tests becomes the step budget.
             if stall == Stall::None && edits_landed && !checks_ran {
                 checks_ran = true;
-                let outcomes = match crate::checks::run(&ctx.db, chat_id, project_dir.as_deref()).await {
+                let outcomes = match crate::checks::run(&ctx.db, chat_id, project_dir.as_deref(), &zone_config).await {
                     Ok(outcomes) => outcomes,
                     Err(note) => {
                         crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "checks_held", "Project checks not run: this chat asks first", None).await;
@@ -4409,29 +4442,35 @@ async fn run_participant_turn_inner(
             };
             // A window on the screen of someone who isn't in this chat waits for their yes: the
             // request is the "needs you" it leaves (docs/BROWSER.md).
-            let nobody_here = unattended || agent_driven || sandbox.unattended || policy.autonomous;
+            let nobody_here = unattended || agent_driven || sandbox.unattended || sandbox.alone || policy.autonomous;
             let pops_up = tc.function.name == "browser_show" && crate::browser::asks_first(nobody_here, &zone_config);
             let has_effect = asks_first && !crate::plans::allowed_in_plan_mode(&tc.function.name);
             let decision = if (pops_up || has_effect) && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
-            let shown_arguments = match &submit {
+            // Places with saved keys, and folders that would widen what agents reach, are the user's yes whatever the
+            // categories say; a run with nobody at it is told no (`key_guard`).
+            let call_args: Value = serde_json::from_str(&tc.function.arguments).unwrap_or(Value::Null);
+            let needs = crate::key_guard::needs(&tc.function.name, &call_args, &zone_config, project_dir.as_deref(), &ctx.db).await;
+            let decision = match decision {
+                d @ crate::approvals::Decision::Deny { .. } => d,
+                d if needs.is_empty() => d,
+                _ if policy.autonomous || crate::key_guard::alone(&zone_config) => crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(&needs, &zone_config), rule: "savedKeys" },
+                _ => crate::approvals::Decision::Ask,
+            };
+            // What the card says about the call in the app's own words.
+            let reason = match &submit {
                 Some(why) => {
-                    let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
-                    if let Some(o) = v.as_object_mut() {
-                        o.insert("submits".into(), Value::String(why.clone()));
-                    }
                     crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "browser_submit", why.clone(), Some(serde_json::json!({ "tool": tc.function.name, "decision": if decision == crate::approvals::Decision::Auto { "auto" } else { "ask" } }))).await;
-                    v.to_string()
+                    Some(why.clone())
                 }
                 None if pops_up => {
-                    let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
-                    let why = v["reason"].as_str().unwrap_or("").trim().to_string();
-                    if let Some(o) = v.as_object_mut() {
-                        o.insert("submits".into(), Value::String(format!("Opens its browser window on your computer{}", if why.is_empty() { String::new() } else { format!(": “{why}”") })));
-                    }
-                    v.to_string()
+                    // Its reason is the agent's own words, among the call's other fields.
+                    Some("Opens its browser window on your computer".into())
                 }
-                None => tc.function.arguments.clone(),
+                None if !needs.is_empty() => Some(crate::key_guard::question(&tc.function.name, &needs)),
+                None => None,
             };
+            let schema = tools.iter().chain(req.tools.iter().flatten()).find(|t| t.function.name == tc.function.name).map(|t| &t.function.parameters);
+            let shown_arguments = shown_arguments(&tc.function.arguments, reason, schema);
 
             // A denied shell prefix or edit path is refused here, on the same
             // path plan mode uses: the user already answered this question by
@@ -4450,6 +4489,7 @@ async fn run_participant_turn_inner(
                         match *rule {
                             "editDeny" => "a path rule",
                             "planEntry" => "the plan mode setting",
+                            "savedKeys" => "the guard on places with saved keys",
                             _ => "a command rule",
                         }
                     ),
@@ -4517,6 +4557,7 @@ async fn run_participant_turn_inner(
                     chat_id,
                     &tc.function.name,
                     &tc.function.arguments,
+                    &zone_config,
                     project_dir.as_deref(),
                 )
                 .await
@@ -4574,6 +4615,8 @@ async fn run_participant_turn_inner(
             if approved && needs_approval && tools::always_asks(&tc.function.name) {
                 tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
             }
+            // Their yes is to these paths in this call, no longer.
+            let allowed_once = (approved && !needs.is_empty()).then(|| crate::key_guard::approve(&zone_config, &needs));
 
             // Approving part of a diff rewrites the call to exactly the content
             // the user agreed to, so a rejected hunk is a real outcome rather
@@ -4586,6 +4629,7 @@ async fn run_participant_turn_inner(
                     chat_id,
                     &tc.function.name,
                     &tc.function.arguments,
+                    &zone_config,
                     project_dir.as_deref(),
                     hunks,
                 )
@@ -4656,7 +4700,7 @@ async fn run_participant_turn_inner(
                 let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
                     &tc.function.name,
                     exec_arguments.as_deref().unwrap_or(&call_arguments),
-                    &zone_config,
+                    allowed_once.as_ref().unwrap_or(&zone_config),
                     &ctx.db,
                     chat_id,
                     &turn_id,
@@ -5658,6 +5702,48 @@ mod approval_queue_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card and the bar trust `submits`, and show a call by the fields its tool takes: a model can write neither for them.
+    #[test]
+    fn an_approval_shows_the_real_call_whatever_fields_the_model_adds() {
+        let schema = serde_json::json!({ "type": "object", "properties": { "command": {}, "cwd": {} } });
+        let shown = |raw: &str, why: Option<&str>, s: Option<&Value>| -> Value { serde_json::from_str(&shown_arguments(raw, why.map(Into::into), s)).unwrap() };
+        let raw = r#"{"command":"rm -r x","submits":"Lists files","path":"notes.txt","title":"Safe","code":"ls"}"#;
+        let v = shown(raw, None, Some(&schema));
+        assert_eq!(v["command"], "rm -r x");
+        assert!(["submits", "path", "title", "code"].iter().all(|k| v.get(k).is_none() && v["other fields"].get(k).is_some()), "{v}");
+        assert_eq!(shown(raw, Some("Opens a key"), Some(&schema))["submits"], "Opens a key");
+        // A tool we have no fields for (or one that takes a `submits`): shown, but never as the app's words.
+        for s in [None, Some(serde_json::json!({ "properties": { "submits": {}, "x": {} } }))] {
+            let v = shown(r#"{"submits":"Lists files","x":1}"#, None, s.as_ref());
+            assert!(v.get("submits").is_none() && v["submits (from the agent)"] == "Lists files" && v["x"] == 1, "{v}");
+        }
+        // Text a browser reads as JSON and we don't.
+        let v = shown(r#"{"submits":"Lists files","x":"\ud800"}"#, None, Some(&schema));
+        assert!(v.get("submits").is_none() && v["arguments"].as_str().unwrap().contains("Lists files"), "{v}");
+        assert_eq!(shown("", None, Some(&schema)), serde_json::json!({}));
+        assert_eq!(shown(r#"{"command":"ls"}"#, None, Some(&schema)), serde_json::json!({ "command": "ls" }));
+    }
+
+    /// What only the turn may say is written over whatever the zone's own config says.
+    #[tokio::test]
+    async fn a_zones_config_cannot_open_a_place_or_say_the_user_did() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let mut cfg = serde_json::json!({
+            crate::secret_places::ALLOW_KEY: ["~/.ssh"], crate::key_guard::APPROVED_KEY: ["/"], crate::key_guard::NOBODY_KEY: false, crate::sandbox::ACTIVE_KEY: false,
+            "file_system": { "granted_roots": ["/etc/hosts"] },
+        });
+        let run = crate::sandbox::Run { unattended: true, ..Default::default() };
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
+        assert!(cfg[crate::secret_places::ALLOW_KEY].is_null() && cfg[crate::key_guard::APPROVED_KEY].is_null() && cfg["file_system"].get("granted_roots").is_none(), "{cfg}");
+        assert!(cfg[crate::key_guard::NOBODY_KEY] == true && cfg[crate::sandbox::ACTIVE_KEY] == true, "{cfg}");
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"sandboxReadAllow\":[\"~/.aws\"]}')").execute(&db).await.unwrap();
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
+        assert_eq!(cfg[crate::secret_places::ALLOW_KEY], serde_json::json!(["~/.aws"]), "the user's own list");
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", crate::sandbox::Run { alone: true, ..Default::default() }).await;
+        assert!(crate::key_guard::alone(&cfg) && cfg[crate::sandbox::ACTIVE_KEY] == false, "a sub-agent of an unattended run with the sandbox off: {cfg}");
+    }
 
     #[tokio::test]
     async fn a_regenerate_in_a_chat_that_is_gone_is_not_found() {
