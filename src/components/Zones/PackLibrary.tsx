@@ -126,8 +126,6 @@ export function PackLibrary() {
           </details>
         </div>
       )}
-      {msg && <div role="status" className="mt-2 text-xs text-[var(--color-text-muted)]">{msg}</div>}
-
       {install && (
         <div role="region" aria-label="Pack preview" className="mt-3 flex flex-col gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 text-xs">
           <div className="font-medium">Install “{install.name}”?</div>
@@ -185,6 +183,8 @@ export function PackLibrary() {
         </div>
       )}
 
+      {/* Under the previews: that is where the button they pressed is. */}
+      {msg && <div role="status" className="mt-2 text-xs text-[var(--color-text-muted)]">{msg}</div>}
       {done && (
         <div role="status" className="mt-3 text-xs">
           Updated to {done.version}.
