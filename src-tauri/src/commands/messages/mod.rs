@@ -233,6 +233,8 @@ pub struct TurnOverride {
     /// Which continue message after a usage limit this turn is (0.23.0), 0
     /// for any other turn: a refused continue counts towards the cap.
     pub limit_attempt: i64,
+    /// The sender's own id for this message (`clientId`), kept with it so that one sent again is known (`sent_before`).
+    pub client_id: Option<String>,
     /// This turn's message carries on the last one (a usage-limit continue),
     /// so it keeps that message's ask for agents.
     pub continues: bool,
@@ -1471,6 +1473,10 @@ pub async fn run_send_entry(
                     asks,
                 );
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
+                // It is queued whatever happens here: at worst a repeat isn't known as one.
+                if let Ok(mut db) = ctx.db.acquire().await {
+                    let _ = note_sent(&mut db, chat_id, &ov).await;
+                }
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
                 return Ok(());
             }
@@ -1728,6 +1734,20 @@ async fn run_send(
     Ok(())
 }
 
+/// Remember a sent message by its sender's id. A phone offers one it holds for 30 days (`unsentStore.ts`).
+async fn note_sent(db: &mut sqlx::SqliteConnection, chat_id: &str, ov: &TurnOverride) -> AppResult<()> {
+    let Some(id) = &ov.client_id else { return Ok(()) };
+    sqlx::query("DELETE FROM sent_ids WHERE sent_at < ?1").bind(now_ts() - 40 * 24 * 3600_000).execute(&mut *db).await?;
+    sqlx::query("INSERT OR IGNORE INTO sent_ids (chat_id, client_id, sent_at) VALUES (?1, ?2, ?3)").bind(chat_id).bind(id).bind(now_ts()).execute(&mut *db).await?;
+    Ok(())
+}
+
+/// Was a message with this id saved in (or queued for) this chat before?
+pub async fn sent_before(db: &SqlitePool, chat_id: &str, client_id: &str) -> AppResult<bool> {
+    let found = sqlx::query_scalar::<_, i64>("SELECT 1 FROM sent_ids WHERE chat_id = ?1 AND client_id = ?2").bind(chat_id).bind(client_id);
+    Ok(found.fetch_optional(db).await?.is_some())
+}
+
 /// Save a sent message and, for an edit sent again, delete what it replaces: all of it or nothing, so an error here always
 /// means nothing was sent. The write lock is taken before the first read; another chat answering would refuse it after.
 /// Returns what was deleted: from when, and which messages.
@@ -1760,6 +1780,7 @@ async fn save_sent(
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now).bind(chat_id).execute(&mut *tx).await?;
+    note_sent(&mut tx, chat_id, ov).await?;
     tx.commit().await?;
     Ok(removed)
 }
@@ -6627,7 +6648,7 @@ mod save_sent_tests {
         let save = {
             let db = db.clone();
             tokio::spawn(async move {
-                let ov = TurnOverride { replaces: Some("old".into()), ..Default::default() };
+                let ov = TurnOverride { replaces: Some("old".into()), client_id: Some("c1".into()), ..Default::default() };
                 save_sent(&db, "c", &ov, "new", 30, "[]", false).await
             })
         };
@@ -6638,6 +6659,11 @@ mod save_sent_tests {
         let left: Vec<String> = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = 'c'").fetch_all(&db).await.unwrap();
         assert_eq!(left, ["new"]);
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT updated_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap(), 30);
+        assert!(sent_before(&db, "c", "c1").await.unwrap() && !sent_before(&db, "other", "c1").await.unwrap());
+        // Refused (what it replaces is gone): not remembered, so the next try runs.
+        let ov = TurnOverride { replaces: Some("old".into()), client_id: Some("c2".into()), ..Default::default() };
+        assert!(save_sent(&db, "c", &ov, "new2", 40, "[]", false).await.is_err());
+        assert!(!sent_before(&db, "c", "c2").await.unwrap());
         db.close().await;
     }
 }

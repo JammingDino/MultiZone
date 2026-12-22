@@ -7,7 +7,7 @@
 //! from the Settings UI via the `apply_api_settings` command.
 
 use crate::commands::messages::{
-    run_regenerate_entry, run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride,
+    run_regenerate_entry, run_send_entry, sent_before, EngineCtx, InputPart, StreamSink, TurnOverride,
 };
 use crate::commands::{new_id, now_ts};
 use crate::db::models::{Chat, ChatZone, Message, Project, Tag, Zone};
@@ -1305,46 +1305,28 @@ struct SendBody {
     replaces: Option<String>,
 }
 
-/// The client ids each chat was sent, and when the message was taken: a repeat within ten minutes of that isn't run again.
-/// None while it isn't decided. In memory: a restart forgets, which only matters if a phone retries across one.
-/// shortcut: no row column, add if that bites.
-type Sends = std::collections::HashMap<(String, String), Option<std::time::Instant>>;
-fn sends() -> std::sync::MutexGuard<'static, Sends> {
-    static SEEN: std::sync::LazyLock<std::sync::Mutex<Sends>> = std::sync::LazyLock::new(Default::default);
-    SEEN.lock().unwrap_or_else(|e| e.into_inner())
+/// The sends (chat, `clientId`) not decided yet: neither saved nor refused.
+fn sending() -> std::sync::MutexGuard<'static, std::collections::HashSet<(String, String)>> {
+    static SENDING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(String, String)>>> = std::sync::LazyLock::new(Default::default);
+    SENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Holds a client id until its message is taken; dropped before that it forgets the id, so the sender's retry of a refused
-/// send isn't a repeat.
-struct SendGuard(Option<(String, String)>);
-impl SendGuard {
-    fn taken(&mut self) {
-        if let Some(key) = self.0.take() {
-            sends().insert(key, Some(std::time::Instant::now()));
-        }
-    }
-}
+/// Holds a client id until its message is taken or refused.
+struct SendGuard((String, String));
 impl Drop for SendGuard {
     fn drop(&mut self) {
-        if let Some(key) = self.0.take() {
-            sends().remove(&key);
-        }
+        sending().remove(&self.0);
     }
 }
 
-/// A client id's first send gets its guard; a repeat, None once the message is stored, and a conflict before.
-fn first_send(chat_id: &str, client_id: &str) -> Result<Option<SendGuard>, AppError> {
-    let mut seen = sends();
-    seen.retain(|_, taken| taken.is_none_or(|t| t.elapsed() < std::time::Duration::from_secs(600)));
+/// The guard for a client id's send; None once its message is stored, and a conflict before that is decided.
+async fn first_send(db: &SqlitePool, chat_id: &str, client_id: &str) -> Result<Option<SendGuard>, AppError> {
     let key = (chat_id.to_string(), client_id.to_string());
-    match seen.get(&key) {
-        Some(Some(_)) => Ok(None),
-        Some(None) => Err(AppError::Conflict("this message is still being taken in: ask again in a moment".into())),
-        None => {
-            seen.insert(key.clone(), None);
-            Ok(Some(SendGuard(Some(key))))
-        }
+    if !sending().insert(key.clone()) {
+        return Err(AppError::Conflict("this message is still being taken in: ask again in a moment".into()));
     }
+    let guard = SendGuard(key); // held while looking, so one stored meanwhile is seen
+    Ok((!sent_before(db, chat_id, client_id).await?).then_some(guard))
 }
 
 /// `{id, page?, items?}`: which board, which 1-based page, and the ids of the
@@ -1442,30 +1424,26 @@ fn took_message(line: &str) -> bool {
 async fn watched(
     run: impl std::future::Future<Output = Result<(), AppError>>,
     events: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
-    mut guard: SendGuard,
+    guard: Option<SendGuard>,
     mut on: impl FnMut(String, bool),
 ) -> Result<(), AppError> {
-    let mut taken = false;
-    let mut pass = |line: String, guard: &mut SendGuard| {
-        let now = !taken && took_message(&line);
+    let mut guard = Some(guard);
+    let mut pass = |line: String| {
+        let now = guard.is_some() && took_message(&line);
         if now {
-            taken = true;
-            guard.taken();
+            guard = None; // it is stored: the database knows a repeat
         }
         on(line, now);
     };
     tokio::pin!(run);
     let ran = loop {
         tokio::select! {
-            Some(line) = events.recv() => pass(line, &mut guard),
+            Some(line) = events.recv() => pass(line),
             ran = &mut run => break ran,
         }
     };
     while let Ok(line) = events.try_recv() {
-        pass(line, &mut guard);
-    }
-    if ran.is_ok() {
-        guard.taken();
+        pass(line);
     }
     ran
 }
@@ -1477,7 +1455,7 @@ async fn relay(
     mut events: tokio::sync::mpsc::UnboundedReceiver<String>,
     out: tokio::sync::mpsc::UnboundedSender<String>,
     answer: tokio::sync::oneshot::Sender<Result<(), AppError>>,
-    guard: SendGuard,
+    guard: Option<SendGuard>,
 ) {
     let mut answer = Some(answer);
     let ran = watched(run, &mut events, guard, |line, taken| {
@@ -1501,9 +1479,10 @@ async fn send_message(
     Query(q): Query<SendQuery>,
     Json(body): Json<SendBody>,
 ) -> ApiResult<Response> {
-    let mut guard = SendGuard(None);
+    let mut guard = None;
     if let Some(id) = body.client_id.as_deref().filter(|i| !i.is_empty()) {
-        let Some(first) = first_send(&chat_id, id)? else {
+        guard = first_send(&st.db, &chat_id, id).await?;
+        if guard.is_none() {
             if q.wait {
                 return Ok(Json(json!({"duplicate": true})).into_response());
             }
@@ -1511,8 +1490,7 @@ async fn send_message(
             let none = UnboundedReceiverStream::new(tokio::sync::mpsc::unbounded_channel::<String>().1)
                 .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
             return Ok(Sse::new(none).into_response());
-        };
-        guard = first;
+        }
     }
     let sender_zone_id = body.sender_zone_id.clone();
     let turn = TurnOverride {
@@ -1522,6 +1500,7 @@ async fn send_message(
         unattended: q.wait,
         sandbox: body.sandbox,
         replaces: body.replaces.clone(),
+        client_id: body.client_id.clone().filter(|i| !i.is_empty()),
         // Sent for a zone: not the user's own message.
         not_yours: body.sender_zone_id.is_some(),
         ..TurnOverride::default()
@@ -1819,54 +1798,80 @@ async fn resume(
 
 #[cfg(test)]
 mod tests {
+    async fn a_chat() -> sqlx::SqlitePool {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 1, 1), ('other', 'O', 1, 1)").execute(&db).await.unwrap();
+        db
+    }
+
+    async fn stored(db: &sqlx::SqlitePool, id: &str) {
+        sqlx::query("INSERT INTO sent_ids (chat_id, client_id, sent_at) VALUES ('c', ?1, 1)").bind(id).execute(db).await.unwrap();
+    }
+
     /// A streamed send answered 200 before the message was saved: a phone whose message was refused threw the words away.
     #[tokio::test]
     async fn a_streamed_send_that_is_refused_is_not_answered_as_sent() {
         use super::{first_send, relay, took_message, AppError};
-        async fn send(id: &str, said: &'static [&'static str], ends: Result<(), AppError>) -> (Result<(), AppError>, usize, bool) {
-            let guard = first_send("relay", id).unwrap().unwrap();
-            let (tx, events) = tokio::sync::mpsc::unbounded_channel();
-            let (out, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            let (answer, answered) = tokio::sync::oneshot::channel();
-            let run = async move { said.iter().for_each(|l| tx.send(l.to_string()).unwrap()); drop(tx); ends };
-            relay(run, events, out, answer, guard).await;
-            let mut lines = 0;
-            while rx.recv().await.is_some() { lines += 1 }
-            (answered.await.unwrap(), lines, first_send("relay", id).unwrap().is_some())
-        }
+        let db = a_chat().await;
+        let send = |id: &'static str, said: &'static [&'static str], ends: Result<(), AppError>| {
+            let db = db.clone();
+            async move {
+                let guard = first_send(&db, "c", id).await.unwrap();
+                assert!(guard.is_some());
+                let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+                let (out, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let (answer, answered) = tokio::sync::oneshot::channel();
+                let run = async move { said.iter().for_each(|l| tx.send(l.to_string()).unwrap()); drop(tx); ends };
+                relay(run, events, out, answer, guard).await;
+                let mut lines = 0;
+                while rx.recv().await.is_some() { lines += 1 }
+                (answered.await.unwrap(), lines, first_send(&db, "c", id).await.is_ok())
+            }
+        };
         let saved = r#"{"chat_id":"c","event":{"type":"user_message_saved"}}"#;
         assert!(took_message(saved) && !took_message(r#"{"type":"token","text":"\"type\":\"user_message_saved\""}"#));
-        let (answer, _, again) = send("r1", &[r#"{"event":{"type":"error"}}"#], Err(AppError::Invalid("no model".into()))).await;
-        assert!(matches!(answer, Err(AppError::Invalid(_))) && again, "refused, and a second try is not taken for a repeat");
+        let (answer, _, decided) = send("r1", &[r#"{"event":{"type":"error"}}"#], Err(AppError::Invalid("no model".into()))).await;
+        assert!(matches!(answer, Err(AppError::Invalid(_))) && decided, "refused, and a second try is let in");
         static OK: &[&str] = &[r#"{"event":{"type":"research"}}"#, r#"{"chat_id":"c","event":{"type":"user_message_saved"}}"#, r#"{"event":{"type":"error"}}"#];
-        let (answer, lines, again) = send("r2", OK, Err(AppError::Other("later".into()))).await;
-        assert!(answer.is_ok() && lines == 3 && !again, "saved: the answer that failed later is the stream's to tell");
+        let (answer, lines, _) = send("r2", OK, Err(AppError::Other("later".into()))).await;
+        assert!(answer.is_ok() && lines == 3, "saved: the answer that failed later is the stream's to tell");
     }
 
-    #[test]
-    fn the_same_client_id_twice_stores_one_message() {
-        use super::{first_send, AppError};
-        let mut first = first_send("dup-chat", "id-1").unwrap().unwrap();
-        assert!(matches!(first_send("dup-chat", "id-1"), Err(AppError::Conflict(_))), "not stored yet, so not answered as stored");
-        first.taken();
-        drop(first);
-        assert!(first_send("dup-chat", "id-1").unwrap().is_none(), "a repeat is not run again");
-        assert!(first_send("dup-chat", "id-2").unwrap().is_some() && first_send("other-chat", "id-1").unwrap().is_some());
-        // a send refused before it was stored gives its id back
-        drop(first_send("g-chat", "g1").unwrap().unwrap());
-        assert!(first_send("g-chat", "g1").unwrap().is_some(), "the retry of a refused send runs");
-    }
-
-    /// `?wait=true`: a refused send kept its id, so the retry was answered as stored. One saved whose turn failed keeps it.
     #[tokio::test]
-    async fn a_waiting_send_that_is_refused_gives_its_id_back() {
+    async fn the_same_client_id_twice_stores_one_message() {
+        use super::{first_send, AppError};
+        let db = a_chat().await;
+        let first = first_send(&db, "c", "id-1").await.unwrap();
+        assert!(first.is_some());
+        assert!(matches!(first_send(&db, "c", "id-1").await, Err(AppError::Conflict(_))), "not stored yet, so not answered as stored");
+        stored(&db, "id-1").await;
+        drop(first);
+        assert!(first_send(&db, "c", "id-1").await.unwrap().is_none(), "a repeat is not run again");
+        assert!(first_send(&db, "c", "id-2").await.unwrap().is_some() && first_send(&db, "other", "id-1").await.unwrap().is_some());
+        // a send refused before it was stored gives its id back
+        drop(first_send(&db, "c", "g1").await.unwrap());
+        assert!(first_send(&db, "c", "g1").await.unwrap().is_some(), "the retry of a refused send runs");
+    }
+
+    /// `?wait=true`: a refused send kept its id, so the retry was answered as stored. A repeat of one saved is known while its
+    /// turn still runs.
+    #[tokio::test]
+    async fn a_waiting_send_holds_its_id_only_until_it_is_decided() {
         use super::{first_send, watched, AppError};
-        for (id, said, again) in [("w1", r#"{"event":{"type":"error"}}"#, true), ("w2", r#"{"event":{"type":"user_message_saved"}}"#, false)] {
+        let db = a_chat().await;
+        for (id, said, decided) in [("w1", r#"{"event":{"type":"research"}}"#, false), ("w2", r#"{"event":{"type":"user_message_saved"}}"#, true)] {
             let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
-            let guard = first_send("wait", id).unwrap().unwrap();
-            let run = async move { tx.send(said.to_string()).unwrap(); Err(AppError::Invalid("no".into())) };
+            let guard = first_send(&db, "c", id).await.unwrap();
+            let again = db.clone();
+            let run = async move {
+                tx.send(said.to_string()).unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                assert_eq!(first_send(&again, "c", id).await.is_ok(), decided, "{id}");
+                Err(AppError::Invalid("no".into()))
+            };
             assert!(watched(run, &mut events, guard, |_, _| {}).await.is_err());
-            assert_eq!(first_send("wait", id).unwrap().is_some(), again, "{id}");
+            assert!(first_send(&db, "c", id).await.is_ok());
         }
     }
     #[test]
