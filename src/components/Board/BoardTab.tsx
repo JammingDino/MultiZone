@@ -43,7 +43,7 @@ import { useBoardSound } from "./useBoardSound";
 import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, isStale, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, isStale, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -962,7 +962,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, base) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
     // Done before the board was read: on top of it, where it was seen to go.
-    show(first ? mergeKnown([], theirs, l ? withIds(mine) : mine) : l ? merge3(base, withIds(mine), theirs) : mergeKnown(base, mine, theirs), mergePages(was.pages, pagesRef.current, pages));
+    show(first ? mergeKnown([], theirs, l ? withIds(mine) : mine) : l ? merge3(base, withIds(mine), theirs) : mergeKnown(base, ...oneOfEach(base, mine, theirs)), mergePages(was.pages, pagesRef.current, pages));
     saveSoon();
   };
   /** Read the board again and take it in, once the hand is off it: only what changed since the list this tab has, when the app still knows. */
@@ -1612,7 +1612,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const flowOps = (key: string): FlowBoard => ({
     fit: (np, [w, h], pos, grow) => {
       if (readOnly.current || replay.current !== null || recAt.current !== null) return;
-      if (gesture.current && gesture.current !== "pan" && gesture.current !== "pinch") { window.setTimeout(() => flowNow.current(key).fit(np, [w, h], pos, grow), 200); return; } // not while something is in the hand
+      if (gesture.current && gesture.current !== "pan" && gesture.current !== "pinch") { const now = () => flows.current.get(key)?.get().flow, f = now(); window.setTimeout(() => { if (!f || f === now()) flowNow.current(key).fit(np, [w, h], pos, grow); }, 200); return; } // not while something is in the hand; a change since has asked for its own
       const at = autoAt(key), none = !Object.keys(np).length;
       if (!at) return;
       if (grow) { if (at[1].w >= w && at[1].h >= h) return; w = Math.max(w, at[1].w); h = Math.max(h, at[1].h); }

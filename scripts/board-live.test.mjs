@@ -2,7 +2,7 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, mergeStep, withIds } from "../src/lib/boardLive.ts";
+import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, mergeStep, oneOfEach, withIds } from "../src/lib/boardLive.ts";
 import { relink } from "../src/lib/board.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
@@ -378,4 +378,14 @@ test("a frame that fills itself: one frame after undo, with the cards it was giv
   // Its size by hand is a step like any other.
   b.edit([{ ...b.now[0], w: 900 }, ...b.now.slice(1)]);
   b.back(); assert.equal(b.now[0].w, 500);
+});
+
+test("two windows that each fitted a frame to its steps are left with one frame, with the places put by hand", () => {
+  const base = [box(0), auto(0), auto(2000)], read = plain(base); // theirs, read whole: other objects
+  const take = (mine, theirs) => plain(mergeKnown(base, ...oneOfEach(base, mine, theirs)).filter((i) => i.t === "auto").map((i) => [i.x, i.w, i.np ?? null])).sort();
+  const theirs = [read[0], { ...read[1], w: 900, np: { s1: [344, 344] } }, read[2]];
+  assert.deepEqual(take([base[0], { ...base[1], w: 960 }, base[2]], theirs), [[0, 960, { s1: [344, 344] }], [2000, 600, null]]);
+  assert.deepEqual(take([base[0], { ...base[1], x: 50 }, base[2]], theirs), [[2000, 600, null], [50, 900, { s1: [344, 344] }]], "moved here, fitted there");
+  assert.deepEqual(take(base, theirs), [[0, 900, { s1: [344, 344] }], [2000, 600, null]], "only they did");
+  assert.deepEqual(take([base[0], base[2]], theirs), [[0, 900, { s1: [344, 344] }], [2000, 600, null]], "taken away here, changed there: kept, as any item is");
 });

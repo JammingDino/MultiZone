@@ -156,6 +156,19 @@ function twins(a: BoardItem[], b: BoardItem[]): Map<BoardItem, BoardItem> {
   return out;
 }
 
+/** `mine` and `theirs` to merge (`mergeKnown`), where a frame that both changed since `base` is one with both changes: two windows
+ * that each fitted it to its steps would have left two. */
+export function oneOfEach(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]): [BoardItem[], BoardItem[]] {
+  const had = twins(mine, base), here = twins(base, theirs), both = new Map<BoardItem, BoardItem>();
+  const out = mine.map((it) => {
+    const b = had.get(it), t = b && here.get(b);
+    if (!t || it === b || t === b) return it;
+    both.set(t, mergeItem(b, it, t));
+    return both.get(t)!;
+  });
+  return both.size ? [out, theirs.map((it) => both.get(it) ?? it)] : [mine, theirs];
+}
+
 /**
  * A step of undo or redo from `was` to `to`, on a board that is not shared and is `now` something else: only what that step
  * changed (`mergePlain`). What the app sized or filled since is no step, so it is taken as it is now on both sides, or the

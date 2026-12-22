@@ -255,17 +255,24 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     say, change, undo, redo, setStep, join, hand, addStep, moveStep, takeOut, cut, asNew, turn, runOnce, retry, answer, stop, shownRun, wrong, save,
     fit(np: Record<string, [number, number]>, size: [number, number], pos: Record<string, [number, number]>) {
       if (!get().t) return;
-      const now = JSON.stringify(np); if (now !== sent.at(-1)) sent.push(now);
+      const now = keyOf(np); if (now !== sent.at(-1)) sent.push(now);
       board?.fit(np, size, pos, older === get().flow);
     },
     /** The frame says where the steps are: what was put there from here, or (another window, the board's own undo) somewhere new. */
     placed(at: Record<string, [number, number]>) {
-      const now = JSON.stringify(at), i = sent.indexOf(now);
+      const now = keyOf(at), i = sent.indexOf(now); // told by what it says: the app gives the steps back in another order
       if (i >= 0) { sent.splice(0, i); return; }
-      if (now !== JSON.stringify(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
+      if (now !== keyOf(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
     },
-    /** Another window sized the frame, and may know steps that this one doesn't yet: until they come, or something is changed here, it may only grow. */
-    elsewhere(at: Record<string, [number, number]>) { this.placed(at); older = get().flow; },
+    /** Another window changed the frame. Its places hold here at once: a window out of sight draws nothing, so `placed` never comes,
+     * and its next `fit` would put the old ones back. It may know steps that this one doesn't yet: until they come, or something
+     * is changed here, the frame may only grow. */
+    elsewhere(at: Record<string, [number, number]>) {
+      const now = keyOf(at);
+      sent.splice(0, sent.length, ...sent.filter((x) => x !== now), now);
+      if (now !== keyOf(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
+      older = get().flow;
+    },
     /** On screen: follows the automation until what it gives back is called. */
     live() {
       const leaving = () => { keep(); void save(); };

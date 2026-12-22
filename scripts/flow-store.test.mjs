@@ -182,3 +182,31 @@ test("a frame another window sized only grows here until its automation comes, o
   assert.equal(grow(), false, "a step dragged here");
   off();
 });
+test("steps placed in one window stay where they are when another, out of sight, gets the new steps", async () => {
+  const { f, elsewhere, read } = await open(false, []), off = f.live(), fit = () => { f.fit(f.get().flow.at, [600, 200], {}); return sized.at(-1).np; };
+  // Opened, then out of sight: nothing is drawn there, so the frame never tells it (placed) where the steps are.
+  f.placed({}); assert.deepEqual(fit(), {});
+  const at = { on: [24, 104], s1: [344, 344], s2: [900, 456] };
+  f.elsewhere(at); // the board, 40 ms after the step was placed
+  elsewhere({ steps: [{ id: "s2", prompt: "more" }] }); read(); // the automation, after 500
+  assert.deepEqual(fit(), at);
+  // Tidied there, back to the places this window had first: those hold too.
+  f.elsewhere({}); assert.deepEqual(fit(), {});
+  off();
+});
+test("an older word of the frame, its steps in another order, never moves a step that was dragged since", async () => {
+  const { f } = await open(false, []), off = f.live(), fit = () => f.fit(f.get().flow.at, [600, 200], {});
+  const put = (at) => { f.change((x) => ({ ...x, at })); fit(); };
+  f.placed({}); fit();
+  put({ on: [24, 104], a1: [344, 344] });
+  put({ on: [24, 104], a1: [344, 500] });
+  f.placed({ a1: [344, 344], on: [24, 104] }); // the first of the two, as the app gives it back
+  assert.deepEqual(f.get().flow.at.a1, [344, 500]);
+  f.placed({ a1: [344, 500], on: [24, 104] });
+  put({ on: [24, 104], a1: [344, 700] });
+  f.elsewhere({ a1: [8, 8], on: [24, 104] }); // from another window
+  put({ on: [24, 104], a1: [344, 900] });
+  f.placed({ a1: [344, 700], on: [24, 104] }); f.placed({ a1: [8, 8], on: [24, 104] }); // both told late
+  assert.deepEqual(f.get().flow.at.a1, [344, 900]);
+  off();
+});
