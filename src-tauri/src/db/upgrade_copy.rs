@@ -5,12 +5,14 @@
 use super::MIGRATOR;
 use crate::error::AppResult;
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{ConnectOptions, SqlitePool};
+use sqlx::{ConnectOptions, Connection, SqlitePool};
 use std::path::{Path, PathBuf};
 
 const COPY: &str = "multizone.db-before-upgrade";
 /// There while an upgrade is under way. Left by one that failed: the copy is then from before it, and stays.
 const UNDER_WAY: &str = "multizone.db-upgrading";
+/// There when the last upgrade made no copy: one that is there is from an earlier upgrade.
+const NOT_COPIED: &str = "multizone.db-upgrade-not-copied";
 
 /// Room for the copy, for what the upgrade itself writes, and 5 GB besides.
 fn room_for(size: u64, free: Option<u64>) -> bool {
@@ -25,28 +27,39 @@ pub async fn make(pool: &SqlitePool, db: &Path) {
         return;
     }
     let (copy, under_way) = (db.with_file_name(COPY), db.with_file_name(UNDER_WAY));
-    if under_way.exists() && copy.exists() {
+    // Half upgraded already: a copy of that is no way back.
+    if under_way.exists() {
         return;
     }
+    let skipped = || {
+        let _ = std::fs::write(&under_way, "");
+        let _ = std::fs::write(db.with_file_name(NOT_COPIED), "");
+    };
     let size = std::fs::metadata(db).map_or(0, |m| m.len());
     let free = crate::goals::free_bytes(db.parent().unwrap_or(db)).await;
     if !room_for(size, free) {
         tracing::warn!("no copy of the database before this upgrade: it is {size} bytes, and {free:?} are free");
+        skipped();
         return;
     }
     let part = db.with_file_name(format!("{COPY}.part"));
     let made: AppResult<()> = async {
         // Everything into the one file: the copy is of that alone.
-        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(pool).await?;
+        let (busy, ..): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)").fetch_one(pool).await?;
+        if busy != 0 {
+            return Err(crate::error::AppError::Other("something else is reading the database".into()));
+        }
         tokio::fs::copy(db, &part).await?;
         std::fs::rename(&part, &copy)?;
         std::fs::write(&under_way, "")?;
+        let _ = std::fs::remove_file(db.with_file_name(NOT_COPIED));
         Ok(())
     }
     .await;
     if let Err(e) = made {
         let _ = std::fs::remove_file(&part);
         tracing::warn!("no copy of the database before this upgrade: {e}");
+        skipped();
     }
 }
 
@@ -56,7 +69,7 @@ pub fn finished(db: &Path) {
 }
 
 pub fn remove(folder: &Path) {
-    for f in [COPY.to_string(), format!("{COPY}.part"), UNDER_WAY.to_string()] {
+    for f in [COPY.to_string(), format!("{COPY}.part"), UNDER_WAY.to_string(), NOT_COPIED.to_string()] {
         let _ = std::fs::remove_file(folder.join(f));
     }
 }
@@ -69,11 +82,30 @@ pub async fn forget_if_readable(db: &SqlitePool, root: &str) {
     }
     let readable: AppResult<bool> = async {
         let mut c = SqliteConnectOptions::new().filename(&copy).read_only(true).immutable(true).connect().await?;
-        Ok(sqlx::query_scalar(&crate::chat_lock::seal::readable_sql()).bind(root).bind(crate::chat_lock::LOCKED_TITLE).fetch_one(&mut c).await?)
+        let found = sqlx::query_scalar(&crate::chat_lock::seal::readable_sql()).bind(root).bind(crate::chat_lock::LOCKED_TITLE).fetch_one(&mut c).await;
+        // Windows deletes no file that is still open.
+        c.close().await?;
+        Ok(found?)
     }
     .await;
     if !matches!(readable, Ok(false)) {
-        let _ = std::fs::remove_file(&copy);
+        delete(&copy).await;
+    }
+}
+
+/// Delete it, also when something (a virus scanner, a backup) has it open for a moment.
+async fn delete(file: &Path) {
+    for wait in [50, 200, 1000, 3000, 0] {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && wait > 0 => tokio::time::sleep(std::time::Duration::from_millis(wait)).await,
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                tracing::error!("{} can't be deleted ({e}): emptied instead", file.display());
+                if let Err(e) = std::fs::File::options().write(true).truncate(true).open(file) {
+                    tracing::error!("nor emptied: {e}");
+                }
+            }
+            _ => return,
+        }
     }
 }
 
@@ -81,8 +113,9 @@ pub async fn forget_if_readable(db: &SqlitePool, root: &str) {
 pub fn how_to_go_back(folder: &Path) -> Option<String> {
     let copy = folder.join(COPY);
     let made: chrono::DateTime<chrono::Local> = std::fs::metadata(&copy).ok()?.modified().ok()?.into();
+    let which = if folder.join(NOT_COPIED).exists() { "an earlier update, not the last one," } else { "the last update" };
     Some(format!(
-        "Your data as it was before the last update ({}) is kept in:\n{}\n\nTo go back to it, move multizone.db, multizone.db-wal and multizone.db-shm out of that folder, \
+        "Your data as it was before {which} ({}) is kept in:\n{}\n\nTo go back to it, move multizone.db, multizone.db-wal and multizone.db-shm out of that folder, \
          rename the copy to multizone.db, and open the version of MultiZone you had before. What you did since then is not in the copy.",
         made.format("%-d %b %Y %H:%M"),
         copy.display()
@@ -134,6 +167,58 @@ mod tests {
         assert_ne!(std::fs::metadata(&copy).unwrap().modified().unwrap(), before, "the next upgrade's takes its place");
         remove(dir.path());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().contains("upgrad")).count(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_older_copy_is_not_called_the_last_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, copy) = (dir.path().join("multizone.db"), dir.path().join(COPY));
+        let db = older(dir.path()).await;
+        std::fs::write(&copy, "from an earlier upgrade").unwrap();
+        // The copy can't be made: its place is taken by a folder.
+        std::fs::create_dir(dir.path().join(format!("{COPY}.part"))).unwrap();
+        make(&db, &file).await;
+        finished(&file);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"from an earlier upgrade");
+        assert!(how_to_go_back(dir.path()).unwrap().contains("before an earlier update, not the last one"));
+        std::fs::remove_dir(dir.path().join(format!("{COPY}.part"))).unwrap();
+        make(&db, &file).await;
+        assert!(how_to_go_back(dir.path()).unwrap().contains("before the last update"));
+    }
+
+    #[tokio::test]
+    async fn no_copy_without_what_is_still_in_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("multizone.db");
+        let db = older(dir.path()).await;
+        // A reader holds the log: not everything can be put into the one file.
+        let mut other = SqliteConnectOptions::new().filename(&file).connect().await.unwrap();
+        sqlx::query("BEGIN").execute(&mut other).await.unwrap();
+        sqlx::query("SELECT COUNT(*) FROM chats").execute(&mut other).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('d', 'Late', 0, 0)").execute(&db).await.unwrap();
+        make(&db, &file).await;
+        assert!(!dir.path().join(COPY).exists() && how_to_go_back(dir.path()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_copy_that_is_held_for_a_moment_still_goes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(COPY);
+        std::fs::write(&file, "readable").unwrap();
+        let may = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        may(0o500);
+        let (_, ()) = tokio::join!(delete(&file), async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            may(0o700);
+        });
+        assert!(!file.exists());
+        std::fs::write(&file, "readable").unwrap();
+        may(0o500);
+        delete(&file).await;
+        may(0o700);
+        assert_eq!(std::fs::read(&file).unwrap(), b"", "never left readable");
     }
 
     #[tokio::test]
