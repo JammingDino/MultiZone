@@ -498,7 +498,7 @@ export function freeSpot(c: Box, items: readonly BoardItem[]): [number, number] 
 // stored. components/Board/chatCards.ts puts it on screen, at most `gridCardUpdatesPerSecond` times a second.
 
 /** A widget's size when none is given, by kind: tall enough for the rows it lists. */
-export const WIDGET_SIZE: Record<string, [number, number]> = { chats: [380, 460], needs: [380, 320], spend: [320, 200], goal: [380, 210], "goals-week": [340, 230] };
+export const WIDGET_SIZE: Record<string, [number, number]> = { chats: [380, 460], needs: [380, 460], spend: [380, 218], goal: [380, 218], "goals-week": [380, 218] };
 /** Its name in its head. */
 export function widgetTitle(w: Pick<BoardWidget, "kind" | "filter">, names: { zone?: string; project?: string; goal?: string } = {}): string {
   const f = w.filter ?? {};

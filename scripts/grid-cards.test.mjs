@@ -3,7 +3,8 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { readFileSync } from "node:fs";
+import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -277,6 +278,13 @@ test("a step's card says its last answer's opening, never code, figures or half 
   assert.equal(gistOf(a("1960 1970 1971\n\nWrote the summary.", true), ""), "Wrote the summary.");
   assert.equal(gistOf(a("1960 1970 1971", true), ""), "", "nothing worth saying: nothing");
   assert.equal(gistOf(a("Old."), "First.\n\nNow the second"), "Now the second", "while it writes, what it is on");
+});
+
+test("a new widget is as wide as the next, and two low ones stand level with a list; the app and its API agree", () => {
+  const all = Object.entries(WIDGET_SIZE), rust = readFileSync(new URL("../src-tauri/src/commands/boards.rs", import.meta.url), "utf8");
+  assert.deepEqual([...new Set(all.map(([, s]) => s[0]))], [380]);
+  assert.deepEqual([...new Set(all.map(([, s]) => s[1]))].sort(), [218, 218 * 2 + 24]);
+  for (const [k, [w, h]] of all) assert.ok(rust.includes(`("${k}", (${w}.0, ${h}.0))`), k);
 });
 
 test("a step's name is never cut to make room for the word beside it", () => {
