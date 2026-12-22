@@ -3945,7 +3945,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     act("History", History, () => setPanel((p) => (p ? null : "history")), { on: panel === "history" }),
   ];
   const zoomMore: More[] = [ // the zoom bar's
-    act("Paper and pen", Grid3x3, () => setPaperMenu((m) => !m), { on: paperMenu }),
+    act("Paper", Grid3x3, () => setPaperMenu((m) => !m), { on: paperMenu }),
     act("Ruler", Ruler, () => toggleStencil("ruler"), { on: stencilOn === "ruler" }),
     act("Protractor", Gauge, () => toggleStencil("protractor"), { on: stencilOn === "protractor" }),
     act("Write large", PenLine, toggleStrip, { on: stripOn }),
@@ -4121,13 +4121,64 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         </div>
       )}
       {up && styles && !phone && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} style={{ right: styleOver && styleOver - EDGE }} className="top-1/2 -mt-6" />}
+      {paperMenu && (
+        <div role="group" aria-label="Paper" style={{ left: EDGE, right: phone ? EDGE : undefined, bottom: under + 6, "--pop-from": "0 100%" } as React.CSSProperties}
+          className="mz-ink mz-ink-pop pointer-events-auto absolute z-20 flex max-w-[calc(100%-16px)] flex-col gap-1.5 rounded-2xl bg-[var(--color-panel)] p-3 text-xs">
+          <div className="-mt-1 flex items-center justify-between"><p className="font-semibold text-[var(--color-text)]">Paper</p>
+            <button type="button" aria-label="Close" onClick={() => setPaperMenu(false)} className="-mr-1 grid h-7 w-7 place-items-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11 coarse:w-11"><X size={15} /></button></div>
+          <div className="flex items-center gap-1">
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Pattern</span>
+            {PAPERS.map((p) => (
+              <button key={p} type="button" aria-pressed={meta.paper === p} onClick={() => setBoard({ paper: p })}
+                className={`rounded px-2 py-0.5 coarse:min-h-11 capitalize ${meta.paper === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Colour</span>
+            {PAPER_COLOURS.map((c) => (
+              <button key={c || "theme"} type="button" aria-label={c ? `Paper colour ${c}` : "Theme paper colour"} aria-pressed={meta.paperColor === c} onClick={() => setBoard({ paperColor: c })}
+                className={`h-5 w-5 coarse:h-9 coarse:w-9 rounded-full border-2 ${meta.paperColor === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c || "var(--color-bg)" }} />
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Units</span>
+            {(["px", "mm", "cm", "in"] as const).map((u) => (
+              <button key={u} type="button" aria-pressed={meta.unit === u} onClick={() => setBoard({ unit: u, scale: +UNIT_PER_PX[u].toPrecision(6) })}
+                className={`rounded px-2 py-0.5 coarse:min-h-11 ${meta.unit === u ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{u}</button>
+            ))}
+            {meta.unit !== "px" && (
+              <label className="flex items-center gap-1 text-[var(--color-text-muted)]">1 unit =
+                <input aria-label="Scale: board units to the unit" type="number" min="0" step="any" defaultValue={meta.scale} key={`${meta.unit}-${meta.scale}`}
+                  onKeyDown={(e) => e.stopPropagation()} onBlur={(e) => { const v = Number(e.target.value); if (v > 0 && v !== meta.scale) setBoard({ scale: v }); }}
+                  className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
+                {meta.unit}
+              </label>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">One finger</span>
+            {(["auto", "draw", "pan"] as const).map((t) => (
+              <button key={t} type="button" aria-pressed={shown.touch === t} onClick={() => setApp({ boardTouch: t })} title={t === "auto" ? "Draws until you use a pen here, then pans" : undefined}
+                className={`rounded px-2 py-0.5 coarse:min-h-11 ${shown.touch === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{t === "draw" ? "Draws" : t === "pan" ? "Pans" : "Automatic"}</button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="w-16 shrink-0 text-[var(--color-text-muted)]" title="How widgets, windows, goals and automations look, on every board">Cards</span>
+            {GRID_LOOKS.map(([k, name, what]) => (
+              <button key={k} type="button" aria-pressed={cardsLook === k} title={what} onClick={() => useApp.getState().setTheme({ gridCards: k })}
+                className={`rounded px-2 py-0.5 coarse:min-h-11 ${cardsLook === k ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{name}</button>
+            ))}
+          </div>
+        </div>
+      )}
       {panelOpen && (
         <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
           onClick={(e) => { if (e.detail && (e.target as HTMLElement).matches('input[type="range"], input[type="checkbox"]')) wrapRef.current?.focus({ preventScroll: true }); }} // set by hand: the board's own keys go on working
           className="pointer-events-none flex h-full min-h-0 items-center gap-2 text-xs">
+        <div className={phone ? "contents" : "mz-ink pointer-events-auto flex max-h-full min-h-0 rounded-[26px] bg-[var(--color-panel)]"}>
         {detailsOn && (
-        <div role="group" aria-label="Style details" style={{ "--pop-from": "100% 50%" } as React.CSSProperties} className="mz-ink mz-ink-pop pointer-events-auto flex max-h-full w-56 flex-col overflow-y-auto rounded-2xl bg-[var(--color-panel)] p-3 coarse:w-64">
+        <div role="group" aria-label="Style details" style={{ "--pop-from": "100% 50%" } as React.CSSProperties} className={`mz-ink-pop pointer-events-auto flex max-h-full w-56 flex-col overflow-y-auto p-3 coarse:w-64 ${phone ? "mz-ink rounded-2xl bg-[var(--color-panel)]" : "border-r border-[var(--color-border)] pl-4"}`}>
           <p className="mb-2 text-xs font-semibold text-[var(--color-text)]">{picked.length ? (picked.length === 1 ? "Selected" : `${picked.length} selected`) : ({ pen: "Pen", highlighter: "Highlighter", eraser: "Eraser", text: "Text", note: "Sticky note", select: "Select", lasso: "Lasso", laser: "Laser pointer", pan: "Pan", measure: "Measure" } as Record<string, string>)[tool] ?? (shapeCtx ? "Shape" : "Style")}</p>
           {inkCtx && recent.length > 0 && (<>{head("Colours picked before")}<div className={FIVE} aria-label="Colours picked before">{recent.map((c) => swatch(c, colourNow === c, `Colour ${c}`, () => onColour(c)))}</div></>)}
           {closedCtx && (<>
@@ -4137,6 +4188,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           {sizeCtx && slider("Opacity", `${Math.round(opacityNow * 100)}%`, { min: 0.1, max: 1, step: 0.05, value: opacityNow }, (v) => { (markerCtx ? setMarkerO : setOpacity)(v); if (picked.length) tryLook({ o: v }); }, true)}
           {penCtx && (<>
             {tool === "pen" && slider("Pressure", percentOr(shown.pressure, "Off"), { min: 0, max: 0.95, step: 0.05, value: shown.pressure }, (v) => setApp(pressurePatch(v)))}
+            {tool === "pen" && shown.pressure > 0 && (
+              <div role="group" aria-label="How hard you press, on this board" title="How hard you press, on this board" className="mt-1.5 flex rounded-lg bg-[var(--color-bg)] p-0.5">
+                {PRESSURES.map((p) => <button key={p} type="button" aria-pressed={meta.pressure === p} onClick={() => setBoard({ pressure: p })} className={`capitalize ${segCls(meta.pressure === p)}`}>{p}</button>)}
+              </div>
+            )}
             {slider("Smoothing", percentOr(shown.smooth, "Off"), { min: 0, max: 1, step: 0.05, value: shown.smooth }, (boardSmoothing) => setApp({ boardSmoothing }))}
           </>)}
           {penCtx && tool === "pen" && (<>
@@ -4308,7 +4364,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         </div>
         )}
         {/* The colours and sizes, always in reach, in a slim column at the edge */}
-        <div role="group" aria-label="Colour and size" className="mz-ink pointer-events-auto flex max-h-full min-h-0 w-[52px] shrink-0 flex-col items-center rounded-[26px] bg-[var(--color-panel)] py-2 coarse:w-14">
+        <div role="group" aria-label="Colour and size" className={`pointer-events-auto flex max-h-full min-h-0 w-[52px] shrink-0 flex-col items-center py-2 coarse:w-14 ${phone ? "mz-ink bg-[var(--color-panel)]" : ""}`}>
           <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]">
           {inkCtx && (<>
             {palette.map((c) => inkDot(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
@@ -4334,6 +4390,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           <button type="button" aria-label="More style" title={detailsOn ? "Fewer style settings" : "More style settings: opacity, pressure, fill, arrange…"} aria-pressed={detailsOn} aria-expanded={detailsOn} onClick={() => { setDetailsAway(false); setApp({ boardStyleMore: !detailsOn }); }}
             className={`grid h-9 w-9 shrink-0 place-items-center rounded-full coarse:h-10 coarse:w-10 ${detailsOn ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><SlidersHorizontal size={16} /></button>
           <EdgeTab inline side="right" what="style panel" open onToggle={() => foldPanel(false)} className="grid h-7 w-9 shrink-0 place-items-center rounded-full hover:bg-[var(--color-panel-hover)]" />
+        </div>
         </div>
         </aside>
         </div>
@@ -4393,7 +4450,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           <span aria-hidden className="mx-0.5 h-4 w-px bg-[var(--color-border)]" />
           </>}
           <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board (Shift+1)" onClick={fitNow} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 /></button>
-          {!fewActions && <button type="button" aria-label="Paper and pen" title="Paper, units, one finger, pressure (Ctrl+' steps the paper)" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)} className={`rounded ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 /></button>}
+          {!fewActions && <button type="button" aria-label="Paper" title="Paper, units, one finger, cards (Ctrl+' steps the paper)" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)} className={`rounded ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 /></button>}
           <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())} className={`rounded ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search /></button>
           {fewActions ? barMore("bottom", zoomMore) : <button type="button" aria-label="Clear the board" title={`Put every panel away (${MOD}\\)`} onClick={() => setApp({ boardClear: true })} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Expand /></button>}
           <EdgeTab inline side="bottom" what="zoom bar and pages" open onToggle={() => setApp({ boardBottomShown: false })} className="" />
@@ -4577,61 +4634,6 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           <button type="button" aria-label="Previous match" disabled={!find.hits.length} onClick={() => stepFind(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={14} /></button>
           <button type="button" aria-label="Next match" disabled={!find.hits.length} onClick={() => stepFind(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={14} /></button>
           <button type="button" aria-label="Close search" onClick={() => setFind(null)} className="rounded p-1"><X size={14} /></button>
-        </div>
-      )}
-      {paperMenu && (
-        <div role="group" aria-label="Paper and pen"
-          className="pointer-events-auto flex w-max max-w-full flex-col gap-1.5 mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs">
-          <div className="flex items-center gap-1">
-            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Paper</span>
-            {PAPERS.map((p) => (
-              <button key={p} type="button" aria-pressed={meta.paper === p} onClick={() => setBoard({ paper: p })}
-                className={`rounded px-2 py-0.5 coarse:min-h-11 capitalize ${meta.paper === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
-            ))}
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Colour</span>
-            {PAPER_COLOURS.map((c) => (
-              <button key={c || "theme"} type="button" aria-label={c ? `Paper colour ${c}` : "Theme paper colour"} aria-pressed={meta.paperColor === c} onClick={() => setBoard({ paperColor: c })}
-                className={`h-5 w-5 coarse:h-9 coarse:w-9 rounded-full border-2 ${meta.paperColor === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c || "var(--color-bg)" }} />
-            ))}
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Units</span>
-            {(["px", "mm", "cm", "in"] as const).map((u) => (
-              <button key={u} type="button" aria-pressed={meta.unit === u} onClick={() => setBoard({ unit: u, scale: +UNIT_PER_PX[u].toPrecision(6) })}
-                className={`rounded px-2 py-0.5 coarse:min-h-11 ${meta.unit === u ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{u}</button>
-            ))}
-            {meta.unit !== "px" && (
-              <label className="flex items-center gap-1 text-[var(--color-text-muted)]">1 unit =
-                <input aria-label="Scale: board units to the unit" type="number" min="0" step="any" defaultValue={meta.scale} key={`${meta.unit}-${meta.scale}`}
-                  onKeyDown={(e) => e.stopPropagation()} onBlur={(e) => { const v = Number(e.target.value); if (v > 0 && v !== meta.scale) setBoard({ scale: v }); }}
-                  className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
-                {meta.unit}
-              </label>
-            )}
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">One finger</span>
-            {(["auto", "draw", "pan"] as const).map((t) => (
-              <button key={t} type="button" aria-pressed={shown.touch === t} onClick={() => setApp({ boardTouch: t })} title={t === "auto" ? "Draws until you use a pen here, then pans" : undefined}
-                className={`rounded px-2 py-0.5 coarse:min-h-11 ${shown.touch === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{t === "draw" ? "Draws" : t === "pan" ? "Pans" : "Automatic"}</button>
-            ))}
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="w-16 shrink-0 text-[var(--color-text-muted)]" title="How widgets, windows, goals and automations look, on every board">Cards</span>
-            {GRID_LOOKS.map(([k, name, what]) => (
-              <button key={k} type="button" aria-pressed={cardsLook === k} title={what} onClick={() => useApp.getState().setTheme({ gridCards: k })}
-                className={`rounded px-2 py-0.5 coarse:min-h-11 ${cardsLook === k ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{name}</button>
-            ))}
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="w-16 shrink-0 text-[var(--color-text-muted)]">Pressure</span>
-            {PRESSURES.map((p) => (
-              <button key={p} type="button" aria-pressed={meta.pressure === p} onClick={() => setBoard({ pressure: p })}
-                className={`rounded px-2 py-0.5 coarse:min-h-11 capitalize ${meta.pressure === p ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{p}</button>
-            ))}
-          </div>
         </div>
       )}
       </div>
