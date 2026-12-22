@@ -278,6 +278,7 @@ export function ChatTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">For models that can't see images.</p>
         <input
           type="text"
+          aria-label="Text recognition language"
           value={appSettings.ocrLanguage}
           onChange={(e) => setAppSettings({ ocrLanguage: e.target.value.trim() })}
           placeholder="eng"

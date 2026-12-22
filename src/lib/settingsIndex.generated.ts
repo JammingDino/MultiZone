@@ -1197,6 +1197,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Provider",
       "— choose a provider —",
       "Model",
+      "Dictation model",
       "e.g. whisper-1"
     ]
   },
@@ -1323,8 +1324,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "No providers yet. Add one in Providers.",
       "Provider",
+      "Speech provider",
       "— choose a provider —",
       "Model",
+      "Speech model",
       "e.g. tts-1",
       "Voice",
       "e.g. alloy",

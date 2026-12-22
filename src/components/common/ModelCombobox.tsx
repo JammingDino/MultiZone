@@ -12,6 +12,8 @@ interface Props {
   /** CSS class applied to the text input (e.g. the shared `.input` class). */
   className?: string;
   id?: string;
+  /** Its name, when no label element wraps it. */
+  label?: string;
   disabled?: boolean;
 }
 
@@ -26,7 +28,7 @@ interface Props {
  * longer opens on focus, so tabbing through a form doesn't drop a list over
  * every model field on the way.
  */
-export function ModelCombobox({ value, onChange, options, placeholder, className, id, disabled }: Props) {
+export function ModelCombobox({ value, onChange, options, placeholder, className, id, disabled, label }: Props) {
   const [open, setOpen] = useState(false);
   // null = not actively filtering (show everything); string = live query.
   const [filter, setFilter] = useState<string | null>(null);
@@ -118,6 +120,7 @@ export function ModelCombobox({ value, onChange, options, placeholder, className
         id={id}
         value={value}
         placeholder={placeholder}
+        aria-label={label}
         className={className}
         disabled={disabled}
         style={{ paddingRight: 26 }}

@@ -814,6 +814,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     : "Say what to change in the plan…"
                   : "Send a message…"
             }
+            aria-label="Message"
             className={`relative block w-full resize-none overflow-y-auto bg-transparent px-1 py-1 coarse:py-2.5 text-sm leading-relaxed outline-none ${
               tokens.textClass
             }`}
