@@ -1089,6 +1089,18 @@ pub async fn prune(db: &SqlitePool, max_bytes: i64, max_age_days: i64) -> AppRes
         seen_hashes.extend(hashes);
     }
 
+    drop_checkpoints(db, doomed).await
+}
+
+/// A deleted chat can't be rewound: its checkpoints (copies of the user's files) go now, not when they age out.
+/// Asks which chats are gone, so the sub-chats that cascaded with one are covered.
+pub async fn forget_deleted_chats(db: &SqlitePool) -> AppResult<PruneOutcome> {
+    let doomed = sqlx::query_scalar("SELECT id FROM checkpoints WHERE chat_id NOT IN (SELECT id FROM chats)").fetch_all(db).await?;
+    drop_checkpoints(db, doomed).await
+}
+
+/// Remove these checkpoints, and the blobs nothing else refers to.
+async fn drop_checkpoints(db: &SqlitePool, doomed: Vec<String>) -> AppResult<PruneOutcome> {
     if doomed.is_empty() {
         return Ok(PruneOutcome::default());
     }
@@ -1789,6 +1801,28 @@ mod tests {
         assert!(since_message(&db, "c", "msg-latest").await.unwrap().is_empty());
         assert!(restore_to_message(&db, "c", "msg-latest", false).await.unwrap().is_empty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+    }
+
+    /// A deleted chat can't be rewound, so the copies of its files go with it.
+    #[tokio::test]
+    async fn deleting_a_chat_drops_its_checkpoints_and_their_blobs() {
+        let dir = workspace("deleting_a_chat_drops_its_checkpoints_and_their_blobs");
+        let db = pool().await;
+        let file = dir.join("secret.txt");
+        std::fs::write(&file, "only the deleted chat ever held this").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        message(&db, "gone", "m1", 1).await;
+        capture(&db, "gone", "t", None, "edit", &args, None).await.unwrap();
+        let (hash,): (String,) = sqlx::query_as("SELECT before_hash FROM checkpoint_files").fetch_one(&db).await.unwrap();
+        let blob = blob_path(&hash).unwrap();
+        assert!(blob.exists());
+
+        sqlx::query("DELETE FROM chats WHERE id = 'gone'").execute(&db).await.unwrap();
+        crate::commands::chats::after_delete(&db, "gone").await;
+
+        let left: (i64,) = sqlx::query_as("SELECT (SELECT count(*) FROM checkpoints) + (SELECT count(*) FROM checkpoint_files)").fetch_one(&db).await.unwrap();
+        assert_eq!(left.0, 0);
+        assert!(!blob.exists(), "the copy of the file is still on disk");
     }
 
     /// A size ceiling drops the oldest checkpoints and takes their blobs with
