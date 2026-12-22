@@ -143,6 +143,7 @@ const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
 const TWO_STEP: string[] = [...POLY_TOOLS, "angle", "arc", "measure", "node"];
 /** How far down `box` an element starts, in the box's own px. */
 /** A straight line or arrow (not a connector's elbow or a polyline): selected, it shows its two ends and no box, as the original's. */
+const inField = (e: React.SyntheticEvent) => !!(e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
 const bareLine = (it: BoardItem | undefined) => it?.t === "shape" && (it.k === "line" || it.k === "arrow") && !it.r && !it.pts;
 /** Tools whose points land on the ends, corners, middles and edges of what is near (Settings: Snap to points), as the original's shape, dimension and measure tools. */
 const SNAP_TOOLS: string[] = ["dim", "ruler", "angle", "measure", "mpath", "marea", "line", "arrow", "polyline", "force", "node", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "arc", "symbol", "wire"];
@@ -828,13 +829,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     brought.current.clear();
     return true;
   };
-  /** Called as a save goes out; what it gives is called once it has landed: what was kept for it is not needed any more. */
-  const sending = () => {
+  /** Called as a save goes out; what it gives is called once it has landed: only what was drawn since it went is still kept. */
+  const sending = (items: BoardItem[], pages: BoardPage[]) => {
     const sent = new Map(brought.current);
     return () => {
       dropUnsaved(sent);
       for (const [k, v] of sent) if (brought.current.get(k) === v) brought.current.delete(k);
-      keepUnsaved(keepKey, null);
+      keepUnsaved(keepKey, deleted.current ? null : packUnsaved(items, pages, allItems(), pagesRef.current));
     };
   };
   /** Put back what tabs that are gone could not save, on to the board as it is now. */
@@ -873,10 +874,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const save = useCallback((): Promise<void> => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
-    if (!live.current && !agreed.current.rev) keepHere(); // the board is not read yet, which can take a while: until then this device has it
+    keepHere(); // before anything is sent: the page or the app can go while it is on its way, or before the board is even read
     const push = async () => { // one at a time, each from the revision the last one left
       if (live.current) { live.current.save(); return; }
-      const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending();
+      const items = allItems(), wire = withOdd(items), pages = pagesRef.current, t0 = performance.now(), landed = sending(items, pages);
       try {
         const b = await put(wire, pages);
         agreed.current = { items, pages, rev: b.updatedAt, wire };
@@ -1011,7 +1012,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
-    if (ch.page) { unpage.current(ch.page); return; }
+    if (ch.page) { unpage.current(ch.page); setHist({ u: undo.current.length, r: redo.current.length }); return; }
     to.current.push(ch);
     // Shared: merge the step onto the board as it is now, so others' edits since stay.
     strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a);
@@ -1082,6 +1083,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       });
     void load();
     loadRef.current = load;
+    // A reload or a closed window inside the moment before a save goes out: kept on this device as the page leaves.
+    const leaving = () => { wrapUpRef.current(); keepHere(); };
+    window.addEventListener("pagehide", leaving);
     const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
       if (id === boardId && gone) deleted.current = true; // nothing of it is kept any more
       if (id !== boardId || gone || source === SOURCE) return;
@@ -1090,6 +1094,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     });
     return () => {
       alive = false;
+      window.removeEventListener("pagehide", leaving);
       window.clearTimeout(again);
       closed.current = true;
       void un.then((f) => f());
@@ -1129,13 +1134,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; redraw(); return; }
     soon.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
-      put: (items, pages, baseRev) => { const landed = sending(); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
+      put: (items, pages, baseRev) => { const landed = sending(items, pages); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
       local: () => ({ items: allItems(), pages: pagesRef.current }),
       apply: show,
       idle,
       error: (e) => { keepHere(); setNote(plainError(e)); },
       offline: (on, kept) => {
         setOffline(on);
+        if (!on) keepHere(); // the host has it all, perhaps by a save whose answer never came
         keptRef.current = on ? kept ?? null : null;
         try { if (on && kept) localStorage.setItem(offKey, JSON.stringify(kept)); else localStorage.removeItem(offKey); } catch { /* too big (pictures) or private window: kept until the app closes */ }
       },
@@ -1244,7 +1250,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   unpage.current = (id) => { // a page just added, undone: back to the one before it
     const i = pagesRef.current.findIndex((p) => p.id === id);
-    if (i < 0 || pagesRef.current.length < 2 || strokes.current.length) return;
+    if (i < 0 || pagesRef.current.length < 2) return;
+    if (strokes.current.length) { setNote("The new page stays: something else has been put on it since."); return; }
     setPageList(pagesRef.current.filter((_, k) => k !== i), idx().filter((k) => k !== i), Math.max(0, i - 1));
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
@@ -1692,15 +1699,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
-    const page = pagesRef.current[cur.current]?.id, had = new Set(strokes.current.map((it) => JSON.stringify(it)));
+    const page = pagesRef.current[cur.current]?.id;
     void api.fillBoardFrame(boardId, rule, id, { x: Math.round(x), y: Math.round(y), page: cur.current + 1 })
       .then(async (r) => {
-        if (!r.made) return r;
+        if (!r.made || r.item.t !== "frame") return r;
         await takeRef.current(); // it came from the server, so its undo step is made here: the page without the frame and the cards it brought
         if (pagesRef.current[cur.current]?.id !== page) return r;
-        const now = strokes.current, was = now.filter((it) => had.has(JSON.stringify(it)));
+        const made = r.item.id, now = strokes.current; // told by the frame's id, never by what else is there: something drawn meanwhile is not part of the step
+        const was = now.filter((it) => !(it.t === "frame" && it.id === made) && !(it.t === "chat" && it.rf === made));
         if (was.length < now.length) { undo.current = [...undo.current, { b: was, a: now }]; redo.current = []; setHist({ u: undo.current.length, r: 0 }); }
-        if (r.item.t === "frame") seeNew(r.item, chosen);
+        seeNew(r.item, chosen);
         return r;
       })
       .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
@@ -2008,12 +2016,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onPaste = (e: React.ClipboardEvent) => {
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start")) return; // into the chat in a card, or the Chat tool's box
     const words = e.clipboardData.getData("text/plain");
-    if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
+    if (isFlowchart(words) && !edit && !inField(e)) { e.preventDefault(); void addFlowchart(words); return; }
     const spot = pasteSpot.current ?? undefined;
     pasteSpot.current = null;
     const f = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"))?.getAsFile();
     if (f) { e.preventDefault(); pasteImage(f, spot); return; }
-    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return; // a field in a panel: the words are its own
+    if (inField(e)) return; // a field in a panel: the words are its own
     if (words ? pasteWords(words, spot) : pasteClip(spot)) e.preventDefault();
   };
   const pasteImage = (f: Blob, where?: [number, number]) => {
@@ -3433,6 +3441,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .mz-rc")) return; // the chat in a card (or a review card) has the keys until Esc
+    if (e.key !== "Escape" && inField(e)) return; // typed in a panel's field: its own, whatever is held with it
     if (presenting.current) {
       const k = e.key;
       if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) presentStep(1);

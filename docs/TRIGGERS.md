@@ -37,7 +37,9 @@
 
 ## If MultiZone closes
 
-A quit, a crash, a restart of the computer: both settings are under "If MultiZone closes" in the automation's editor, off by default (then it is as before: a run that was cut off is marked failed, with what it had spent, and what came meanwhile is let go; **Try again** in the history runs it from the step it was in). What landed while MultiZone was up is never let go, also when it closed or crashed a moment later (T163): it keeps the time it was last alive, to 20 seconds, and the list of files it has dealt with.
+A quit, a crash, a restart of the computer: both settings are under "If MultiZone closes" in the automation's editor, off by default (then it is as before: a run that was cut off is marked failed, with what it had spent, and what came meanwhile is let go).
+
+**Try again** in the history runs a cut-off run from the step it was in. What landed while MultiZone was up is never let go, also when it closed or crashed a moment later (T163): it keeps the time it was last alive, to 20 seconds, and the list of files it has dealt with.
 
 ### Carry on a run that was cut off (`carryOn`)
 

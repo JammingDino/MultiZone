@@ -1,6 +1,6 @@
 import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
-import { useKept } from "@/lib/kept";
+import { useEditForm } from "@/lib/useEditForm";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { EmptyState } from "@/components/common/EmptyState";
 import { CalendarClock, Play, Pencil, Trash2, Plus } from "lucide-react";
@@ -9,7 +9,7 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { friendlyError } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
-import { Field, SettingSelect } from "../controls";
+import { ChangedNote, Field, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
 import { SchedulesNudge, useNudgeRun } from "../UsageNudge";
 
@@ -50,6 +50,24 @@ function blank(): ScheduleInput {
   };
 }
 
+/** A scheduled run as the form holds it. The next time of a daily or weekly one moves by itself, and is not shown: no change. */
+const asInput = (r: ScheduledRun): ScheduleInput => ({
+  id: r.id,
+  name: r.name,
+  prompt: r.prompt,
+  target: r.target,
+  chatId: r.chatId,
+  zoneId: r.zoneId,
+  projectId: r.projectId,
+  watchChatId: r.watchChatId,
+  repeat: r.repeat,
+  intervalMinutes: r.intervalMinutes ?? 60,
+  timeOfDay: r.timeOfDay ?? "12:00",
+  weekdays: r.weekdays ? JSON.parse(r.weekdays) : [1, 2, 3, 4, 5],
+  runAt: r.repeat === "daily" || r.repeat === "weekly" ? undefined : r.runAt ?? undefined,
+  enabled: r.enabled,
+});
+
 /**
  * Scheduled runs (0.18): prompts sent on a clock — into a fresh chat each
  * time, or appended to one chat. The same runs an agent creates with
@@ -57,7 +75,7 @@ function blank(): ScheduleInput {
  */
 export function SchedulesTab() {
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
-  const [draft, setDraft] = useKept<ScheduleInput | null>("schedule", null);
+  const { draft, changed, open: setDraft, edit: change, meet } = useEditForm<ScheduleInput>("schedule");
   const [askDelete, setAskDelete] = useState<ScheduledRun | null>(null);
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
@@ -72,28 +90,18 @@ export function SchedulesTab() {
     return () => { un.then((f) => f()).catch(() => {}); };
   }, []);
 
+  const stored = (l: ScheduledRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
+  useEffect(() => { meet(stored(runs)); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function edit(r: ScheduledRun) {
-    setDraft({
-      id: r.id,
-      name: r.name,
-      prompt: r.prompt,
-      target: r.target,
-      chatId: r.chatId,
-      zoneId: r.zoneId,
-      projectId: r.projectId,
-      watchChatId: r.watchChatId,
-      repeat: r.repeat,
-      intervalMinutes: r.intervalMinutes ?? 60,
-      timeOfDay: r.timeOfDay ?? "12:00",
-      weekdays: r.weekdays ? JSON.parse(r.weekdays) : [1, 2, 3, 4, 5],
-      runAt: r.runAt ?? r.nextRunAt ?? Date.now() + 60 * 60_000,
-      enabled: r.enabled,
-    });
+    const was = asInput(r);
+    setDraft({ ...was, runAt: r.runAt ?? r.nextRunAt ?? Date.now() + 60 * 60_000 }, was);
   }
 
   async function save() {
     if (!draft) return;
     try {
+      if (draft.id && meet(stored(await api.listScheduledRuns()))) return;
       await api.upsertScheduledRun(draft);
       setDraft(null);
     } catch (e) {
@@ -101,7 +109,7 @@ export function SchedulesTab() {
     }
   }
 
-  const set = (patch: Partial<ScheduleInput>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const set = (patch: Partial<ScheduleInput>) => change((d) => ({ ...d, ...patch }));
   const chatTitle = (id: string | null) => chats.find((c) => c.id === id)?.title ?? "a deleted chat";
 
   return (
@@ -229,6 +237,7 @@ export function SchedulesTab() {
             </>
           )}
           <ToggleRow label="Enabled" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
+          <ChangedNote show={changed} />
           <div className="mt-3 flex gap-2">
             <button
               onClick={save}

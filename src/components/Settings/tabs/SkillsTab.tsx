@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
+import { keepInStep } from "@/lib/rebase";
 import { ClampText } from "@/components/common/ClampText";
 import { MiddlePath } from "@/components/common/MiddlePath";
 import { onComputer } from "@/lib/remote/transport";
@@ -59,7 +60,7 @@ export function SkillsTab() {
   if (editing || creating) {
     return (
       <SkillEditor
-        skill={editing}
+        skill={editing && (skills.find((s) => s.id === editing.id) ?? editing)}
         seed={creating}
         onTyped={setCreating}
         onDone={async () => { setEditing(null); setCreating(null); await refreshSkills(); }}
@@ -406,6 +407,18 @@ function SkillEditor({
   const refreshSkills = useApp((s) => s.refreshSkills);
   useEffect(() => { if (!skill) onTyped({ name, description, content }); }, [skill, name, description, content]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const form = () => ({ name: name.trim(), description: description.trim() || null, content, enabled });
+  // A change made elsewhere (an agent, a switch flipped in another window) comes into the form, or the next save undid it.
+  const [step] = useState(() => keepInStep<ReturnType<typeof form>>());
+  useEffect(() => {
+    const now = step.arrived(skill, form);
+    if (!now) return;
+    setName(now.name);
+    setDescription(now.description ?? "");
+    setContent(now.content);
+    setEnabled(now.enabled);
+  }, [skill?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
@@ -422,7 +435,7 @@ function SkillEditor({
   useAutosave(skill?.id, skill?.id && name.trim() ? async () => {
     setSaving(true);
     try {
-      await api.upsertSkill({ id: skill.id, name: name.trim(), description: description.trim() || null, content, enabled });
+      await step.save(skill.id, form(), (p) => api.upsertSkill({ id: skill.id, ...p }));
       await refreshSkills();
       setSaveError(null);
     } catch (e) {

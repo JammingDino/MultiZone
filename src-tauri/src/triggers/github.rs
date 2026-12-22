@@ -281,7 +281,7 @@ mod tests {
         approve_call("chat1", "github_comment", &comment.to_string());
         let out = run_outward("github_comment", &comment, "chat1", &db, &http).await;
         assert!(out.contains("No GitHub automation watches o/r"), "no token yet: {out}");
-        crate::triggers::upsert(&db, crate::triggers::TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "O/r" })), password: Some("ghtoken".into()), ..Default::default() }).await.unwrap();
+        crate::triggers::upsert(&db, crate::triggers::TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "O/r" })), password: Some("ghtoken".into()), carry_on: Some(false), catch_up: Some(0), ..Default::default() }).await.unwrap();
         let mut edited = comment.clone();
         edited["body"] = json!("something else");
         approve_call("chat1", "github_comment", &comment.to_string());

@@ -5522,7 +5522,12 @@ pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>)
         return Err(ApiError(crate::error::AppError::Invalid("'origin' is required".into())));
     }
     let goals: std::collections::HashSet<String> = body.changes.iter().filter(|c| c.tbl == "goal_cards").filter_map(crate::sync::goal_of).collect();
+    let boards: Vec<(String, bool)> = body.changes.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
     let n = crate::sync::apply_push(&st.db, body.changes, &body.origin, body.since, body.skew_ms).await?;
+    // Open boards read them again; this also brings a copy kept beside one into the list.
+    for (id, deleted) in boards {
+        let _ = st.app.emit("boards-changed", json!({ "id": id, "deleted": deleted }));
+    }
     if n > 0 {
         for id in goals {
             let _ = st.app.emit("goals-changed", json!({ "id": id }));

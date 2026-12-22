@@ -6,7 +6,7 @@ import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
 import { isLockedNow, lockRoot, useChatLocks } from "@/lib/chatLock";
-import { draftOf, keepDraft, pruneDrafts } from "@/lib/drafts";
+import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { whenAway } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
@@ -1570,7 +1570,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
-    pruneDrafts((id) => ids.has(id) && !lockRoot(chats, id));
+    pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));
@@ -3133,6 +3133,8 @@ systemDark?.addEventListener("change", () => {
 // Crossing the phone breakpoint swaps drawers for panes and back (0.21): the
 // flags follow, so a window widened with a drawer out does not lose its panes.
 if (typeof window !== "undefined") {
+  // The new-chat screen's words, typed on or sent in another window while this one shows something else.
+  watchDraft("home", (was, now) => { if (useApp.getState().homeScreenDraft === was) useApp.setState({ homeScreenDraft: now }); });
   let wasPhone = phoneNow();
   window.addEventListener("resize", () => {
     if (phoneNow() === wasPhone) return;

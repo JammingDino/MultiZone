@@ -74,3 +74,9 @@ test("a status code reads as the provider's only when the provider said it", () 
   assert.equal(errorText(many), "Something went wrong. " + friendlyError(many).hint, "errorText gives up on a long list…");
   assert.ok(plainError(many).startsWith("Added, but not indexed: book0.pdf"), "…which plainError keeps");
 });
+
+test("a full disk is said plainly, not in the database's words", () => {
+  const e = "error returned from database: (code: 13) database or disk is full";
+  assert.equal(plainError(e), "The disk is full. Free up some space.");
+  assert.equal(headline(e), "The disk is full");
+});
