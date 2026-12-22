@@ -16,6 +16,8 @@ const { outputFiles } = await build({
 
 console.error = () => {}; // reportError also logs what it shows, here with the whole module in the stack
 let opened = 0;
+/** What the board was told of a frame's size. */
+const sized = [];
 /** A flow on automation `on`/off, the app refusing the commands in `refuses`; `calls` is what the app was told to do. `kept`: what this device holds. */
 async function open(on, refuses, kept = new Map()) {
   const calls = [], handed = [], hears = {}, renewed = [];
@@ -37,7 +39,7 @@ async function open(on, refuses, kept = new Map()) {
   };
   globalThis.cards = { autoFor: () => ({ t: dead ? null : t, gone: dead, runs: [{ id: "r", status: "failed", steps: [] }] }), autoWatch: new Set(), readAutos() {} };
   const { makeFlow } = await import("data:text/javascript;base64," + Buffer.from(`${outputFiles[0].text}\n//${++opened}`).toString("base64")); // a module of its own: it keeps the app it was loaded with
-  const f = makeFlow("t", { hand: (...a) => handed.push(a) }, () => {}, (...a) => renewed.push(a));
+  const f = makeFlow("t", { hand: (...a) => handed.push(a), fit: (np, size, _, grow) => sized.push({ np, size, grow }) }, () => {}, (...a) => renewed.push(a));
   const said = async () => { await new Promise((r) => setTimeout(r, 5)); return f.get().note?.text; };
   const elsewhere = (x) => { t = { ...t, ...x, updatedAt: t.updatedAt + 1 }; }; // another window's change, or the app's own
   return { f, calls, handed, renewed, drop: () => { dead = true; }, said, refuses, kept, hears, elsewhere, now: () => t, read: () => globalThis.cards.autoWatch.forEach((w) => w()), name: () => f.get().flow.name };
@@ -161,4 +163,22 @@ test("one deleted elsewhere is never made again unasked; asked, it is a new one,
     const [from, to] = renewed[0];
     assert.deepEqual([from, to.id, to.name, to.enabled, to.updatedAt], ["t", "new", "Mine", false, undefined]);
   }
+});
+test("a frame another window sized only grows here until its automation comes, or something is changed here", async () => {
+  const { f, elsewhere, read, now } = await open(false, []), pos = {}, off = f.live();
+  const grow = () => { f.fit(f.get().flow.at, [600, 200], pos); return sized.at(-1).grow; };
+  assert.equal(grow(), false, "opened: as big as its steps need");
+  f.elsewhere({ s2: [700, 40] });
+  assert.equal(grow(), true);
+  assert.deepEqual(sized.at(-1).np, { s2: [700, 40] }, "with the places that came with it");
+  f.placed({ s2: [700, 40] });
+  assert.equal(grow(), true, "the board tells it again");
+  elsewhere({ maxPerHour: 9 }); read();
+  assert.equal(f.get().t, now());
+  assert.equal(grow(), true, "the same steps with another cap");
+  elsewhere({ steps: [{ id: "s2", prompt: "more" }] }); read();
+  assert.equal(grow(), false, "the new steps are here");
+  f.elsewhere({}); f.change((x) => ({ ...x, at: { s1: [400, 40] } }));
+  assert.equal(grow(), false, "a step dragged here");
+  off();
 });
