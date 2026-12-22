@@ -19,6 +19,8 @@ import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHL
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
 import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
+import { isNotFound } from "@/lib/goneIsDone";
+import { EmptyState } from "@/components/common/EmptyState";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { AddPanel } from "./AddPanel";
 import { addGroups, addSections, landing } from "./addMenu";
@@ -197,7 +199,20 @@ const META: Meta = { paper: "plain", paperColor: "", touch: "draw", pressure: "n
  */
 type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number };
 
+/** A board in its tab; or, when there is no board of that id, words that say so. */
 export function BoardTab({ boardId }: { boardId: string }) {
+  const [gone, setGone] = useState(false);
+  useEffect(() => { // it can come: a board made with that id, or one brought back
+    if (!gone) return;
+    const un = api.onBoardsChanged((e) => { if (e.id === boardId && !e.deleted) setGone(false); });
+    return () => void un.then((f) => f());
+  }, [gone, boardId]);
+  if (!gone) return <OpenBoard boardId={boardId} onGone={() => setGone(true)} />;
+  return <EmptyState className="min-h-0 flex-1" icon={<Pencil size={17} />} title="This board isn't here"
+    action={<button type="button" className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-panel-hover)] coarse:min-h-11" onClick={() => useApp.getState().updateTabLayout((l) => closeTab(l, boardTab(boardId)))}>Close this tab</button>}>It was deleted, or the link to it is wrong.</EmptyState>;
+}
+
+function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [strokes] = useState(() => new Held());
@@ -1113,6 +1128,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (!b.joined?.ended) void bringBack();
       }).catch((e) => {
         if (!alive) return;
+        if (isNotFound(e) && !viewRestored.current) return onGone(); // one that was open keeps what is on it, and says why it isn't saved
         setState(`The board can't be read: ${plainError(e)} It tries again every few seconds.`);
         again = window.setTimeout(load, 5000);
       });
