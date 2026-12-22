@@ -201,7 +201,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
         editing={editing}
         regenerating={isRegenerating}
         awaitingApproval={awaitingApproval}
-        interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
+        interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" || interrupted.reason === "paused" ? interrupted.reason : "closed") : null}
         kids={kids.length}
         branchesOpen={branchesOpen}
         subchatZone={subchatZone?.name ?? null}
@@ -509,7 +509,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   editing: boolean;
   regenerating: boolean;
   awaitingApproval: boolean;
-  interrupted: "outage" | "closed" | null;
+  interrupted: "outage" | "paused" | "closed" | null;
   kids: number;
   branchesOpen: boolean;
   subchatZone: string | null;
@@ -606,7 +606,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         <span
           title={interrupted === "outage"
             ? "Stopped when the provider went away — open to resume"
-            : "Interrupted when MultiZone closed — open to resume"}
+            : interrupted === "paused" ? "Paused by Android — open to resume" : "Interrupted when MultiZone closed — open to resume"}
           className="shrink-0"
         >
           <PauseCircle size={13} className="text-amber-500" />

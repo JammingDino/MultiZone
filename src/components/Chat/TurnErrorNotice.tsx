@@ -253,7 +253,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
           <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
             {reason === "stopped"
               ? "You stopped this run"
-              : reason === "outage" ? "The run stopped when the provider went away" : "This run was interrupted when MultiZone closed"}
+              : reason === "outage" ? "The run stopped when the provider went away" : reason === "paused" ? "Android paused this run" : "This run was interrupted when MultiZone closed"}
           </div>
           <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">
             {reason === "stopped"

@@ -19,6 +19,10 @@ import android.os.PowerManager
  * the chat stuck. The backend (keep_alive.rs, through [KeepAlivePlugin]) tells this service how many runs are
  * active: at least one holds a foreground service with an ongoing notification and a partial wake lock, none lets
  * go. Both are also released after [MAX_MS] without an update, so nothing can hold the phone awake for good.
+ *
+ * The type is dataSync (moving data to and from a server), which Android 15 allows 6 hours in 24 while the app is in
+ * the background; opening the app starts the count again. [onTimeout] ends tidily: a service that does not stop
+ * within seconds of it crashes the app.
  */
 class KeepAliveService : Service() {
   private var wake: PowerManager.WakeLock? = null
@@ -31,12 +35,37 @@ class KeepAliveService : Service() {
     }
     val n = intent?.getIntExtra(EXTRA_COUNT, 1) ?: 1
     val notification = build(n)
-    if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    else startForeground(NOTE_ID, notification)
+    try {
+      if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+      else startForeground(NOTE_ID, notification)
+    } catch (e: IllegalStateException) { // Android 15: today's background time is already used up
+      paused()
+      return START_NOT_STICKY
+    }
     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
     val lock = wake ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "multizone:run").also { it.setReferenceCounted(false); wake = it }
     lock.acquire(MAX_MS) // re-acquiring replaces the timeout: every update from the page extends it
     return START_NOT_STICKY
+  }
+
+  /** Android 15+: the 6 hours are used up. */
+  override fun onTimeout(startId: Int, fgsType: Int) = paused()
+
+  private fun paused() {
+    outOfTime?.invoke()
+    // Stay awake a little while the runs save and stop; the lock lets itself go.
+    wake?.acquire(30_000)
+    wake = null
+    val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (Build.VERSION.SDK_INT >= 26) mgr.createNotificationChannel(NotificationChannel(PAUSED_CHANNEL, "Chats paused", NotificationManager.IMPORTANCE_DEFAULT))
+    val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, PAUSED_CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
+    mgr.notify(PAUSED_ID, b.setSmallIcon(android.R.drawable.stat_notify_sync)
+      .setContentTitle("Paused: open MultiZone to carry on")
+      .setContentIntent(open)
+      .setAutoCancel(true)
+      .build())
+    end()
   }
 
   private fun build(n: Int): Notification {
@@ -75,6 +104,10 @@ class KeepAliveService : Service() {
     const val EXTRA_COUNT = "count"
     private const val CHANNEL = "work"
     private const val NOTE_ID = 7
+    private const val PAUSED_CHANNEL = "paused"
+    private const val PAUSED_ID = 8
+    /** Set by [KeepAlivePlugin.watch]: tells the backend to stop its runs. */
+    var outOfTime: (() -> Unit)? = null
     private const val MAX_MS = 5L * 60 * 60 * 1000
   }
 }

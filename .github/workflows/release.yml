@@ -386,6 +386,17 @@ jobs:
           done
           exit 1
 
+      # The APK's libraries are stripped; these still hold the names a crash report needs. Kept with the run, not in
+      # the release.
+      - name: Keep the unstripped libraries
+        if: steps.keys.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-symbols-${{ needs.check.outputs.version }}
+          path: src-tauri/target/*/release/libmultizone_lib.so
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Attach the APK to the release
         if: steps.keys.outputs.signed == 'true'
         shell: bash
