@@ -1335,12 +1335,13 @@ impl Session {
             "space" | " " => (" ", "Space", 32, " "),
             _ => return Err(format!("unknown key `{key}`: use Enter, Tab, Escape, Backspace, Delete, ArrowUp/Down/Left/Right, PageUp/Down, Home, End or Space (type text with browser_type)")),
         };
-        let mut down = json!({ "type": "keyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk });
+        // No `nativeVirtualKeyCode`: that is the system's own numbering, where 40 is not the down arrow.
+        let mut down = json!({ "type": "keyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk });
         if !text.is_empty() {
             down["text"] = json!(text);
         }
         self.cdp.input("Input.dispatchKeyEvent", down).await?;
-        self.cdp.input("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk })).await?;
+        self.cdp.input("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk })).await?;
         Ok(())
     }
 
