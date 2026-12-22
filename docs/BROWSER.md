@@ -60,11 +60,12 @@ The first of Google Chrome, Microsoft Edge, Chromium and Brave that is installed
 `browser::classify` (unit-tested) looks at the element the step lands on:
 
 - **Click** or **Space** on a button (`<button>`, `role=button`, `input[type=submit|button|image|reset]`) counts when it submits a form sent by POST (the button's own `formmethod` counts), or a form with a password or card field, or when its words say what it does: *pay, buy, checkout, place order, subscribe…* (pay), *sign in, log in, sign up, register…* (sign in), *submit, send, post, publish, confirm, delete, apply, book…* (submit). A `<label>` is judged by the control it presses.
-- **A link or other clickable thing** (click or Enter) counts only when its whole label is one that acts: *Pay, Buy now, Place order, Send, Delete account, Publish, Transfer…* (prices are ignored). A *Buy*, *Pay* or *Send* link that just leads to another web page does not ask, as `browser_open` on that address would not either.
-- **Not asked:** *Accept all*, *Reject all*, *Add to cart* and the like in a form with no password or card field; a `method="dialog"` form counts like GET. "Sign in", "Checkout" or "How to send money" links only lead somewhere and don't ask; a search form (GET, no password) doesn't either.
+- **A link or other clickable thing** (click or Enter) counts only when its whole label is one that acts: *Pay, Buy now, Place order, Send, Delete account, Publish, Transfer…* (prices are ignored). A *Buy*, *Pay* or *Send* link that just leads to another web page does not ask, as `browser_open` on that address would not either; one marked `data-method` or `data-turbo-method` does.
+- **Not asked:** *Accept all*, *Reject all*, *Add to cart*, *Search*, *Find* and the like, as the whole of a button's words, in a form with no password or card field (Enter in a *Search* or *Find* form too); a `method="dialog"` form counts like GET. "Sign in", "Checkout" or "How to send money" links only lead somewhere and don't ask; a search form (GET, no password) doesn't either.
 - **Enter** (`browser_key` Enter or Return, or `browser_type` with `enter: true`) on a button, or in a field, tick box or radio button of such a form, counts; in a textarea it doesn't. In a form that names no method (a script sends it), Enter goes by the words on the form's own button.
-- **`browser_type` that names what to type into** clicks it first, so that click is judged too.
-- **Checked again at the press.** Just before the click or key, the same element is judged again; if the answer differs from what was approved, or it can't be judged (frames inside a cross-site frame), nothing is pressed and the agent is told to look again.
+- **`browser_type` that names what to type into** clicks it first, so that click is judged too. It does not type into a button or a link: the agent is told to click it.
+- **A frame inside another site's frame** can't be read. A click, Enter or Space there asks, saying so and naming the sites; arrows and Page Down go through.
+- **Checked again at the press.** Just before the click or key, the same element is judged again; if the answer differs from what was approved, or it can't be judged, nothing is pressed and the agent is told what changed, to look again, and that you can press it yourself (`browser_show`).
 - **A list, tick box or radio button that sends its form on change** (an `onchange` attribute that calls `submit`) counts when clicked, ticked with Space, or changed with the arrow keys.
 - The element judged is the one the step reaches: through frames (also another site's) and shadow trees, and by the same choice between ref, text and x/y that the step makes.
 - The kind is **pay** when card fields or pay words are present, else **sign in** when a password field or sign-in words are, else **submit**.
@@ -141,7 +142,8 @@ It reads the page's markup and words, not what the page's scripts will do. It do
 - a link whose address is itself a script, when the link is not worded as above;
 - confirm boxes the page puts up: they are accepted automatically;
 - addresses that act as soon as they are opened (an unsubscribe or "delete" link), whether by `browser_open` or by following an ordinary link;
-- a page the agent wrote itself as an .html file and then opened.
+- a page the agent wrote itself as an .html file and then opened;
+- buttons inside a closed shadow tree, and pages shown through `<object>` or `<embed>`.
 
 `browser_open` takes only http, https and file (under the file rules) addresses, and about:blank. There is no tool that runs script in the page.
 
