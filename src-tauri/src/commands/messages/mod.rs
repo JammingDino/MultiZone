@@ -1710,35 +1710,11 @@ async fn run_send(
     let user_now = now_ts();
     // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
     crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
-    let mut tx = ctx.db.begin().await?;
-    let removed = match &ov.replaces {
-        Some(id) => Some(crate::commands::chats::remove_from(&mut tx, chat_id, id).await?),
-        None => None,
-    };
-    sqlx::query(
-        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
-         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
-    )
-    .bind(&user_msg_id)
-    .bind(chat_id)
-    .bind(&content_json)
-    .bind(user_now)
-    .bind(agents_asked)
-    .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
-    .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
-    .bind(ov.guest.as_ref().and_then(|g| g.icon.as_deref()))
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
+    let removed = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
     if let Some((from, ids)) = removed {
         crate::commands::chats::note_removed(&ctx.db, chat_id, from, ids.len()).await;
         sink.emit(chat_id, StreamPayload::AnswerRemoved { ids });
     }
-    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
-        .bind(user_now)
-        .bind(chat_id)
-        .execute(&ctx.db)
-        .await?;
 
     let user_msg = sqlx::query_as::<_, Message>(&format!(
         "SELECT {MSG_COLS} FROM messages WHERE id = ?1"
@@ -1750,6 +1726,42 @@ async fn run_send(
 
     run_turn(ctx, sink, chat_id, ov, cancel).await;
     Ok(())
+}
+
+/// Save a sent message and, for an edit sent again, delete what it replaces: all of it or nothing, so an error here always
+/// means nothing was sent. The write lock is taken before the first read; another chat answering would refuse it after.
+/// Returns what was deleted: from when, and which messages.
+async fn save_sent(
+    db: &SqlitePool,
+    chat_id: &str,
+    ov: &TurnOverride,
+    id: &str,
+    now: i64,
+    content: &str,
+    agents_asked: bool,
+) -> AppResult<Option<(i64, Vec<String>)>> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let removed = match &ov.replaces {
+        Some(id) => Some(crate::commands::chats::remove_from(&mut tx, chat_id, id).await?),
+        None => None,
+    };
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
+         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
+    )
+    .bind(id)
+    .bind(chat_id)
+    .bind(content)
+    .bind(now)
+    .bind(agents_asked)
+    .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
+    .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
+    .bind(ov.guest.as_ref().and_then(|g| g.icon.as_deref()))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now).bind(chat_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(removed)
 }
 
 /// Approve the chat's waiting plan when the user's reply reads as approving it
@@ -6591,6 +6603,43 @@ mod tests {
         assert!(crate::tools::ask_zone::offer(&pool, "c1", "za").await.is_none(), "switched off");
     }
 
+}
+
+#[cfg(test)]
+mod save_sent_tests {
+    use super::*;
+
+    /// Another chat writes between the look at the message being replaced and its deletion: SQLite refuses that at once
+    /// ("database is locked"), unless the lock was taken first.
+    #[tokio::test]
+    async fn an_edit_sent_while_another_chat_answers_waits_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 1, 1), ('other', 'O', 1, 1)",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('old', 'c', 'user', '[]', 10), ('reply', 'c', 'assistant', '[]', 20)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let mut answers = db.begin_with(crate::db::WRITE).await.unwrap();
+        let save = {
+            let db = db.clone();
+            tokio::spawn(async move {
+                let ov = TurnOverride { replaces: Some("old".into()), ..Default::default() };
+                save_sent(&db, "c", &ov, "new", 30, "[]", false).await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('x', 'other', 'assistant', '[]', 5)").execute(&mut *answers).await.unwrap();
+        answers.commit().await.unwrap();
+        assert_eq!(save.await.unwrap().unwrap().unwrap().1.len(), 2);
+        let left: Vec<String> = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = 'c'").fetch_all(&db).await.unwrap();
+        assert_eq!(left, ["new"]);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT updated_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap(), 30);
+        db.close().await;
+    }
 }
 
 #[cfg(test)]
