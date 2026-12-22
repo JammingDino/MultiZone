@@ -237,7 +237,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
   function save(): Promise<string | null> {
     const fields = {
       name: name.trim(),
-      baseUrl: baseUrl.trim(),
+      baseUrl: withScheme(baseUrl.trim()),
       apiKey: apiKey.trim() || null,
       defaultModel: defaultModel.trim() || null,
       maxParallel: /^\d+$/.test(maxParallel.trim()) ? Number(maxParallel) : null,
@@ -316,10 +316,16 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     if (p.suggestedModel && !defaultModel.trim()) setDefaultModel(p.suggestedModel);
   }
 
+  const canConnect = !testing && !!name.trim() && !!baseUrl.trim();
   const preset = PROVIDER_PRESETS.find((p) => p.id === presetId) ?? presetForBaseUrl(baseUrl);
 
   return (
-    <div className={value.id || onConnected ? "" : "mb-4 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3"}>
+    <div
+      onKeyDown={(e) => {
+        if (onConnected && e.key === "Enter" && e.target instanceof HTMLInputElement && canConnect) void onConnect();
+      }}
+      className={value.id || onConnected ? "" : "mb-4 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3"}
+    >
       {!value.id && !(onConnected && value.baseUrl) && (
         <div className="mb-3">
           <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
@@ -413,7 +419,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       {onConnected && (
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={() => void onDelete()} className="rounded px-3 py-1.5 coarse:min-h-10 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
-          <button onClick={() => void onConnect()} disabled={testing || !name.trim() || !baseUrl.trim()} className={`flex items-center gap-1.5 rounded px-3 py-1.5 coarse:min-h-10 text-xs ${PRIMARY_ACTION}`}>
+          <button onClick={() => void onConnect()} disabled={!canConnect} className={`flex items-center gap-1.5 rounded px-3 py-1.5 coarse:min-h-10 text-xs ${PRIMARY_ACTION}`}>
             {testing && <RefreshCw size={12} className="animate-spin" />} {testing ? "Connecting…" : "Connect"}
           </button>
         </div>
