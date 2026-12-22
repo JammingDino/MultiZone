@@ -120,14 +120,15 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
   // `tex-1`, and duplicate ids in a document resolve to whichever came first.
   const idPrefix = useMemo(() => `mzc${Math.random().toString(36).slice(2, 8)}`, []);
 
-  const svg = useMemo(
-    () =>
-      renderChartSvg(data, theme, {
+  const svg = useMemo( // the object is kept too: React 19 sets the HTML again for a new one, at every move of the pointer
+    () => ({
+      __html: renderChartSvg(data, theme, {
         width: Math.max(280, width),
         height: plotHeight,
         idPrefix,
         hover: true,
       }),
+    }),
     [data, theme, width, plotHeight, idPrefix],
   );
 
@@ -194,7 +195,7 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
             onBlur: () => setHover(null),
           })}
         >
-          <div ref={ref} className="w-full" dangerouslySetInnerHTML={{ __html: svg }} />
+          <div ref={ref} className="w-full" dangerouslySetInnerHTML={svg} />
           {hover && data.labels[hover.i] !== undefined && (
             <div
               role="tooltip"
