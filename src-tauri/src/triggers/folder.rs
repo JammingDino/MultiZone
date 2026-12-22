@@ -737,7 +737,7 @@ fn is_for(call: &crate::llm::types::FunctionCall, path: &Path) -> Option<bool> {
 /// chat before it begins, so this holds across a crash too.
 async fn whose(db: &SqlitePool, id: &str, f: &Taken) -> AppResult<Whose> {
     let mut whose = Whose::Theirs;
-    for at in f.before.iter().copied().chain([f.at, f.around]) {
+    for at in f.before.iter().copied().chain([f.at]).chain((f.around > f.at).then_some(f.around)) {
         let then = whose_at(db, id, f, at).await?;
         if then > whose {
             whose = then;
