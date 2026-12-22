@@ -24,7 +24,7 @@ import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -35,7 +35,7 @@ import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace,
 import { threadIn } from "./CardThread";
 import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
 import { didOf } from "./flow/run";
-import { STATUS_LABEL, cardOpen, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
+import { STATUS_LABEL, cardOpen, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { zoneById } from "@/lib/zoneById";
@@ -946,7 +946,10 @@ export class ChatCards {
       const tail = tails.get(chat, row.updatedAt);
       const msgs = (tail?.messages ?? []).map((m) => ({ role: m.role, text: m.text })), now = st?.content ?? c.last;
       if (now) msgs.push({ role: "assistant", text: now });
-      last = tailOf(msgs, charsFor(c.sw, c.sh - (sub ? 18 : 0) - (what || c.state === "working" ? 40 : 24))).map((b) => el("div", `mz-gc-${b.k}`, b.s));
+      // A step in a goal's frame: a few clean lines of it, not the raw end of its chat (that is there close up).
+      const gist = sub ? gistOf(tail?.messages ?? [], now) : "", room = Math.floor((c.sh - 100 - (what ? 40 : 0)) / 16.8);
+      if (gist && room > 0) { last = [el("div", "mz-gc-gist", gist)]; last[0]!.style.webkitLineClamp = String(room); }
+      if (!sub) last = tailOf(msgs, charsFor(c.sw, c.sh - (sub ? 18 : 0) - (what || c.state === "working" ? 40 : 24))).map((b) => el("div", `mz-gc-${b.k}`, b.s));
     }
     c.body.replaceChildren(...last);
     this.drawAsk(c, lv === 2 ? what : "");
@@ -1084,7 +1087,7 @@ export class ChatCards {
     const state = working ? `${working} working` : STATUS_LABEL[g.status] ?? g.status, spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`;
     e.dataset.tone = working ? "working" : ready || g.status === "capped" ? "needs" : "idle";
     if (ge.far) {
-      const wants = ask.length ? { text: `${ask.length} need${ask.length > 1 ? "" : "s"} you`, run: () => { const c = this.askingIn(ge)[0]; if (c) this.opts.look?.(c.it); } /* as it is when pressed: the button stays while its words do */ } : ready ? { text: `${ready} ready for your look`, run: () => this.lookAtGoal(f.goal) } : undefined;
+      const wants = ask.length ? { text: `${ask.length} need${ask.length > 1 ? "" : "s"} you`, run: () => { const c = this.askingIn(ge)[0]; if (c) this.opts.look?.(c.it); } /* as it is when pressed: the button stays while its words do */ } : ready ? { text: readyWord(g.cards), run: () => this.lookAtGoal(f.goal) } : undefined;
       if (wants) e.dataset.tone = "needs";
       const tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" ? "finished" : "idle";
       drawFar(e, { icon: WINDOW_ICON.goal!, title: g.title, tone, word: state, big: n ? String(inn) : undefined, of: `of ${n} done`, steps: { done: inn, working, of: n }, need: wants,
@@ -1106,8 +1109,8 @@ export class ChatCards {
     open.addEventListener("click", (ev) => { ev.stopPropagation(); openGoals(f.goal); });
     head.append(open);
     if (ready) { // at any size: its review cards are drawn only once there is room to read them
-      const see = el("button", "mz-goal-look", lv === 2 ? `${ready} ready for your look` : `${ready} ready`); see.type = "button";
-      see.title = `${ready} ready for your look`; see.dataset.tone = "needs";
+      const see = el("button", "mz-goal-look", readyWord(g.cards, lv !== 2)); see.type = "button";
+      see.title = readyWord(g.cards); see.dataset.tone = "needs";
       see.addEventListener("click", (ev) => { ev.stopPropagation(); this.lookAtGoal(f.goal); });
       title.after(see);
     }
@@ -1138,6 +1141,8 @@ export class ChatCards {
       const box = el("div", "mz-goal-wait");
       Object.assign(box.style, { left: `${(t.x - f.x) * z}px`, top: `${(t.y - f.y) * z}px`, width: `${t.w * z}px`, height: `${t.h * z}px` });
       box.dataset.s = t.status;
+      const tall = t.h * z;
+      box.style.setProperty("--lines", String(Math.max(1, Math.min(3, Math.floor((tall - (tall < 54 ? 8 : 26)) / 18))))); // its name on as many lines as it has
       box.dataset.lv = t.w * z < 90 || t.h * z < 26 ? "0" : t.h * z < 54 ? "1" : "2";
       box.append(el("span", "mz-goal-n", String(t.i + 1)), el("span", "mz-goal-wt", t.title), el("span", "mz-goal-ww", t.status === "pending" && (g.status === "running" || g.status === "paused" || g.status === "planning") ? "Waiting to start" : this.away ? "On your computer" : t.status === "skipped" ? "Skipped" : "Not started"));
       e.append(box);
@@ -1353,8 +1358,8 @@ export class ChatCards {
       else {
         const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, busy = g.status === "running" ? g.items.filter((i) => i.status === "working") : [], ready = g.cards.filter(cardOpen).length;
         tone = busy.length ? "working" : ready ? "needs" : "idle";
-        face.chip = busy.length ? { state: "working", word: `${busy.length} working` } : ready ? { state: "needs", word: "Ready for you" } : { state: g.status === "done" ? "finished" : "idle", word: STATUS_LABEL[g.status] ?? g.status };
-        const spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`, look2 = ready ? `${ready} ready for your look` : "";
+        face.chip = busy.length ? { state: "working", word: `${busy.length} working` } : ready ? { state: "needs", word: readyWord(g.cards, true) } : { state: g.status === "done" ? "finished" : "idle", word: STATUS_LABEL[g.status] ?? g.status };
+        const spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`, look2 = readyWord(g.cards);
         if (n) {
           face.big = String(inn); face.of = `of ${n} done`; face.steps = { done: inn, working: busy.length, of: n };
           face.sub = busy.length ? `Now: ${busy.map((i) => i.title).join(", ")}` : look2 || (STATUS_LABEL[g.status] ?? g.status);

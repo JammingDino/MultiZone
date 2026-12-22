@@ -1705,6 +1705,7 @@ html.glass .mz-splash-tile {
 .mz-gc-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; margin-top: 6px; overflow-wrap: anywhere; }
 .mz-gc-body > * { flex-shrink: 0; margin: 0; }
 .mz-gc-h { font-weight: 600; }
+.mz-gc-gist { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
 .mz-gc-li { padding-left: 14px; position: relative; }
 .mz-gc-li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 4px; height: 4px; border-radius: 9px; background: currentColor; opacity: .6; }
 .mz-gc-code { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--gc-edge) 22%, transparent); max-height: 9.8em; overflow: hidden; }
@@ -2026,7 +2027,7 @@ html.glass .mz-splash-tile {
   position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border-radius: 99px; display: grid; place-items: center;
   font-size: 11px; font-weight: 600; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--goal-ink) 26%, transparent); font-variant-numeric: tabular-nums;
 }
-.mz-goal-wt { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--goal-ink) 80%, transparent); }
+.mz-goal-wt { flex-shrink: 0; font-weight: 600; line-height: 18px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 1); overflow: hidden; overflow-wrap: anywhere; color: color-mix(in srgb, var(--goal-ink) 80%, transparent); }
 .mz-goal-ww { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-goal-wait[data-lv="1"] .mz-goal-ww { display: none; }
 .mz-goal-wait[data-lv="0"] { padding-left: 8px; }
@@ -2081,9 +2082,10 @@ html.glass .mz-splash-tile {
 }
 .mz-rc-head .mz-gc-title { flex: 1 1 auto; } .mz-rc-head > :is(.mz-gc-chip, .mz-gc-open) { flex-shrink: 0; margin: 0; }
 .mz-rc-in > article { border: 0; padding: 0; } /* a goal's own card: this is its frame */
-[data-cards="glance"] .mz-rc { background: var(--gl-card); } [data-cards="glance"] .mz-rc-head { min-height: 44px; padding: 8px 10px 0 18px; background: none; border: 0; color: var(--gc-word); } [data-cards="glance"] .mz-rc-head .mz-gc-dot { display: none; } [data-cards="glance"] .mz-rc-body { padding: 6px 18px 16px; }
+@media (pointer: fine) { .mz-rc-in > article > :last-child { position: sticky; bottom: -10px; margin: 8px -12px 0; padding: 8px 12px 10px; background: var(--rc, var(--color-bg)); border-top: 1px solid var(--color-border); } } /* a long result scrolls under its answer, which stays in reach */
+[data-cards="glance"] .mz-rc { --rc: var(--gl-card); background: var(--rc); } [data-cards="glance"] .mz-rc-head { min-height: 44px; padding: 8px 10px 0 18px; background: none; border: 0; color: var(--gc-word); } [data-cards="glance"] .mz-rc-head .mz-gc-dot { display: none; } [data-cards="glance"] .mz-rc-body { padding: 6px 18px 16px; }
 [data-cards="ledger"] .mz-rc-head { min-height: 34px; background: none; border-color: var(--rule); color: var(--on); }
-[data-cards="colour"] .mz-rc[data-tone] { background: var(--color-panel); border: 1.5px solid var(--gl-needs); } [data-cards="colour"] .mz-rc-head { --mute: var(--gl-on-needs); min-height: 40px; background: var(--gl-needs); border: 0; color: var(--gl-on-needs); } [data-cards="colour"] .mz-rc-head .mz-gc-dot { background: currentColor; }
+[data-cards="colour"] .mz-rc[data-tone] { --rc: var(--color-panel); background: var(--rc); border: 1.5px solid var(--gl-needs); } [data-cards="colour"] .mz-rc-head { --mute: var(--gl-on-needs); min-height: 40px; background: var(--gl-needs); border: 0; color: var(--gl-on-needs); } [data-cards="colour"] .mz-rc-head .mz-gc-dot { background: currentColor; }
 .mz-rc-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 10px 12px; }
 .mz-rc-in > * { margin: 0; }
 @media (pointer: coarse) {

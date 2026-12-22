@@ -38,7 +38,7 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   if (!take(true, line) && plan.big) plan.lines = 0;
   const chip = has.word ? has.word * s * 0.56 + 30 : 0;
   const steps = has.rows && !has.now, low = steps && ih < line + s * 1.5 + s * 1.7 + 2 * gap; // too low for its name, how it is and its steps under each other
-  if (chip) plan.word = low && chip + letters * t + 24 <= iw ? "beside" : take(chip <= iw, s * 1.5) ? "under" : chip + 5 * t <= iw ? "beside" : iw < 72 && take(true, s * 1.35) ? "below" : "mark";
+  if (chip) plan.word = low && chip + letters * t + 24 <= iw ? "beside" : take(chip <= iw, s * 1.5) ? "under" : iw >= 72 && chip + letters * t + 24 <= iw ? "beside" : iw < 72 && take(true, s * 1.35) ? "below" : "mark";
   plan.need = take(has.need, s * 1.75);
   if (!has.first) plan.big = take(has.big, b * 1.05);
   for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first || has.asks ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
@@ -180,6 +180,15 @@ export function tailOf(msgs: { role: string; text: string }[], chars: number): B
     }
   }
   return out.reverse();
+}
+
+/** What a step's card says of its chat in a few lines: the opening of its last answer, or while it writes, what it is on now; never code, a table or a row of figures. */
+export function gistOf(msgs: { role: string; text: string; cut?: boolean }[], writing: string): string {
+  const m = msgs.filter((x) => x.role === "assistant" && x.text.trim()).at(-1), words = (t: string, cut?: boolean) => {
+    const all = blocksOf(t).slice(cut ? 1 : 0); // its start is missing: from the next whole one
+    return all.filter((b) => b.k !== "code" && b.k !== "h" && !/^[[{]/.test(b.s) && (b.s.match(/\p{L}/gu)?.length ?? 0) > b.s.length / 2).map((b) => b.s);
+  };
+  return (writing && words(writing).at(-1)) || (m ? words(m.text, m.cut)[0] ?? "" : "");
 }
 
 /**

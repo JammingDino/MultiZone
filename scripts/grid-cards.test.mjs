@@ -3,7 +3,7 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -269,6 +269,19 @@ test("what this app can't draw is kept beside what it can: together they are the
   const list = [card, { t: "hologram", x: 1 }, { t: "note", x: "a", y: 0, w: 1, h: 1, s: "", bg: "" }, null, { t: "widget", kind: "zz", x: 0, y: 0, w: 10, h: 10 }];
   assert.deepEqual([cleanItems(list).map((i) => i.t), undrawn(list)], [["chat", "widget"], [list[1], list[2], null]]);
   assert.deepEqual([undrawn(undefined), undrawn([card])], [[], []]);
+});
+
+test("a step's card says its last answer's opening, never code, figures or half a sentence", () => {
+  const a = (text, cut) => [{ role: "user", text: "Go" }, { role: "assistant", text, cut }];
+  assert.equal(gistOf(a("## Result\n\n```json\n{\"a\":1}\n```\n\nRead **nine** pages.\n\nThen more."), ""), "Read nine pages.");
+  assert.equal(gistOf(a("1960 1970 1971\n\nWrote the summary.", true), ""), "Wrote the summary.");
+  assert.equal(gistOf(a("1960 1970 1971", true), ""), "", "nothing worth saying: nothing");
+  assert.equal(gistOf(a("Old."), "First.\n\nNow the second"), "Now the second", "while it writes, what it is on");
+});
+
+test("a step's name is never cut to make room for the word beside it", () => {
+  const step = (w) => farPlan(w, 80, { title: "Read the reviews", word: 4 });
+  for (let w = 72; w < 400; w += 4) assert.ok(step(w).word !== "beside" || "Read the reviews".length * 0.56 * step(w).t < w - 60, `${w}`);
 });
 
 test("far out each thing says as much as fits its room, in whole lines of 12 px and up", () => {
