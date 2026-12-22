@@ -327,9 +327,9 @@ async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
         restart::begin_turn(&db, "mine", &ov, shown).await.unwrap();
         assert!(asks("mine").await);
     }
-    // Nor is one an agent sends through the app (its research, its study tools…).
+    // Nor is one of a schedule, another automation or a goal, or one an agent sends through the app (its research, its study tools…).
     let agents = crate::chat_lock::as_agent(async { tokio::spawn(crate::chat_lock::carry(async { TurnOverride::default().from_caller() })).await.unwrap() }).await;
-    for ov in [agents] {
+    for ov in [TurnOverride { unattended: true, autonomous: true, ..Default::default() }, agents] {
         restart::begin_turn(&db, "mine", &ov, true).await.unwrap();
         assert!(asks("mine").await);
     }
