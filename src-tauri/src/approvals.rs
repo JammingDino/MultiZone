@@ -2160,7 +2160,7 @@ mod tests {
     #[test]
     fn an_allowed_command_with_variables_set_for_it_is_asked_about() {
         let p = policy(&[("shell", false)], &["git", "env"], &["rm"]);
-        let call = |v: Value| p.decide("bash", &v.to_string(), None);
+        let call = |v: Value| p.decide("bash", &v.to_string(), 2, None);
         for env in [json!({ "GIT_SSH_COMMAND": "sh -c x" }), json!({ "A": "b" }), json!("A=b")] {
             assert_eq!(call(json!({ "command": "git fetch", "env": env })), Decision::Ask, "{env}");
         }

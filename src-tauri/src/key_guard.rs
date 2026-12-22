@@ -651,7 +651,7 @@ mod tests {
         std::fs::rename(home.join(".ssh/config"), home.join("dots/ssh/config")).unwrap();
         std::os::unix::fs::symlink(home.join("dots/ssh/config"), home.join(".ssh/config")).unwrap();
         std::fs::write(home.join("keys/work"), "s").unwrap();
-        std::os::unix::fs::symlink(home.join("keys/work"), home.join(".ssh/work")).unwrap();
+        std::os::unix::fs::symlink(home.join("keys/work"), home.join(".ssh/second")).unwrap();
         let g = Guard::at(home.clone(), &Value::Null);
         assert!(!g.above_one(&home.join("dots")) && g.above_one(&home.join("keys")) && g.above_one(&home));
         assert!(g.holding(&home.join("dots/ssh/config"), true).is_some(), "still not to be written unasked");
