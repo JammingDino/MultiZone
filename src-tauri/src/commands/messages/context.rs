@@ -582,6 +582,10 @@ pub async fn build_system_snippets(
     if crate::remote::share::is_shared(db, chat_id).await {
         off.insert("memory".into());
     }
+    // Nor, on a turn of their own, what else the host set up here: the guest could just ask for it. The zone's prompt stays.
+    if crate::remote::share::is_guest_turn(chat_id) {
+        off.extend(NOT_FOR_GUESTS.map(|k| k.id()));
+    }
     if !off.is_empty() {
         snippets.retain(|(k, _)| !off.contains(&k.id()));
     }
@@ -1041,6 +1045,62 @@ pub(crate) async fn rolling_active(db: &SqlitePool, chat_id: &str) -> bool {
     crate::tools::rolling::limit(db, chat_id).await > 0 && !is_multi_model(db, chat_id).await
 }
 
+/// The sections of the prompt that tell of the host's projects, files and set-up.
+const NOT_FOR_GUESTS: [SnippetKind; 8] = [
+    SnippetKind::ProjectInstructions,
+    SnippetKind::ProjectContext,
+    SnippetKind::TagContext,
+    SnippetKind::Knowledge,
+    SnippetKind::Env,
+    SnippetKind::RepoMap,
+    SnippetKind::Skills,
+    SnippetKind::Leader,
+];
+
+const NOT_SHOWN: &str = "[For the host only: a guest's turn isn't given this.]";
+/// How much of what was said before a condensed chat's summary a guest's turn is given, in bytes, newest first.
+const GUEST_PAST: usize = 24_000;
+
+/// The chat as this guest's own page shows it (`share::guest_message`), for the turn they started: everyone's words, but
+/// no tool's input or result, attachment or hidden text, except those of the turns they started themselves.
+fn as_the_guest_sees(rows: &mut [Message], guest: &str) {
+    let mut own = false;
+    for m in rows {
+        if m.role == "user" {
+            own = m.author_id.as_deref() == Some(guest);
+        }
+        if own {
+            continue;
+        }
+        if m.role == "tool" {
+            m.content = serde_json::json!([{ "type": "text", "text": NOT_SHOWN }]).to_string();
+            continue;
+        }
+        let mut parts: Vec<ContentPart> = serde_json::from_str(&m.content).unwrap_or_default();
+        let all = parts.len();
+        parts.retain(|p| matches!(p, ContentPart::Text { .. }));
+        if m.role == "user" && parts.len() < all {
+            parts.push(ContentPart::Text { text: NOT_SHOWN.into() });
+        }
+        for p in &mut parts {
+            if let ContentPart::Text { text } = p {
+                if m.role == "assistant" {
+                    *text = strip_thinking_blocks(text);
+                }
+            }
+        }
+        m.content = serde_json::to_string(&parts).unwrap_or_default();
+        // Kept as calls, so each result still answers one; the name could tell of the host's servers.
+        if let Some(mut calls) = m.tool_calls.as_deref().and_then(|c| serde_json::from_str::<Vec<ToolCall>>(c).ok()) {
+            for c in &mut calls {
+                c.function.name = "hidden_step".into();
+                c.function.arguments = "{}".into();
+            }
+            m.tool_calls = serde_json::to_string(&calls).ok();
+        }
+    }
+}
+
 pub(crate) async fn build_message_history(
     db: &SqlitePool,
     chat_id: &str,
@@ -1048,6 +1108,18 @@ pub(crate) async fn build_message_history(
     // The participant being built for: `None` for the primary, else its lane
     // (a perspective zone's id). Decides whose replies this round are "others".
     persp: Option<&str>,
+) -> AppResult<Vec<ChatMessage>> {
+    let guest = crate::remote::share::turn_guest(chat_id);
+    history_for(db, chat_id, zone, persp, guest.as_deref()).await
+}
+
+/// `guest`: the guest whose turn it is for; `None` gives the whole history, as the host's own turns get.
+pub(crate) async fn history_for(
+    db: &SqlitePool,
+    chat_id: &str,
+    zone: &Zone,
+    persp: Option<&str>,
+    guest: Option<&str>,
 ) -> AppResult<Vec<ChatMessage>> {
     let is_perspective = persp.is_some();
     let chat = sqlx::query_as::<_, crate::db::models::Chat>(&format!(
@@ -1077,7 +1149,7 @@ pub(crate) async fn build_message_history(
     }
 
     if multi_model {
-        build_multi_model_history(db, chat_id, chat.as_ref(), persp, &mut out).await?;
+        build_multi_model_history(db, chat_id, chat.as_ref(), persp, guest, &mut out).await?;
         return Ok(out);
     }
 
@@ -1095,7 +1167,26 @@ pub(crate) async fn build_message_history(
     .fetch_all(db)
     .await?;
 
-    if let Some((summary_block, cutoff)) = crate::tools::compact::compacted_prefix(db, chat_id).await {
+    if let Some(guest) = guest {
+        as_the_guest_sees(&mut rows, guest);
+    }
+    let condensed = crate::tools::compact::compacted_prefix(db, chat_id).await;
+    if let (Some(_), Some((_, cutoff))) = (guest, &condensed) {
+        // The summary was made from everything, so a guest's turn gets the words themselves instead, as far back as fits.
+        let (past, since): (Vec<_>, Vec<_>) = rows.into_iter().partition(|m| m.created_at <= *cutoff);
+        let mut room = GUEST_PAST;
+        rows = past
+            .into_iter()
+            .rev()
+            .filter(|m| m.role != "tool")
+            .map_while(|m| {
+                room = room.checked_sub(m.content.len())?;
+                Some(Message { tool_calls: None, ..m })
+            })
+            .collect();
+        rows.reverse();
+        rows.extend(since);
+    } else if let Some((summary_block, cutoff)) = condensed {
         let before = rows.len();
         rows.retain(|m| m.created_at > cutoff);
         // Only claim the compaction if it actually elided something; a cutoff
@@ -1120,7 +1211,8 @@ pub(crate) async fn build_message_history(
 
     // Rolling context (0.18): past the chat's limit the oldest messages drop
     // out, and what the model marked important is put in front of the rest.
-    if let Some(block) = crate::tools::rolling::apply(db, chat_id, &mut rows).await {
+    // Those notes are the model's own on the whole chat, so not for a guest's turn.
+    if let Some(block) = crate::tools::rolling::apply(db, chat_id, &mut rows).await.filter(|_| guest.is_none()) {
         out.push(block);
     }
 
@@ -1591,6 +1683,7 @@ pub(super) async fn build_multi_model_history(
     chat_id: &str,
     chat: Option<&Chat>,
     persp: Option<&str>,
+    guest: Option<&str>,
     out: &mut Vec<ChatMessage>,
 ) -> AppResult<()> {
     // A zone answering another's question sees the round so far: looking over
@@ -1598,12 +1691,15 @@ pub(super) async fn build_multi_model_history(
     let is_consult = persp.map_or(false, |l| l.contains('~'));
     let sees_round =
         is_consult || super::resolve_perspective_mode(db, chat_id).await == "sequential";
-    let rows = sqlx::query_as::<_, Message>(&format!(
+    let mut rows = sqlx::query_as::<_, Message>(&format!(
         "SELECT {MSG_COLS} FROM messages WHERE chat_id = ?1 ORDER BY created_at ASC"
     ))
     .bind(chat_id)
     .fetch_all(db)
     .await?;
+    if let Some(guest) = guest {
+        as_the_guest_sees(&mut rows, guest);
+    }
 
     // The last user message is the current-round boundary. Anything an assistant
     // produced at/after it belongs to the round being generated → excluded.
@@ -2123,6 +2219,71 @@ mod section_tests {
         let zone_full = all(&build_tools_for_zone(&pool, "c2", &full, &ctx).await);
         sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"toolsOnDemand\": false}')").execute(&pool).await.unwrap();
         assert_eq!(all(&build_tools_for_zone(&pool, "c2", &z, &ctx).await), zone_full);
+    }
+
+    /// A guest could ask the agent for what their page hides, so the turn they start isn't given it.
+    #[tokio::test]
+    async fn a_guests_turn_is_given_what_their_page_shows_and_the_hosts_turn_everything() {
+        use crate::remote::share::{GuestRef, GuestTurn};
+        use serde_json::json;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("mz-guest-{}", crate::commands::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "SECRET-RULES").unwrap();
+        sqlx::query("INSERT INTO projects (id, name, context_snippet, directory, created_at, updated_at) VALUES ('p', 'P', 'SECRET-PROJECT', ?1, 0, 0)")
+            .bind(dir.to_string_lossy().as_ref()).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, project_id, project_context_enabled, created_at, updated_at) VALUES ('c-see', 't', 'p', 1, 0, 0)").execute(&pool).await.unwrap();
+        let text = |t: &str| json!([{ "type": "text", "text": t }]).to_string();
+        let call = |id: &str, name: &str, arg: &str| Some(json!([{ "id": id, "type": "function", "function": { "name": name, "arguments": json!({ "q": arg }).to_string() } }]).to_string());
+        let host_said = json!([{ "type": "text", "text": "See the file." }, { "type": "hidden_text", "text": "SECRET-FILE" }]).to_string();
+        let rows: Vec<(&str, String, Option<String>, Option<&str>, Option<&str>)> = vec![
+            ("user", host_said, None, None, None),
+            ("assistant", text("<think>SECRET-THOUGHT</think>Looking."), call("t1", "mcp__secret__read", "SECRET-ARG"), None, None),
+            ("tool", text("SECRET-RESULT"), None, Some("t1"), None),
+            ("assistant", text("It is about otters."), None, None, None),
+            ("user", text("And otters?"), None, None, Some("g1")),
+            ("assistant", text("Searching."), call("t2", "smart_search", "OWN-ARG"), None, None),
+            ("tool", text("OWN-RESULT"), None, Some("t2"), None),
+            ("assistant", text("They swim."), None, None, None),
+            ("user", text("What did you read?"), None, None, Some("g1")),
+        ];
+        for (i, (role, content, calls, answers, author)) in rows.into_iter().enumerate() {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, author, author_id, created_at) VALUES (?1, 'c-see', ?2, ?3, ?4, ?5, ?6, ?6, ?7)")
+                .bind(format!("m{i}")).bind(role).bind(content).bind(calls).bind(answers).bind(author).bind(i as i64).execute(&pool).await.unwrap();
+        }
+        let z = Zone { system_prompt: Some("ZONE-PROMPT".into()), tools_enabled: r#"["file_system"]"#.into(), ..zone() };
+        let given = || async { serde_json::to_string(&build_message_history(&pool, "c-see", &z, None).await.unwrap()).unwrap() };
+
+        let hosts = given().await;
+        for s in ["SECRET-FILE", "SECRET-ARG", "SECRET-RESULT", "SECRET-PROJECT", "SECRET-RULES", "OWN-RESULT", "ZONE-PROMPT"] {
+            assert!(hosts.contains(s), "the host's own turn has {s}");
+        }
+        let place = dir.file_name().unwrap().to_string_lossy().to_string();
+        assert!(hosts.contains(&place), "and the folder");
+        let guest = |id: &str| GuestRef { id: id.into(), name: "Gina".into(), icon: None, own_key: None };
+        let turn = GuestTurn::enter("c-see", Some(&guest("g1")));
+        let theirs = given().await;
+        assert!(!theirs.to_lowercase().contains("secret") && !theirs.contains(&place), "{theirs}");
+        for s in ["ZONE-PROMPT", "See the file.", "It is about otters.", "OWN-ARG", "OWN-RESULT", "They swim."] {
+            assert!(theirs.contains(s), "the guest's page shows {s}, or their own turn made it");
+        }
+        drop(turn);
+        let turn = GuestTurn::enter("c-see", Some(&guest("g2")));
+        assert!(!given().await.contains("OWN-RESULT"), "another guest's steps are not theirs");
+        // Condensed: the summary tells of what was hidden; the words stand in for it.
+        sqlx::query("UPDATE chats SET context_summary = 'SECRET-SUMMARY', context_summary_through = 4 WHERE id = 'c-see'").execute(&pool).await.unwrap();
+        let after = given().await;
+        assert!(!after.to_lowercase().contains("secret") && after.contains("It is about otters.") && after.contains("They swim."), "{after}");
+        drop(turn);
+        assert!(given().await.contains("SECRET-SUMMARY"));
+        // Several zones in one chat.
+        sqlx::query("UPDATE chats SET context_summary = NULL WHERE id = 'c-see'").execute(&pool).await.unwrap();
+        let mut many = Vec::new();
+        build_multi_model_history(&pool, "c-see", None, None, Some("g2"), &mut many).await.unwrap();
+        let many = serde_json::to_string(&many).unwrap();
+        assert!(!many.contains("SECRET") && many.contains("See the file."), "{many}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A shared chat has no `load_tools` (the guest filter would drop it), so the guest-safe charts must be sent in full.

@@ -30,7 +30,7 @@ let token = "";
 interface Me { id: string; name: string; icon: string | null; canEdit: boolean }
 interface Room {
   chat: { id: string; title: string }; me: Me; people: SharePerson[]; theme?: ThemePrefs; busy: boolean;
-  spentUsd: number; capUsd: number; capped: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
+  spentUsd: number; togetherUsd: number; capUsd: number; capped: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
 }
 
 async function call<T = any>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T & { error?: string } }> {
@@ -190,7 +190,7 @@ function You({ room, reload }: { room: Room; reload: () => void }) {
           <button type="submit" id="whoSave" disabled={!changed || !me.name.trim()} className={`mt-4 w-full ${BUTTON}`}>Save</button>
         </form>
         <div className="mt-4 border-t border-[var(--color-border)] pt-3 text-sm">
-          <p id="spend">{room.ownKey ? "Your own API key pays for your messages." : `You've used $${room.spentUsd.toFixed(2)} of $${room.capUsd.toFixed(2)} today. The host pays.`}</p>
+          <p id="spend">{room.ownKey ? "Your own API key pays for your messages." : `You've used $${room.spentUsd.toFixed(2)} today. All guests together: $${room.togetherUsd.toFixed(2)} of $${room.capUsd.toFixed(2)}. The host pays.`}</p>
           {room.ownKey && <button type="button" id="keyOff" className="mt-2 underline underline-offset-2" onClick={() => void pay()}>Stop using my key</button>}
           {!room.ownKey && room.keyFor && (
             <details className="mt-2">
@@ -314,7 +314,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const notice = ended ? GONE
     : !me.canEdit ? "The host made you view-only: you can read along, but not write."
     : ask.notice ? ask.notice.replace("The host's agent", "The agent")
-    : capped && !ownKey ? `You've reached today's limit of $${capUsd.toFixed(2)}, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.` : "";
+    : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.` : "";
   const units = thread(ask.msgs, ask.busy && !ended);
   return (
     <main id="room" className="mz-guest-page flex h-dvh flex-col">

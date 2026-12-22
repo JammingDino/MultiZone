@@ -1,4 +1,4 @@
-import { mayLoad, pictureRules, showOnce, webSite } from "@/lib/webPictures";
+import { mayAsk, pictureRules, showOnce, webSite } from "@/lib/webPictures";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
@@ -2639,9 +2639,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(picked.some((i) => i.t === "shape" && i.k === "poly") ? [{ label: "Sides…", Icon: Square, sub: "sides" } as MenuItem] : []),
           ...(picked.some((i) => i.t === "shape" && (i.k === "line" || i.k === "arrow")) ? [{ label: "Line ends…", Icon: ArrowUpRight, sub: "ends" } as MenuItem] : []),
           ...(picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") ? [A(picked.some((i) => i.t === "shape" && i.hatch) ? "Remove hatching" : "Hatch", Square, () => applyAll((all, k) => { const on = !picked.some((i) => i.t === "shape" && i.hatch); return all.map((it, i) => (k.includes(i) && it.t === "shape" && it.k !== "line" && it.k !== "arrow" ? { ...it, hatch: on || undefined } : it)); }))] : []),
-          ...(one?.t === "image" && !mayLoad(one.src) && pictureRules().mode === "ask" ? [
-            A(`Show the picture from ${webSite(one.src)}`, ImageDown, () => showOnce(one.src)),
-            A("Always show from this site", ImageDown, () => void useApp.getState().setAppSettings({ webPictureSites: [...new Set([...pictureRules().sites, webSite(one.src)!])] })),
+          ...(one?.t === "image" && mayAsk(one.src) ? [
+            A(`Show the picture from ${webSite(one.src) ?? "a guest"}`, ImageDown, () => showOnce(one.src)),
+            ...(pictureRules().mode === "ask" && webSite(one.src) ? [A("Always show from this site", ImageDown, () => void useApp.getState().setAppSettings({ webPictureSites: [...new Set([...pictureRules().sites, webSite(one.src)!])] }))] : []),
           ] : []),
           ...(one?.t === "image" ? [A("Crop by dragging the edges", Frame, () => setCropOn(true))] : []),
           ...(picked.some((i) => i.t === "image") ? [{ label: "Crop…", Icon: Frame, sub: "crop" } as MenuItem] : []),

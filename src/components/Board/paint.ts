@@ -1,5 +1,5 @@
 import { MARKER_O } from "@/lib/boardStyle";
-import { mayLoad, onPictureRules, pictureRules, webSite } from "@/lib/webPictures";
+import { holdBack, mayAsk, mayLoad, onPictureRules, webSite } from "@/lib/webPictures";
 import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
@@ -267,7 +267,8 @@ export const knownPicture = (ref: string, data: string) => { if (!images.has(ref
 const REF = /^blob:[0-9a-f]{64}$/;
 const coming = new Map<string, Promise<void>>();
 
-function imageOf(src: string) {
+function imageOf({ src, ask }: { src: string; ask?: boolean }) {
+  if (ask) holdBack(src);
   let img = images.get(src);
   if (!img) {
     const im = (img = new Image());
@@ -284,12 +285,12 @@ function imageOf(src: string) {
 /** Once every picture among `items` can be drawn (or can't be read at all): an export is painted once, so it has to wait for them. */
 export const picturesIn = (items: BoardItem[]) => Promise.all(items.map((it) => {
   if (it.t !== "image") return undefined;
-  const img = imageOf(it.src);
+  const img = imageOf(it);
   return (coming.get(it.src) ?? Promise.resolve()).then(() => img.decode()).catch(() => undefined);
 }));
 
 function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
-  const img = imageOf(it.src);
+  const img = imageOf(it);
   if (img.complete && img.naturalWidth) {
     let src: CanvasImageSource = img;
     const h = it.pdf ? hires.get(hiresKey(it)) : undefined;
@@ -316,8 +317,8 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     if (!mayLoad(it.src)) {
       const size = Math.max(6, Math.min(14, it.w / 18));
       ctx.save(); ctx.fillStyle = "#888"; ctx.font = `${size}px system-ui, sans-serif`; ctx.textAlign = "center";
-      ctx.fillText(`Picture from ${webSite(it.src)}`, it.x + it.w / 2, it.y + it.h / 2, it.w - 8);
-      if (pictureRules().mode === "ask") ctx.fillText("Select it, then Show", it.x + it.w / 2, it.y + it.h / 2 + size * 1.4, it.w - 8);
+      ctx.fillText(`Picture from ${webSite(it.src) ?? "a guest"}`, it.x + it.w / 2, it.y + it.h / 2, it.w - 8);
+      if (mayAsk(it.src)) ctx.fillText("Select it, then Show", it.x + it.w / 2, it.y + it.h / 2 + size * 1.4, it.w - 8);
       ctx.restore();
     }
   }

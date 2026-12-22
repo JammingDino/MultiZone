@@ -2067,7 +2067,7 @@ export interface AppSettings {
    * beats it; nothing outside the guest-safe set is ever offered.
    */
   guestTools: string[];
-  /** Each guest's daily spending cap in a shared chat, in dollars; the host pays. */
+  /** The daily spending cap for a share's guests together, in dollars; the host pays. */
   shareGuestDailyCapUsd: number;
   /**
    * Tokens of repository map injected at session start (0.14.5), or 0 for none.
@@ -3622,7 +3622,8 @@ export interface BoardText { t: "text"; id?: string; /** a calc block: each line
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
 export interface BoardImage { t: "image"; id?: string; /** cropped: the part of the picture shown, as fractions [left, top, right, bottom] of the whole */ cr?: [number, number, number, number]; x: number; y: number; w: number; h: number; /** a data URL, or `blob:<sha256>` for one kept beside the board (read with `pictures: "refs"`; components/Board/paint.ts fetches it) */ src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number;
-  /** made by an agent in this chat and put beside its card (The Grid, step 5): what it shows is the chat's, so guests and pictures of the board get a private box */ from?: string }
+  /** made by an agent in this chat and put beside its card (The Grid, step 5): what it shows is the chat's, so guests and pictures of the board get a private box */ from?: string;
+  /** a guest put it here from an address: it loads only once it is asked for (lib/webPictures) */ ask?: true }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
 export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string;
   /** a radius (centre to the circle) or a diameter (across it) instead of a length; read with R or Ø */
@@ -3771,7 +3772,7 @@ export interface Reminder {
 
 /** A chat's live share, as `GET /api/chats/:id/share` answers (docs/LIVE_SHARING.md). */
 export interface SharePerson { id: string; name: string; kind: "host" | "guest" | "agent"; icon?: string | null; typing: boolean }
-export interface ShareGuest { id: string; name: string; icon?: string | null; here: boolean; spentUsd: number; capUsd: number; capped: boolean; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
+export interface ShareGuest { id: string; name: string; icon?: string | null; here: boolean; spentUsd: number; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
 export interface ChatShare {
   active: boolean;
   code?: string;
@@ -3782,7 +3783,10 @@ export interface ChatShare {
   public?: boolean;
   publicLink?: string | null;
   networkLink?: string | null;
+  /** What all guests together may cost in a day, and what they have so far (removed ones too). */
   capUsd?: number;
+  spentUsd?: number;
+  capped?: boolean;
   guests?: ShareGuest[];
   people: SharePerson[];
   guestTools?: string[];

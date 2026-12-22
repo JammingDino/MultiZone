@@ -1526,6 +1526,11 @@ fn held_event(queued: &[crate::commands::pending::Pending]) -> StreamPayload<'st
     StreamPayload::PendingHeld { items: queued.iter().map(|p| PendingHeldItem { id: p.id.clone(), text: p.text.clone() }).collect() }
 }
 
+/// The zone to hand a failed turn to, if it may be handed on: once a turn, and never one a guest pays with their own key.
+fn fallback_of(chat_id: &str, zone: &Zone, used: bool) -> Option<String> {
+    zone.fallback_zone_id.clone().filter(|_| !used && !crate::remote::share::on_own_key(chat_id))
+}
+
 /// Whether a send into a running turn waits as a follow-up (the host's own messages do; a guest's does not).
 fn queues_when_busy(ov: &TurnOverride) -> bool {
     ov.guest.is_none()
@@ -1629,12 +1634,15 @@ async fn run_send(
 
     // "Looks good, go ahead" in reply to a waiting plan approves it (0.22.1),
     // before the message is saved, so this very turn runs the plan.
-    if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {
-        parts.push(InputPart::HiddenText { text: note });
+    // Neither is a guest's to do.
+    if ov.guest.is_none() {
+        if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {
+            parts.push(InputPart::HiddenText { text: note });
+        }
+        // "B" in reply to a Teach next check question answers it, as a click
+        // would; the message still goes to the model.
+        answer_check_from_reply(&ctx.db, sink, chat_id, &parts).await;
     }
-    // "B" in reply to a Teach next check question answers it, as a click
-    // would; the message still goes to the model.
-    answer_check_from_reply(&ctx.db, sink, chat_id, &parts).await;
 
     // Convert input parts to ContentParts and save user message
     let content_parts: Vec<ContentPart> = parts
@@ -2168,7 +2176,7 @@ async fn route_zone_id(
     };
 
     let client =
-        LlmClient::new(http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref()).for_chat(chat_id);
+        LlmClient::new(http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref()).for_chat(chat_id);
     let resp = client.chat_completion(&req).await?;
     crate::llm::tokens::record_request(db, chat_id, &provider.id, &req.model, &measure, resp.usage.as_ref()).await;
     let raw = resp
@@ -2439,7 +2447,8 @@ async fn run_agentic_loop(
     }
     // Refused on the plan's usage limit: wait for the reset and continue (0.23.0).
     if let Err(e) = &result {
-        if !cancel.load(Ordering::Relaxed) {
+        // A guest's turn isn't continued: that turn would be the host's own.
+        if !cancel.load(Ordering::Relaxed) && ov.guest.is_none() {
             let e = e.to_string();
             crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt).await;
         }
@@ -3037,7 +3046,8 @@ async fn run_participant_turn_inner(
     // answered a probe since (0.22, `fallback`): start on the fallback rather
     // than pay the dead provider's failure again. The probe brings it back.
     let mut routed_to_fallback = false;
-    if let Some(fid) = crate::fallback::standing_in(&zone.id) {
+    // Not on a guest's own key, which is for this provider alone.
+    if let Some(fid) = crate::fallback::standing_in(&zone.id).filter(|_| !crate::remote::share::on_own_key(chat_id)) {
         if let Ok((fz, fp)) = load_zone_and_provider(&ctx.db, &fid).await {
             crate::events::record(
                 &ctx.db,
@@ -3184,7 +3194,9 @@ async fn run_participant_turn_inner(
         }
     }
 
-    if !planning {
+    // The host's plans stay the host's on a guest's turn.
+    let for_guest = crate::remote::share::is_guest_turn(chat_id);
+    if !planning && !for_guest {
         if let Some(note) = task_list_note(&ctx.db, chat_id, &zone.id).await {
             push_system_note(&mut api_messages, note);
             let n = api_messages.len();
@@ -3222,7 +3234,7 @@ async fn run_participant_turn_inner(
     // A plan is waiting and this message did not approve it (run_send would
     // have): it is feedback or a question, and the model should not guess.
     if let Some(plan) = crate::plans::pending_draft(&ctx.db, chat_id).await {
-        if api_messages.last().is_some_and(|m| m.role == "user") {
+        if !for_guest && api_messages.last().is_some_and(|m| m.role == "user") {
             push_system_note(&mut api_messages, crate::plans::plan_feedback_note(&plan));
         }
     }
@@ -3237,10 +3249,10 @@ async fn run_participant_turn_inner(
 
     // With a fallback still to hand the turn to, a refused connection fails
     // over at once instead of spending the retry budget on a dead host.
-    let mut client = LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref())
+    let mut client = LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref())
         .for_chat(chat_id)
         .in_dir(project_dir.as_deref())
-        .fail_fast(!routed_to_fallback && zone.fallback_zone_id.is_some());
+        .fail_fast(fallback_of(chat_id, &zone, routed_to_fallback).is_some());
 
     // Agentic loop. The budget is a user setting rather than a constant, and its
     // last two steps are spent finishing: one warned step, then a final step with
@@ -3588,6 +3600,7 @@ async fn run_participant_turn_inner(
             Err(e)
                 if !compacted_for_overflow
                     && persp.is_none()
+                    && !crate::remote::share::on_own_key(chat_id) // a summary is made with the host's key
                     && crate::tools::compact::is_context_overflow(&e.to_string()) =>
             {
                 // The window setting was too generous for this model (or unset
@@ -3633,10 +3646,10 @@ async fn run_participant_turn_inner(
                 if cancel.load(Ordering::Relaxed) {
                     return Err(e);
                 }
-                let fallback_id = (!used_fallback)
-                    .then(|| zone.fallback_zone_id.clone())
-                    .flatten();
-                let Some(fallback_id) = fallback_id else { return Err(e) };
+                if let Some(why) = crate::remote::share::own_key_refused(chat_id, &e.to_string()) {
+                    return Err(AppError::Other(why));
+                }
+                let Some(fallback_id) = fallback_of(chat_id, &zone, used_fallback) else { return Err(e) };
                 let Ok((fz, fp)) = load_zone_and_provider(&ctx.db, &fallback_id).await else {
                     // The fallback is gone or has no provider. Report the
                     // original failure, which is the one worth reading.
@@ -3683,7 +3696,7 @@ async fn run_participant_turn_inner(
                     .unwrap_or(Value::Object(Default::default()));
                 inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id, sandbox).await;
                 client =
-                    LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref())
+                    LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref())
                         .for_chat(chat_id);
                 sink.emit_event(
                     "chat-zone-updated",
@@ -5176,7 +5189,7 @@ async fn run_participant_turn_inner(
                         client = LlmClient::new(
                             &ctx.http,
                             &provider.base_url,
-                            crate::remote::share::key_for(chat_id, &provider).as_deref(),
+                            crate::remote::share::key_for(chat_id, &provider)?.as_deref(),
                         )
                         .for_chat(chat_id);
                         sink.emit_event(
@@ -6347,7 +6360,7 @@ mod tests {
 
     async fn last_user_for(pool: &SqlitePool, persp: Option<&str>) -> String {
         let mut out = Vec::new();
-        context::build_multi_model_history(pool, "c1", None, persp, &mut out).await.unwrap();
+        context::build_multi_model_history(pool, "c1", None, persp, None, &mut out).await.unwrap();
         let last = out.last().unwrap();
         assert_eq!(last.role, "user", "the request still ends on the user's message");
         serde_json::to_string(&last.content).unwrap()
@@ -6422,8 +6435,27 @@ mod guest_busy_tests {
     use super::*;
 
     #[test]
+    fn a_turn_on_a_guests_own_key_is_never_handed_to_the_fallback_zone() {
+        use crate::remote::share::{own_key_refused, GuestRef, GuestTurn};
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let zone = Zone { fallback_zone_id: Some("spare".into()), ..quick_zone(&host, "m".into()) };
+        let refused = "provider error: chat/completions 401 Unauthorized: bad key";
+        let mut g = GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None };
+        let turn = GuestTurn::enter("c-own", Some(&g));
+        assert_eq!(fallback_of("c-own", &zone, false).as_deref(), Some("spare"), "the host pays: as any turn");
+        assert_eq!(own_key_refused("c-own", refused), None, "the host's own key is not the guest's business");
+        drop(turn);
+        g.own_key = Some("p".into());
+        let _turn = GuestTurn::enter("c-own", Some(&g));
+        assert_eq!(fallback_of("c-own", &zone, false), None);
+        assert!(own_key_refused("c-own", refused).unwrap().starts_with("Gina's own API key was refused."));
+        assert_eq!(own_key_refused("c-own", "chat/completions 503 Service Unavailable: busy"), None);
+    }
+
+
+    #[test]
     fn a_guest_message_into_a_running_turn_is_refused_not_queued_as_the_hosts() {
-        let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into(), icon: None }), ..TurnOverride::default() };
+        let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }), ..TurnOverride::default() };
         assert!(!queues_when_busy(&guest));
         assert!(queues_when_busy(&TurnOverride::default()));
     }

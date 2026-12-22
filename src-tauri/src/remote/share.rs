@@ -11,7 +11,7 @@
 //! - While a chat is shared every turn in it, the host's too, is offered only
 //!   the guest-safe tools ([`GUEST_SAFE`], narrowed by the `guestTools`
 //!   setting), and the host's memories stay out of its prompt.
-//! - The host pays; each guest's turns count against a daily cap.
+//! - The host pays; all the guests' turns together count against the share's daily cap.
 
 use crate::api::{ActiveStreams, ApiError, ApiState};
 use crate::commands::messages::{run_send_entry, InputPart, StreamSink, TurnOverride};
@@ -50,7 +50,7 @@ pub const GUEST_SAFE: &[&str] =
 pub const CLI_REFUSAL: &str =
     "This chat is shared, and its zone runs a command-line agent that uses its own tools, which a guest must not reach. Pick a zone with an ordinary provider, or stop sharing.";
 
-/// Default daily cap per guest, in dollars (`shareGuestDailyCapUsd`).
+/// Default daily cap for a share's guests together, in dollars (`shareGuestDailyCapUsd`).
 const DEFAULT_CAP_USD: f64 = 1.0;
 /// How long an invite link works for joining, unless the host says otherwise.
 const DEFAULT_HOURS: i64 = 24;
@@ -62,6 +62,8 @@ pub struct GuestRef {
     pub id: String,
     pub name: String,
     pub icon: Option<String>,
+    /// The provider this turn pays with the guest's own key; `None`: the host pays, up to the daily limit.
+    pub own_key: Option<String>,
 }
 
 // ─── Guest-safe tools ────────────────────────────────────────────────────────
@@ -494,7 +496,7 @@ async fn still_in(db: &SqlitePool, ctx: &GuestCtx) -> bool {
 // ─── Spend ──────────────────────────────────────────────────────────────────
 
 /// The guest whose message each running turn answers, by chat.
-static GUEST_TURNS: std::sync::LazyLock<Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+static GUEST_TURNS: std::sync::LazyLock<Mutex<HashMap<String, GuestRef>>> = std::sync::LazyLock::new(Default::default);
 /// Guests some of whose use had no price (no reported cost, no `modelPrices`).
 static UNPRICED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
@@ -504,7 +506,7 @@ pub struct GuestTurn(String);
 impl GuestTurn {
     pub fn enter(chat_id: &str, guest: Option<&GuestRef>) -> Option<GuestTurn> {
         let g = guest?;
-        GUEST_TURNS.lock().ok()?.insert(chat_id.to_string(), g.id.clone());
+        GUEST_TURNS.lock().ok()?.insert(chat_id.to_string(), g.clone());
         Some(GuestTurn(chat_id.to_string()))
     }
 }
@@ -512,6 +514,21 @@ impl GuestTurn {
 /// Whether the chat's running turn answers a guest (docs/LIVE_SHARING.md).
 pub fn is_guest_turn(chat_id: &str) -> bool {
     GUEST_TURNS.lock().map_or(true, |m| m.contains_key(chat_id))
+}
+
+fn turn_of(chat_id: &str) -> Option<GuestRef> {
+    GUEST_TURNS.lock().ok()?.get(chat_id).cloned()
+}
+
+/// The id of the guest the chat's running turn answers, if it is a guest's.
+pub fn turn_guest(chat_id: &str) -> Option<String> {
+    turn_of(chat_id).map(|g| g.id)
+}
+
+/// Whether the running turn is paid with a guest's own key: such a turn never moves to another provider or key, and what
+/// goes wrong with it says nothing about the zone.
+pub fn on_own_key(chat_id: &str) -> bool {
+    turn_of(chat_id).is_some_and(|g| g.own_key.is_some())
 }
 
 impl Drop for GuestTurn {
@@ -526,9 +543,9 @@ impl Drop for GuestTurn {
 /// request the app books (`record_request_on`); a no-op outside guest turns.
 #[allow(clippy::too_many_arguments)]
 pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &str, input: i64, cached: i64, writes: (i64, i64), output: i64, cost: Option<f64>) {
-    let Some(guest_id) = GUEST_TURNS.lock().ok().and_then(|m| m.get(chat_id).cloned()) else { return };
+    let Some(GuestRef { id: guest_id, own_key, .. }) = turn_of(chat_id) else { return };
     // On the guest's own key, the guest pays the provider, not the host.
-    if own_key_provider(&guest_id).is_some_and(|p| p == provider_id) {
+    if own_key.is_some_and(|p| p == provider_id) {
         return;
     }
     let cost = match cost {
@@ -559,13 +576,18 @@ async fn add_spend(db: &SqlitePool, guest_id: &str, micros: i64, today: &str) ->
     Ok(())
 }
 
+/// What all of a share's guests have spent today, those removed since too: joining again is no fresh allowance.
+async fn share_spent(db: &SqlitePool, share_id: &str, today: &str) -> AppResult<i64> {
+    Ok(sqlx::query_scalar("SELECT COALESCE(SUM(spent_micros), 0) FROM chat_guests WHERE share_id = ?1 AND spent_day = ?2").bind(share_id).bind(today).fetch_one(db).await?)
+}
+
 fn unpriced(guest_id: &str) -> bool {
     UNPRICED.lock().ok().and_then(|u| u.as_ref().map(|s| s.contains(guest_id))).unwrap_or(false)
 }
 
 pub fn cap_message(cap_micros: i64) -> String {
     format!(
-        "You've reached today's limit of ${:.2} for this shared chat, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.",
+        "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.",
         cap_micros as f64 / 1e6
     )
 }
@@ -663,6 +685,7 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
         return Ok(json!({ "active": false, "people": [] }));
     };
     let day = today();
+    let together = share_spent(db, &share.id, &day).await?;
     let here: HashSet<String> = people(chat_id).iter().filter_map(|p| p["id"].as_str().map(str::to_string)).collect();
     let list: Vec<Value> = guests(db, &share.id)
         .await?
@@ -672,8 +695,7 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
             json!({
                 "id": g.id, "name": g.name, "icon": g.icon, "joinedAt": g.created_at, "lastSeenAt": g.last_seen_at,
                 "here": here.contains(&g.id),
-                "spentUsd": spent as f64 / 1e6, "capUsd": share.daily_cap_micros as f64 / 1e6,
-                "capped": over_cap(spent, share.daily_cap_micros),
+                "spentUsd": spent as f64 / 1e6,
                 "unpriced": unpriced(&g.id),
                 "canEdit": g.can_edit,
             })
@@ -709,6 +731,8 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
         "publicLink": public_link,
         "networkLink": network_link,
         "capUsd": share.daily_cap_micros as f64 / 1e6,
+        "spentUsd": together as f64 / 1e6,
+        "capped": over_cap(together, share.daily_cap_micros),
         "guests": list,
         "people": people(chat_id),
         "guestTools": tools,
@@ -743,11 +767,21 @@ struct GuestKey {
     key: String,
 }
 
+impl GuestKey {
+    fn is_for(&self, p: &crate::db::models::Provider) -> bool {
+        self.provider_id == p.id && self.base_url == p.base_url
+    }
+}
+
 static GUEST_KEYS: std::sync::LazyLock<Mutex<HashMap<String, GuestKey>>> = std::sync::LazyLock::new(Default::default);
 
-/// The provider a guest's own key is for, if they gave one.
-pub fn own_key_provider(guest_id: &str) -> Option<String> {
-    GUEST_KEYS.lock().ok()?.get(guest_id).map(|k| k.provider_id.clone())
+/// The provider a guest's own key pays for a turn started now: the one it was given for, while the chat still runs on it.
+async fn own_key_now(db: &SqlitePool, chat_id: &str, guest_id: &str) -> Option<String> {
+    if !GUEST_KEYS.lock().ok()?.contains_key(guest_id) {
+        return None;
+    }
+    let (now, ..) = key_target(db, chat_id).await.ok()?;
+    GUEST_KEYS.lock().ok()?.get(guest_id).filter(|k| k.is_for(&now)).map(|k| k.provider_id.clone())
 }
 
 pub fn forget_key(guest_id: &str) {
@@ -786,15 +820,23 @@ async fn key_target(db: &SqlitePool, chat_id: &str) -> Result<(crate::db::models
     Ok((provider, name, host))
 }
 
-/// The key a request of this chat's turn sends to `provider`: the asking
-/// guest's own when it is for this very provider (same id, same address),
-/// else the provider's own.
-pub fn key_for(chat_id: &str, provider: &crate::db::models::Provider) -> Option<String> {
-    let guest = GUEST_TURNS.lock().ok().and_then(|m| m.get(chat_id).cloned());
-    let own = guest.and_then(|g| {
-        GUEST_KEYS.lock().ok()?.get(&g).filter(|k| k.provider_id == provider.id && k.base_url == provider.base_url).map(|k| k.key.clone())
-    });
-    own.or_else(|| provider.api_key.clone())
+/// The key a request of this chat's turn sends to `provider`: the provider's own, or on a turn a guest pays with their
+/// own key, only that key and only to the very provider (same id, same address) it is for.
+pub fn key_for(chat_id: &str, provider: &crate::db::models::Provider) -> AppResult<Option<String>> {
+    let Some(g) = turn_of(chat_id).filter(|g| g.own_key.is_some()) else { return Ok(provider.api_key.clone()) };
+    let own = GUEST_KEYS.lock().ok().and_then(|m| m.get(&g.id).filter(|k| k.is_for(provider)).map(|k| k.key.clone()));
+    own.map(Some).ok_or_else(|| AppError::Other(format!("{}'s own API key isn't for the provider this chat uses now.{KEY_HINT}", g.name)))
+}
+
+/// Ends the few errors every guest may read in full: they name the guest, and nothing of the host's.
+const KEY_HINT: &str = " Check it, or stop using it, and send again.";
+
+/// What to say when the provider turned down the guest's own key this turn runs on; `None` for any other failure.
+pub fn own_key_refused(chat_id: &str, error: &str) -> Option<String> {
+    let g = turn_of(chat_id).filter(|g| g.own_key.is_some())?;
+    let e = error.to_lowercase();
+    let refused = ["401 unauthorized", "403 forbidden", "invalid_api_key", "api key not valid", "invalid api key", "incorrect api key"].iter().any(|s| e.contains(s));
+    refused.then(|| format!("{}'s own API key was refused.{KEY_HINT}", g.name))
 }
 
 /// Take a guest's key out of a text (a provider's error may quote it).
@@ -808,7 +850,7 @@ pub fn scrub_key_of(guest_id: &str, text: &mut String) {
 
 /// As [`scrub_key_of`], for the guest whose turn is running in this chat.
 pub fn scrub_key(chat_id: &str, text: &mut String) {
-    if let Some(g) = GUEST_TURNS.lock().ok().and_then(|m| m.get(chat_id).cloned()) {
+    if let Some(g) = turn_guest(chat_id) {
         scrub_key_of(&g, text);
     }
 }
@@ -1104,6 +1146,18 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
     }
 }
 
+/// A picture a guest gives as an address, not as a file, would tell that address where the host is the moment the board
+/// drew it: marked, so it waits for a press (`lib/webPictures`). One the board already held stays as it was.
+fn hold_web_pictures(current: &Value, incoming: &mut [Value]) {
+    let held: HashSet<(&str, &str)> = current.as_array().into_iter().flatten().filter_map(|i| Some((i["u"].as_str()?, i["src"].as_str()?))).collect();
+    for it in incoming.iter_mut().filter(|i| i["t"] == "image") {
+        let Some(src) = it["src"].as_str() else { continue };
+        if !src.starts_with("data:image/") && !src.starts_with("blob:") && !it["u"].as_str().is_some_and(|u| held.contains(&(u, src))) {
+            it["ask"] = json!(true);
+        }
+    }
+}
+
 /// Where a board guest shows they are also a guest of chats: those chats' own guest tokens, with commas between.
 /// A header, so they stay out of addresses and logs.
 const CHATS_HEADER: &str = "x-guest-chats";
@@ -1129,7 +1183,7 @@ pub async fn board(State(db): State<SqlitePool>, Extension(ctx): Extension<Guest
     let Some(id) = ctx.board_id.as_deref() else { return Ok(not_a_board()) };
     let b = crate::commands::boards::get(&db, id).await?;
     let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&db).await.map_err(AppError::from)?;
-    let mut v = guest_view(&ctx, &title);
+    let mut v = guest_view(&ctx, &title, share_spent(&db, &ctx.guest.share_id, &today()).await?);
     v["board"] = guest_board_view(&b);
     let tokens = headers.get(CHATS_HEADER).and_then(|h| h.to_str().ok()).unwrap_or_default();
     v["openChats"] = open_cards(&db, &ctx, b.items.as_ref(), tokens).await;
@@ -1161,6 +1215,7 @@ pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<Gu
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a picture can be at most 4 MB, and a new one goes through the picture route");
     }
     keep_hidden(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
+    hold_web_pictures(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
     crate::handover::gate(current.items.as_ref().unwrap_or(&Value::Null), &mut items); // a guest's arrow is a line until the owner connects it
     let mut patch = json!({ "items": items, "baseRev": body.base_rev, "knows": body.knows });
     if let Some(p) = body.pages {
@@ -1334,7 +1389,7 @@ pub async fn guest_mw(State(db): State<SqlitePool>, mut req: axum::extract::Requ
     next.run(req).await
 }
 
-fn guest_view(ctx: &GuestCtx, title: &str) -> Value {
+fn guest_view(ctx: &GuestCtx, title: &str, together: i64) -> Value {
     let spent = spent_today(ctx.guest.spent_day.as_deref(), ctx.guest.spent_micros, &today());
     json!({
         "chat": { "id": ctx.chat_id, "title": title },
@@ -1342,15 +1397,16 @@ fn guest_view(ctx: &GuestCtx, title: &str) -> Value {
         "boardId": ctx.board_id,
         "spentUsd": spent as f64 / 1e6,
         "capUsd": ctx.cap_micros as f64 / 1e6,
-        "capped": over_cap(spent, ctx.cap_micros),
+        "togetherUsd": together as f64 / 1e6,
+        "capped": over_cap(together, ctx.cap_micros),
         "people": people(&ctx.chat_id),
     })
 }
 
 pub async fn me(State(db): State<SqlitePool>, State(running): State<ActiveStreams>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
     let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&db).await.map_err(AppError::from)?;
-    let mut v = guest_view(&ctx, &title);
-    v["ownKey"] = json!(own_key_provider(&ctx.guest.id).is_some());
+    let mut v = guest_view(&ctx, &title, share_spent(&db, &ctx.guest.share_id, &today()).await?);
+    v["ownKey"] = json!(own_key_now(&db, &ctx.chat_id, &ctx.guest.id).await.is_some());
     // The page re-reads this after a dropped stream: a missed "done" must not leave it believing the agent is still answering.
     v["busy"] = json!(running.read().await.contains_key(&ctx.chat_id));
     match key_target(&db, &ctx.chat_id).await {
@@ -1523,15 +1579,60 @@ impl Drop for Accepted {
     fn drop(&mut self) { if let Some(s) = ACCEPTED.lock().unwrap().as_mut() { s.remove(&self.0); } }
 }
 
+/// Messages a guest may send in a minute, and pages they may have open at once.
+const SAYS_PER_MINUTE: u32 = 20;
+const OPEN_PAGES: u32 = 10;
+
+/// Whether a guest has sent more than their share of messages in this `minute`.
+fn too_many(guest_id: &str, minute: i64) -> bool {
+    static SAID: Mutex<(i64, Option<HashMap<String, u32>>)> = Mutex::new((0, None));
+    let mut said = SAID.lock().unwrap();
+    if said.0 != minute {
+        *said = (minute, None);
+    }
+    let n = said.1.get_or_insert_default().entry(guest_id.to_string()).or_default();
+    *n += 1;
+    *n > SAYS_PER_MINUTE
+}
+
+/// One open event stream of a guest's, counted while it is held.
+struct OpenPage(String);
+static OPEN: std::sync::LazyLock<Mutex<HashMap<String, u32>>> = std::sync::LazyLock::new(Default::default);
+impl OpenPage {
+    fn claim(guest_id: &str) -> Option<OpenPage> {
+        let mut open = OPEN.lock().unwrap();
+        let n = open.entry(guest_id.to_string()).or_default();
+        (*n < OPEN_PAGES).then(|| {
+            *n += 1;
+            OpenPage(guest_id.to_string())
+        })
+    }
+}
+impl Drop for OpenPage {
+    fn drop(&mut self) {
+        let mut open = OPEN.lock().unwrap();
+        if let Some(n) = open.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                open.remove(&self.0);
+            }
+        }
+    }
+}
+
 pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Json(body): Json<SayBody>) -> Result<Response, ApiError> {
-    let spent = spent_today(ctx.guest.spent_day.as_deref(), ctx.guest.spent_micros, &today());
+    let spent = share_spent(&st.db, &ctx.guest.share_id, &today()).await?;
     let claim = Accepted::claim(&ctx.chat_id);
     let busy = claim.is_none() || st.active_streams.read().await.contains_key(&ctx.chat_id);
     if !ctx.guest.can_edit {
         return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": VIEW_ONLY }))).into_response());
     }
+    if too_many(&ctx.guest.id, now_ts() / 60_000) {
+        return Ok((StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "that's a lot of messages at once: wait a minute, then send it again" }))).into_response());
+    }
     // On their own key the host's cap doesn't apply (`charge` books nothing on it).
-    let cap = if own_key_provider(&ctx.guest.id).is_some() { i64::MAX } else { ctx.cap_micros };
+    let own_key = own_key_now(&st.db, &ctx.chat_id, &ctx.guest.id).await;
+    let cap = if own_key.is_some() { i64::MAX } else { ctx.cap_micros };
     if let Some((code, why)) = refuse_send(&body.text, spent, cap, busy) {
         return Ok((code, Json(json!({ "error": why }))).into_response());
     }
@@ -1539,7 +1640,7 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     let engine = st.engine();
     let sink = StreamSink::tauri(st.app.clone());
     let ov = TurnOverride {
-        guest: Some(GuestRef { id: ctx.guest.id.clone(), name: ctx.guest.name.clone(), icon: ctx.guest.icon.clone() }),
+        guest: Some(GuestRef { id: ctx.guest.id.clone(), name: ctx.guest.name.clone(), icon: ctx.guest.icon.clone(), own_key }),
         ..TurnOverride::default()
     };
     let chat_id = ctx.chat_id.clone();
@@ -1553,7 +1654,23 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     }
     tokio::spawn(async move {
         let _claim = claim; // held until the turn ends
-        if let Err(e) = run_send_entry(&engine, &sink, &chat_id, parts, ov).await {
+        let turn = run_send_entry(&engine, &sink, &chat_id, parts, ov);
+        tokio::pin!(turn);
+        // Once the guest may no longer read the chat (removed, sharing stopped, locked), their turn stops too; not a turn
+        // of the host's that was waiting behind it.
+        let ended = loop {
+            tokio::select! {
+                done = &mut turn => break done,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {
+                    if turn_guest(&chat_id).as_deref() == Some(guest_id.as_str()) && !still_in(&engine.db, &ctx).await {
+                        if let Some(stop) = engine.active_streams.read().await.get(&chat_id) {
+                            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+        };
+        if let Err(e) = ended {
             let mut e = e.to_string();
             scrub_key_of(&guest_id, &mut e);
             tracing::info!("guest turn in {chat_id} failed: {e}");
@@ -1603,8 +1720,10 @@ fn guest_payload(payload: String, shown: &HashSet<String>) -> Option<String> {
             Some(v.to_string())
         }
         // A provider's error can name the host's account, address or files: the guest only learns that it failed.
+        // What became of a guest's own key is for them to know.
         Ok(mut v) if v.pointer("/event/type").is_some_and(|t| t == "error") => {
-            v["event"] = json!({ "type": "error", "message": "" });
+            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT)).unwrap_or_default().to_string();
+            v["event"] = json!({ "type": "error", "message": say });
             Some(v.to_string())
         }
         Ok(v) if v.pointer("/event/type").is_some_and(|t| t == "tool_call_start") => {
@@ -1629,11 +1748,17 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
             leave(&self.0, &self.1, &self.2);
         }
     }
+    let Some(open) = OpenPage::claim(&ctx.guest.id) else {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "this chat is open in too many tabs: close one" }))).into_response();
+    };
     let rx = st.events.subscribe();
     let here = Leave(st.app.clone(), ctx.chat_id.clone(), ctx.guest.id.clone());
     touch_guest(&st.app, &ctx.chat_id, &ctx.guest, None);
     let shown = shown_steps(&st.db, &ctx).await;
-    guest_stream(st.db, ctx, rx, shown, move |g| touch_guest(&here.0, &here.1, g, None))
+    guest_stream(st.db, ctx, rx, shown, move |g| {
+        let _held = &open; // counted until the stream ends
+        touch_guest(&here.0, &here.1, g, None)
+    })
 }
 
 /// What of the app's events goes to one guest. Each is sent only if they may still read the chat at that moment, so
@@ -1772,13 +1897,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_daily_limit_holds_for_the_whole_share_however_often_a_guest_joins() {
+        let db = db().await;
+        let share = start(&db, "c", Some(1.0), None).await.unwrap();
+        let (_, a, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        add_spend(&db, &a.id, 600_000, &today()).await.unwrap();
+        let code = remove_guest(&db, "c", &a.id).await.unwrap().code;
+        let (_, b, _) = join(&db, &code, "Ana", None, false).await.unwrap();
+        assert_eq!(share_spent(&db, &b.share_id, &today()).await.unwrap(), 600_000, "a new name is no fresh allowance");
+        add_spend(&db, &b.id, 400_000, &today()).await.unwrap();
+        let (_, c, _) = join(&db, &code, "Cas", None, false).await.unwrap();
+        let spent = share_spent(&db, &c.share_id, &today()).await.unwrap();
+        assert_eq!(refuse_send("hi", spent, share.daily_cap_micros, false).unwrap().0, StatusCode::PAYMENT_REQUIRED);
+        assert_eq!(share_spent(&db, &c.share_id, "2000-01-01").await.unwrap(), 0, "each day starts afresh");
+        let host = status(&db, "c").await.unwrap();
+        assert_eq!((host["spentUsd"].as_f64(), host["capped"].as_bool()), (Some(1.0), Some(true)));
+    }
+
+    #[test]
+    fn a_web_picture_from_a_guest_waits_for_the_host_and_the_mark_cannot_be_taken_off() {
+        let web = |u: &str, at: &str| json!({ "t": "image", "u": u, "x": 0, "y": 0, "w": 9, "h": 9, "src": at });
+        let current = json!([web("mine", "https://a.example/1.png")]);
+        let save = |current: &Value, mut items: Vec<Value>| {
+            keep_hidden(current, &mut items);
+            hold_web_pictures(current, &mut items);
+            Value::Array(items)
+        };
+        let saved = save(&current, vec![web("mine", "https://a.example/1.png"), web("new", "https://b.example/2.png"), web("local", "http://127.0.0.1:1/x"), web("file", "data:image/png;base64,AA")]);
+        let marks: Vec<bool> = saved.as_array().unwrap().iter().map(|i| i["ask"] == true).collect();
+        assert_eq!(marks, [false, true, true, false]);
+        let mut again = web("new", "https://b.example/2.png");
+        again["ask"] = json!(false);
+        assert_eq!(save(&saved, vec![again])[0]["ask"], true, "kept through the guest's next save");
+        assert_eq!(save(&current, vec![web("mine", "https://b.example/3.png")])[0]["ask"], true, "the host's picture pointed elsewhere");
+    }
+
+    #[test]
+    fn a_guest_sends_so_many_messages_a_minute_and_opens_so_many_pages() {
+        assert!((0..SAYS_PER_MINUTE).all(|_| !too_many("busy", 5)) && too_many("busy", 5));
+        assert!(!too_many("calm", 5) && !too_many("busy", 6), "each guest for themselves, each minute afresh");
+        let mut open: Vec<_> = (0..OPEN_PAGES).map(|_| OpenPage::claim("tabs").unwrap()).collect();
+        assert!(OpenPage::claim("tabs").is_none());
+        open.pop();
+        assert!(OpenPage::claim("tabs").is_some());
+    }
+
+    #[tokio::test]
     async fn charge_counts_only_while_a_guests_turn_is_held() {
         let db = db().await;
         let share = start(&db, "c", Some(1.0), None).await.unwrap();
         let (_, g, _) = join(&db, &share.code, "Sam", None, false).await.unwrap();
         charge(&db, "c", "p", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
         assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 0, "the host's own turn");
-        let turn = GuestTurn::enter("c", Some(&GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None }));
+        let turn = GuestTurn::enter("c", Some(&GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None, own_key: None }));
         charge(&db, "c", "p", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
         drop(turn);
         charge(&db, "c", "p", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
@@ -1807,28 +1978,44 @@ mod tests {
         let mut moved = provider.clone();
         moved.base_url = "https://elsewhere.example/v1".into();
 
+        assert_eq!(own_key_now(&db, "other", &g.id).await, None);
         GUEST_KEYS.lock().unwrap().insert(g.id.clone(), GuestKey { provider_id: "p".into(), base_url: provider.base_url.clone(), key: "sk-guest-secret-1".into() });
-        assert_eq!(key_for("other", &provider).as_deref(), Some("host-key"), "outside the guest's turn");
-        let turn = GuestTurn::enter("other", Some(&GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None }));
-        assert_eq!(key_for("other", &provider).as_deref(), Some("sk-guest-secret-1"));
-        assert_eq!(key_for("other", &other).as_deref(), Some("host-key"), "another provider never gets it");
-        assert_eq!(key_for("other", &moved).as_deref(), Some("host-key"), "nor the same provider moved to another address");
+        let own_key = own_key_now(&db, "other", &g.id).await;
+        assert_eq!(own_key.as_deref(), Some("p"));
+        let key = |p| key_for("other", p).unwrap();
+        assert_eq!(key(&provider).as_deref(), Some("host-key"), "outside the guest's turn");
+        let mut who = GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None, own_key: None };
+        let turn = GuestTurn::enter("other", Some(&who));
+        assert_eq!(key(&provider).as_deref(), Some("host-key"), "a turn the limit counts is the host's to pay");
+        drop(turn);
+        who.own_key = own_key;
+        let turn = GuestTurn::enter("other", Some(&who));
+        assert_eq!(key(&provider).as_deref(), Some("sk-guest-secret-1"));
+        for elsewhere in [&other, &moved] {
+            let why = key_for("other", elsewhere).unwrap_err().to_string(); // another provider, or the same one moved: neither key goes to it
+            assert!(why.starts_with("Kim's own API key isn't for the provider this chat uses now.") && !why.contains("host-key"), "{why}");
+            let sent = guest_payload(json!({ "chatId": "other", "event": { "type": "error", "message": why } }).to_string(), &HashSet::new()).unwrap();
+            assert!(sent.contains("Kim's own API key"), "the guest is told: {sent}");
+        }
         charge(&db, "other", "p", "m", 10, 0, (0, 0), 10, Some(0.5)).await;
         assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 0, "their own key: the host isn't charged");
         charge(&db, "other", "q", "m", 10, 0, (0, 0), 10, Some(0.5)).await;
-        assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 500_000, "a fallback on the host's key counts");
+        assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 500_000, "anything on the host's key counts");
         let mut err = "401: Incorrect API key provided: sk-guest-secret-1".to_string();
         scrub_key("other", &mut err);
         assert_eq!(err, "401: Incorrect API key provided: [your key]");
         drop(turn);
+        sqlx::query("UPDATE providers SET base_url = 'http://127.0.0.1:9999/v1' WHERE id = 'p'").execute(&db).await.unwrap();
+        assert_eq!(own_key_now(&db, "other", &g.id).await, None, "the chat runs elsewhere now: the host pays again, and the limit counts");
 
+        let kept = |id: &str| GUEST_KEYS.lock().unwrap().contains_key(id);
         remove_guest(&db, "other", &g.id).await.unwrap();
-        assert!(own_key_provider(&g.id).is_none(), "removed: forgotten");
+        assert!(!kept(&g.id), "removed: forgotten");
         let again = active(&db, "other").await.unwrap().unwrap();
         let (_, h, _) = join(&db, &again.code, "Lee", None, false).await.unwrap();
         GUEST_KEYS.lock().unwrap().insert(h.id.clone(), GuestKey { provider_id: "p".into(), base_url: provider.base_url.clone(), key: "sk-guest-secret-2".into() });
         end(&db, "other").await.unwrap();
-        assert!(own_key_provider(&h.id).is_none(), "sharing stopped: forgotten");
+        assert!(!kept(&h.id), "sharing stopped: forgotten");
     }
 
     #[tokio::test]
