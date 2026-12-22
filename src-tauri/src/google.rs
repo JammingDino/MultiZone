@@ -484,14 +484,19 @@ pub async fn poll_gmail(app: &tauri::AppHandle, t: &crate::triggers::Row, newest
     // Two days, or back to the last check when that is longer ago (a month at most).
     let days = newest.and(state["lastPollAt"].as_i64()).map_or(2, |at| ((now - at) / 86_400_000 + 2).clamp(2, 31));
     let found = gmail_search(&db, &http, format!("{query} newer_than:{days}d").trim(), if newest.is_some() { 50 } else { 25 }).await?;
-    let ids: Vec<String> = found.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
+    let mut ids: Vec<String> = found.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
     let seen: Vec<String> = serde_json::from_value(state["seen"].clone()).unwrap_or_default();
     let (mut events, mut left_out) = (Vec::new(), Vec::new());
     if state.get("seen").is_some() {
         for (i, m) in found.iter().filter(|m| !seen.iter().any(|s| Some(s.as_str()) == m["id"].as_str())).enumerate() {
             let name = |m: &Value| format!("new Gmail from {}: \"{}\"", m["from"].as_str().unwrap_or("?"), m["subject"].as_str().unwrap_or(""));
             if i >= newest.unwrap_or(10) {
-                left_out.push(name(m));
+                // More at once than one check runs for: still new at the next one. After a long gap they are passed over.
+                if newest.is_none() && !crate::triggers::long_gap(t, now) {
+                    ids.retain(|id| Some(id.as_str()) != m["id"].as_str());
+                } else {
+                    left_out.push(name(m));
+                }
                 continue;
             }
             let mut full = gmail_message(&db, &http, m["id"].as_str().unwrap_or("")).await?;
@@ -511,6 +516,20 @@ pub async fn poll_gmail(app: &tauri::AppHandle, t: &crate::triggers::Row, newest
     Ok(Found { events, bookmark: json!({ "seen": keep }), left_out, ..Default::default() })
 }
 
+/// Google's clock and this one differ, and an event can be added while it is being asked: each check looks this far
+/// back again, past the ones it has already told of.
+const OVERLAP: i64 = 600_000;
+
+/// The events created since the last check, and the ids to pass over at the next.
+fn added(items: Vec<Value>, state: &Value, since: i64) -> (Vec<Value>, Vec<String>) {
+    let from = (since - OVERLAP).max(state["from"].as_i64().unwrap_or(since));
+    let before: Vec<String> = serde_json::from_value(state["added"].clone()).unwrap_or_default();
+    let created = |e: &Value| e["created"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp_millis());
+    let recent: Vec<Value> = items.into_iter().filter(|e| created(e).is_some_and(|c| c >= from)).collect();
+    let ids = recent.iter().filter_map(|e| e["id"].as_str().map(String::from)).collect();
+    (recent.into_iter().filter(|e| !before.iter().any(|b| Some(b.as_str()) == e["id"].as_str())).collect(), ids)
+}
+
 /// Calendar: `soon` fires once per event when it is within minutesBefore of
 /// starting; `new` fires for events created since the last poll.
 pub async fn poll_calendar(app: &tauri::AppHandle, t: &crate::triggers::Row) -> AppResult<Found> {
@@ -521,17 +540,14 @@ pub async fn poll_calendar(app: &tauri::AppHandle, t: &crate::triggers::Row) -> 
     let now = crate::commands::now_ts();
     let mut events = Vec::new();
     if c["mode"] == "new" {
-        let since = state["since"].as_i64();
-        if let Some(since) = since {
-            let items = calendar_events(&db, &http, &cal, &[("updatedMin", rfc3339(since)), ("showDeleted", "false".into())]).await?;
-            for e in items {
-                let created = e["created"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp_millis());
-                if created.is_some_and(|c| c >= since) {
-                    events.push((format!("a calendar event was added: \"{}\" at {}", e["summary"].as_str().unwrap_or(""), e["start"].as_str().unwrap_or("")), e));
-                }
-            }
+        let mut bookmark = json!({ "since": now, "from": state["from"].as_i64().or(state["since"].as_i64()).unwrap_or(now), "added": [] });
+        if let Some(since) = state["since"].as_i64() {
+            let items = calendar_events(&db, &http, &cal, &[("updatedMin", rfc3339(since - OVERLAP)), ("showDeleted", "false".into())]).await?;
+            let (new, added) = added(items, &state, since);
+            events = new.into_iter().map(|e| (format!("a calendar event was added: \"{}\" at {}", e["summary"].as_str().unwrap_or(""), e["start"].as_str().unwrap_or("")), e)).collect();
+            bookmark["added"] = json!(added);
         }
-        return Ok(Found { events, bookmark: json!({ "since": now }), ..Default::default() });
+        return Ok(Found { events, bookmark, ..Default::default() });
     }
     let before = c["minutesBefore"].as_i64().unwrap_or(15);
     let items = calendar_events(&db, &http, &cal, &[("timeMin", rfc3339(now)), ("timeMax", rfc3339(now + before * 60_000)), ("orderBy", "startTime".into())]).await?;
@@ -624,6 +640,20 @@ mod tests {
         assert_eq!(chrono::DateTime::parse_from_rfc3339(&local).unwrap().timestamp(), 1797129954);
         assert!(!local.ends_with('Z') && !local.ends_with("+00:00") || chrono::Local::now().offset().local_minus_utc() == 0, "{local}");
         assert_eq!(local_time("not a time"), "not a time");
+    }
+
+    #[test]
+    fn an_event_added_while_it_asks_is_told_once() {
+        let at = |id: &str, ms: i64| json!({ "id": id, "created": rfc3339(ms) });
+        let ids = |v: &[Value]| v.iter().map(|e| e["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let now = 1_797_129_000_000;
+        // Made 5 minutes ago: what was there before that is not news.
+        let state = json!({ "since": now, "from": now - 300_000 });
+        let items = vec![at("old", now - 400_000), at("behind", now - 2_000), at("during", now + 1_000)];
+        let (new, added_ids) = added(items.clone(), &state, now);
+        assert_eq!(ids(&new), ["behind", "during"], "by a clock that is behind, and while it was asked");
+        let state = json!({ "since": now + 60_000, "from": now - 300_000, "added": added_ids });
+        assert!(added(items, &state, now + 60_000).0.is_empty(), "and not again");
     }
 
     #[test]

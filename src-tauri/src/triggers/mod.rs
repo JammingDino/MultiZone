@@ -1491,7 +1491,7 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
             }
             // Moved on as it fires: a crash mid-run must not fire it again.
             let mark = json!({ "nextRunAt": next_time(&c, now), "lastDue": due });
-            if running {
+            if running && c["repeat"] == "interval" {
                 state.as_object_mut().unwrap().extend(mark.as_object().unwrap().clone());
                 save_state(&db, &t.id, &state, None).await;
                 continue;
@@ -1503,7 +1503,10 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
                 (true, 1) => format!("its scheduled time ({}) passed while MultiZone was closed or the computer slept", at(due, "%a %-d %b %H:%M")),
                 (true, n) => format!("{n} scheduled times passed while MultiZone was closed or the computer slept (the first {}): one run for all of them", at(due, "%a %-d %b %H:%M")),
             };
-            if let Err(e) = fire_all(app, &t.id, vec![(source, json!({ "scheduledFor": due, "missed": n - 1 }))], vec![], Mark::State(mark), false).await {
+            let what = (source, json!({ "scheduledFor": due, "missed": n - 1 }));
+            // Once a day or a week: worth a line that says why there was no run.
+            let (run, skip) = if running { (vec![], vec![(what, "Skipped: its last run was still going.".to_string())]) } else { (vec![what], vec![]) };
+            if let Err(e) = fire_all(app, &t.id, run, skip, Mark::State(mark), false).await {
                 tracing::warn!("trigger {}: {e}", t.name);
             }
             continue;
@@ -1513,10 +1516,14 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
         if state["nextPollAt"].as_i64().is_some_and(|n| n > now && n <= now + every) || busy(&t.id) {
             continue;
         }
+        let Some(checking) = Checking::new(&t.id) else { continue };
         state["nextPollAt"] = json!(now + every);
         let app = app.clone();
         save_state(&db, &t.id, &state, t.last_error.as_deref()).await;
-        tauri::async_runtime::spawn(async move { poll(&app, t).await });
+        tauri::async_runtime::spawn(async move {
+            poll(&app, t).await;
+            drop(checking);
+        });
     }
     Ok(())
 }
@@ -1529,12 +1536,36 @@ pub struct Found {
     pub left_out: Vec<String>,
 }
 
-/// How many to run for when a trigger that catches up has not looked for a while (the app closed, the computer
-/// asleep, no network). None: an ordinary poll.
-fn coming_back(t: &Row, now: i64) -> Option<usize> {
+/// It has not looked for a while: the app closed, the computer asleep, no network.
+pub fn long_gap(t: &Row, now: i64) -> bool {
     let every = t.config()["pollMinutes"].as_i64().unwrap_or(5).max(1) * 60_000;
-    let last = t.state()["lastPollAt"].as_i64()?;
-    (t.catch_up > 0 && now - last > (2 * every).max(600_000)).then_some(t.catch_up as usize)
+    t.state()["lastPollAt"].as_i64().is_some_and(|last| now - last > (2 * every).max(600_000))
+}
+
+/// How many to run for when a trigger that catches up has not looked for a while. None: an ordinary poll.
+fn coming_back(t: &Row, now: i64) -> Option<usize> {
+    (t.catch_up > 0 && long_gap(t, now)).then_some(t.catch_up as usize)
+}
+
+/// The triggers being checked now. One check at a time: two from the same bookmark would find the same things.
+static CHECKING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+
+struct Checking(String);
+
+impl Checking {
+    fn new(id: &str) -> Option<Self> {
+        let mut c = CHECKING.lock().ok().filter(|c| !c.iter().any(|x| x == id))?;
+        c.push(id.to_string());
+        Some(Checking(id.to_string()))
+    }
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        if let Ok(mut c) = CHECKING.lock() {
+            c.retain(|x| *x != self.0);
+        }
+    }
 }
 
 /// The newest `most` of what came meanwhile, newest first, and the line that says what was left out.
@@ -1562,14 +1593,20 @@ async fn poll(app: &AppHandle, t: Row) {
     let now = now_ts();
     // An event about to start is never one that was missed.
     let newest = coming_back(&t, now).filter(|_| t.config()["mode"] != "soon");
-    let result = match t.kind.as_str() {
+    let look = async { match t.kind.as_str() {
         "imap" => poll_imap(&db, &t, newest).await,
         "gmail" => crate::google::poll_gmail(app, &t, newest, now).await,
         "calendar" if t.config()["icsUrl"].as_str().is_some_and(|u| !u.is_empty()) => ics::poll(&app.state::<AppState>().http, &t.config(), &t.state(), now).await,
         "calendar" => crate::google::poll_calendar(app, &t).await,
-        "github" => poll_github(app, &db, &t, newest).await,
-        _ => return,
-    };
+        "github" => poll_github(app, &db, &t, newest, now).await,
+        _ => Ok(Found::default()),
+    } };
+    // A connection that the computer slept through may never answer.
+    let result = tokio::time::timeout(std::time::Duration::from_secs(300), look).await.unwrap_or_else(|_| Err(AppError::Other("It didn't answer for five minutes.".into())));
+    // Paused, deleted or set to look somewhere else meanwhile: what this found, and its bookmark, are of no use.
+    if !matches!(get_row(&db, &t.id).await, Ok(Some(n)) if n.enabled && n.config == t.config) {
+        return;
+    }
     let done = match result {
         Ok(mut found) => {
             found.bookmark["lastPollAt"] = json!(now);
@@ -1584,7 +1621,9 @@ async fn poll(app: &AppHandle, t: Row) {
     };
     if let Err(e) = done {
         tracing::warn!("trigger {} poll failed: {e}", t.name);
-        let _ = sqlx::query("UPDATE triggers SET last_error = ?1 WHERE id = ?2").bind(e.to_string()).bind(&t.id).execute(&db).await;
+        // The network often comes back a moment after the computer wakes: the first failure is tried again in a minute.
+        let _ = sqlx::query("UPDATE triggers SET last_error = ?1, state = CASE WHEN ?3 THEN json_set(state, '$.nextPollAt', ?4) ELSE state END WHERE id = ?2")
+            .bind(e.to_string()).bind(&t.id).bind(t.last_error.is_none()).bind(now_ts() + 60_000).execute(&db).await;
     }
     changed(app, json!({ "id": t.id }));
 }
@@ -1623,9 +1662,11 @@ async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult
     Ok(Found { events, bookmark: json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid }), left_out })
 }
 
-async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult<Found> {
+async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>, now: i64) -> AppResult<Found> {
     let token = crate::secret_store::get(db, &password_key(&t.id)).await?.ok_or_else(|| bad("No GitHub token stored for this trigger."))?;
-    let (mut events, bookmark) = github::poll(&app.state::<AppState>().http, &t.config(), &token, &t.state()).await?;
+    // Many at once are taken over several checks; after a long gap the rest are passed over.
+    let most = if long_gap(t, now) { usize::MAX } else { github::MAX_PER_POLL };
+    let (mut events, bookmark) = github::poll(&app.state::<AppState>().http, &t.config(), &token, &t.state(), most).await?;
     if newest.is_none() {
         events.truncate(github::MAX_PER_POLL);
     }
@@ -1648,9 +1689,19 @@ pub fn private_address(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// The run this same call started before, when the caller never got the answer (a crash, a lost connection) and calls
+/// again. One that failed is not in the way of a new one.
+async fn delivered(db: &SqlitePool, id: &str, delivery: &str) -> AppResult<Option<String>> {
+    if delivery.is_empty() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND json_extract(event, '$.deliveryId') = ?3 LIMIT 1")
+        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).fetch_optional(db).await?)
+}
+
 /// A webhook arrived. Checks the token and where it came from, then fires.
 /// `from` is the socket's peer and any forwarded-for addresses (a tunnel).
-pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::IpAddr], body: &[u8], content_type: &str) -> AppResult<String> {
+pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::IpAddr], body: &[u8], content_type: &str, delivery: &str) -> AppResult<String> {
     let db = app.state::<AppState>().db.clone();
     let t = get_row(&db, id).await?.filter(|t| t.kind == "webhook");
     let Some(t) = t else { return Err(AppError::NotFound("no such webhook".into())) };
@@ -1667,10 +1718,13 @@ pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::I
             "This webhook only answers this computer, the local network and Tailscale. Turn on its public link to call it from the internet.".into(),
         ));
     }
+    if let Some(run) = delivered(&db, id, delivery).await? {
+        return Ok(run);
+    }
     let text = String::from_utf8_lossy(body).into_owned();
     let cut: String = text.chars().take(100_000).collect();
     let parsed: Value = serde_json::from_str(&cut).unwrap_or(Value::Null);
-    let event = json!({ "body": cut, "json": parsed, "contentType": content_type });
+    let event = json!({ "body": cut, "json": parsed, "contentType": content_type, "deliveryId": delivery });
     let source = format!("a webhook was called ({} bytes)", body.len());
     fire(app, id, source, event, false).await
 }
@@ -1949,6 +2003,36 @@ mod tests {
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 300_000 }), 5).await, now), None, "an ordinary wait");
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None);
         assert_eq!(coming_back(&row(json!({}), 5).await, now), None, "never looked yet");
+    }
+
+    #[test]
+    fn what_landed_as_the_app_ended_did_not_come_while_it_was_closed() {
+        let (up, started) = (1_000_000, 2_000_000);
+        assert!(!closed_between(up, started, up - 5) && !closed_between(up, started, up + 19_000), "until its next sign of life was due");
+        assert!(closed_between(up, started, up + 21_000) && closed_between(up, started, started - 1));
+        assert!(!closed_between(up, started, started));
+    }
+
+    #[test]
+    fn one_check_at_a_time() {
+        let first = Checking::new("a-trigger");
+        assert!(first.is_some() && Checking::new("a-trigger").is_none() && Checking::new("another").is_some());
+        drop(first);
+        assert!(Checking::new("a-trigger").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_call_made_again_runs_once_unless_its_run_failed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let call = vec![("a webhook was called".to_string(), json!({ "body": "", "deliveryId": "d1" }))];
+        let (ids, _) = record(&db, &row, call, vec![], Mark::None, false, false).await.unwrap();
+        assert_eq!(delivered(&db, &t.id, "d1").await.unwrap().as_ref(), Some(&ids[0]));
+        assert_eq!((delivered(&db, &t.id, "d2").await.unwrap(), delivered(&db, &t.id, "").await.unwrap()), (None, None));
+        sqlx::query("UPDATE trigger_runs SET status = 'failed'").execute(&db).await.unwrap();
+        assert_eq!(delivered(&db, &t.id, "d1").await.unwrap(), None, "the app closed on it: the second call runs");
     }
 
     /// A clock that moved, a computer that slept: one run, at the right time, and not the same time twice.

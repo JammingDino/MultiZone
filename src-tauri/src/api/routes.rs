@@ -62,7 +62,7 @@ pub const ROUTES: &[RouteDef] = &[
     open("GET", "/api/routes", "Every route this build serves, with a one-line description; ?q=word keeps those whose path or description has it (?q=trigger, ?q=goal)"),
     open("POST", "/api/pair", "Redeem a pairing code shown on the desktop for a per-device token ({code, name?, platform?}). Refused through app_control"),
     open("POST", "/api/pair/request", "Ask a waiting desktop to show a pairing code for this device ({name?, platform?}). Refused unless somebody armed it there."),
-    open("POST", "/api/hooks/:id", "A trigger's webhook: no bearer token, its own ?token= (or X-Hook-Token header) instead. The body (up to 1 MB) is the event: {{body}} the text, {{json.field}} when it is JSON. Answers only this computer, the network and Tailscale unless the trigger's config.public is on → 202 {runId}; 404 for a wrong id or token"),
+    open("POST", "/api/hooks/:id", "A trigger's webhook: no bearer token, its own ?token= (or X-Hook-Token header) instead. The body (up to 1 MB) is the event: {{body}} the text, {{json.field}} when it is JSON. Answers only this computer, the network and Tailscale unless the trigger's config.public is on. A call made again with the same Idempotency-Key (or webhook-id) header within a day answers the first one's run, unless that failed → 202 {runId}; 404 for a wrong id or token"),
 
     // Providers & zones
     r("GET", "/api/providers", "Configured model providers. An agent reads a set apiKey as \"(hidden: set)\""),
@@ -5701,7 +5701,8 @@ pub async fn webhook(
         }
     }
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let delivery: String = ["idempotency-key", "webhook-id"].iter().find_map(|h| headers.get(*h)?.to_str().ok()).unwrap_or("").chars().take(200).collect();
     let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.map_err(|_| invalid("the body is over 1 MB".into()))?;
-    let run_id = crate::triggers::webhook(&st.app, &id, &token, &from, &body, &content_type).await?;
+    let run_id = crate::triggers::webhook(&st.app, &id, &token, &from, &body, &content_type, &delivery).await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "runId": run_id }))).into_response())
 }

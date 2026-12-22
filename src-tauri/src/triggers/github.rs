@@ -51,8 +51,9 @@ fn issue_event(kind: &str, repo: &str, issue: &Value) -> Value {
 }
 
 /// What is new in one response: the events to fire (oldest first) and the new
-/// bookmark. `last` is None on the first poll, which fires nothing.
-pub fn extract(cfg: &Value, items: &[Value], last: Option<i64>) -> (Vec<(String, Value)>, i64) {
+/// bookmark. `last` is None on the first poll, which fires nothing. Past
+/// `most` the bookmark stays before the rest, for the next poll.
+pub fn extract(cfg: &Value, items: &[Value], last: Option<i64>, most: usize) -> (Vec<(String, Value)>, i64) {
     let event = cfg["event"].as_str().unwrap_or("issue");
     let repo = cfg["repo"].as_str().unwrap_or("");
     let id_of = |i: &Value| if event == "issue" || event == "pr" { i["number"].as_i64() } else { i["id"].as_i64() }.unwrap_or(0);
@@ -82,13 +83,16 @@ pub fn extract(cfg: &Value, items: &[Value], last: Option<i64>) -> (Vec<(String,
             }
             _ => continue,
         };
+        if out.len() == most {
+            return (out, id_of(i) - 1);
+        }
         out.push((source, ev));
     }
     (out, newest)
 }
 
 /// Ask GitHub and say what is new. State keys: `ghPrimed`, `ghLast`.
-pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Value) -> AppResult<(Vec<(String, Value)>, Value)> {
+pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Value, most: usize) -> AppResult<(Vec<(String, Value)>, Value)> {
     let repo = cfg["repo"].as_str().unwrap_or("");
     let path = match cfg["event"].as_str().unwrap_or("issue") {
         "label" => "issues/events?per_page=50",
@@ -112,7 +116,7 @@ pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Valu
     }
     let items = body.as_array().cloned().unwrap_or_default();
     let last = (state["ghPrimed"].as_bool() == Some(true)).then(|| state["ghLast"].as_i64().unwrap_or(0));
-    let (events, newest) = extract(cfg, &items, last);
+    let (events, newest) = extract(cfg, &items, last, most);
     Ok((events, json!({ "ghPrimed": true, "ghLast": newest })))
 }
 
@@ -203,16 +207,20 @@ mod tests {
     #[test]
     fn the_first_poll_only_notes_and_later_polls_fire_new_issues_or_prs() {
         let issue = json!({ "repo": "o/r", "event": "issue" });
-        let (none, newest) = extract(&issue, &issues(), None);
+        let (none, newest) = extract(&issue, &issues(), None, 9);
         assert!((none.len(), newest) == (0, 3), "first poll fires nothing");
-        let (fire, newest) = extract(&issue, &issues(), Some(1));
+        let (fire, newest) = extract(&issue, &issues(), Some(1), 9);
         assert_eq!((fire.len(), newest), (1, 3), "the PR isn't an issue");
         assert_eq!(fire[0].1["title"], "Crash");
         assert_eq!(fire[0].1["body"], "It crashes on start");
         assert_eq!(fire[0].1["labels"], "bug");
-        let (prs, _) = extract(&json!({ "repo": "o/r", "event": "pr" }), &issues(), Some(1));
+        let (prs, _) = extract(&json!({ "repo": "o/r", "event": "pr" }), &issues(), Some(1), 9);
         assert_eq!((prs.len(), prs[0].1["kind"].clone()), (1, json!("pull request")));
-        assert!(extract(&issue, &issues(), Some(3)).0.is_empty(), "nothing new");
+        assert!(extract(&issue, &issues(), Some(3), 9).0.is_empty(), "nothing new");
+        let many: Vec<Value> = (1..=5).map(|n| json!({ "number": n, "title": n.to_string() })).collect();
+        let (fire, newest) = extract(&issue, &many, Some(1), 2);
+        assert_eq!((fire.len(), newest), (2, 3), "the rest are for the next poll");
+        assert_eq!(extract(&issue, &many, Some(newest), 2).0.len(), 2);
     }
 
     #[test]
@@ -222,14 +230,14 @@ mod tests {
             json!({ "id": 12, "event": "closed", "issue": { "number": 5 } }),
             json!({ "id": 13, "event": "labeled", "label": { "name": "docs" }, "issue": { "number": 6 } }),
         ];
-        let (fire, newest) = extract(&json!({ "repo": "o/r", "event": "label", "label": "urgent" }), &events, Some(10));
+        let (fire, newest) = extract(&json!({ "repo": "o/r", "event": "label", "label": "urgent" }), &events, Some(10), 9);
         assert_eq!((fire.len(), newest), (1, 13));
         assert_eq!(fire[0].1["number"], 5);
         let comments = vec![
             json!({ "id": 7, "body": "please deploy now", "user": { "login": "ana" }, "issue_url": "https://x/repos/o/r/issues/9", "html_url": "c7" }),
             json!({ "id": 8, "body": "thanks", "user": { "login": "bo" }, "issue_url": "https://x/repos/o/r/issues/9", "html_url": "c8" }),
         ];
-        let (fire, _) = extract(&json!({ "repo": "o/r", "event": "comment", "word": "Deploy" }), &comments, Some(0));
+        let (fire, _) = extract(&json!({ "repo": "o/r", "event": "comment", "word": "Deploy" }), &comments, Some(0), 9);
         assert_eq!(fire.len(), 1);
         assert_eq!((fire[0].1["number"].clone(), fire[0].1["body"].clone()), (json!(9), json!("please deploy now")));
     }
@@ -251,15 +259,15 @@ mod tests {
         std::env::set_var("MULTIZONE_GITHUB_BASE", &url);
         let http = reqwest::Client::new();
         let cfg = json!({ "repo": "o/r", "event": "issue" });
-        let (events, state) = poll(&http, &cfg, "ghtoken", &json!({})).await.unwrap();
+        let (events, state) = poll(&http, &cfg, "ghtoken", &json!({}), 9).await.unwrap();
         assert!(events.is_empty(), "the first poll only notes");
         crate::triggers::fakes::add_issue(&f, "Login is broken", "Steps: open the app", false);
         crate::triggers::fakes::add_issue(&f, "A PR", "x", true);
-        let (events, state) = poll(&http, &cfg, "ghtoken", &state).await.unwrap();
+        let (events, state) = poll(&http, &cfg, "ghtoken", &state, 9).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].1["title"].clone(), events[0].1["body"].clone()), (json!("Login is broken"), json!("Steps: open the app")));
-        assert!(poll(&http, &cfg, "ghtoken", &state).await.unwrap().0.is_empty());
-        assert!(poll(&http, &cfg, "wrong", &state).await.unwrap_err().to_string().contains("401"));
+        assert!(poll(&http, &cfg, "ghtoken", &state, 9).await.unwrap().0.is_empty());
+        assert!(poll(&http, &cfg, "wrong", &state, 9).await.unwrap_err().to_string().contains("401"));
 
         // Acting: only with the user's approval of exactly that call, with the watching automation's token.
         std::env::set_var("MULTIZONE_SECRETS", "db");
