@@ -30,6 +30,7 @@ than a note in the margin.
       alongside the signed one whenever the keystore is missing, and both match
       `*-release*.apk` — the upload step excludes `unsigned` for that reason. An unsigned
       APK looks like a successful release until somebody tries to install it
+- [ ] The APK is about 62 MB (186 MB up to 0.23.11), and installs over the version already on a phone
 
 ## 1. First run 🖥️
 
