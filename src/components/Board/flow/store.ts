@@ -5,9 +5,11 @@ import { createContext, useContext } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
 import * as api from "@/lib/tauri";
 import { rawError } from "@/lib/errors";
+import { isStale, keyOf } from "@/lib/boardLive";
+import { reportError } from "@/lib/reportError";
 import type { Trigger, TriggerInput, TriggerRun } from "@/lib/types";
 import { autoFor, autoWatch, readAutos } from "../chatCards";
-import { connect, fromTrigger, full, landing, missing, move, nameOf, put, stepOf, take, toInput, type Flow, type Port, type Spot, type Step } from "./model";
+import { connect, fromTrigger, full, landing, missing, move, nameOf, onWords, put, stepOf, take, toInput, type Flow, type Port, type Spot, type Step } from "./model";
 import { didOf, type Did } from "./run";
 
 /** A line being drawn: by hand (`keys` false) or with the keyboard, where `to` is stepped through. `chat`: a card of the board under it. */
@@ -45,6 +47,9 @@ export interface FlowState {
 const EMPTY: Flow = { name: "", on: "webhook", config: {}, zone: null, retries: 0, steps: [{ id: "on", kind: "on", name: "" }], lines: [], at: {} };
 /** What of an automation the flow shows: another write to the rest of it leaves the steps alone. */
 const sigOf = (t: Trigger) => JSON.stringify([t.name, t.config, t.prompt, t.runName ?? "", t.steps, t.zoneId, t.retries]);
+/** Does the automation already hold flow `f`? */
+const holds = (t: Trigger, f: Flow) => keyOf(toInput(f, t)) === keyOf(toInput(fromTrigger(t, {}), t));
+const THEIRS = "it was changed in another window meanwhile, and shows that now. Undo brings yours back";
 const OFF = "Off. Nothing runs until you turn it on";
 const needsPassword = (t: Trigger) => (t.kind === "imap" || t.kind === "github") && !t.hasPassword;
 
@@ -52,16 +57,51 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   const store = createStore<FlowState>(() => ({ t: null, gone: false, runs: [], flow: EMPTY, back: [], fwd: [], key: "", keyAt: 0, sel: null, open: null, adding: null, link: null, drop: null, shown: "", ask: null, note: null, test: null }));
   const get = store.getState, set = store.setState;
   const sent: string[] = [];
-  let sig = "", stamp = 0, dirty = false, timer = 0, going: Promise<unknown> = Promise.resolve(), over = false;
+  /** `sig` and `base`: the version what is here comes from; `stamp`: the newest one seen. `saving`: writes that are on their way. */
+  let sig = "", base = 0, stamp = 0, dirty = false, saving = 0, lost = false, wasOn = false, timer = 0, going: Promise<unknown> = Promise.resolve(), over = false;
+  /** What isn't saved yet, on this device: for when the page goes, or a save fails. shortcut: one copy for each automation, so of two windows that both close unsaved the last one's stays; a key for each window, as boards have, when that is met. */
+  const KEPT = `mz.flow.unsaved.${id}`;
+  let kept = false;
+  const keep = () => {
+    const want = dirty || saving > 0;
+    if (!want && !kept) return;
+    try { if (want) localStorage.setItem(KEPT, JSON.stringify({ sig, flow: get().flow })); else localStorage.removeItem(KEPT); kept = want; } catch { /* no room, or a private window */ }
+  };
 
-  /** The automation as last read; steps changed here and not saved yet stay as they are here. */
+  /** What is shown is now `t`'s, and `mine` (none: nothing of yours was lost) is one Undo away. */
+  const show = (t: Trigger, mine?: Flow) => set((x) => {
+    const flow = fromTrigger(t, x.flow.at), has = (s: string | null) => (s && stepOf(flow, s) ? s : null);
+    return { flow, back: mine ? [mine] : [], fwd: [], key: "", open: has(x.open), sel: has(x.sel) };
+  });
+  /** The automation as it is now. Steps changed here and not saved yet stay as they are here. */
+  const came = (t: Trigger) => {
+    const s = sigOf(t), first = !stamp;
+    stamp = t.updatedAt;
+    set({ t, gone: false });
+    if (s === sig) { base = t.updatedAt; return; }
+    if (dirty || saving) return; // changed elsewhere meanwhile: the save finds out
+    sig = s; base = t.updatedAt;
+    show(t);
+    if (first) bringBack(t);
+  };
+  /** What a page that closed, or a save that failed, left on this device. */
+  const bringBack = (t: Trigger) => {
+    let was: { sig: string; flow: Flow } | null = null;
+    try { was = JSON.parse(localStorage.getItem(KEPT) ?? "null"); if (was && !(Array.isArray(was.flow.steps) && Array.isArray(was.flow.lines))) was = null; } catch { return; }
+    if (!was) return;
+    kept = true;
+    const mine = { ...was.flow, at: get().flow.at };
+    if (holds(t, mine)) return keep(); // it did land
+    if (was.sig !== sig) { set({ back: [mine] }); keep(); return say("It was changed since. Undo brings back what you had not saved", true); }
+    set((x) => ({ flow: mine, back: [x.flow] }));
+    later();
+    say("What wasn't saved before is back", true);
+  };
   const sync = () => {
     const { t, gone, runs } = autoFor(id);
-    if (!t) { set({ gone, runs, t: gone ? null : get().t }); return; }
-    if (t.updatedAt < stamp) return; // read before the last save here
-    const s = sigOf(t);
-    set((x) => ({ t, gone: false, runs, ...(!dirty && s !== sig ? { flow: fromTrigger(t, x.flow.at) } : {}) }));
-    if (!dirty) sig = s;
+    set({ runs });
+    if (!t) { if (gone) set({ gone, t: null }); return; }
+    if (t.updatedAt >= stamp) came(t); // else read before the last save here
   };
   const say = (text: string, undo = false) => set({ note: { text, undo, n: Date.now() } });
   const failed = (what: string) => (e: unknown) => say(`${what}: ${rawError(e).replace(/^(Invalid|Error|invalid input): /i, "")}`);
@@ -69,23 +109,47 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   const save = (more: Partial<TriggerInput> = {}): Promise<unknown> => {
     window.clearTimeout(timer);
     if (!dirty && !Object.keys(more).length) return going;
-    dirty = false;
+    const mine = dirty;
+    let took = false;
+    dirty = false; saving++;
+    const write = () => { const { t, flow } = get(); return api.upsertTrigger({ ...toInput(flow, t!), ...more, updatedAt: base, ...(needsPassword(t!) && !more.password ? { unfinished: true } : {}) }); };
     return (going = going.then(async () => {
-      const { t, flow } = get();
-      if (!t) return;
-      const input = { ...toInput(flow, t), ...more };
-      if (needsPassword(t) && !more.password) input.unfinished = true;
+      const { t } = get();
+      if (!t) { saving--; dirty = mine; return; }
+      let now: Trigger;
       try {
-        const now = await api.upsertTrigger(input);
-        stamp = now.updatedAt; sig = sigOf(now);
-        if (over) return;
-        set({ t: now });
-        if (t.enabled && !now.enabled) say(`It is off until this is done: ${now.missing ?? "it needs something"}`);
-      } catch (e) { dirty = true; if (!over) failed("Not saved")(e); }
+        now = await write().catch(async (e) => {
+          if (!isStale(e)) throw e;
+          const t = (await api.listTriggers()).find((x) => x.id === id), flow = get().flow;
+          if (!t) throw e;
+          if ((mine || dirty) && sigOf(t) !== sig && !holds(t, flow)) {
+            if (over) throw e;
+            window.clearTimeout(timer);
+            dirty = false; took = lost = true; sig = sigOf(t); base = t.updatedAt; show(t, flow);
+            return t;
+          }
+          if (!mine && !dirty && sigOf(t) !== sig) { sig = sigOf(t); show(t); }
+          base = t.updatedAt; set({ t }); // the same steps with another cap or switch: mine go on top of that
+          return write();
+        });
+      } catch (e) {
+        saving--; dirty = true; keep();
+        if (over) reportError(`The last change to "${get().flow.name || "an automation"}" isn't saved. It is kept on this device and is back when you open it`)(e); else failed("Not saved")(e);
+        return;
+      }
+      saving--;
+      const off = t.enabled && !now.enabled && !!now.missing;
+      stamp = base = now.updatedAt; sig = sigOf(now);
+      keep();
+      if (over) return;
+      if (off) wasOn = true;
+      if (took) say(THEIRS[0]!.toUpperCase() + THEIRS.slice(1), true);
+      else if (off) say(`Turned off, because it isn't finished: ${now.missing}`);
+      set({ t: now });
     }));
   };
   /** Saved as it is shown here, or an error: what is started or turned on must be what you see. */
-  const saved = () => save().then(() => { if (dirty) throw new Error("its last change isn't saved"); });
+  const saved = () => { lost = false; return save().then(() => { if (dirty || lost) throw new Error(lost ? THEIRS : "its last change isn't saved"); }); };
   const later = () => { dirty = true; window.clearTimeout(timer); timer = window.setTimeout(() => void save(), get().t?.enabled && get().open ? 3000 : 500); }; // on, and a step open: a run meanwhile shouldn't get half a sentence
 
   /** Changes the flow. Changes to the same thing (`key`) in quick succession are one step of undo. */
@@ -137,13 +201,21 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   // ── On, off and runs: only ever your own press ──
   const wrong = () => { const s = get(); return [...missing(s.flow), ...(s.t && needsPassword(s.t) ? [{ id: "on", says: s.t.kind === "imap" ? "It needs the mail account's app password" : "It needs a GitHub token" }] : [])]; };
   const notYet = () => { const w = wrong().find((m) => !("soft" in m && m.soft)); if (w) { set({ sel: w.id ?? null }); say(`Not yet: ${w.says.replace(/^It /, "it ")}`); } return !!w; };
-  const setOn = (on: boolean) => (on ? saved() : save()).then(() => api.setTriggerEnabled(id, on)).then((t) => { stamp = t.updatedAt; set({ t }); readAutos([id]); });
+  const setOn = (on: boolean) => (on ? saved() : save()).then(() => api.setTriggerEnabled(id, on)).then((t) => { wasOn = false; came(t); readAutos([id]); });
+  /** What a step left unfinished switched off is offered back on once it is finished: not while you are still in a step. */
+  store.subscribe((s) => {
+    if (!wasOn || !s.t || s.ask || s.open || dirty || saving || s.t.missing || wrong().some((m) => !("soft" in m && m.soft))) return;
+    wasOn = false;
+    if (!s.t.enabled) askOn("It is finished again. Turn it back on?", onWords(s.flow));
+  });
   const turnOff = () => setOn(false).then(() => say(OFF), failed("Couldn't turn it off"));
   function turn(on: boolean, when: string) {
     if (!on) return void turnOff();
-    if (notYet()) return;
+    if (!notYet()) askOn("Turn it on?", when);
+  }
+  function askOn(words: string, when: string) {
     const t = get().t!, cap = t.dailyCapUsd != null ? `, up to $${t.dailyCapUsd.toFixed(2)} a day` : ", with no cap on a day's spend";
-    set({ ask: { words: `Turn it on? ${when}, it runs by itself and spends${cap} and ${t.maxPerHour} runs an hour.`, yes: "Turn it on", run: () => { set({ ask: null }); setOn(true).then(() => say("On"), failed("Couldn't turn it on")); } } });
+    set({ ask: { words: `${words} ${when}, it runs by itself and spends${cap} and ${t.maxPerHour} runs an hour.`, yes: "Turn it on", run: () => { set({ ask: null }); setOn(true).then(() => say("On"), failed("Couldn't turn it on")); } } });
   }
   /** Runs it once now, for real, on `event`; it asks before anything that sends, writes or runs a command. */
   function runOnce(event?: Record<string, unknown>) {
@@ -154,7 +226,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   const shownRun = (s = get()) => (s.shown === null ? undefined : s.runs.find((r) => r.id === s.shown) ?? s.runs[0]);
   const act = (what: string, go: Promise<unknown>) => { go.then(() => readAutos([id])).catch(failed(what)); };
   const retry = () => { const r = shownRun(); if (r) act("Couldn't try again", saved().then(() => api.retryTriggerRun(r.id))); };
-  const answer = (d: Did, yes: boolean, again = false) => { const r = shownRun(); if (r) act("Couldn't answer", api.answerTriggerApproval(r.id, yes, undefined, again, d.n)); };
+  const answer = (d: Did, yes: boolean, again = false) => { const r = shownRun(); if (r) act("Couldn't answer", (yes ? saved() : Promise.resolve()).then(() => api.answerTriggerApproval(r.id, yes, undefined, again, d.n))); }; // yes: it goes on with what you see
   const stop = () => { const r = shownRun(); if (r) act("Couldn't stop it", api.stopTriggerRun(r.id)); };
 
   sync();
@@ -173,7 +245,12 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
       if (now !== JSON.stringify(get().flow.at)) set((s) => ({ flow: { ...s.flow, at } }));
     },
     /** On screen: follows the automation until what it gives back is called. */
-    live() { over = false; autoWatch.add(sync); sync(); return () => { void save(); over = true; autoWatch.delete(sync); }; },
+    live() {
+      const leaving = () => { keep(); void save(); };
+      over = false; autoWatch.add(sync); sync(); if (dirty) later();
+      window.addEventListener("pagehide", leaving);
+      return () => { leaving(); over = true; autoWatch.delete(sync); window.removeEventListener("pagehide", leaving); };
+    },
   };
 }
 export type FlowApi = ReturnType<typeof makeFlow>;

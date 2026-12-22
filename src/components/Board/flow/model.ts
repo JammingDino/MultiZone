@@ -234,7 +234,8 @@ function ownRun(f: Flow): Step | undefined {
   const s = stepOf(f, "s1"), ins = into(f, "s1"), alone = f.steps.length <= 2;
   return s?.kind === "run" && !s.check && s.ask == null && ins.length === 1 && ins[0]!.from === "on" && (alone || !!s.prompt?.trim()) && !s.prompt?.includes(PREVIOUS) ? s : undefined;
 }
-/** The flow as the automation it is, the rest of `t` (its caps, its switch) as it was. */
+/** The flow as the automation it is, the rest of `t` (its caps) as it was. Not its switch: as last read, that could turn back on
+ * what was turned off since. */
 export function toInput(f: Flow, t: Trigger): TriggerInput {
   const own = ownRun(f), rest = order(f).filter((s) => s.kind !== "on" && s !== own), nth = new Map<string, number>([["on", 0], ...(own ? [[own.id, 1] as [string, number]] : []), ...rest.map((s, i) => [s.id, i + 2] as [string, number])]);
   const words = (x: string | null | undefined) => (x ?? "").replace(/\{\{@([\w-]+)\}\}/g, (m, id) => (nth.has(id) ? `{{steps.${nth.get(id)}}}` : m));
@@ -249,7 +250,7 @@ export function toInput(f: Flow, t: Trigger): TriggerInput {
     const r = s.retries ?? (retries !== f.retries ? f.retries : undefined);
     return { type: "run", ...any, zoneId: s.zone ?? (zoneId !== f.zone ? f.zone : null), prompt: words(s.prompt), ...(r === undefined ? {} : { retries: r }), ...(s.ask == null ? {} : { ask: words(s.ask) }) };
   });
-  return { id: t.id, name: f.name, kind: f.on, config: f.config, prompt: own ? words(own.prompt) : "", runName: own?.name.trim().slice(0, 80) ?? "", zoneId, retries, steps, projectId: t.projectId, enabled: t.enabled,
+  return { id: t.id, name: f.name, kind: f.on, config: f.config, prompt: own ? words(own.prompt) : "", runName: own?.name.trim().slice(0, 80) ?? "", zoneId, retries, steps, projectId: t.projectId,
     maxPerHour: t.maxPerHour, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp, ...(missing(f).some((m) => !m.soft) ? { unfinished: true } : {}) };
 }
 

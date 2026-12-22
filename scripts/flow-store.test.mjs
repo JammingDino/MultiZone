@@ -14,22 +14,31 @@ const { outputFiles } = await build({
   } }],
 });
 
+console.error = () => {}; // reportError also logs what it shows, here with the whole module in the stack
 let opened = 0;
-/** A flow on automation `on`/off, the app refusing the commands in `refuses`; `calls` is what the app was told to do. */
-async function open(on, refuses) {
-  const calls = [], handed = [];
+/** A flow on automation `on`/off, the app refusing the commands in `refuses`; `calls` is what the app was told to do. `kept`: what this device holds. */
+async function open(on, refuses, kept = new Map()) {
+  const calls = [], handed = [], hears = {};
   let t = { id: "t", name: "N", kind: "webhook", config: {}, prompt: "p", zoneId: null, projectId: null, retries: 0, steps: [], enabled: on, maxPerHour: 5, dailyCapUsd: null, updatedAt: 1 };
   const does = (name, fn = () => null) => async (...a) => { if (refuses.includes(name)) throw new Error("no"); calls.push(name); return fn(...a); };
   globalThis.window = globalThis;
+  globalThis.addEventListener = (k, fn) => { hears[k] = fn; }; globalThis.removeEventListener = () => {};
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });
   globalThis.app = {
-    upsertTrigger: does("save", (i) => (t = { ...t, ...i, updatedAt: t.updatedAt + 1 })), setTriggerEnabled: does("switch", (_, enabled) => (t = { ...t, enabled, updatedAt: t.updatedAt + 1 })),
-    fireTrigger: does("run"), retryTriggerRun: does("retry"),
+    upsertTrigger: does("save", ({ unfinished, updatedAt, ...i }) => {
+      assert.ok(!("enabled" in i), "a save says nothing about the switch");
+      if (updatedAt !== t.updatedAt) throw new Error("conflict: stale: changed meanwhile");
+      return (t = { ...t, ...i, updatedAt: t.updatedAt + 1, missing: unfinished ? "something" : null, enabled: t.enabled && !unfinished });
+    }),
+    listTriggers: async () => [t], setTriggerEnabled: does("switch", (_, enabled) => (t = { ...t, enabled, updatedAt: t.updatedAt + 1 })),
+    fireTrigger: does("run"), retryTriggerRun: does("retry"), answerTriggerApproval: does("answer"), stopTriggerRun: does("stop"),
   };
   globalThis.cards = { autoFor: () => ({ t, gone: false, runs: [{ id: "r", status: "failed", steps: [] }] }), autoWatch: new Set(), readAutos() {} };
   const { makeFlow } = await import("data:text/javascript;base64," + Buffer.from(`${outputFiles[0].text}\n//${++opened}`).toString("base64")); // a module of its own: it keeps the app it was loaded with
   const f = makeFlow("t", { hand: (...a) => handed.push(a) }, () => {});
-  const said = async () => { await new Promise((r) => setTimeout(r, 5)); return f.get().note.text; };
-  return { f, calls, handed, said, name: () => f.get().flow.name };
+  const said = async () => { await new Promise((r) => setTimeout(r, 5)); return f.get().note?.text; };
+  const elsewhere = (x) => { t = { ...t, ...x, updatedAt: t.updatedAt + 1 }; }; // another window's change, or the app's own
+  return { f, calls, handed, said, refuses, kept, hears, elsewhere, now: () => t, read: () => globalThis.cards.autoWatch.forEach((w) => w()), name: () => f.get().flow.name };
 }
 
 test("after a save that failed nothing of the old version is turned on, retried or handed on", async () => {
@@ -60,4 +69,74 @@ test("turn it off, then do it: nothing is done when it can't be turned off", asy
     assert.equal(f.get().flow.steps.length, steps + (refuses.length ? 0 : 1), text);
     if (refuses.length) assert.match(text, /^Nothing was changed/);
   }
+});
+
+const named = (name) => (x) => ({ ...x, name });
+test("a change made elsewhere is shown and never undone by an old undo", async () => {
+  const { f, read, elsewhere, name } = await open(false, []);
+  f.live(); f.change(named("Mine")); await f.save();
+  assert.equal(f.get().back.length, 1);
+  elsewhere({ name: "Theirs" }); read();
+  assert.deepEqual([name(), f.get().back.length], ["Theirs", 0]);
+});
+test("two windows change it: the first save stays, the second is one Undo away and nothing runs on it", async () => {
+  const { f, calls, said, elsewhere, now, name } = await open(false, []);
+  f.change(named("Mine")); elsewhere({ name: "Theirs" });
+  f.turn(true, "Each time"); f.get().ask.run();
+  assert.match(await said(), /^Couldn't turn it on: it was changed in another window/);
+  assert.deepEqual([calls.includes("switch"), now().name, name()], [false, "Theirs", "Theirs"]);
+  f.undo(); await f.save();
+  assert.deepEqual([now().name, f.get().note], ["Mine", null]);
+});
+test("another cap or a pause meanwhile doesn't get in the way, and isn't undone", async () => {
+  const { f, elsewhere, now } = await open(true, []);
+  f.change(named("Mine")); elsewhere({ dailyCapUsd: 2, enabled: false });
+  await f.save();
+  assert.deepEqual([now().name, now().dailyCapUsd, now().enabled], ["Mine", 2, false]);
+});
+test("what wasn't saved as the page went is back when it is opened again, unless it was changed since", async () => {
+  const a = await open(false, ["save"]);
+  a.f.live(); a.f.change(named("Mine")); a.hears.pagehide();
+  assert.equal(a.kept.size, 1);
+  const b = await open(false, [], a.kept);
+  assert.deepEqual([b.name(), await b.said()], ["Mine", "What wasn't saved before is back"]);
+  await b.f.save();
+  assert.deepEqual([b.now().name, a.kept.size], ["Mine", 0]);
+  // It did land and only the answer was lost: nothing to say.
+  const c = await open(false, ["save"]);
+  c.f.live(); c.f.change(named("N2")); c.hears.pagehide(); await c.said();
+  const key = [...c.kept.keys()][0], left = JSON.parse(c.kept.get(key));
+  const d = await open(false, [], new Map([[key, JSON.stringify({ ...left, flow: { ...left.flow, name: "N" } })]]));
+  assert.deepEqual([d.name(), await d.said(), d.kept.size], ["N", undefined, 0]);
+  // Changed since: theirs, and yours with Undo.
+  const e = await open(false, [], new Map([[key, JSON.stringify({ ...left, sig: "older" })]]));
+  assert.deepEqual([e.name(), e.f.get().back[0].name, e.kept.size], ["N", "N2", 0]);
+});
+test("a save that fails as the tab closes is kept, and one that works leaves nothing behind", async () => {
+  for (const refuses of [["save"], []]) {
+    const { f, kept, said } = await open(false, refuses);
+    const shut = f.live(); f.change(named("Mine")); shut();
+    await said();
+    assert.equal(kept.size, refuses.length);
+  }
+});
+test("what a step left unfinished switched off is offered back on when it is finished", async () => {
+  const { f, said, calls } = await open(true, []);
+  f.live(); f.set({ open: "s2" });
+  f.change((x) => ({ ...x, steps: [...x.steps, { id: "s2", kind: "run", name: "", prompt: "" }], lines: [...x.lines, { id: "l", from: "s1", port: "", to: "s2" }] }));
+  await f.save();
+  assert.match(await said(), /^Turned off, because it isn't finished/);
+  f.setStep("s2", { prompt: "p" }); await f.save();
+  assert.equal(f.get().ask, null, "not while you are in it");
+  f.set({ open: null });
+  assert.match(f.get().ask.words, /Turn it back on\?.*spends/);
+  f.get().ask.run(); await said();
+  assert.ok(calls.includes("switch") && f.get().t.enabled);
+});
+test("yes to a run that waits goes after the save; no and Stop don't wait for it", async () => {
+  const { f, calls, said } = await open(false, []);
+  f.change(named("Mine")); f.answer({ n: 1 }, true); await said();
+  assert.deepEqual(calls, ["save", "answer"]);
+  f.change(named("More")); f.stop(); f.answer({ n: 1 }, false); await said();
+  assert.deepEqual(calls.slice(2), ["stop", "answer"]);
 });
