@@ -3,8 +3,9 @@
 // (`baseRev`); the server refuses it if someone saved since, and the client merges what is there now
 // with its own changes (a three-way merge, item by item and field by field) and saves again. Undo uses
 // the same merge, so it takes back only your own edit, whatever others did since.
-import type { BoardItem } from "./types.ts";
+import type { BoardChat, BoardFrame, BoardItem } from "./types.ts";
 import type { BoardPage } from "./boardPages.ts";
+import { relink } from "./board.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -132,6 +133,54 @@ export function mergeKnown(base: BoardItem[], mine: BoardItem[], theirs: BoardIt
   const known = tally(gone.map(keyOf));
   for (const it of fresh) { const k = keyOf(it); if (!take(known, k) && !take(both, k)) out.push(it); }
   return out;
+}
+
+/** What the app itself sizes, moves or fills after the step that put it there: automation frames (flow/canvas.tsx), frames
+ * that fill themselves (grid.rs), and the lines tied to an automation. The name says which one it is, whatever its size now. */
+function selfName(l: BoardItem[]) {
+  const autos = new Set(l.flatMap((it) => (it.t === "auto" && it.id ? [it.id] : []))), on = (id?: string) => !!id && autos.has(id);
+  const none = { x1: 0, y1: 0, x2: 0, y2: 0, pts: 0, af: 0, bf: 0, pg: 0 };
+  return (it: BoardItem): string | null =>
+    it.t === "auto" ? `auto ${it.trigger}` : it.t === "frame" && it.fill ? `frame ${it.id}`
+    : it.t === "shape" && (on(it.a) || on(it.b)) ? (it.id ? `line ${it.id}` : keyOf({ ...it, ...none }))
+    : it.t === "dim" && (on(it.ar?.[0]) || on(it.br?.[0])) ? keyOf({ ...it, ...none }) : null;
+}
+/** Each of those in `a` with the one it is in `b`: the very same, else the one in the same place, else the next of its name. */
+function twins(a: BoardItem[], b: BoardItem[]): Map<BoardItem, BoardItem> {
+  const nameA = selfName(a), nameB = selfName(b), left = new Map<string, BoardItem[]>(), out = new Map<BoardItem, BoardItem>();
+  for (const it of b) { const k = nameB(it); if (k) left.set(k, [...(left.get(k) ?? []), it]); }
+  const mine = a.flatMap((it) => { const k = nameA(it); return k ? [[it, left.get(k) ?? []] as const] : []; });
+  const place = (it: BoardItem) => ("x" in it ? `${it.x} ${it.y}` : "");
+  for (const fits of [(p: BoardItem, q: BoardItem) => p === q, (p: BoardItem, q: BoardItem) => place(p) === place(q), () => true])
+    for (const [it, l] of mine) if (!out.has(it)) { const i = l.findIndex((q) => fits(it, q)); if (i >= 0) out.set(it, l.splice(i, 1)[0]!); }
+  return out;
+}
+
+/**
+ * A step of undo or redo from `was` to `to`, on a board that is not shared and is `now` something else: only what that step
+ * changed (`mergePlain`). What the app sized or filled since is no step, so it is taken as it is now on both sides, or the
+ * one from before would come back beside it. Also gives the two sides as they were taken, for the way back.
+ */
+export function mergeStep(was: BoardItem[], to: BoardItem[], now: BoardItem[]): { now: BoardItem[]; was: BoardItem[]; to: BoardItem[] } {
+  if (now === was) return { now: to, was, to };
+  const here = twins(was, now);
+  if (here.size) {
+    const before = twins(to, was), frames = new Map<string, [BoardFrame, BoardFrame | null]>(); // by id: a frame that fills itself, now and after the step
+    for (const it of here.values()) if (it.t === "frame") frames.set(it.id!, [it, null]);
+    to = to.map((it) => {
+      const w = before.get(it), n = w && here.get(w);
+      if (!n) return it;
+      const next = w === it ? n : mergeItem(w, it, n);
+      if (next.t === "frame") frames.get(next.id!)![1] = next;
+      return next;
+    });
+    was = was.map((it) => here.get(it) ?? it);
+    // The cards such a frame was given since go with it.
+    const had = new Set(frames.size ? was.map(keyOf) : []), given = now.filter((it) => it.t === "chat" && !!it.rf && frames.has(it.rf) && !had.has(keyOf(it))) as BoardChat[];
+    was = [...was, ...given];
+    to = relink([...to, ...given.flatMap((c) => { const [n, t] = frames.get(c.rf!)!; return t ? [{ ...c, x: c.x + t.x - n.x, y: c.y + t.y - n.y }] : []; })]);
+  }
+  return { now: mergePlain(was, to, now), was, to };
 }
 
 /** The common ids' slots filled in `order`'s sequence: a change of order I made carries over; other items keep their places. */

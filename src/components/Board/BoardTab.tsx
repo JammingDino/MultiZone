@@ -43,7 +43,7 @@ import { useBoardSound } from "./useBoardSound";
 import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, isStale, merge3, mergeKnown, mergePages, mergePlain, named, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, isStale, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -939,6 +939,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** The same items and pages with the view, the page in front and the selection kept. */
   const show = (items: BoardItem[], pages: BoardPage[]) => {
     const had = sel.current.map((i) => strokes.current[i]).filter(Boolean), front = pagesRef.current[cur.current]?.id;
+    const autos = [...flows.current].map(([k, F]) => [k, F, autoAt(k)?.[1]] as const), shape = (a: BoardAuto) => keyOf([a.w, a.h, a.np ?? {}]);
     const ps = normPages(pages);
     if (JSON.stringify(ps) !== JSON.stringify(pagesRef.current)) { pagesRef.current = ps; setPages(ps); }
     lists.current = splitPages(items, ps);
@@ -948,6 +949,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     strokes.current = lists.current[cur.current];
     sel.current = had.map((h) => strokes.current.findIndex((it) => it === h || (!!h.u && it.u === h.u))).filter((i) => i >= 0);
     setSelN(sel.current.length);
+    for (const [k, F, was] of autos) { const it = autoAt(k)?.[1]; if (was && it && shape(it) !== shape(was)) F.elsewhere(it.np ?? {}); }
     redraw();
   };
   /** A board just read, or changed elsewhere: theirs, with whatever was done here since the last save (or since the tab opened). `l`: live from here on. */
@@ -1011,8 +1013,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   }, [saveSoon, redraw]);
 
-  /** From `was` to `to`; when another window or an agent has changed the board since, only what that step changed. */
-  const mergeStep = (was: BoardItem[], to: BoardItem[]) => (strokes.current === was ? to : mergePlain(was, to, strokes.current));
   const unpage = useRef<(id: string) => void>(() => {});
   const step = useCallback((back: boolean) => {
     if (replay.current !== null) return; // what it would change is not in view
@@ -1021,9 +1021,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const ch = from.current.pop();
     if (!ch) return;
     if (ch.page) { unpage.current(ch.page); setHist({ u: undo.current.length, r: redo.current.length }); return; }
-    to.current.push(ch);
-    // Shared: merge the step onto the board as it is now, so others' edits since stay.
-    strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a);
+    // The step is merged onto the board as it is now, so what others, or the app, changed since stays.
+    if (live.current) { to.current.push(ch); strokes.current = back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current); }
+    else { const m = mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a, strokes.current); to.current.push(back ? { b: m.to, a: m.was } : { b: m.was, a: m.to }); strokes.current = m.now; }
     sel.current = [];
     setSelN(0);
     setHist({ u: undo.current.length, r: redo.current.length });
@@ -1610,11 +1610,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** What the board does for the flow in automation frame `key` (flow/store.ts). */
   const flowOps = (key: string): FlowBoard => ({
-    fit: (np, [w, h], pos) => {
+    fit: (np, [w, h], pos, grow) => {
       if (readOnly.current || replay.current !== null || recAt.current !== null) return;
-      if (gesture.current && gesture.current !== "pan" && gesture.current !== "pinch") { window.setTimeout(() => flowNow.current(key).fit(np, [w, h], pos), 200); return; } // not while something is in the hand
+      if (gesture.current && gesture.current !== "pan" && gesture.current !== "pinch") { window.setTimeout(() => flowNow.current(key).fit(np, [w, h], pos, grow), 200); return; } // not while something is in the hand
       const at = autoAt(key), none = !Object.keys(np).length;
       if (!at) return;
+      if (grow) { if (at[1].w >= w && at[1].h >= h) return; w = Math.max(w, at[1].w); h = Math.max(h, at[1].h); }
       const [i, it] = at, same = it.w === w && it.h === h && JSON.stringify(it.np ?? {}) === JSON.stringify(np), next: BoardAuto = { ...it, w, h };
       if (none) delete next.np; else next.np = np;
       let moved = !same;
@@ -2099,7 +2100,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       app.updateTabLayout((l) => showBeside(l, chatTab(chatId), boardTab(boardId)));
       app.setComposerDraft("", "append", chatId, [att]);
     } else {
-      app.triggerNewChat(undefined, { draft: "", attachments: [att] });
+      app.triggerNewChat(undefined, { attachments: [att] });
       app.updateTabLayout((l) => showBeside(l, HOME_TAB, boardTab(boardId)));
     }
     setNote(sel.current.length ? "The selection is in your message." : "The board is in your message.");
