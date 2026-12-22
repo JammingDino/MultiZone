@@ -105,10 +105,19 @@ export function AutomationsTab() {
     return () => { un.then((f) => f()).catch(() => {}); };
   }, []);
 
-  function openChat(id: string | null) {
+  // A job ends without a word from the automations, so a list that names one is read again.
+  const jobs = history?.runs.some((r) => r.background?.length) ? history.id : null;
+  useEffect(() => {
+    if (!jobs) return;
+    const t = setInterval(() => api.listTriggerRuns({ triggerId: jobs, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === jobs ? { id: jobs, runs } : cur))).catch(() => {}), 5000);
+    return () => clearInterval(t);
+  }, [jobs]);
+
+  async function openChat(id: string | null, show?: "terminals") {
     if (!id) return;
     useApp.getState().closeSettings();
-    void useApp.getState().setActiveChat(id);
+    await useApp.getState().setActiveChat(id);
+    if (show) useApp.getState().focusWorkspace(show);
   }
 
   async function save() {
@@ -356,6 +365,11 @@ export function AutomationsTab() {
                           <span className="min-w-0 flex-1">
                             <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
                             {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
+                            {r.background?.map((b) => (
+                              <button key={b.chatId} className="block text-left text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Opens the run's chat, where its terminal is" onClick={() => void openChat(b.chatId, "terminals")}>
+                                {b.count} background {b.count === 1 ? "job" : "jobs"} still running
+                              </button>
+                            ))}
                             {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
                             {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
                           </span>
