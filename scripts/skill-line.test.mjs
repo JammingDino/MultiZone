@@ -1,0 +1,15 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { skillLine } from "../src/lib/skillFile.ts";
+
+test("a skill's model-facing description reads as one short line", () => {
+  for (const [from, to] of [
+    ["Use when the question is about MultiZone — the app this conversation is in — whether the user names it or not.", "About MultiZone"],
+    ["Use when the user asks for structured data, an API-shaped response. Load this to return strict JSON.", "Structured data, an API-shaped response"],
+    ["Turn arbitrary text — an article, notes — into a faceless explainer video: there is no site.", "Turn arbitrary text into a faceless explainer video"],
+    ["How to write commit messages (Conventional Commits with type(scope) prefixes) for a project. Use whenever committing.", "How to write commit messages for a project"],
+    ["Helps users find skills when they ask how.", "Helps users find skills"],
+    ["Version 2.0 notes", "Version 2.0 notes"],
+    ["", ""],
+  ]) assert.equal(skillLine(from), to);
+});
