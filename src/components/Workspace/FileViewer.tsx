@@ -101,6 +101,8 @@ export function FileViewer({ path }: { path: string }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  /** The last save was refused because something else changed the file after it was read here. */
+  const [newer, setNewer] = useState(false);
 
   const kind = kindOf(path);
   // An image or a PDF has a preview and nothing else: the "source" is bytes,
@@ -120,6 +122,7 @@ export function FileViewer({ path }: { path: string }) {
     setAsText(false);
     setSavedAt(null);
     setSaveError(null);
+    setNewer(false);
   }, [path]);
 
   const load = useCallback(() => {
@@ -129,6 +132,8 @@ export function FileViewer({ path }: { path: string }) {
       .then((f) => {
         setFile(f);
         setDraft(f.content);
+        setSaveError(null);
+        setNewer(false);
       })
       .catch((e) => setError(String(e)));
   }, [path]);
@@ -139,16 +144,20 @@ export function FileViewer({ path }: { path: string }) {
 
   const dirty = file !== null && draft !== file.content;
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (over = false) => {
     if (!file || !dirty || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
-      const f = await api.writeWorkspaceFile(path, draft);
+      const f = await api.writeWorkspaceFile(path, draft, over ? null : file.modifiedMs);
       setFile(f);
-      setDraft(f.content);
+      // What was typed while it saved stays, as an unsaved change.
+      setDraft((d) => (d === draft ? f.content : d));
       setSavedAt(Date.now());
+      setNewer(false);
     } catch (e) {
+      const now = await api.readWorkspaceFile(path).catch(() => null);
+      setNewer(now !== null && now.modifiedMs !== file.modifiedMs);
       setSaveError(errorText(e));
     } finally {
       setSaving(false);
@@ -184,22 +193,27 @@ export function FileViewer({ path }: { path: string }) {
         )}
         <Zoom value={zoom} onChange={setZoom} />
         {!viewOnly && !asText && (
-          <Action title={dirty ? "Save (Ctrl+S)" : "Saved"} onClick={save} disabled={!dirty || saving} accent={dirty}>
+          <Action title={dirty ? "Save (Ctrl+S)" : "Saved"} onClick={() => save()} disabled={!dirty || saving} accent={dirty}>
             {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
           </Action>
         )}
-        <Action title="Re-read from disk" onClick={load}>
+        <Action title="Re-read from disk" onClick={async () => { if (!dirty || (await ask({ name, action: "Re-read", detail: "Your unsaved changes to it are lost." }))) load(); }}>
           <RefreshCw size={12} />
         </Action>
       </div>
 
       {(saveError || savedAt) && (
         <div
-          className={`border-b border-[var(--color-border)] px-2 py-1 text-2xs ${
+          className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--color-border)] px-2 py-1 text-2xs ${
             saveError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"
           }`}
         >
           {saveError ? `Couldn't save. ${saveError}` : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
+          {saveError && newer && (
+            <button onClick={() => save(true)} disabled={saving} className="rounded border border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text)] hover:bg-[var(--color-panel-hover)] coarse:min-h-11 coarse:px-3">
+              Save mine over it
+            </button>
+          )}
         </div>
       )}
 
@@ -243,7 +257,7 @@ export function FileViewer({ path }: { path: string }) {
           <Editor
             value={draft}
             onChange={setDraft}
-            onSave={save}
+            onSave={() => save()}
             path={path}
             zoom={zoom}
             readOnly={asText}

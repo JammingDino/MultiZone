@@ -307,16 +307,48 @@ pub async fn read_workspace_file(path: String) -> AppResult<FileText> {
     })
 }
 
+/// `content` as the bytes of a file that held `was`: its encoding, byte-order mark and line ends (a text box only knows
+/// "\n"). None when `was` is not text that can be read whole: the viewer shows stand-ins for the rest, and a save would
+/// put those in the file.
+fn encode_as(was: &[u8], content: &str) -> Option<Vec<u8>> {
+    let encode = |text: &str| -> Vec<u8> {
+        if was.starts_with(&[0xFF, 0xFE]) {
+            [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect()
+        } else if was.starts_with(&[0xFE, 0xFF]) {
+            [0xFE, 0xFF].into_iter().chain(text.encode_utf16().flat_map(u16::to_be_bytes)).collect()
+        } else if was.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            [0xEF, 0xBB, 0xBF].into_iter().chain(text.bytes()).collect()
+        } else {
+            text.as_bytes().to_vec()
+        }
+    };
+    let (shown, _) = decode_text(was);
+    if encode(&shown) != was {
+        return None;
+    }
+    let windows = shown.matches("\r\n").count() * 2 > shown.matches('\n').count();
+    Some(if windows { encode(&content.replace("\r\n", "\n").replace('\n', "\r\n")) } else { encode(content) })
+}
+
 /// Save the editor's text back over the file. The file must already exist —
 /// the editor edits what the tree shows; creating files is the agent's job —
-/// and it is written whole, the way a text editor does.
+/// and it is written whole, the way a text editor does. `modified_ms` is the
+/// file's time as it was read: one changed since is a conflict, not written over.
 #[tauri::command]
-pub async fn write_workspace_file(path: String, content: String) -> AppResult<FileText> {
+pub async fn write_workspace_file(path: String, content: String, modified_ms: Option<u64>) -> AppResult<FileText> {
     let p = Path::new(&path);
     if !p.is_file() {
         return Err(AppError::Invalid(format!("{path} is not an existing file")));
     }
-    crate::util::atomic::write_async(p.to_path_buf(), content.into_bytes())
+    let now = read_workspace_file(path.clone()).await?.modified_ms;
+    if modified_ms.is_some() && now != modified_ms {
+        return Err(AppError::Conflict(format!("{path} was changed by something else after it was opened here. Nothing was saved.")));
+    }
+    let was = tokio::fs::read(p).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
+    let bytes = encode_as(&was, &content).ok_or_else(|| {
+        AppError::Invalid(format!("{path} is not in an encoding this editor can write (UTF-8 or UTF-16), so saving would damage it. Nothing was saved."))
+    })?;
+    crate::util::atomic::write_async(p.to_path_buf(), bytes)
         .await
         .map_err(|e| AppError::Other(format!("{path}: {e}")))?;
     read_workspace_file(path).await
@@ -338,6 +370,47 @@ mod tests {
         // A deleted folder is a 404, which the Files pane words as "no longer exists".
         let gone = list_dir(d.path().join("gone").to_string_lossy().into_owned()).await;
         assert!(matches!(gone, Err(AppError::NotFound(_))), "{gone:?}");
+    }
+
+    /// The editor read UTF-16, a byte-order mark and Windows line ends, then wrote plain UTF-8 back over them.
+    #[tokio::test]
+    async fn a_save_keeps_how_the_file_was_written() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a.ini");
+        let path = p.to_string_lossy().into_owned();
+        let utf16 = |t: &str| [0xFF, 0xFE].into_iter().chain(t.encode_utf16().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>();
+        for (was, now) in [
+            (utf16("[net]\r\nport=1"), utf16("[net]\r\nport=2")),
+            (b"\xEF\xBB\xBF[net]\nport=1".to_vec(), b"\xEF\xBB\xBF[net]\nport=2".to_vec()),
+            (b"[net]\r\nport=1\r\n".to_vec(), b"[net]\r\nport=2\r\n".to_vec()),
+            (b"[net]\nport=1\n".to_vec(), b"[net]\nport=2\n".to_vec()),
+        ] {
+            std::fs::write(&p, &was).unwrap();
+            let shown = read_workspace_file(path.clone()).await.unwrap().content.replace("\r\n", "\n"); // as a text box holds it
+            write_workspace_file(path.clone(), shown.replace("port=1", "port=2"), None).await.unwrap();
+            assert_eq!(std::fs::read(&p).unwrap(), now);
+        }
+        // "café" as Latin-1: the viewer shows a stand-in for the é, and a save would have written the stand-in.
+        std::fs::write(&p, b"caf\xE9").unwrap();
+        let shown = read_workspace_file(path.clone()).await.unwrap().content;
+        assert!(write_workspace_file(path, format!("{shown}!"), None).await.is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"caf\xE9");
+    }
+
+    #[tokio::test]
+    async fn a_save_does_not_write_over_a_newer_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a.md");
+        let path = p.to_string_lossy().into_owned();
+        std::fs::write(&p, "one").unwrap();
+        let opened = read_workspace_file(path.clone()).await.unwrap().modified_ms;
+        std::fs::write(&p, "two, by an agent").unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        let out = write_workspace_file(path.clone(), "mine".into(), opened).await;
+        assert!(matches!(out, Err(AppError::Conflict(_))), "{out:?}");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "two, by an agent");
+        write_workspace_file(path, "mine".into(), None).await.unwrap(); // asked to anyway
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
     /// The case that sent this back to the drawing board: a UTF-16 `.ini` is

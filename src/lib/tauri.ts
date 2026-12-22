@@ -1008,8 +1008,9 @@ export const chatWorkingDir = (chatId: string) =>
 export const listDir = (path: string) => invoke<DirEntry[]>("list_dir", { path });
 export const readWorkspaceFile = (path: string) =>
   invoke<FileText>("read_workspace_file", { path });
-export const writeWorkspaceFile = (path: string, content: string) =>
-  invoke<FileText>("write_workspace_file", { path, content });
+/** `modifiedMs`: the file's time as it was read, so one changed since is refused rather than written over. */
+export const writeWorkspaceFile = (path: string, content: string, modifiedMs?: number | null) =>
+  invoke<FileText>("write_workspace_file", { path, content, modifiedMs });
 
 // Paths handed to a chat (0.19.3) — see `src-tauri/src/grants.rs`.
 export const listChatPaths = (chatId: string) =>
