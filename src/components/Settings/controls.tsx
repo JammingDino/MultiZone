@@ -366,6 +366,11 @@ export function Field({ label, children }: { label: string; children: React.Reac
   );
 }
 
+/** Above Save, when what the form edits was changed while it was open (`useEditForm`). */
+export function ChangedNote({ show }: { show: boolean }) {
+  return show && <p role="status" className="my-2 text-xs text-amber-600 dark:text-amber-400">This changed while the form was open. The new values are in the form now, and what you typed is kept. Check it, then save.</p>;
+}
+
 export function SliderRow({
   label, value, min, max, step, display, onChange,
 }: {

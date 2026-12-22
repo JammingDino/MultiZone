@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
 import { useApp } from "@/store/app";
 import { reportError } from "@/lib/reportError";
+import { watchDraft } from "@/lib/drafts";
 import * as api from "@/lib/tauri";
 import { getZoneIcon, ZONE_COLOR_PRESETS, ZONE_ICONS } from "@/lib/zoneIcons";
 import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
@@ -383,6 +384,7 @@ export function HomeScreen() {
   // Persist draft text across navigations — and the files staged with it, which
   // are as much of the draft as the words are.
   useEffect(() => { setHomeScreenDraft(text); }, [text, setHomeScreenDraft]);
+  useEffect(() => watchDraft("home", (was, now) => setText((cur) => (cur === was ? now : cur))), []);
   useEffect(() => { setHomeScreenAttachments(pending); }, [pending, setHomeScreenAttachments]);
 
   // React to new-chat triggers (handles "new chat button while already on HomeScreen").
@@ -769,7 +771,7 @@ export function HomeScreen() {
           </div>
         </div>
       )}
-      <div className="w-full max-w-3xl @[87rem]:max-w-[980px]">
+      <div data-mz-column className="w-full max-w-3xl @[87rem]:max-w-[980px]">
         {/* The greeting fades and the composer rises under it, so arriving here —
             on launch, or on coming back from a conversation — is a movement rather
             than a cut. Both are pure decoration and both are dropped under

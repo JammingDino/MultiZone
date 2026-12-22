@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useEditForm } from "@/lib/useEditForm";
 import { Bookmark, Download, FileUp, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -6,12 +7,14 @@ import { reportError } from "@/lib/reportError";
 import { saveTextFile } from "@/lib/saveFile";
 import { runParams, type RunParam, type SavedRun } from "@/lib/types";
 import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from "@/lib/savedRunFile";
-import { Field, SettingSelect } from "../controls";
+import { ChangedNote, Field, SettingSelect } from "../controls";
 import { EmptyState } from "@/components/common/EmptyState";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
 const SMALL = "min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]";
 
+/** A saved run as the form holds it. */
+const asInput = (r: SavedRun): RunInput => ({ id: r.id, name: r.name, description: r.description, template: r.template, params: runParams(r), zoneId: r.zoneId });
 const blank = (): RunInput => ({ name: "", description: null, template: "", params: [], zoneId: null });
 
 /**
@@ -23,25 +26,28 @@ export function SavedRunsTab() {
   const runs = useApp((s) => s.savedRuns);
   const refresh = useApp((s) => s.refreshSavedRuns);
   const zones = useApp((s) => s.zones);
-  const [draft, setDraft] = useState<RunInput | null>(null);
+  const { draft, changed, open: setDraft, edit: change, meet } = useEditForm<RunInput>("savedRun");
+  const stored = (l: SavedRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
+  useEffect(() => { meet(stored(runs)); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { refresh().catch(reportError("Couldn't load saved runs")); }, [refresh]);
 
-  const set = (patch: Partial<RunInput>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const set = (patch: Partial<RunInput>) => change((d) => ({ ...d, ...patch }));
   const setParam = (i: number, patch: Partial<RunParam>) =>
-    setDraft((d) => (d ? { ...d, params: d.params.map((p, j) => (j === i ? { ...p, ...patch } : p)) } : d));
+    change((d) => ({ ...d, params: d.params.map((p, j) => (j === i ? { ...p, ...patch } : p)) }));
   const zoneName = (id: string | null) => zones.find((z) => z.id === id)?.name ?? null;
 
   function edit(r: SavedRun) {
     setNote(null);
-    setDraft({ id: r.id, name: r.name, description: r.description, template: r.template, params: runParams(r), zoneId: r.zoneId });
+    setDraft(asInput(r));
   }
 
   async function save() {
     if (!draft) return;
     try {
+      if (draft.id && meet(stored(await api.listSavedRuns()))) return;
       // A row left without a name is a row nobody finished; it can't be filled in.
       await api.upsertSavedRun({ ...draft, params: draft.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) });
       setDraft(null);
@@ -180,6 +186,7 @@ export function SavedRunsTab() {
               {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </SettingSelect>
           </Field>
+          <ChangedNote show={changed} />
           <div className="mt-3 flex gap-2">
             <button
               onClick={save}

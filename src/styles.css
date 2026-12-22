@@ -939,6 +939,9 @@ html.translucent .trellis [data-trellis-part="surface"] {
  * theirs. */
 .trellis [data-trellis-part="surface"] {
   will-change: auto;
+  /* Not `hidden`: while a pane is maximized its contents can be wider than it, and something in them asking to be seen
+     (the board's picked tool) scrolled them sideways. */
+  overflow: clip;
 }
 /* A tab behind another stays mounted (its scroll place, its draft), but is
    skipped until it is shown: not styled, laid out, drawn, focusable or read out.
