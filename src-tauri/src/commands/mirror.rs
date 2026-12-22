@@ -278,6 +278,7 @@ pub async fn mirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
     if let Err(e) = done {
         tracing::warn!("markdown mirror failed for chat {chat_id}: {e}");
     }
+    drop_locked(db, &cfg.dir).await;
     // A folder deleted while the app runs is made again by this write, but the
     // watch went with the old one: watch the new one too, so edits there sync.
     if recreated && cfg.dir.is_dir() {
@@ -407,6 +408,20 @@ pub async fn unmirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
 pub async fn unmirror_chat(db: &SqlitePool, chat_id: &str) -> Vec<String> {
     let Some(cfg) = read_config(db).await else { return Vec::new() };
     remove_chat_files(&cfg.dir, chat_id)
+}
+
+/// Remove the files of chats that were locked while the folder was away (a disk unplugged, say).
+async fn drop_locked(db: &SqlitePool, dir: &Path) {
+    let locked = crate::chat_lock::locked_chats(db).await.unwrap_or_default();
+    if locked.is_empty() {
+        return;
+    }
+    let names: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    for (id, _) in locked.iter().filter(|(id, _)| names.iter().any(|n| n.contains(id.as_str()))) {
+        for stuck in remove_chat_files(dir, id) {
+            tracing::warn!("a locked chat's file could not be removed: {stuck}");
+        }
+    }
 }
 
 /// How many of the user's own versions of a chat's file (and with `branches` of its branches') are kept in the mirror
@@ -814,6 +829,7 @@ impl MirrorWatcher {
         if std::fs::create_dir_all(&cfg.dir).is_err() {
             return;
         }
+        drop_locked(&self.db, &cfg.dir).await;
 
         let db = self.db.clone();
         let app = self.app.clone();
@@ -1232,6 +1248,12 @@ mod tests {
         sqlx::query("UPDATE chats SET lock_kind = 'pin' WHERE id = 'c1'").execute(&db).await.unwrap();
         assert_eq!(sync_file(&db, &p).await, None);
         assert!(message(&db, "m0").await.contains("mine"));
+        // Its file came back with a disk that was away when it was locked.
+        std::fs::copy(&p, d.path().join("other--c9.md")).unwrap();
+        let back = std::fs::read(&p).unwrap();
+        drop_locked(&db, d.path()).await;
+        assert!(!p.exists() && d.path().join("other--c9.md").exists() && d.path().join("my notes.md").exists());
+        std::fs::write(&p, back).unwrap();
         sqlx::query("UPDATE chats SET lock_kind = NULL WHERE id = 'c1'").execute(&db).await.unwrap();
         assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
     }
