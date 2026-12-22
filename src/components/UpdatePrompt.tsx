@@ -105,7 +105,7 @@ export function UpdatePrompt() {
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-4">
         {(() => {
           const t = u.stage === "ready"
-            ? { icon: <CheckCircle2 size={20} />, tile: "bg-emerald-500/15 text-emerald-500", head: `MultiZone ${u.version} is installed`, sub: "Restart to finish. What you have typed is kept. Files attached to an unsent message are not, and running turns stop." }
+            ? { icon: <CheckCircle2 size={20} />, tile: "bg-emerald-500/15 text-emerald-500", head: `MultiZone ${u.version} is installed`, sub: "Restart to finish. Words in a chat's box or in a file are kept. A message you are editing, words in a locked chat, and files attached to an unsent message are not, and running turns stop." }
             : u.stage === "error"
               ? { icon: <AlertTriangle size={20} />, tile: "bg-amber-500/15 text-amber-500", head: "The update didn't finish", sub: null }
               : { icon: <Download size={20} />, tile: "bg-[var(--color-accent)]/15 text-[var(--color-accent)]", head: downloading ? `Downloading MultiZone ${u.version}` : `MultiZone ${u.version} is available`, sub: currentVersion ? `You have ${currentVersion}` : null };
