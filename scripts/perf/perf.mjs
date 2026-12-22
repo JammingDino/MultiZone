@@ -143,10 +143,10 @@ function seedBusy() {
   const v = q(JSON.stringify(items).replaceAll("PICTURE", pic));
   sql(["PRAGMA trusted_schema=ON;", "BEGIN;", ...[1, 2, 3].map((i) => `INSERT OR REPLACE INTO boards(id,title,items,paper,pages,created_at,updated_at) VALUES('pb-busy-${i}','Busy board ${i}',${v},'dots','[]',${T0 + 100 + i},${T0 + 100 + i});`), "COMMIT;"].join("\n"));
 }
-/** Photo-like noise at 1600x1200, so a picture costs what one does to decode and draw. */
+/** A photo-like picture as the app sends one (1280 px on its long side, about 360 KB), so it costs what one does to read, decode and draw. */
 const photo = (seed) => {
-  const w = 1600, h = 1200, raw = Buffer.alloc((w * 3 + 1) * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * (w * 3 + 1) + 1 + x * 3, n = ((x * 7 + y * 13 + seed * 31) ^ (x * y)) & 15; raw[i] = (x >> 3) + n; raw[i + 1] = (y >> 3) + n + seed * 9; raw[i + 2] = ((x + y) >> 4) + n; }
+  const w = 1280, h = 960, raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * (w * 3 + 1) + 1 + x * 3, n = x % 8 || y % 8 ? 0 : ((x * 7 + y * 13 + seed * 31) ^ (x * y)) & 15; raw[i] = (x >> 3) + n; raw[i + 1] = (y >> 3) + n + seed * 9; raw[i + 2] = ((x + y) >> 4) + n; }
   const chunk = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), len = Buffer.alloc(4), crc = Buffer.alloc(4); len.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(b)); return Buffer.concat([len, b, crc]); };
   const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head.set([8, 2, 0, 0, 0], 8);
   return "data:image/png;base64," + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]).toString("base64");
