@@ -1531,6 +1531,20 @@ fn fallback_of(chat_id: &str, zone: &Zone, used: bool) -> Option<String> {
     zone.fallback_zone_id.clone().filter(|_| !used && !crate::remote::share::on_own_key(chat_id))
 }
 
+/// Whether the app asks the zone's lead by itself when a turn repeats itself. Never on a guest's: the lead is shown the
+/// host's uncommitted changes, and its answer goes into the turn.
+fn asks_lead_itself(chat_id: &str, zone: &Zone) -> bool {
+    crate::tools::lead::setting(&zone.tool_config).is_some() && !crate::remote::share::is_guest_turn(chat_id)
+}
+
+/// The approved plan a running turn follows. The host's plans stay the host's on a guest's turn, whatever is done to them meanwhile.
+async fn turns_plan(db: &SqlitePool, chat_id: &str, zone_id: &str) -> Option<crate::plans::Plan> {
+    if crate::remote::share::is_guest_turn(chat_id) {
+        return None;
+    }
+    crate::plans::active_plan(db, chat_id, Some(zone_id)).await
+}
+
 /// Whether a send into a running turn waits as a follow-up (the host's own messages do; a guest's does not).
 fn queues_when_busy(ov: &TurnOverride) -> bool {
     ov.guest.is_none()
@@ -2800,6 +2814,12 @@ async fn subchat_parent(db: &SqlitePool, chat_id: &str) -> Option<String> {
 /// say it, and it has to be in the transcript and in the next turn's history.
 /// Only the copy in this request body carries the "sent while you were working"
 /// framing; the stored message is exactly what they typed.
+/// What a running turn is told of a message sent into it: not, on a guest's, what it carries out of sight (their page doesn't show that).
+fn steer_words(p: &crate::commands::pending::Pending, chat_id: &str) -> String {
+    let hidden = p.hidden.iter().filter(|_| !crate::remote::share::is_guest_turn(chat_id));
+    std::iter::once(&p.text).chain(hidden).cloned().collect::<Vec<_>>().join("\n\n")
+}
+
 async fn deliver_steers(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -2854,7 +2874,7 @@ async fn deliver_steers(
                 "The user sent this just now, while you were working. It is more recent than \
                  anything above and it is not a new task — take it into account before you decide \
                  your next step:\n\n{}",
-                std::iter::once(&p.text).chain(&p.hidden).cloned().collect::<Vec<_>>().join("\n\n")
+                steer_words(&p, chat_id)
             ),
         );
     }
@@ -3173,6 +3193,7 @@ async fn run_participant_turn_inner(
     let latest = api_messages.last().filter(|m| m.role == "user").and_then(|_| last_user_text(&api_messages));
     let asked_for_plan = user_asked_for_plan(agent_driven, latest.as_deref())
         && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
+    let for_guest = crate::remote::share::is_guest_turn(chat_id);
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
     // snippet: it changes with every message, and in the system prompt that
@@ -3182,6 +3203,7 @@ async fn run_participant_turn_inner(
     // pinned block.
     if api_messages.last().is_some_and(|m| m.role == "user")
         && !sections_off(&ctx.db, &zone.tool_config).await.contains("memory")
+        && !for_guest
         && !crate::remote::share::is_shared(&ctx.db, chat_id).await
     {
         let query = last_user_text(&api_messages).unwrap_or_default();
@@ -3195,7 +3217,6 @@ async fn run_participant_turn_inner(
     }
 
     // The host's plans stay the host's on a guest's turn.
-    let for_guest = crate::remote::share::is_guest_turn(chat_id);
     if !planning && !for_guest {
         if let Some(note) = task_list_note(&ctx.db, chat_id, &zone.id).await {
             push_system_note(&mut api_messages, note);
@@ -4990,7 +5011,7 @@ async fn run_participant_turn_inner(
             // than in the base prompt, because a repository's every
             // directory-specific rule up front is context spent on folders the
             // turn never visits.
-            if approved && !failed && project_instructions {
+            if approved && !failed && project_instructions && !for_guest {
                 if let Some(note) = crate::instructions::triggered(
                     &tc.function.name,
                     &call_arguments,
@@ -5056,7 +5077,7 @@ async fn run_participant_turn_inner(
             .await;
             push_system_note(&mut api_messages, note.clone());
             // A worker with a lead asks it here itself rather than hoping the model does.
-            if crate::tools::lead::setting(&zone.tool_config).is_some() {
+            if asks_lead_itself(chat_id, &zone) {
                 let args = serde_json::json!({ "point": "stuck", "question": "The loop guard says I am repeating myself. What should I do instead?" }).to_string();
                 let result = lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &args, Some(&note), &mut lead_consults).await;
                 let call = crate::llm::types::ToolCall {
@@ -5119,7 +5140,7 @@ async fn run_participant_turn_inner(
         // tools for one more step is what turns the loop into a wrap-up — the
         // same mechanism the step budget uses to guarantee prose at the end.
         // Keyed by zone like the plan itself (see `link_message` above).
-        if let Some(plan) = crate::plans::active_plan(&ctx.db, chat_id, Some(zone.id.as_str())).await {
+        if let Some(plan) = turns_plan(&ctx.db, chat_id, &zone.id).await {
             // Striking or adding a step mid-run (0.12.1). The system prompt is
             // built once a turn (rebuilding it each step would throw away the
             // prefix cache), so the edited list goes in as a note instead.
@@ -6459,6 +6480,24 @@ mod guest_busy_tests {
         assert_eq!(own_key_refused("c-own", "chat/completions 503 Service Unavailable: busy"), None);
     }
 
+
+    #[tokio::test]
+    async fn nothing_of_the_hosts_joins_a_guests_running_turn_by_itself() {
+        use crate::remote::share::{GuestRef, GuestTurn};
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-mid', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
+        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false };
+        assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
+        assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.\n\nSKILL");
+        let _turn = GuestTurn::enter("c-mid", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));
+        assert!(!asks_lead_itself("c-mid", &zone), "the lead would be shown the host's changes");
+        assert!(turns_plan(&db, "c-mid", "z").await.is_none());
+        assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.");
+    }
 
     #[test]
     fn a_guest_message_into_a_running_turn_is_refused_not_queued_as_the_hosts() {
