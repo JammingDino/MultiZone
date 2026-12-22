@@ -16,7 +16,6 @@ import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { setUi, usePersistentSet } from "@/lib/uiState";
-import { resolveBaseModel } from "@/lib/baseZone";
 import type { Chat, Project } from "@/lib/types";
 import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
@@ -33,8 +32,6 @@ const NO_CHATS: Chat[] = [];
 export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   const {
     chats,
-    zones,
-    providers,
     projects,
     defaultZoneId,
     refreshChats,
@@ -48,8 +45,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   } = useApp(
     useShallow((s) => ({
       chats: s.chats,
-      zones: s.zones,
-      providers: s.providers,
       projects: s.projects,
       defaultZoneId: s.defaultZoneId,
       refreshChats: s.refreshChats,
@@ -67,10 +62,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   const tagBtnRef = useRef<HTMLButtonElement>(null);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [editingBoard, setEditingBoard] = useState<string | null>(null);
-  const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
-  const quickAvailable = !!resolveBaseModel(providers, zones, baseZoneId);
-  // A new chat is possible if there's a zone to bind, or a usable Quick chat.
-  const canNewChat = zones.length > 0 || quickAvailable;
 
   // Which project folders are collapsed persists across sessions (ui.* key) so
   // the layout is restored. Sidebar open/closed now lives in the store (so a
@@ -175,12 +166,11 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         <div className="flex flex-col gap-2 p-2">
           <RailButton
             icon={<Plus size={16} />}
-            label={canNewChat ? "New chat" : "Set a default model or create a zone first"}
+            label="New chat"
             open={false}
-            disabled={!canNewChat}
-            onClick={() => onNewChat()}
+              onClick={() => onNewChat()}
           />
-          <RailButton icon={<SplitSquareHorizontal size={16} />} label="Side by side: ask two models the same thing" open={false} disabled={!canNewChat} onClick={startSideBySide} />
+          <RailButton icon={<SplitSquareHorizontal size={16} />} label="Side by side: ask two models the same thing" open={false} onClick={startSideBySide} />
           <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
           <RailButton icon={<Search size={16} />} label="Search messages" open={false} onClick={focusChatSearch} />
         </div>
@@ -273,9 +263,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
       <div className="@container grid shrink-0 grid-cols-[1fr_1fr_auto_auto] gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
-          disabled={!canNewChat}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-          title={!canNewChat ? "Set a default model or create a zone first" : "New chat"}
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title="New chat"
           aria-label="New chat"
         >
           <Plus size={15} className="shrink-0" />
@@ -292,8 +281,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         </button>
         <button
           onClick={() => { startSideBySide(); if (phoneNow()) setSidebarOpen(false); }}
-          disabled={!canNewChat}
-          className="flex h-8 coarse:h-10 coarse:min-w-10 items-center justify-center rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-8 coarse:h-10 coarse:min-w-10 items-center justify-center rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="Side by side: ask two models the same thing"
           aria-label="Side by side"
         >
@@ -580,16 +568,15 @@ function SectionLabel({ label, action, open, onToggle }: { label: string; action
  * same icon in the same place, with the label as its tooltip.
  */
 function RailButton({
-  icon, label, open, onClick, disabled,
+  icon, label, open, onClick,
 }: {
-  icon: React.ReactNode; label: string; open: boolean; onClick: () => void; disabled?: boolean;
+  icon: React.ReactNode; label: string; open: boolean; onClick: () => void;
 }) {
   return (
     <button
       onClick={onClick}
-      disabled={disabled}
       title={label}
-      className={`flex h-8 coarse:h-10 shrink-0 items-center gap-2 rounded-md text-sm disabled:cursor-not-allowed disabled:opacity-50 ${CHROME_QUIET} ${
+      className={`flex h-8 coarse:h-10 shrink-0 items-center gap-2 rounded-md text-sm ${CHROME_QUIET} ${
         open ? "w-full px-2" : "w-8 justify-center"
       }`}
     >

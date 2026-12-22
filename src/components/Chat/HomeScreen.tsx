@@ -197,6 +197,7 @@ export function HomeScreen() {
   const setChatSmart = useApp((s) => s.setChatSmart);
   const addChatTag = useApp((s) => s.addChatTag);
   const openSettings = useApp((s) => s.openSettings);
+  const setAppSettings = useApp((s) => s.setAppSettings);
   const stageImport = useApp((s) => s.stageImport);
   const globalPerspectiveMode = useApp((s) => s.appSettings.perspectiveMode);
   const openZoneEditor = useApp((s) => s.openZoneEditor);
@@ -453,6 +454,8 @@ export function HomeScreen() {
     (mode.type === "quick" || mode.type === "smart") && !quickAvailable;
   const multizoneSelectedButUnavailable = mode.type === "multizone" && !multizoneAvailable;
   const smartWithNoZones = mode.type === "smart" && zones.length === 0 && quickAvailable;
+  // No model at all: Send opens setup, with the words kept, rather than doing nothing.
+  const sendConnects = noModel && !sideOn && text.trim().length > 0;
   const canSend =
     // Nothing typed is still something to send while the mic is live — the
     // words are in the air, not in the box yet.
@@ -483,7 +486,9 @@ export function HomeScreen() {
 
   // One of the phrases for this hour, chosen per mount — so it changes when you
   // come back to the landing view, not while you sit reading it.
-  const greeting = useMemo(() => pickGreeting(new Date()), []);
+  const hourly = useMemo(() => pickGreeting(new Date()), []);
+  // "Back at it" is nothing to say to someone who has never been here.
+  const greeting = feed.ready && !feed.all.needs.length && !feed.all.rest.length ? "Welcome to MultiZone" : hourly;
 
   // Drag-and-drop onto the new-chat composer, mirroring ChatPanel's in-chat
   // handling. ChatPanel's own handlers bail when no chat is open, so these are
@@ -549,6 +554,7 @@ export function HomeScreen() {
   }
 
   async function start() {
+    if (sendConnects) return void setAppSettings({ onboardingSkipped: false });
     if (!canSend) return;
     // Send pressed mid-dictation means "send what I am saying": stop the mic
     // and wait for the transcript, rather than sending the partial and letting
@@ -1306,9 +1312,9 @@ export function HomeScreen() {
                 the accent fill is what marks this as the one action here. */}
             <button
               onClick={start}
-              disabled={!canSend}
+              disabled={!canSend && !sendConnects}
               className={`flex shrink-0 items-center justify-center rounded-full p-2 ${PRIMARY_ACTION}`}
-              title={sideOn && side.models.length < 2 ? "Connect a second model first" : quickSelectedButUnavailable && !sideOn ? "Set a default model first" : "Send"}
+              title={sideOn && side.models.length < 2 ? "Connect a second model first" : quickSelectedButUnavailable && !sideOn ? (noModel ? "Connect a model first" : "Set a default model first") : "Send"}
               aria-label="Send"
             >
               {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
