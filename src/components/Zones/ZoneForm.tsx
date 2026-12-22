@@ -1452,6 +1452,11 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
         {/* The rare settings. The closed line names whatever inside isn't default. */}
         <div className="border-t border-[var(--color-border)] pt-4">
+          {pastRules.length > 0 && (
+            <p data-testid="past-your-rules" className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+              This zone goes past your own rules: {pastRules.join(" ")} You set this, or the pack or file it came from did.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => setMoreOpen((v) => !v)}
@@ -1509,11 +1514,6 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                     {approvalsOpen ? "Done" : "Edit"}
                   </button>
                 </div>
-                {pastRules.length > 0 && (
-                  <p data-testid="past-your-rules" className="mt-1.5 text-2xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
-                    This zone goes past your own rules: {pastRules.join(" ")} You set this, or the pack or file it came from did.
-                  </p>
-                )}
                 {approvalsOpen && (
                   <div className="mt-2">
                     <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>

@@ -42,6 +42,7 @@ import {
   rulePrefixes,
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
+import { ToolChanged } from "./ToolChanged";
 import { askedOf, variablesOf } from "@/components/Message/visuals/families";
 import { ScrollBox } from "@/components/Message/visuals/WholeText";
 import { HomeScreen } from "./HomeScreen";
@@ -990,8 +991,6 @@ function ToolApprovalBanner({
   const mcpServers = useApp((s) => s.mcpServers);
   const mcpServer = !chosenPrefix ? serverOfTool(toolName, mcpServers) : undefined;
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
-  // The server may have changed its tools since this window last read them.
-  useEffect(() => { if (toolName.startsWith("mcp__")) refreshMcpServers().catch(() => {}); }, [toolName, refreshMcpServers]);
   const mcpToolName = toolName.replace(/^mcp__[0-9a-f]{8}__/i, "");
   const toolChanged = mcpServer?.changedTools && mcpToolName in mcpServer.changedTools;
   function addServerRule(rule: "allow" | "deny") {
@@ -1050,6 +1049,7 @@ function ToolApprovalBanner({
               {asked.said}
             </p>
           )}
+          <ToolChanged tool={toolName} />
           {asked.extra && <p className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {asked.extra}</p>}
           <div className="mb-3">
           <ScrollBox className="narrow:max-h-[30vh]">
@@ -1155,11 +1155,6 @@ function ToolApprovalBanner({
           {setVars.length > 0 && (
             <p data-testid="asks-anyway" className="mt-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
               A command that sets <code>{setVars.join(", ")}</code> asks every time, whatever you allow: {setVars.length > 1 ? "they" : "it"} can change what the command runs.
-            </p>
-          )}
-          {mcpServer && toolChanged && (
-            <p data-testid="mcp-tool-changed" className="mt-3 max-h-40 overflow-y-auto rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs [overflow-wrap:anywhere]">
-              {mcpServer.name} changed what this tool says it does, so it asks again. It now says: {mcpServer.tools.find((t) => t.name === mcpToolName)?.description || "nothing"}
             </p>
           )}
           {mcpServer && (

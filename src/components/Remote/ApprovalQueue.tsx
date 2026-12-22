@@ -22,6 +22,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
+import { ToolChanged } from "@/components/Chat/ToolChanged";
 import { askedOf, OUTWARD } from "@/components/Message/visuals/families";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
@@ -220,6 +221,7 @@ function Asked({ item }: { item: PendingApproval }) {
   return (
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}
+      <ToolChanged tool={item.tool} />
       <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>
       {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
     </>
