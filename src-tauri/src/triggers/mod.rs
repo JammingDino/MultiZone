@@ -206,6 +206,8 @@ pub struct TriggerInput {
     /// Save it though something is missing (a step's prompt; from a pack, a folder or a password): it is off until that is there.
     #[serde(default)]
     pub unfinished: bool,
+    /// The `updatedAt` this change was made on: refused (409, "stale: …") when the automation was changed since. Left out: written whatever is there.
+    pub updated_at: Option<i64>,
 }
 
 /// The most a trigger may catch up on at once.
@@ -396,8 +398,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     if let Some(p) = &password {
         crate::secret_store::set(db, &password_key(&id), p).await?;
     }
-    let ts = now_ts();
-    sqlx::query(
+    let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
+    let done = sqlx::query(
         "INSERT INTO triggers (id, name, kind, zone_id, project_id, prompt, config, steps, enabled, secret, max_per_hour, state, created_at, updated_at,
                                retries, backoff_seconds, daily_cap_micros, carry_on, catch_up, run_name)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
@@ -405,7 +407,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
             prompt = excluded.prompt, config = excluded.config, steps = excluded.steps, enabled = excluded.enabled,
             secret = excluded.secret, max_per_hour = excluded.max_per_hour, state = excluded.state,
             retries = excluded.retries, backoff_seconds = excluded.backoff_seconds, daily_cap_micros = excluded.daily_cap_micros,
-            carry_on = excluded.carry_on, catch_up = excluded.catch_up, run_name = excluded.run_name, last_error = NULL, updated_at = excluded.updated_at",
+            carry_on = excluded.carry_on, catch_up = excluded.catch_up, run_name = excluded.run_name, last_error = NULL, updated_at = excluded.updated_at
+            WHERE ?20 IS NULL OR triggers.updated_at = ?20",
     )
     .bind(&id)
     .bind(&name)
@@ -426,8 +429,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(input.carry_on.unwrap_or(old.as_ref().is_some_and(|o| o.carry_on)))
     .bind(input.catch_up.unwrap_or(old.as_ref().map_or(0, |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
     .bind(input.run_name.clone().or_else(|| old.as_ref().and_then(|o| o.run_name.clone())).map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()))
+    .bind(input.updated_at)
     .execute(db)
     .await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::Conflict("stale: this automation was changed meanwhile, so nothing was saved. Read it again first.".into()));
+    }
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
 }
 
@@ -543,7 +550,7 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
         let weekdays: Vec<u32> = serde_json::from_value(c["weekdays"].clone()).unwrap_or_default();
         state["nextRunAt"] = json!(crate::schedule::next_after(c["repeat"].as_str().unwrap_or(""), c["intervalMinutes"].as_i64(), c["timeOfDay"].as_str(), &weekdays, Local::now()));
     }
-    sqlx::query("UPDATE triggers SET enabled = ?1, state = ?2, updated_at = ?3 WHERE id = ?4")
+    sqlx::query("UPDATE triggers SET enabled = ?1, state = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?4")
         .bind(enabled)
         .bind(state.to_string())
         .bind(now_ts())
@@ -1031,7 +1038,7 @@ async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&s
     let cap = t.daily_cap_micros.unwrap_or(0) as f64 / 1e6;
     let spent = spent_today(&db, &t.id).await as f64 / 1e6;
     let message = format!("It has spent ${spent:.2} today, its cap is ${cap:.2}. Resume it to carry on (raise the cap first, or wait for tomorrow).");
-    let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = ?2 WHERE id = ?3")
+    let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
         .bind(format!("Paused: reached its daily spend cap of ${cap:.2}."))
         .bind(now_ts())
         .bind(&t.id)

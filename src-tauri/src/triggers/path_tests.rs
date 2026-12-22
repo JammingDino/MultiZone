@@ -379,6 +379,19 @@ async fn a_step_that_waits_to_try_again_is_stopped_and_deleted() {
     }
 }
 
+#[tokio::test]
+async fn a_change_made_on_an_older_version_is_refused_and_one_that_names_none_is_written() {
+    let db = db().await;
+    let mk = |id: &str, prompt: &str, updated_at| TriggerInput { id: Some(id.into()), kind: "webhook".into(), prompt: prompt.into(), updated_at, ..Default::default() };
+    let first = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+    let theirs = upsert(&db, mk(&first.id, "theirs", Some(first.updated_at))).await.unwrap();
+    let e = upsert(&db, mk(&first.id, "mine", Some(first.updated_at))).await.unwrap_err();
+    assert!(e.to_string().starts_with("stale:") && matches!(e, AppError::Conflict(_)));
+    assert_eq!(get(&db, &first.id).await.unwrap().unwrap().prompt, "theirs");
+    assert_eq!(upsert(&db, mk(&first.id, "mine", Some(theirs.updated_at))).await.unwrap().prompt, "mine");
+    assert_eq!(upsert(&db, mk(&first.id, "any", None)).await.unwrap().prompt, "any");
+}
+
 /// The database of an app that already had 440 when 430 and 460 came.
 #[tokio::test]
 async fn a_database_that_is_ahead_gets_what_it_lacks() {

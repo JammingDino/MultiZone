@@ -193,6 +193,8 @@ export interface TriggerInput {
   catchUp?: number;
   password?: string;
   newToken?: boolean;
+  /** The one it was read with: refused ("stale: …") when it was changed since. */
+  updatedAt?: number;
 }
 export interface TriggerRun {
   id: string;
