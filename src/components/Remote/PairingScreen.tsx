@@ -145,7 +145,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
       <Steps current={step} />
       {error && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-3 py-2.5 text-sm">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
           <ErrorNote error={error} className="min-w-0" />
         </div>
       )}
@@ -276,7 +276,7 @@ function PairBrowser({ baseUrl, onPaired }: { baseUrl: string; onPaired: () => v
       </div>
       {error && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-3 py-2.5 text-sm">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
           <ErrorNote error={error} className="min-w-0" />
         </div>
       )}
@@ -354,7 +354,7 @@ function ComputerList({
             {confirming === c.id ? (
               <button
                 onClick={() => onForget(c)}
-                className="shrink-0 rounded border border-[var(--color-danger)] px-2.5 py-2 text-xs text-[var(--color-danger)]"
+                className="shrink-0 rounded border border-[var(--color-danger)] px-2.5 py-2 text-xs text-[var(--color-danger-ink)]"
               >
                 Forget
               </button>

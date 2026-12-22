@@ -15,6 +15,7 @@ import { WhatsNew } from "./components/WhatsNew";
 import { AppContextMenu } from "@/components/common/AppContextMenu";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ErrorToasts } from "@/components/common/ErrorToasts";
+import { Announcer } from "@/components/common/Announcer";
 import { ReminderToasts } from "@/components/common/ReminderToasts";
 import { ConnectionBanner } from "@/components/Remote/ConnectionBanner";
 import { ApprovalQueue } from "@/components/Remote/ApprovalQueue";
@@ -349,6 +350,7 @@ export default function App() {
       <AppContextMenu />
       {/* Failures of one-off actions that have no panel to show them in. */}
       <ErrorToasts />
+      <Announcer />
       <ReminderToasts />
       </div>
     </div>

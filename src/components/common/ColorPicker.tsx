@@ -139,10 +139,13 @@ export function ColorPicker({
             className="h-6 w-6 rounded-full transition hover:scale-110"
             style={{
               background: color,
-              outline: value === color ? `2px solid ${color}` : "2px solid transparent",
+              // Unset when not chosen, so the focus ring can draw.
+              outline: value === color ? `2px solid ${color}` : undefined,
               outlineOffset: "2px",
             }}
             title={color}
+            aria-label={`Colour ${color}`}
+            aria-pressed={value === color}
           />
         ))}
         <HexColorField

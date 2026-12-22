@@ -154,7 +154,7 @@ export function ApiTab() {
             of them used to be visible. */}
         {appSettings.apiEnabled && bind && !bind.ok && (
           <div className="mt-2 flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
-            <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+            <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
             <span>
               The server is switched on but is not listening on {bind.address}:{bind.port}
               {bind.error ? <>: <span className="font-mono">{bind.error}</span></> : "."}
@@ -186,6 +186,7 @@ export function ApiTab() {
         <h3 className="mb-1 text-sm font-medium">Port</h3>
         <p className="mb-2 text-xs text-[var(--color-text-muted)]">Base URL: <span className="font-mono">{baseUrl}</span></p>
         <input
+          aria-label="Port"
           value={portInput}
           readOnly={inBrowser}
           onChange={(e) => setPortInput(e.target.value)}
@@ -198,7 +199,7 @@ export function ApiTab() {
           placeholder="8765"
         />
         {portInvalid && (
-          <p className="mt-1 text-2xs text-[var(--color-danger)]">Enter a port between 1 and 65535.</p>
+          <p className="mt-1 text-2xs text-[var(--color-danger-ink)]">Enter a port between 1 and 65535.</p>
         )}
       </section>
 

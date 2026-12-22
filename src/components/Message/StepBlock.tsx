@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { backToComposer } from "@/lib/keyboard";
 import { KeptScope, useKept } from "@/lib/kept";
 import {
   ChevronRight,
@@ -208,7 +209,7 @@ function ToolStepView({
         <Redo2 size={12} /> redone
       </span>
     ) : status === "error" ? (
-      <AlertCircle size={12} className="text-[var(--color-danger)]" />
+      <AlertCircle size={12} className="text-[var(--color-danger-ink)]" />
     ) : status === "warning" ? (
       <AlertTriangle size={12} className="text-amber-400" />
     ) : status === "stopped" ? (
@@ -387,7 +388,7 @@ function ToolTabs({
           <pre
             className={`max-h-[20rem] overflow-auto whitespace-pre-wrap ${
               isError && !isSetupIssue
-                ? "text-[var(--color-danger)]"
+                ? "text-[var(--color-danger-ink)]"
                 : "text-[var(--color-text-muted)]"
             }`}
           >
@@ -655,6 +656,7 @@ export function AskUserCard({
   async function resume(final: (string | string[])[], skip = false) {
     setSubmitting(true);
     setSent(true);
+    backToComposer(chatId);
     try {
       await api.answerQuestion(questionId!, final, skip);
       useApp.setState((st) => ({ questionsByChat: { ...st.questionsByChat, [chatId]: (st.questionsByChat[chatId] ?? []).filter((x) => x.id !== questionId) } }));
@@ -785,6 +787,7 @@ export function AskUserCard({
                   else if (hasCurrent) setIdx((v) => v + 1);
                 }
               }}
+              aria-label="Your answer"
               placeholder={sent ? "Answer sent…" : opts.length ? "Or type your own answer…" : "Type your answer…"}
               disabled={sent || submitting || isStreaming}
               className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-50"

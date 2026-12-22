@@ -109,7 +109,7 @@ export function ImportSettingsDialog() {
         {result ? (
           <ImportOutcome result={result} />
         ) : planError ? (
-          <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3 text-xs text-[var(--color-danger)]">
+          <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3 text-xs text-[var(--color-danger-ink)]">
             {planError}
           </div>
         ) : !plan || !summary ? (
@@ -333,7 +333,7 @@ function ImportOutcome({ result }: { result: ImportResult }) {
         </div>
       )}
       {result.failures.length > 0 && (
-        <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger)]">
+        <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger-ink)]">
           <div className="font-medium">{result.failures.length} item(s) not fully imported</div>
           <ul className="mt-1 list-inside list-disc">
             {result.failures.slice(0, 5).map((f, i) => <li key={i} className="break-words">{f}</li>)}

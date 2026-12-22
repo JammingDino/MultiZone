@@ -176,7 +176,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
             <button
               onClick={discardAll}
               disabled={busy !== null}
-              className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
+              className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
             >
               Discard all
             </button>
@@ -229,7 +229,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
                     <button
                       onClick={() => discardOne(edit)}
                       disabled={busy !== null}
-                      className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                      className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
                     >
                       <X size={11} />
                       Discard

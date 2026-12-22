@@ -5,6 +5,8 @@
    questions: a touchscreen laptop wants bigger targets at any width, and a
    half-width desktop window does not want them at all. */
 @custom-variant coarse (@media (pointer: coarse));
+/* `dark:` follows the app's theme, not the computer's: amber text picked for a light window was read on a dark one. */
+@custom-variant dark (&:where(.dark, .dark *));
 /* `narrow:` — the layout question, for the handful of places where a phone
    needs a different arrangement rather than a bigger one. A touchscreen too
    short for panes (a phone on its side) counts too: the same line as
@@ -109,6 +111,7 @@
   --color-accent-fill-hover: #3569a6;
   --color-accent-ink: #4f9cf9;
   --color-danger: #ef4444;
+  --color-danger-ink: #f26464;
   /* Categorical series for the workspace's bars (0.17.9): fixed order, one
      per entity, stepped for the dark surface. Light steps below. */
   --viz-1: #3987e5;
@@ -132,6 +135,7 @@ html.light {
   --color-accent-fill-hover: #2565bb;
   --color-accent-ink: #2971d1;
   --color-danger: #d63031;
+  --color-danger-ink: #b42122;
   --viz-1: #2a78d6;
   --viz-2: #eb6834;
   --viz-3: #1baf7a;
@@ -393,6 +397,25 @@ summary:focus-visible {
 }
 [data-row-box] > [data-row]:focus-visible {
   outline: none;
+}
+
+/* Fields, sliders' colour wells and pane dividers draw no ring of their own. They get one for someone
+   using Tab (main.tsx sets data-kbring), never on a click. */
+html [data-kbring][data-kbring]:focus,
+input[type="color"]:focus-visible,
+/* :has only on a class: with a broad subject every focus move restyles much of the page. */
+.mz-focus-wrap:has(> input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+/* A button that only shows under the pointer shows when the keyboard reaches it. */
+[class*="opacity-0"]:focus-visible,
+.mz-reveal:has(:focus-visible) {
+  opacity: 1;
+}
+/* Placeholder text was the text colour at half strength: under 4.5:1. */
+@layer base {
+  input::placeholder, textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
 }
 
 /* Disabled state: dim and remove the pointer affordance. */
@@ -3043,7 +3066,7 @@ html.light [data-board-tab] {
 .mz-pb { position: absolute; z-index: 20; left: 10px; right: 84px; bottom: calc(var(--cell, 28px) * 2 + 40px); height: 48px; display: flex; align-items: center; gap: 2px; padding: 0 4px; border-radius: 99px; background: var(--color-panel); box-shadow: var(--ink-lift); }
 .mz-pb button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; height: 44px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--color-text); }
 .mz-pb button:active { background: var(--color-panel-hover); }
-.mz-pb .mz-pb-all { padding: 0 12px 0 10px; color: var(--color-accent); }
+.mz-pb .mz-pb-all { padding: 0 12px 0 10px; color: var(--color-accent-ink); }
 .mz-pb-name { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
 .mz-pb-name b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .mz-pb-name i { font-style: normal; font-size: 12px; color: var(--color-text-muted); }

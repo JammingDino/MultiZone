@@ -455,7 +455,7 @@ function ProjectForm({
                 {drawing ? "Drawing…" : "Draw an icon with AI"}
               </button>
             )}
-            {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-2xs text-[var(--color-danger)]" /> : null}
+            {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-2xs text-[var(--color-danger-ink)]" /> : null}
           </IconPicker>
           <input key={project ? "is" : "new"} value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
           {project && (
@@ -570,6 +570,7 @@ function ProjectForm({
                   }}
                   className="input"
                   data-testid="project-review"
+            aria-label="Review of replies"
                 >
                   <option value="inherit">As in Settings ({appReview?.enabled ? "on" : "off"})</option>
                   <option value="on">On for this project</option>
@@ -616,7 +617,7 @@ function ProjectForm({
 
       {(!project || !!saveError) && (
         <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
-          {!!saveError && <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />}
+          {!!saveError && <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger-ink)]" />}
           {!project && (
             <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded-md px-4 py-2 text-sm disabled:opacity-50 coarse:min-h-11 ${PRIMARY_ACTION}`}>
               Create project
@@ -820,7 +821,7 @@ function KnowledgeSection({ project }: { project: Project }) {
         {status && status.documentCount > 0 && (
           <button
             onClick={clearAll}
-            className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
+            className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
           >
             <Trash2 size={11} /> Clear
           </button>
@@ -853,14 +854,14 @@ function KnowledgeSection({ project }: { project: Project }) {
           Indexed {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}
           {summary.failed > 0 ? `, failed ${summary.failed}` : ""} · {summary.totalChunks} new chunks.
           {summary.errors.length > 0 && (
-            <ul className="mt-1 list-disc pl-4 text-[var(--color-danger)]">
+            <ul className="mt-1 list-disc pl-4 text-[var(--color-danger-ink)]">
               {summary.errors.slice(0, 5).map((e, i) => <li key={i}>{e}</li>)}
             </ul>
           )}
         </div>
       )}
 
-      <ErrorNote error={error} className="mb-2 text-2xs text-[var(--color-danger)]" />
+      <ErrorNote error={error} className="mb-2 text-2xs text-[var(--color-danger-ink)]" />
 
       {/* Document viewer */}
       {docs.length > 0 && (
@@ -881,13 +882,13 @@ function KnowledgeSection({ project }: { project: Project }) {
                   <FileText size={12} className="shrink-0 text-[var(--color-text-muted)]" />
                   <span className="min-w-0 flex-1 truncate font-mono text-2xs" title={d.path}>{d.path}</span>
                   {d.status === "error" ? (
-                    <span className="shrink-0 text-2xs text-[var(--color-danger)]" title={d.error ?? ""}>error</span>
+                    <span className="shrink-0 text-2xs text-[var(--color-danger-ink)]" title={d.error ?? ""}>error</span>
                   ) : (
                     <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">{d.chunkCount} ch.</span>
                   )}
                   <button
                     onClick={() => void removeDoc(d.id, d.path)}
-                    className="shrink-0 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-danger)] group-hover:opacity-100"
+                    className="shrink-0 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-danger-ink)] group-hover:opacity-100"
                     title="Remove from index"
                   >
                     <X size={11} />
@@ -1068,7 +1069,7 @@ function TagForm({
         <label className="mb-3 block">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">
             Context snippet
-            <span className="ml-2 font-normal opacity-60">(injected when enabled on a chat)</span>
+            <span className="ml-2 font-normal text-[var(--color-text-muted)]">(injected when enabled on a chat)</span>
           </div>
           <textarea value={contextSnippet} onChange={(e) => setContextSnippet(e.target.value)} rows={6}
             className="input font-mono text-xs"
@@ -1079,14 +1080,14 @@ function TagForm({
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
         {tag && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />
+          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger-ink)]" />
         ) : (
           <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
             {saving ? "Saving…" : "Changes save as you make them"}
           </span>
         ))}
         {tag && (
-          <button onClick={onDelete} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
+          <button onClick={onDelete} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white">
             <Trash2 size={12} /> Delete
           </button>
         )}
