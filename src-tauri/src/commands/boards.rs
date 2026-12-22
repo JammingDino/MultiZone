@@ -1114,6 +1114,8 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
     if last.is_some() {
         let same: (bool,) = sqlx::query_as("SELECT items = ?2 FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).bind(items).fetch_one(db).await?;
         if same.0 {
+            // Named, it is one that isn't thinned out later.
+            sqlx::query("UPDATE board_versions SET label = ?2 WHERE ?2 != '' AND label = '' AND id = (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1)").bind(id).bind(label).execute(db).await?;
             return Ok(false);
         }
     }

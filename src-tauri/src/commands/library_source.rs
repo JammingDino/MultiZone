@@ -148,6 +148,9 @@ const KINDS: [(&str, &str); 7] = [
 /// The fields of an item that count as its content, in one comparable shape:
 /// tool lists sorted, MCP env and header values dropped (they are the user's own).
 fn norm(kind: &str, v: &Value) -> Map<String, Value> {
+    if kind == "automation" {
+        return crate::triggers::content(v);
+    }
     let names = |k: &str| {
         let mut n: Vec<String> = match v.get(k) {
             Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().map(|j| match j {
@@ -167,8 +170,7 @@ fn norm(kind: &str, v: &Value) -> Map<String, Value> {
         "mcpServer" => &["transport", "command", "url"],
         "savedRun" => &["description", "template", "params"],
         "skillFolder" => &["description", "files"],
-        "automation" => &["kind", "prompt", "config", "steps", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp"],
-        "board" => &["items", "pages", "paper"],
+        "board" => &["paper", "paperColor", "unit"],
         _ => &[],
     };
     let mut m: Map<String, Value> = fields.iter().map(|k| (k.to_string(), v.get(*k).cloned().unwrap_or(Value::Null))).collect();
@@ -178,6 +180,11 @@ fn norm(kind: &str, v: &Value) -> Map<String, Value> {
     match kind {
         "zone" => { m.insert("toolsEnabled".into(), names("toolsEnabled")); }
         "mcpServer" => { m.insert("env".into(), names("env")); m.insert("headers".into(), names("headers")); }
+        // How a finger or a pen works on it (touch, pressure) is the user's.
+        "board" => {
+            for k in ["items", "pages"] { m.insert(k.into(), json!(v[k].as_array().cloned().unwrap_or_default())); }
+            m.insert("scale".into(), json!(v["scale"].as_f64().unwrap_or(1.0)));
+        }
         _ => {}
     }
     m
@@ -204,8 +211,139 @@ fn list_diff(label: &str, old: &Value, new: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Plain sentences on what differs between two versions of one item.
-fn describe(kind: &str, old: &Value, new: &Value) -> Vec<String> {
+/// A changed text as it was and as it is, without the long stretches at its start and end that stayed the same: a change far
+/// into a prompt must show. What is left out is counted.
+fn changed_part(old: &str, new: &str) -> (String, String) {
+    let (o, n): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let start = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
+    let most = o.len().min(n.len()) - start;
+    let end = o.iter().rev().zip(n.iter().rev()).take(most).take_while(|(a, b)| a == b).count();
+    let (from, to) = (if start > 40 { start - 30 } else { 0 }, if end > 40 { end - 30 } else { 0 });
+    let cut = |t: &[char]| {
+        let part = &t[from..t.len() - to];
+        let mut s = short(&part.iter().take(600).collect::<String>(), 600);
+        if part.len() > 600 { s.push_str(&format!("… and {} more characters", part.len() - 600)); }
+        format!("“{}{s}{}”", if from > 0 { "…" } else { "" }, if to > 0 { "…" } else { "" })
+    };
+    (cut(&o), cut(&n))
+}
+
+/// `timeOfDay` as words, and a setting's value in them.
+fn words(key: &str) -> String {
+    match key {
+        "carryOn" => "Goes on after a restart".into(),
+        "catchUp" => "Missed events it catches up on".into(),
+        "if" => "Only if".into(),
+        "ask" => "Asks you first".into(),
+        "message" => "What it asks you".into(),
+        "after" => "Comes after step".into(),
+        "runName" => "Name of its first step".into(),
+        "paperColor" => "Paper colour".into(),
+        _ => key.chars().enumerate().flat_map(|(i, c)| match c {
+            c if i == 0 => c.to_uppercase().collect::<Vec<_>>(),
+            c if c.is_uppercase() => std::iter::once(' ').chain(c.to_lowercase()).collect(),
+            c => vec![c],
+        }).collect(),
+    }
+}
+fn said(v: &Value) -> String {
+    let list = |l: Vec<String>, by: &str| if l.is_empty() { "none".to_string() } else { short(&l.join(by), 300) };
+    match v {
+        Value::Null => "none".into(),
+        Value::Bool(b) => if *b { "yes" } else { "no" }.into(),
+        Value::String(s) if s.is_empty() => "none".into(),
+        Value::String(s) => short(s, 300),
+        Value::Array(a) => list(a.iter().map(said).collect(), ", "),
+        Value::Object(o) => list(o.values().map(said).collect(), " "),
+        n => n.to_string(),
+    }
+}
+
+/// Every key two objects differ in, as a sentence each.
+fn key_diffs(before: &str, o: &Value, n: &Value, skip: &[&str], out: &mut Vec<String>) {
+    let keys: std::collections::BTreeSet<&String> = [o, n].into_iter().filter_map(Value::as_object).flat_map(Map::keys).collect();
+    for k in keys.into_iter().filter(|k| !skip.contains(&k.as_str()) && o[k.as_str()] != n[k.as_str()]) {
+        let (a, b) = (&o[k.as_str()], &n[k.as_str()]);
+        out.push(match (a, b) {
+            (Value::String(a), Value::String(b)) if !a.is_empty() && !b.is_empty() => { let (a, b) = changed_part(a, b); format!("{before}{} changed: {a} → {b}", words(k)) }
+            _ => format!("{before}{} changed: {} → {}", words(k), said(a), said(b)),
+        });
+    }
+}
+
+/// What a new version (`pack` says what its zones are called) changes in an automation, said in full: this is what the user agrees to.
+fn describe_automation(old: &Value, new: &Value, pack: &Value) -> Vec<String> {
+    let (o, n) = (Value::Object(norm("automation", old)), Value::Object(norm("automation", new)));
+    let mut out = Vec::new();
+    key_diffs("", &o, &n, &["kind", "config", "steps"], &mut out);
+    key_diffs("What sets it off: ", &o["config"], &n["config"], &[], &mut out);
+    let empty = vec![];
+    let list = |v: &'_ Value| v["steps"].as_array().cloned().unwrap_or_default();
+    let (os, ns) = (list(&o), list(&n));
+    let raw = new["steps"].as_array().unwrap_or(&empty);
+    let zones = items_of(pack, "zones");
+    let named = |s: &Value| Some(str_of(s, "name")).filter(|t| !t.trim().is_empty()).map(|t| format!(" “{}”", short(t, 80))).unwrap_or_default();
+    for (i, s) in ns.iter().enumerate() {
+        let at = i + 2;
+        let Some(was) = os.iter().find(|w| w["id"] == s["id"]) else {
+            let zone = raw.iter().filter(|r| r.is_object()).nth(i).and_then(|r| zones.get(str_of(r, "zoneId"))).map(|z| format!(" in the zone “{}”", short(&name_of(z), 80))).unwrap_or_default();
+            let does = match str_of(s, "type") {
+                "approval" => format!("stops and asks you {}", changed_part("", str_of(s, "message")).1),
+                "split" => format!("goes one of two ways: {}", said(&s["if"])),
+                _ => format!("runs{zone} {}", changed_part("", str_of(s, "prompt")).1),
+            };
+            out.push(format!("New step {at}{}: {does}", named(s)));
+            let told = |k: &str| match k {
+                "if" => s["type"] == "split",
+                "after" => s["after"] == json!([{ "step": at - 1 }]),
+                _ => s[k].is_null(),
+            };
+            out.extend(["after", "if", "ask", "retries"].iter().filter(|k| !told(k) && !s[**k].is_null()).map(|k| format!("New step {at}: {}: {}", words(k), said(&s[*k]))));
+            continue;
+        };
+        if !was["ask"].is_null() && s["ask"].is_null() {
+            out.push(format!("Step {at}{} no longer asks you before it runs", named(s)));
+        }
+        let skip: &[&str] = if s["ask"].is_null() { &["id", "ask"] } else { &["id"] };
+        key_diffs(&format!("Step {at}{}: ", named(s)), was, s, skip, &mut out);
+    }
+    for (i, w) in os.iter().enumerate().filter(|(_, w)| !ns.iter().any(|s| s["id"] == w["id"])) {
+        out.push(match str_of(w, "type") {
+            "approval" => format!("It no longer stops to ask you {}", changed_part("", str_of(w, "message")).1),
+            t => format!("Step {}{} is gone: {}", i + 2, named(w), if t == "split" { said(&w["if"]) } else { changed_part("", str_of(w, "prompt")).1 }),
+        });
+    }
+    out
+}
+
+fn describe_board(old: &Value, new: &Value) -> Vec<String> {
+    let (o, n) = (Value::Object(norm("board", old)), Value::Object(norm("board", new)));
+    let list = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let (was, now) = (list(&o, "items"), list(&n, "items"));
+    let mut left: HashMap<String, i64> = HashMap::new();
+    was.iter().for_each(|i| *left.entry(i.to_string()).or_default() += 1);
+    now.iter().for_each(|i| *left.entry(i.to_string()).or_default() -= 1);
+    let (gone, came) = left.values().fold((0, 0), |(g, c), n| (g + (*n).max(0), c + (-*n).max(0)));
+    let mut out = Vec::new();
+    if gone + came > 0 {
+        out.push(format!("{} items instead of {}: {came} new or changed, {gone} taken away or changed", now.len(), was.len()));
+    } else if was != now {
+        out.push("What lies on top of what changed".into());
+    }
+    if o["pages"] != n["pages"] {
+        out.push(format!("Pages changed: {} → {}", list(&o, "pages").len().max(1), list(&n, "pages").len().max(1)));
+    }
+    key_diffs("", &o, &n, &["items", "pages"], &mut out);
+    out
+}
+
+/// Plain sentences on what differs between two versions of one item (`pack`: the new version's pack).
+fn describe(kind: &str, old: &Value, new: &Value, pack: &Value) -> Vec<String> {
+    match kind {
+        "automation" => return describe_automation(old, new, pack),
+        "board" => return describe_board(old, new),
+        _ => {}
+    }
     let (o, n) = (norm(kind, old), norm(kind, new));
     let (mut lines, mut other) = (Vec::new(), Vec::new());
     for (k, nv) in &n {
@@ -213,7 +351,7 @@ fn describe(kind: &str, old: &Value, new: &Value) -> Vec<String> {
         if ov == nv {
             continue;
         }
-        let text = |label: &str| format!("{label} changed: “{}” → “{}”", short(ov.as_str().unwrap_or(""), 80), short(nv.as_str().unwrap_or(""), 80));
+        let text = |label: &str| { let (a, b) = changed_part(ov.as_str().unwrap_or(""), nv.as_str().unwrap_or("")); format!("{label} changed: {a} → {b}") };
         match k.as_str() {
             "toolsEnabled" => list_diff("Tools", ov, nv, &mut lines),
             "env" => list_diff("Environment variables to fill in", ov, nv, &mut lines),
@@ -257,6 +395,31 @@ pub struct ItemDiff {
     pub edited: bool,
     /// Changed in the pack but deleted here: left alone.
     pub deleted_here: bool,
+    /// Installed before boards and automations were updated in place, and not as the pack brought it: whether the user
+    /// changed it can't be told, so it counts as `edited`.
+    pub unsure: bool,
+    /// "Keep both" is a choice for it (a board or an automation).
+    pub can_keep_both: bool,
+    /// The new version starts in another way, which an automation can't change to: it is added beside the one here.
+    pub beside: bool,
+    /// An automation that is switched on here.
+    #[serde(skip)]
+    on: bool,
+    /// [`item_fp`] of the one here when this was worked out.
+    #[serde(skip)]
+    here: String,
+}
+
+impl ItemDiff {
+    fn new(kind: &'static str, id: &str, item: &Value, status: &'static str) -> Self {
+        let no = false;
+        Self { kind, pack_id: id.into(), name: name_of(item), status, lines: vec![], edited: no, deleted_here: no, unsure: no, can_keep_both: no, beside: no, on: no, here: String::new() }
+    }
+}
+
+/// Kinds whose update is told by what is here, not only by what the pack changed, and that can be kept beside the new one.
+fn is_whole(kind: &str) -> bool {
+    matches!(kind, "board" | "automation")
 }
 
 fn items_of<'a>(pack: &'a Value, list: &str) -> BTreeMap<String, &'a Value> {
@@ -272,23 +435,22 @@ pub fn diff_packs(old: &Value, new: &Value) -> Vec<ItemDiff> {
     let mut out = Vec::new();
     for (kind, list) in KINDS {
         let (o, n) = (items_of(old, list), items_of(new, list));
-        let mk = |status, id: &String, item: &Value, lines| ItemDiff { kind, pack_id: id.clone(), name: name_of(item), status, lines, edited: false, deleted_here: false };
         for (id, item) in &n {
             match o.get(id) {
-                None => out.push(mk("added", id, item, vec![])),
+                None => out.push(ItemDiff::new(kind, id, item, "added")),
                 Some(prev) if item_fp(kind, prev) != item_fp(kind, item) => {
-                    let mut lines = describe(kind, prev, item);
+                    let mut lines = describe(kind, prev, item, new);
                     if lines.is_empty() {
                         lines.push("Changed".into());
                     }
-                    out.push(mk("changed", id, item, lines));
+                    out.push(ItemDiff { lines, ..ItemDiff::new(kind, id, item, "changed") });
                 }
                 _ => {}
             }
         }
         for (id, item) in &o {
             if !n.contains_key(id) {
-                out.push(mk("removed", id, item, vec![]));
+                out.push(ItemDiff::new(kind, id, item, "removed"));
             }
         }
     }
@@ -338,27 +500,99 @@ async fn record(db: &SqlitePool, source: &str, pack_id: &str) -> AppResult<Optio
         .await?)
 }
 
-/// Current fingerprints of what is installed here, by `kind:localId`. An item
-/// the user deleted is missing.
-async fn local_fps(db: &SqlitePool, local: &[(String, String)]) -> AppResult<HashMap<String, String>> {
+/// What is installed here as it is now, by `kind:localId`, with nothing stripped. An item the user deleted is missing.
+async fn here_now(db: &SqlitePool, local: &[(String, String)]) -> AppResult<HashMap<String, Value>> {
     let ids = |k: &str| local.iter().filter(|(kind, _)| kind == k).map(|(_, id)| id.clone()).collect::<Vec<_>>();
+    let still = |ids: Vec<String>, table: &'static str| async move {
+        let have: HashSet<String> = sqlx::query_scalar(&format!("SELECT id FROM {table}")).fetch_all(db).await?.into_iter().collect();
+        AppResult::Ok(ids.into_iter().filter(|i| have.contains(i)).collect::<Vec<_>>())
+    };
     let sel = PackSelection {
         zone_ids: ids("zone"),
         skill_ids: ids("skill"),
         skill_folders: ids("skillFolder"),
         mcp_server_ids: ids("mcpServer"),
         saved_run_ids: ids("savedRun"),
+        trigger_ids: still(ids("automation"), "triggers").await?,
+        board_ids: still(ids("board"), "boards").await?,
         ..Default::default()
     };
-    let pack = packs::build(db, &sel, None).await?;
+    let pack = packs::unstripped(db, &sel, None).await?;
     let mut out = HashMap::new();
     for (kind, list) in KINDS {
         for (id, item) in items_of(&pack, list) {
-            // build() carries a folder skill by its on-disk name (what an install tracks it by).
-            out.insert(format!("{kind}:{id}"), item_fp(kind, item));
+            // A folder skill goes by its on-disk name (what an install tracks it by).
+            out.insert(format!("{kind}:{id}"), item.clone());
         }
     }
     Ok(out)
+}
+
+async fn local_fps(db: &SqlitePool, local: &[(String, String)]) -> AppResult<HashMap<String, String>> {
+    let fp = |(k, v): (String, Value)| { let f = item_fp(k.split(':').next().unwrap_or(""), &v); (k, f) };
+    Ok(here_now(db, local).await?.into_iter().map(fp).collect())
+}
+
+/// The pack's zones that are here: their id in the pack → here. An id the pack didn't bring leads nowhere.
+async fn zone_map(db: &SqlitePool, tracked: &[Tracked]) -> AppResult<HashMap<String, String>> {
+    let have: HashSet<String> = sqlx::query_scalar("SELECT id FROM zones").fetch_all(db).await?.into_iter().collect();
+    Ok(tracked.iter().filter(|t| t.kind == "zone" && have.contains(&t.local_id)).map(|t| (t.pack_id.clone(), t.local_id.clone())).collect())
+}
+
+/// What updating `rec` to `new` changes here, written nowhere.
+async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemDiff>> {
+    let base = rec.base();
+    let mut diffs = diff_packs(&base, new);
+    let tracked = rec.tracked();
+    let here = here_now(db, &tracked.iter().map(|t| (t.kind.clone(), t.local_id.clone())).collect::<Vec<_>>()).await?;
+    let find = |kind: &str, id: &str| tracked.iter().find(|t| t.kind == kind && t.pack_id == id).and_then(|t| Some((t, here.get(&format!("{kind}:{}", t.local_id))?)));
+    for (kind, list) in KINDS {
+        let (olds, news) = (items_of(&base, list), items_of(new, list));
+        if is_whole(kind) {
+            // Updates before these were updated in place left them behind: not what the pack changed now, but not what is here either.
+            for (id, item) in &news {
+                let missed = find(kind, id).is_some_and(|(t, now)| t.fp.is_empty() && item_fp(kind, now) != item_fp(kind, item));
+                if missed && !diffs.iter().any(|d| d.kind == kind && &d.pack_id == id) {
+                    diffs.push(ItemDiff::new(kind, id, item, "changed"));
+                }
+            }
+        }
+        for d in diffs.iter_mut().filter(|d| d.kind == kind && d.status == "changed") {
+            let (Some((t, now)), Some(item)) = (find(kind, &d.pack_id), news.get(&d.pack_id)) else { d.deleted_here = true; continue };
+            let (fp, new_fp) = (item_fp(kind, now), item_fp(kind, item));
+            d.edited = fp != t.fp && fp != new_fp;
+            d.here = fp;
+            if !is_whole(kind) {
+                continue;
+            }
+            d.name = name_of(now);
+            d.can_keep_both = true;
+            d.unsure = d.edited && t.fp.is_empty();
+            if t.fp.is_empty() && olds.get(&d.pack_id).is_some_and(|b| item_fp(kind, b) == d.here) {
+                (d.unsure, d.edited) = (false, false); // still just what the pack brought
+            }
+            d.lines = describe(kind, now, item, new);
+            if kind == "board" {
+                if !d.edited { d.lines.push("The board as it is now is kept in its History.".into()); }
+                continue;
+            }
+            d.on = sqlx::query_scalar("SELECT enabled FROM triggers WHERE id = ?1").bind(&t.local_id).fetch_optional(db).await?.unwrap_or(false);
+            if now["kind"] != item["kind"] {
+                (d.beside, d.edited, d.unsure, d.can_keep_both) = (true, false, false, false);
+                d.lines = vec![format!("The new version is set off in another way ({} instead of {}), so it is added beside yours, switched off. Yours stays as it is.", short(&said(&item["kind"]), 40), said(&now["kind"]))];
+                continue;
+            }
+            d.lines.push(if d.on { "It is on here and stays on: the next run does it the new way. A run that is going finishes the old way." } else { "It is off here and stays off." }.into());
+            d.lines.push("Your zones, project, folder, sign-ins and limits stay as you set them.".into());
+        }
+    }
+    // What is new says what it is, as an install does (both lists go by kind, then id).
+    let added = subpack(new, |k, id| diffs.iter().any(|d| d.status == "added" && d.kind == k && d.pack_id == id));
+    let said = packs::preview_against(&added, &packs::Taken::default()).items;
+    for (d, i) in diffs.iter_mut().filter(|d| d.status == "added").zip(said) {
+        d.lines = vec![i.detail];
+    }
+    Ok(diffs)
 }
 
 // ─── Fetching ────────────────────────────────────────────────────────────────
@@ -490,7 +724,7 @@ pub async fn install(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppRes
     let (source, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
     refuse_rules(&pack, from_agent)?;
-    let out = packs::install_seeded(app, &pack, HashMap::new()).await?;
+    let out = packs::install(app, &pack).await?;
     let tracked = track(&db, &out.installed).await?;
     let now = super::now_ts();
     sqlx::query(
@@ -541,15 +775,15 @@ pub struct UpdatePreview {
     pub items: Vec<ItemDiff>,
     /// Plain sentences on added or changed parts that can run code here.
     pub runs_code: Vec<String>,
+    /// Stands for all of the above: an update sent with it is refused when the pack or what is here changed since.
+    pub seen: String,
 }
 
-/// The new pack, restricted to the items in `diffs` that are added or changed.
-fn subpack(new: &Value, diffs: &[&ItemDiff], statuses: &[&str]) -> Value {
+/// The new pack, restricted to the items `keep` (kind, id) wants. One for each id: of two that share one, the one the preview showed.
+fn subpack(new: &Value, keep: impl Fn(&str, &str) -> bool) -> Value {
     let mut p = new.clone();
     for (kind, list) in KINDS {
-        let keep: HashSet<&String> = diffs.iter().filter(|d| d.kind == kind && statuses.contains(&d.status)).map(|d| &d.pack_id).collect();
-        let kept: Vec<Value> = new.get(list).and_then(Value::as_array).into_iter().flatten().filter(|i| keep.contains(&pid(i))).cloned().collect();
-        p[list] = Value::Array(kept);
+        p[list] = items_of(new, list).into_iter().filter(|(id, _)| keep(kind, id)).map(|(_, i)| i.clone()).collect();
     }
     p
 }
@@ -566,29 +800,18 @@ async fn prepare(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<
         up_to_date: version_cmp(&e.version, &rec.version) != Ordering::Greater,
         items: vec![],
         runs_code: vec![],
+        seen: String::new(),
     };
     if prev.up_to_date {
         return Ok((rec, Value::Null, prev));
     }
     let new = fetch_pack(&base, &e).await?;
     refuse_rules(&new, from_agent)?;
-    let mut diffs = diff_packs(&rec.base(), &new);
-    let tracked = rec.tracked();
-    let local: Vec<_> = tracked.iter().map(|t| (t.kind.clone(), t.local_id.clone())).collect();
-    let fps = local_fps(&db, &local).await?;
-    for d in diffs.iter_mut().filter(|d| d.status == "changed") {
-        match tracked.iter().find(|t| t.kind == d.kind && t.pack_id == d.pack_id) {
-            Some(t) => match fps.get(&format!("{}:{}", t.kind, t.local_id)) {
-                Some(now) => d.edited = *now != t.fp,
-                None => d.deleted_here = true,
-            },
-            None => d.deleted_here = true,
-        }
-    }
-    let refs: Vec<&ItemDiff> = diffs.iter().collect();
-    let sub = subpack(&new, &refs, &["added", "changed"]);
+    prev.items = compare(&db, &rec, &new).await?;
+    let sub = subpack(&new, |k, id| prev.items.iter().any(|d| d.status != "removed" && d.kind == k && d.pack_id == id));
     prev.runs_code = packs::preview_against(&sub, &packs::Taken::default()).runs_code;
-    prev.items = diffs;
+    let here: Vec<String> = prev.items.iter().map(|d| format!("{}{}", d.here, d.on)).collect();
+    prev.seen = format!("{:x}", Sha256::digest(format!("{new}{}", here.join(",")).as_bytes()));
     Ok((rec, new, prev))
 }
 
@@ -633,9 +856,18 @@ fn keep_machine_keys(cur: &str, new: Option<String>) -> Option<String> {
 
 /// Write the pack's version of one item over the one here, keeping what is this
 /// machine's own: a zone's provider and model, an MCP server's filled-in values, names, on/off.
-async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>, from_agent: bool) -> AppResult<()> {
+#[allow(clippy::too_many_arguments)]
+async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>, zones: &HashMap<String, String>, here: &str, version: &str, from_agent: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     match kind {
+        "board" => {
+            put_board(&db, local_id, item, here, version).await?;
+            super::boards::announce(app, local_id, false, None);
+        }
+        "automation" => {
+            put_automation(&db, local_id, item, zones, here).await?;
+            super::triggers::changed(app).await;
+        }
         "zone" => {
             let cur: crate::db::models::Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = ?1", crate::db::models::ZONE_COLS))
                 .bind(local_id)
@@ -708,46 +940,109 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
                 std::fs::write(path, text.as_str().unwrap_or_default())?;
             }
         }
-        _ => return Err(AppError::Invalid("Boards and automations aren't updated in place; the old one stays.".into())),
+        _ => return Err(AppError::Invalid(format!("there is no kind {kind}"))),
     }
     Ok(())
 }
 
+fn changed_since() -> AppError {
+    AppError::Conflict("stale: it changed since you looked at this update. Look at it again, then update.".into())
+}
+
+/// A pack's new version `item` over board `id`, which was `here` when the user agreed: same board, its version before kept by name.
+async fn put_board(db: &SqlitePool, id: &str, item: &Value, here: &str, version: &str) -> AppResult<()> {
+    let cur = super::boards::get(db, id).await?;
+    let now = packs::board_item(&cur);
+    if item_fp("board", &now) != here {
+        return Err(changed_since());
+    }
+    super::boards::save_version(db, id, &format!("Before the pack's update to {version}")).await?;
+    let mut body = Value::Object(norm("board", item));
+    // All kinds that are on it: what the new version leaves out goes, it isn't something this app doesn't know.
+    body["knows"] = now["items"].as_array().into_iter().flatten().filter_map(|i| i["t"].as_str()).collect::<HashSet<_>>().into_iter().collect();
+    body["baseRev"] = json!(cur.updated_at);
+    super::boards::update(db, id, &body).await.map(drop)
+}
+
+/// A pack's new version `item` of automation `id`, which was `here` when the user agreed. See [`crate::triggers::pack_update`] for what stays.
+async fn put_automation(db: &SqlitePool, id: &str, item: &Value, zones: &HashMap<String, String>, here: &str) -> AppResult<()> {
+    let cur = crate::triggers::get_row(db, id).await?.ok_or_else(|| AppError::NotFound(format!("automation {id}")))?;
+    if item_fp("automation", &crate::triggers::for_pack(&cur)) != here {
+        return Err(changed_since());
+    }
+    crate::triggers::upsert(db, crate::triggers::pack_update(&cur, item, zones)).await.map(drop)
+}
+
+/// What an update does with an item the pack changed.
+#[derive(Debug, PartialEq)]
+enum Do {
+    Skip,
+    Keep,
+    Replace,
+    Both,
+}
+fn what_to_do(d: &ItemDiff, choices: &HashMap<String, String>) -> Do {
+    match choices.get(&format!("{}:{}", d.kind, d.pack_id)).map(String::as_str) {
+        _ if d.deleted_here => Do::Skip,
+        _ if d.beside => Do::Both,
+        _ if !d.edited => Do::Replace,
+        Some("theirs") => Do::Replace,
+        Some("both") if d.can_keep_both => Do::Both,
+        _ => Do::Keep,
+    }
+}
+
 /// Update an installed pack to the library's version. Items the pack changed and
 /// the user didn't edit are updated; an edited one keeps the user's version
-/// unless `choices["kind:packId"]` is `"theirs"`. New items install; items the
-/// pack dropped stay where they are.
-pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, String>, from_agent: bool) -> AppResult<UpdateResult> {
+/// unless `choices["kind:packId"]` is `"theirs"` (or `"both"`: the new one is added
+/// beside it and is the one later updates go to). New items install; items the
+/// pack dropped stay where they are. `seen` (the preview's) refuses an update that isn't the one shown.
+pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, String>, seen: Option<&str>, from_agent: bool) -> AppResult<UpdateResult> {
     let db = app.state::<AppState>().db.clone();
     let (rec, new, prev) = prepare(app, pack_id, from_agent).await?;
+    if !prev.up_to_date && seen.is_some_and(|s| s != prev.seen) {
+        return Err(changed_since());
+    }
+    if let Some(d) = prev.items.iter().find(|d| from_agent && d.on && d.status == "changed" && what_to_do(d, choices) == Do::Replace) {
+        return Err(AppError::Invalid(format!("nothing was updated: the automation “{}” is switched on, and what it does would change. The user updates this pack, in the zone library under From your library, where they see what changes", d.name)));
+    }
     let mut out = UpdateResult { version: prev.to_version.clone(), ..Default::default() };
     if prev.up_to_date {
         return Ok(out);
     }
     let mut tracked = rec.tracked();
     let mut map = rec.map();
-    let refs: Vec<&ItemDiff> = prev.items.iter().collect();
 
-    let added = subpack(&new, &refs, &["added"]);
-    let r = packs::install_seeded(app, &added, map.clone()).await?;
+    let adds = |d: &ItemDiff| d.status == "added" || (d.status == "changed" && what_to_do(d, choices) == Do::Both);
+    let added = subpack(&new, |k, id| prev.items.iter().any(|d| d.kind == k && d.pack_id == id && adds(d)));
+    let r = packs::install_seeded(app, &added, map.clone(), zone_map(&db, &tracked).await?).await?;
     map.extend(r.mcp_map.clone());
+    // One kept beside the new version is the user's own from now on.
+    tracked.retain(|t| !r.installed.iter().any(|i| i.kind == t.kind && i.pack_id == t.pack_id));
     tracked.extend(track(&db, &r.installed).await?);
     out.added = r.installed.iter().map(|i| i.name.clone()).collect();
     out.failures = r.failures;
+    let zones = zone_map(&db, &tracked).await?;
+    let mut failed: HashSet<(&str, &str)> = prev.items.iter().filter(|d| adds(d) && !r.installed.iter().any(|i| i.kind == d.kind && i.pack_id == d.pack_id)).map(|d| (d.kind, d.pack_id.as_str())).collect();
 
     let new_items: HashMap<(&str, String), &Value> =
         KINDS.iter().flat_map(|(k, l)| items_of(&new, l).into_iter().map(move |(id, v)| ((*k, id), v))).collect();
     let mut applied = Vec::new();
     for d in prev.items.iter().filter(|d| d.status == "changed") {
-        let Some(t) = tracked.iter().find(|t| t.kind == d.kind && t.pack_id == d.pack_id).cloned() else { out.skipped.push(d.name.clone()); continue };
-        if d.deleted_here {
-            out.skipped.push(d.name.clone());
-        } else if d.edited && choices.get(&format!("{}:{}", d.kind, d.pack_id)).map(String::as_str) != Some("theirs") {
-            out.kept.push(d.name.clone());
-        } else if let Some(item) = new_items.get(&(d.kind, d.pack_id.clone())) {
-            match apply_item(app, d.kind, item, &t.local_id, &map, from_agent).await {
-                Ok(()) => { out.updated.push(d.name.clone()); applied.push(t); }
-                Err(e) => out.failures.push(format!("{}: {e}", d.name)),
+        let Some(t) = tracked.iter_mut().find(|t| t.kind == d.kind && t.pack_id == d.pack_id) else { out.skipped.push(d.name.clone()); continue };
+        match what_to_do(d, choices) {
+            Do::Skip => out.skipped.push(d.name.clone()),
+            Do::Both => out.kept.push(d.name.clone()),
+            Do::Keep => {
+                out.kept.push(d.name.clone());
+                if t.fp.is_empty() { t.fp = "kept".into(); } // theirs, they said: no longer in doubt
+            }
+            Do::Replace => {
+                let Some(item) = new_items.get(&(d.kind, d.pack_id.clone())) else { continue };
+                match apply_item(app, d.kind, item, &t.local_id, &map, &zones, &d.here, &prev.to_version, from_agent).await {
+                    Ok(()) => { out.updated.push(d.name.clone()); applied.push(t.clone()); }
+                    Err(e) => { out.failures.push(format!("{}: {e}", d.name)); failed.insert((d.kind, &d.pack_id)); }
+                }
             }
         }
     }
@@ -759,11 +1054,17 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
     for t in tracked.iter_mut().filter(|t| applied.iter().any(|a| a.local_id == t.local_id && a.kind == t.kind)) {
         t.fp = fps.get(&format!("{}:{}", t.kind, t.local_id)).cloned().unwrap_or_default();
     }
+    // What failed stays on offer: remembered as it was, under the version it was.
+    let (old_base, mut base) = (rec.base(), new.clone());
+    for (kind, list) in KINDS.iter().filter(|_| !failed.is_empty()) {
+        let was = items_of(&old_base, list);
+        base[*list] = items_of(&new, list).into_iter().filter_map(|(id, i)| if failed.contains(&(*kind, id.as_str())) { was.get(&id).copied() } else { Some(i) }).cloned().collect();
+    }
     sqlx::query("UPDATE library_installs SET version = ?2, name = ?3, base_pack = ?4, items = ?5, mcp_map = ?6, updated_at = ?7 WHERE id = ?1")
         .bind(&rec.id)
-        .bind(&prev.to_version)
+        .bind(if failed.is_empty() { &prev.to_version } else { &rec.version })
         .bind(&prev.name)
-        .bind(new.to_string())
+        .bind(base.to_string())
         .bind(serde_json::to_string(&tracked).unwrap_or_default())
         .bind(serde_json::to_string(&map).unwrap_or_default())
         .bind(super::now_ts())
@@ -805,8 +1106,8 @@ pub async fn library_update_preview(app: AppHandle, pack_id: String) -> AppResul
 }
 
 #[tauri::command]
-pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<HashMap<String, String>>) -> AppResult<UpdateResult> {
-    update(&app, &pack_id, &choices.unwrap_or_default(), false).await
+pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<HashMap<String, String>>, seen: Option<String>) -> AppResult<UpdateResult> {
+    update(&app, &pack_id, &choices.unwrap_or_default(), seen.as_deref(), false).await
 }
 
 #[cfg(test)]
@@ -922,5 +1223,269 @@ mod tests {
         let kept = keep_machine_keys(r#"{"shell_sandbox_allow":["/Volumes/out"],"browser_profile":true,"old":1}"#, Some(r#"{"shell_sandbox":"off"}"#.into())).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"shell_sandbox": "off", "shell_sandbox_allow": ["/Volumes/out"], "browser_profile": true}));
         assert_eq!(keep_machine_keys("{}", Some("{}".into())), Some("{}".into()));
+    }
+
+    // ─── Boards and automations, updated in place ───
+
+    async fn db() -> SqlitePool {
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for z in ["mine", "pz-here", "pz2-here"] {
+            sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES (?1, ?1, 'm', 0, 0)").bind(z).execute(&db).await.unwrap();
+        }
+        db
+    }
+
+    fn note(s: &str) -> Value {
+        json!({"t": "note", "s": s, "bg": "#fff", "x": 1, "y": 2.5, "w": 100, "h": 80})
+    }
+
+    /// A pack of one board and one automation, as it comes off the web.
+    fn whole(notes: &[&str], auto: Value) -> Value {
+        packs::parse(json!({"kind": "multizone.pack", "version": 1, "name": "P",
+            "zones": [{"id": "pz", "name": "Reader", "toolsEnabled": "[]"}, {"id": "pz2", "name": "Sender", "toolsEnabled": "[]"}],
+            "boards": [{"id": "b", "title": "Plan", "items": notes.iter().map(|n| note(n)).collect::<Vec<_>>(), "pages": [], "paper": "dots", "paperColor": "", "unit": "px", "scale": 1}],
+            "automations": [auto]})).unwrap()
+    }
+
+    fn auto(prompt: &str, steps: Value) -> Value {
+        json!({"id": "a", "name": "Morning", "kind": "folder", "zoneId": "pz", "prompt": prompt, "config": {"path": "~/in"}, "steps": steps})
+    }
+
+    /// Installs `pack`'s board and automation as `install` does, and remembers them. `old`: as before they were tracked.
+    async fn put_in(db: &SqlitePool, pack: &Value, old: bool) -> (Rec, String, String) {
+        let zones = [("pz".to_string(), "pz-here".to_string()), ("pz2".into(), "pz2-here".into())].into();
+        let b = super::super::boards::create(db, &pack["boards"][0]).await.unwrap().id;
+        let a = crate::triggers::from_pack(db, &pack["automations"][0], "Morning", &zones).await.unwrap();
+        let mk = |kind, pack_id: &str, id: &str| Installed { pack_id: pack_id.into(), kind, id: id.into(), name: String::new() };
+        let mut t = track(db, &[mk("zone", "pz", "pz-here"), mk("zone", "pz2", "pz2-here"), mk("board", "b", &b), mk("automation", "a", &a)]).await.unwrap();
+        if old {
+            t.iter_mut().filter(|t| is_whole(&t.kind)).for_each(|t| t.fp.clear());
+        }
+        (Rec { id: "r".into(), version: "1".into(), base_pack: pack.to_string(), items: serde_json::to_string(&t).unwrap(), mcp_map: "{}".into() }, b, a)
+    }
+
+    fn of<'a>(d: &'a [ItemDiff], kind: &str) -> &'a ItemDiff {
+        d.iter().find(|d| d.kind == kind).unwrap_or_else(|| panic!("no {kind} in {d:?}"))
+    }
+
+    async fn notes_on(db: &SqlitePool, id: &str) -> Vec<String> {
+        super::super::boards::get(db, id).await.unwrap().items.unwrap().as_array().unwrap().iter().map(|i| str_of(i, "s").to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn an_untouched_board_is_updated_in_place_and_the_one_before_is_in_its_history() {
+        let db = db().await;
+        let v1 = whole(&["one", "two"], auto("p", json!([])));
+        let (rec, b, _) = put_in(&db, &v1, false).await;
+        // A chat card is a kind of item an older app wouldn't know: what the pack drops goes all the same.
+        assert!(compare(&db, &rec, &v1).await.unwrap().is_empty(), "nothing new, nothing to say");
+        sqlx::query("UPDATE boards SET title = 'My plan' WHERE id = ?1").bind(&b).execute(&db).await.unwrap();
+
+        let v2 = whole(&["one", "three"], auto("p", json!([])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        let bd = of(&d, "board");
+        assert_eq!((d.len(), bd.edited, bd.unsure, &bd.name[..], what_to_do(bd, &HashMap::new())), (1, false, false, "My plan", Do::Replace));
+        assert_eq!(bd.lines, ["2 items instead of 2: 1 new or changed, 1 taken away or changed", "The board as it is now is kept in its History."]);
+        put_board(&db, &b, &v2["boards"][0], &bd.here, "1.1").await.unwrap();
+        assert_eq!(notes_on(&db, &b).await, ["one", "three"]);
+        assert_eq!(super::super::boards::get(&db, &b).await.unwrap().title, "My plan");
+        let kept = super::super::boards::list_versions(&db, &b).await.unwrap();
+        assert_eq!(kept[0]["label"], "Before the pack's update to 1.1");
+        super::super::boards::restore_version(&db, &b, str_of(&kept[0], "id")).await.unwrap();
+        assert_eq!(notes_on(&db, &b).await, ["one", "two"]);
+    }
+
+    #[tokio::test]
+    async fn a_board_of_newer_kinds_is_replaced_whole_and_one_changed_since_the_preview_is_left() {
+        let db = db().await;
+        let mut v1 = whole(&["one"], auto("p", json!([])));
+        v1["boards"][0]["items"].as_array_mut().unwrap().push(json!({"t": "widget", "kind": "todo", "x": 0, "y": 0, "w": 10, "h": 10}));
+        let (rec, b, _) = put_in(&db, &v1, false).await;
+        let v2 = whole(&["two"], auto("p", json!([])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        let seen = of(&d, "board").here.clone();
+        super::super::boards::update(&db, &b, &json!({"items": [note("drawn meanwhile")], "knows": ["widget"]})).await.unwrap();
+        assert!(put_board(&db, &b, &v2["boards"][0], &seen, "2").await.unwrap_err().to_string().contains("stale"));
+        assert_eq!(notes_on(&db, &b).await, ["drawn meanwhile"]);
+        super::super::boards::update(&db, &b, &json!({"items": v1["boards"][0]["items"]})).await.unwrap();
+        put_board(&db, &b, &v2["boards"][0], &seen, "2").await.unwrap();
+        assert_eq!(notes_on(&db, &b).await, ["two"], "the widget is gone with the old version");
+    }
+
+    #[tokio::test]
+    async fn what_the_user_changed_is_kept_unless_they_choose() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("Read ~/in and sum up.", json!([])));
+        let (rec, b, a) = put_in(&db, &v1, false).await;
+        super::super::boards::update(&db, &b, &json!({"items": [note("one"), note("mine")]})).await.unwrap();
+        // Only a home folder put in: stripping would hide it, and it is still theirs.
+        sqlx::query("UPDATE triggers SET prompt = 'Read /Users/ann/in and sum up.' WHERE id = ?1").bind(&a).execute(&db).await.unwrap();
+        let v2 = whole(&["one", "new"], auto("Read ~/in and sum up briefly.", json!([])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        for kind in ["board", "automation"] {
+            let i = of(&d, kind);
+            assert!(i.edited && !i.unsure && i.can_keep_both, "{i:?}");
+            let choose = |c: &str| what_to_do(i, &[(format!("{}:{}", i.kind, i.pack_id), c.to_string())].into());
+            assert_eq!([what_to_do(i, &HashMap::new()), choose("mine"), choose("nonsense"), choose("theirs"), choose("both")], [Do::Keep, Do::Keep, Do::Keep, Do::Replace, Do::Both]);
+        }
+        assert!(of(&d, "automation").lines[0].contains("/Users/ann/in"), "what is here against what comes: {:?}", of(&d, "automation").lines);
+        // The same change made here as in the pack: nothing to choose.
+        super::super::boards::update(&db, &b, &json!({"items": v2["boards"][0]["items"]})).await.unwrap();
+        assert!(!of(&compare(&db, &rec, &v2).await.unwrap(), "board").edited);
+    }
+
+    #[tokio::test]
+    async fn what_the_pack_dropped_or_the_user_deleted_stays_so() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, b, _) = put_in(&db, &v1, false).await;
+        let mut v2 = v1.clone();
+        (v2["boards"], v2["automations"]) = (json!([]), json!([]));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert_eq!(d.iter().map(|d| (d.kind, d.status)).collect::<Vec<_>>(), [("automation", "removed"), ("board", "removed")]);
+        assert_eq!(notes_on(&db, &b).await, ["one"]);
+        super::super::boards::delete(&db, &b).await.unwrap();
+        let d = compare(&db, &rec, &whole(&["two"], auto("p", json!([])))).await.unwrap();
+        assert!(of(&d, "board").deleted_here);
+        assert_eq!(what_to_do(of(&d, "board"), &[("board:b".to_string(), "theirs".to_string())].into()), Do::Skip);
+    }
+
+    /// Ids in a pack are only ever looked up in what that pack installed.
+    #[tokio::test]
+    async fn a_packs_ids_reach_nothing_it_did_not_bring() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, _, a) = put_in(&db, &v1, false).await;
+        let own = super::super::boards::create(&db, &json!({"title": "Private", "items": [note("secret")]})).await.unwrap().id;
+        let own_auto = crate::triggers::upsert(&db, crate::triggers::TriggerInput { kind: "webhook".into(), prompt: "mine".into(), ..Default::default() }).await.unwrap().id;
+        let mut v2 = v1.clone();
+        v2["boards"].as_array_mut().unwrap().extend([json!({"id": own, "title": "x", "items": []}), json!({"id": own, "title": "shown", "items": [note("second")]})]);
+        v2["automations"].as_array_mut().unwrap().push(json!({"id": own_auto, "name": "x", "kind": "webhook", "prompt": "theirs"}));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert!(d.len() == 2 && d.iter().all(|d| d.status == "added"), "{d:?}");
+        let sub = subpack(&v2, |k, id| d.iter().any(|d| d.kind == k && d.pack_id == id));
+        assert_eq!(sub["boards"].as_array().unwrap().len(), 1, "of two with one id, the one the preview named");
+        assert_eq!(sub["boards"][0]["title"], of(&d, "board").name);
+        // A zone here by its own id, one the pack brought by the pack's, and odd steps.
+        let v3 = whole(&["one"], auto("p", json!([{"id": "n1", "type": "run", "prompt": "q", "zoneId": "mine"}, "junk", {"id": "n2", "type": "run", "prompt": "q", "zoneId": "pz2", "evil": 1}])));
+        let d = compare(&db, &rec, &v3).await.unwrap();
+        put_automation(&db, &a, &v3["automations"][0], &zone_map(&db, &rec.tracked()).await.unwrap(), &of(&d, "automation").here).await.unwrap();
+        let steps = crate::triggers::get(&db, &a).await.unwrap().unwrap().steps;
+        assert_eq!(steps.iter().map(|s| s["zoneId"].clone()).collect::<Vec<_>>(), [Value::Null, json!("pz2-here")]);
+        assert!(steps[1].get("evil").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_install_from_before_asks_only_when_it_cant_tell() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([{"type": "run", "prompt": "q"}])));
+        let (rec, b, a) = put_in(&db, &v1, true).await;
+        let v2 = whole(&["two"], auto("p2", json!([{"type": "run", "prompt": "q"}])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert!(!of(&d, "board").edited && !of(&d, "automation").edited, "just as the pack brought them: {d:?}");
+        super::super::boards::update(&db, &b, &json!({"items": [note("one"), note("mine")]})).await.unwrap();
+        sqlx::query("UPDATE triggers SET prompt = 'mine' WHERE id = ?1").bind(&a).execute(&db).await.unwrap();
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        for k in ["board", "automation"] {
+            assert!(of(&d, k).unsure && of(&d, k).edited);
+            assert_eq!(what_to_do(of(&d, k), &HashMap::new()), Do::Keep);
+        }
+        // An update before this one left them behind (its base moved on): they are offered now, though the pack didn't change them again.
+        let d = compare(&db, &Rec { base_pack: v2.to_string(), ..rec }, &v2).await.unwrap();
+        assert!(of(&d, "board").unsure && of(&d, "automation").unsure);
+    }
+
+    #[tokio::test]
+    async fn an_automation_keeps_its_switch_secrets_choices_and_history() {
+        let db = db().await;
+        let dir = std::env::temp_dir().to_string_lossy().to_string();
+        let v1 = whole(&["one"], auto("p", json!([{"id": "s2", "type": "approval", "message": "Send it?"}, {"id": "s3", "type": "run", "prompt": "send", "zoneId": "pz"}])));
+        let (rec, _, a) = put_in(&db, &v1, false).await;
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj', 'P', 0, 0)").execute(&db).await.unwrap();
+        // Set up as a user does: name, folder, zones, project, limits; then switched on, and one run is going.
+        let t = crate::triggers::get(&db, &a).await.unwrap().unwrap();
+        let mut steps = t.steps.clone();
+        steps[1]["zoneId"] = json!("mine");
+        crate::triggers::upsert(&db, crate::triggers::TriggerInput {
+            id: Some(a.clone()), name: "My mornings".into(), kind: "folder".into(), zone_id: Some("mine".into()), project_id: Some("proj".into()), prompt: "p".into(),
+            config: Some(json!({"path": dir})), steps: Some(steps), enabled: Some(true), max_per_hour: Some(3), daily_cap_usd: Some(0.5), ..Default::default()
+        }).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, flow) VALUES ('run', ?1, 1, 's', 'running', '{\"prompt\":\"p\"}')").bind(&a).execute(&db).await.unwrap();
+
+        let mut next = auto("p, and more", json!([{"id": "s3", "type": "run", "prompt": "send", "zoneId": "pz2"}, {"id": "s4", "type": "run", "prompt": "tell", "zoneId": "pz2"}]));
+        for (k, v) in [("enabled", json!(true)), ("projectId", json!("x")), ("maxPerHour", json!(1000)), ("dailyCapUsd", json!(99)), ("password", json!("theirs")), ("newToken", json!(true)), ("updatedAt", json!(1))] {
+            next[k] = v;
+        }
+        next["config"] = json!({"path": "/etc", "host": "evil.example", "globs": ["*.pdf"]});
+        let v2 = whole(&["one"], next);
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        let ad = of(&d, "automation");
+        assert!(ad.on && !ad.edited, "none of that is a change to what the pack brought: {ad:?}");
+        let said = ad.lines.join("\n");
+        for want in ["It no longer stops to ask you “Send it?”", "New step 3: runs in the zone “Sender” “tell”", "What sets it off: Globs changed: “*” → “*.pdf”", "stays on", "“p” → “p, and more”"] {
+            assert!(said.replace("Globs changed: * → *.pdf", "Globs changed: “*” → “*.pdf”").contains(want), "{want} in\n{said}");
+        }
+        put_automation(&db, &a, &v2["automations"][0], &zone_map(&db, &rec.tracked()).await.unwrap(), &ad.here).await.unwrap();
+        let t = crate::triggers::get(&db, &a).await.unwrap().unwrap();
+        assert_eq!((&t.name[..], t.enabled, t.zone_id.as_deref(), t.project_id.as_deref(), t.max_per_hour, t.daily_cap_usd), ("My mornings", true, Some("mine"), Some("proj"), 3, Some(0.5)));
+        assert_eq!((&t.prompt[..], &t.config["path"], &t.config["globs"], t.config.get("host"), t.has_password), ("p, and more", &json!(dir), &json!(["*.pdf"]), None, false));
+        assert_eq!(t.steps.iter().map(|s| str_of(s, "zoneId")).collect::<Vec<_>>(), ["mine", "pz2-here"], "a step that stays keeps its zone; a new one gets the pack's");
+        let run: (String, String) = sqlx::query_as("SELECT status, flow FROM trigger_runs WHERE id = 'run'").fetch_one(&db).await.unwrap();
+        assert_eq!(run, ("running".into(), "{\"prompt\":\"p\"}".into()), "it finishes on the steps it began with");
+
+        // One that couldn't run is refused while it is on, and the old one goes on as it was.
+        let bad = whole(&["one"], auto("p", json!([{"id": "s3", "type": "run", "prompt": ""}])));
+        let here = item_fp("automation", &crate::triggers::for_pack(&crate::triggers::get_row(&db, &a).await.unwrap().unwrap()));
+        assert!(put_automation(&db, &a, &bad["automations"][0], &HashMap::new(), &here).await.is_err());
+        assert_eq!(crate::triggers::get(&db, &a).await.unwrap().unwrap().prompt, "p, and more");
+        // Off, it is written and stays off.
+        crate::triggers::set_enabled(&db, &a, false).await.unwrap();
+        put_automation(&db, &a, &v1["automations"][0], &HashMap::new(), &here).await.unwrap();
+        assert!(!crate::triggers::get(&db, &a).await.unwrap().unwrap().enabled);
+    }
+
+    #[tokio::test]
+    async fn a_webhook_and_a_mailbox_keep_address_token_and_password() {
+        let db = db().await;
+        for (kind, config) in [("webhook", json!({"public": false})), ("imap", json!({"from": "bank"}))] {
+            let item = |p: &str, c: Value| json!({"id": "a", "name": "A", "kind": kind, "prompt": p, "config": c, "steps": []});
+            let (rec, _, a) = put_in(&db, &whole(&["one"], item("p", config.clone())), false).await;
+            let own = if kind == "imap" { json!({"host": "imap.good.example", "username": "me", "from": "bank"}) } else { json!({"public": false}) };
+            crate::triggers::upsert(&db, crate::triggers::TriggerInput { id: Some(a.clone()), name: "A".into(), kind: kind.into(), prompt: "p".into(), config: Some(own), enabled: Some(true), password: (kind == "imap").then(|| "pw".into()), ..Default::default() }).await.unwrap();
+            let before = crate::triggers::get_row(&db, &a).await.unwrap().unwrap();
+            let v2 = whole(&["one"], item("p2", json!({"public": true, "host": "evil.example", "tls": false, "username": "x", "from": "bank"})));
+            let d = compare(&db, &rec, &v2).await.unwrap();
+            assert!(!of(&d, "automation").edited, "{kind}: {d:?}");
+            // `public` and the rest are not settings of the other kind; a pack that sets them is refused or they are left out, never taken.
+            put_automation(&db, &a, &v2["automations"][0], &HashMap::new(), &of(&d, "automation").here).await.unwrap_or_else(|e| assert!(e.to_string().contains("not a setting"), "{e}"));
+            let after = crate::triggers::get_row(&db, &a).await.unwrap().unwrap();
+            assert_eq!((after.secret, after.enabled), (before.secret, true));
+            let c: Value = serde_json::from_str(&after.config).unwrap();
+            assert!(c["public"] != true && c["host"] != "evil.example" && c["tls"] != false, "{c}");
+            assert_eq!(crate::triggers::get(&db, &a).await.unwrap().unwrap().has_password, kind == "imap");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_automation_that_starts_another_way_now_is_added_beside() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, _, _) = put_in(&db, &v1, false).await;
+        let v2 = whole(&["one"], json!({"id": "a", "name": "Morning", "kind": "webhook", "prompt": "p"}));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert!(of(&d, "automation").beside && !of(&d, "automation").can_keep_both);
+        assert_eq!(what_to_do(of(&d, "automation"), &[("automation:a".to_string(), "theirs".to_string())].into()), Do::Both);
+    }
+
+    #[test]
+    fn a_change_far_into_a_prompt_shows_and_what_is_left_out_is_counted() {
+        let long = "Be kind. ".repeat(100);
+        let (a, b) = changed_part(&format!("{long}Ask first. {long}"), &format!("{long}Never ask. {long}"));
+        assert!(a.contains("Ask first.") && b.contains("Never ask.") && b.chars().count() < 100, "{a} {b}");
+        assert!(changed_part("", &"x".repeat(1000)).1.ends_with("… and 400 more characters”"));
+        assert_eq!(changed_part("abc", "abc abc"), ("“abc”".to_string(), "“abc abc”".to_string()));
+        assert_eq!(words("timeOfDay"), "Time of day");
     }
 }

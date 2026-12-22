@@ -3,7 +3,7 @@ import { AlertTriangle, Download, Loader2, RefreshCw } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
 import { useApp } from "@/store/app";
-import { KIND_LABEL, type LibraryView, type PackPreview, type UpdatePreview, type UpdateResult } from "@/lib/packs";
+import { choiceHint, KIND_LABEL, type LibraryView, type PackPreview, type UpdateChoice, type UpdatePreview, type UpdateResult } from "@/lib/packs";
 
 const button =
   "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50";
@@ -49,7 +49,7 @@ export function PackLibrary() {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [install, setInstall] = useState<{ id: string; name: string; preview: PackPreview } | null>(null);
-  const [update, setUpdate] = useState<{ preview: UpdatePreview; theirs: Record<string, boolean> } | null>(null);
+  const [update, setUpdate] = useState<{ preview: UpdatePreview; choices: Record<string, UpdateChoice> } | null>(null);
   const [done, setDone] = useState<UpdateResult | null>(null);
 
   const load = useCallback(() => api.libraryPacks().then(setView).catch((e) => setMsg(errorText(e))), []);
@@ -71,11 +71,10 @@ export function PackLibrary() {
   });
   const showUpdate = (id: string) => run(id, async () => {
     setDone(null);
-    setUpdate({ preview: await api.libraryUpdatePreview(id), theirs: {} });
+    setUpdate({ preview: await api.libraryUpdatePreview(id), choices: {} });
   });
   const doUpdate = () => update && run(update.preview.packId, async () => {
-    const choices = Object.fromEntries(Object.entries(update.theirs).filter(([, v]) => v).map(([k]) => [k, "theirs"]));
-    setDone(await api.libraryUpdate(update.preview.packId, choices));
+    setDone(await api.libraryUpdate(update.preview.packId, update.choices, update.preview.seen));
     setUpdate(null);
     void useApp.getState().refreshZones?.();
     await load();
@@ -145,6 +144,7 @@ export function PackLibrary() {
           <ul className="flex flex-col gap-2">
             {update.preview.items.map((it) => {
               const key = `${it.kind}:${it.packId}`;
+              const choice = update.choices[key] ?? "mine";
               return (
                 <li key={key}>
                   <Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.name}</span>{" "}
@@ -152,15 +152,18 @@ export function PackLibrary() {
                   {it.lines.map((l) => <div key={l} className="break-words text-[var(--color-text-muted)]">{l}</div>)}
                   {it.deletedHere && <div className="text-[var(--color-text-muted)]">You deleted this one; it stays deleted.</div>}
                   {it.edited && (
-                    <div className="mt-1 flex items-center gap-3" role="radiogroup" aria-label={`Which ${it.name} to keep`}>
-                      <span className="text-amber-600">You changed this one too.</span>
-                      {[false, true].map((theirs) => (
-                        <label key={String(theirs)} className="flex items-center gap-1">
-                          <input type="radio" name={key} checked={!!update.theirs[key] === theirs}
-                            onChange={() => setUpdate({ ...update, theirs: { ...update.theirs, [key]: theirs } })} />
-                          {theirs ? "Take the new one" : "Keep mine"}
-                        </label>
-                      ))}
+                    <div className="mt-1">
+                      <div className="text-amber-600">{it.unsure ? "Installed before MultiZone kept track of changes, so it can't tell whether you changed this one." : "You changed this one too."}</div>
+                      <div className="flex flex-wrap items-center gap-x-3" role="radiogroup" aria-label={`Which ${it.name} to keep`}>
+                        {(["mine", "theirs", "both"] as const).filter((c) => c !== "both" || it.canKeepBoth).map((c) => (
+                          <label key={c} className="flex items-center gap-1 coarse:min-h-10.5">
+                            <input type="radio" name={key} checked={choice === c}
+                              onChange={() => setUpdate({ ...update, choices: { ...update.choices, [key]: c } })} />
+                            {{ mine: "Keep mine", theirs: "Take the new one", both: "Keep both" }[c]}
+                          </label>
+                        ))}
+                      </div>
+                      <div className="text-[var(--color-text-muted)]">{choiceHint(it.kind, choice)}</div>
                     </div>
                   )}
                 </li>
@@ -181,7 +184,7 @@ export function PackLibrary() {
           {done.kept.length > 0 && <div>Kept your version of: {done.kept.join(", ")}.</div>}
           {done.added.length > 0 && <div>Added: {done.added.join(", ")}.</div>}
           {done.removedFromPack.length > 0 && <div>No longer in the pack, left alone: {done.removedFromPack.join(", ")}.</div>}
-          {done.failures.length > 0 && <div className="text-[var(--color-danger)]">Not updated: {done.failures.join("; ")}</div>}
+          {done.failures.length > 0 && <div className="text-[var(--color-danger)]">Not updated: {done.failures.join("; ")}. The pack still says Update available, to try again.</div>}
         </div>
       )}
     </section>

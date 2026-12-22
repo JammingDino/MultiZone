@@ -161,6 +161,19 @@ fn mcp_shorts(tools_json: &str) -> HashSet<String> {
 
 /// The pack for `sel`, already stripped.
 pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
+    let mut pack = unstripped(db, sel, app_version).await?;
+    scrub(&mut pack);
+    Ok(pack)
+}
+
+/// A board as a pack carries it.
+pub(super) fn board_item(b: &super::boards::Board) -> Value {
+    json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
+            "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages })
+}
+
+/// [`build`] before [`scrub`]: only to see whether something here was changed (a path the user put in counts), never to share.
+pub(super) async fn unstripped(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
     let mut zone_ids: Vec<String> = sel.zone_ids.clone();
     let runs: Vec<crate::runs::SavedRun> = sqlx::query_as(&format!("SELECT {} FROM saved_runs", crate::commands::runs::RUN_COLS))
         .fetch_all(db)
@@ -246,16 +259,14 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         .collect();
     let mut boards = Vec::new();
     for id in &sel.board_ids {
-        let b = super::boards::get(db, id).await?;
-        boards.push(json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
-                            "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages }));
+        boards.push(board_item(&super::boards::get(db, id).await?));
     }
     let first = zones.first().or(skills.first()).or(folders.first()).or(saved_runs.first()).or(automations.first()).or(servers.first());
     let fallback = first
         .map(|v| str_of(v, "name").to_string())
         .or(boards.first().map(|b| str_of(b, "title").to_string()))
         .unwrap_or_else(|| "Pack".into());
-    let mut pack = json!({
+    Ok(json!({
         "kind": PACK_KIND,
         "version": PACK_VERSION,
         "name": sel.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(fallback),
@@ -269,9 +280,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         "savedRuns": saved_runs,
         "automations": automations,
         "boards": boards,
-    });
-    scrub(&mut pack);
-    Ok(pack)
+    }))
 }
 
 // ─── Install ─────────────────────────────────────────────────────────────────
@@ -533,11 +542,11 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
 /// Install a parsed pack, following its preview. Each item that fails is
 /// reported and the rest go on.
 pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
-    install_seeded(app, pack, HashMap::new()).await
+    install_seeded(app, pack, HashMap::new(), HashMap::new()).await
 }
 
-/// [`install`], knowing MCP servers an earlier install of the same pack made.
-pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>) -> AppResult<InstallResult> {
+/// [`install`], knowing the MCP servers and zones an earlier install of the same pack made.
+pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>, mut zone_map: HashMap<String, String>) -> AppResult<InstallResult> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
     let preview = preview_against(pack, &taken(&db).await?);
@@ -569,7 +578,6 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             Err(e) => out.failures.push(format!("MCP server \"{name}\": {e}")),
         }
     }
-    let mut zone_map = HashMap::new();
     for z in list("zones") {
         let name = next();
         let input = zone_input(&z, name.clone(), &mcp_map);

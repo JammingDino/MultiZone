@@ -7,7 +7,7 @@ use crate::triggers::{self, Trigger, TriggerInput, TriggerRun};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
 
-async fn changed(app: &AppHandle) {
+pub(super) async fn changed(app: &AppHandle) {
     triggers::folder::sync(app).await;
     let _ = app.emit("triggers-changed", json!({}));
 }

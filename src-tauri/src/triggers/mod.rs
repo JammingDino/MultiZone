@@ -480,13 +480,102 @@ pub fn zones_of(t: &Value) -> Vec<String> {
     std::iter::once(t).chain(steps).filter_map(|s| s["zoneId"].as_str().map(String::from)).collect()
 }
 
+/// What of `config` is its user's own: where it looks, who it signs in as, who may call it. A pack's update leaves these be.
+const OWN_CONFIG: [&str; 10] = ["host", "port", "tls", "username", "icsUrl", "folder", "path", "repo", "calendarId", "public"];
+const STEP_KEYS: [&str; 10] = ["type", "id", "name", "message", "prompt", "zoneId", "retries", "ask", "if", "after"];
+
+/// The steps of a pack's automation: only what a step is made of (the update preview shows all of that).
+fn pack_steps(v: &Value) -> Vec<Value> {
+    let mut steps: Vec<Value> = v["steps"].as_array().into_iter().flatten().filter(|s| s.is_object()).cloned().collect();
+    steps.iter_mut().filter_map(Value::as_object_mut).for_each(|s| s.retain(|k, v| STEP_KEYS.contains(&&k[..]) && !v.is_null()));
+    flow::with_ids(steps, &[])
+}
+
+/// What of an automation (as [`for_pack`] gives it) its pack decides, in one comparable shape: not what is the user's own
+/// (name, switch, zones, project, limits, [`OWN_CONFIG`]), and what is left out the same as its default written down.
+pub fn content(v: &Value) -> serde_json::Map<String, Value> {
+    let kind = v["kind"].as_str().unwrap_or("").trim();
+    let own = |c: &mut serde_json::Map<String, Value>| c.retain(|k, v| !OWN_CONFIG.contains(&&k[..]) && !v.is_null());
+    let mut config = v["config"].as_object().cloned().unwrap_or_default();
+    own(&mut config);
+    let mut whole = config.clone(); // with stand-ins for the user's own, only to have the defaults filled in
+    for (k, s) in [("path", "/"), ("repo", "a/b"), ("host", "h"), ("username", "u")] {
+        whole.insert(k.into(), json!(s));
+    }
+    if let Ok(Value::Object(mut filled)) = check_config(kind, &Value::Object(whole)) {
+        own(&mut filled);
+        config = filled;
+    }
+    let steps = pack_steps(v);
+    let shape = |(i, s): (usize, &Value)| {
+        let mut s = s.clone();
+        s["id"] = json!(flow::id_of(&steps, i + 2));
+        s["after"] = flow::after(&steps, i + 2).iter().map(|l| l.answer.map_or_else(|| json!({ "step": l.step }), |a| json!({ "step": l.step, "answer": if a { "yes" } else { "no" } }))).collect();
+        s.as_object_mut().map(|o| o.remove("zoneId"));
+        s
+    };
+    let num = |k: &str, d: i64, lo: i64, hi: i64| v[k].as_i64().unwrap_or(d).clamp(lo, hi);
+    let out = json!({
+        "kind": kind, "prompt": v["prompt"].as_str().unwrap_or("").trim(), "runName": v["runName"].as_str().unwrap_or("").trim(),
+        "config": config, "steps": steps.iter().enumerate().map(shape).collect::<Vec<_>>(),
+        "retries": num("retries", 0, 0, chain::MAX_RETRIES), "backoffSeconds": num("backoffSeconds", 30, 1, 3600),
+        "carryOn": v["carryOn"].as_bool().unwrap_or(true), "catchUp": num("catchUp", new_catch_up(kind), 0, MAX_CATCH_UP),
+    });
+    out.as_object().cloned().unwrap_or_default()
+}
+
+/// The write that gives `cur`, installed from a pack, what a newer version `v` of it does. Its switch, zones, project, limits
+/// and [`OWN_CONFIG`] stay (its password and history aren't touched by a write); a step that is new runs in the zone the pack made for it.
+/// One that is on stays on, so the write is refused if the new version couldn't run.
+pub fn pack_update(cur: &Row, v: &Value, zones: &std::collections::HashMap<String, String>) -> TriggerInput {
+    let new = content(v);
+    let (mine, mut steps) = (cur.steps(), pack_steps(v));
+    let ids: Vec<String> = (0..steps.len()).map(|i| flow::id_of(&steps, i + 2)).collect();
+    for (s, id) in steps.iter_mut().zip(ids) {
+        let was = flow::number_of(&mine, &id).and_then(|n| mine.get(n.checked_sub(2)?)).filter(|m| m["type"] == s["type"]);
+        s["zoneId"] = was.map_or_else(|| json!(s["zoneId"].as_str().and_then(|z| zones.get(z))), |m| m["zoneId"].clone());
+        if mine.iter().any(|m| !m["id"].is_null()) {
+            s["id"] = json!(id);
+        }
+    }
+    let mut config = new["config"].clone();
+    for (k, v) in cur.config().as_object().into_iter().flatten().filter(|(k, _)| OWN_CONFIG.contains(&&k[..])) {
+        config[k] = v.clone();
+    }
+    TriggerInput {
+        id: Some(cur.id.clone()),
+        name: cur.name.clone(),
+        kind: v["kind"].as_str().unwrap_or("").into(),
+        zone_id: cur.zone_id.clone(),
+        project_id: cur.project_id.clone(),
+        prompt: new["prompt"].as_str().unwrap_or("").into(),
+        config: Some(config),
+        steps: Some(steps),
+        run_name: new["runName"].as_str().map(String::from),
+        enabled: Some(cur.enabled),
+        max_per_hour: Some(cur.max_per_hour),
+        retries: new["retries"].as_i64(),
+        backoff_seconds: new["backoffSeconds"].as_i64(),
+        daily_cap_usd: cur.daily_cap_micros.map(|m| m as f64 / 1e6),
+        carry_on: new["carryOn"].as_bool(),
+        catch_up: new["catchUp"].as_i64(),
+        password: None,
+        new_token: false,
+        unfinished: !cur.enabled,
+        updated_at: Some(cur.updated_at),
+    }
+}
+
 /// Make one that came in a pack, under `name`, its zones being those the pack made. It arrives paused, and a webhook
 /// closed to the internet: what runs by itself here is the user's to switch on.
 pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::collections::HashMap<String, String>) -> AppResult<String> {
     let mut v = v.clone();
     let here = |z: &Value| json!(z.as_str().and_then(|z| zones.get(z)));
     v["zoneId"] = here(&v["zoneId"]);
-    for s in v["steps"].as_array_mut().into_iter().flatten().filter(|s| s.is_object()) {
+    if let Some(s) = v["steps"].as_array_mut() {
+        s.retain(Value::is_object);
+    }
+    for s in v["steps"].as_array_mut().into_iter().flatten() {
         s["zoneId"] = here(&s["zoneId"]);
     }
     if v["kind"] == "webhook" {
