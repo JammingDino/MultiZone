@@ -149,14 +149,14 @@ export function ChatSection({ chatId }: { chatId: string }) {
                 on={chat.projectContextEnabled}
                 color={projectColor}
                 icon={<Zap size={9} />}
-                label="Context"
+                label="About the project"
                 onClick={() => void toggleProjectContext(chatId, !chat.projectContextEnabled)}
                 title={
                   !projectHasSnippet
-                    ? "No context snippet, so this does nothing. Add one in Manage Projects."
+                    ? "Nothing is written about this project yet. Write it in Projects → New chats."
                     : chat.projectContextEnabled
-                      ? "Project context ON — its snippet is added to the system prompt."
-                      : "Project context OFF — click to inject the project's snippet."
+                      ? "On: this chat knows what you wrote about the project."
+                      : "Off: this chat isn't told what you wrote about the project."
                 }
               />
               {projectIndexed && (
@@ -177,7 +177,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
           )}
         </div>
         {project && chat.projectContextEnabled && !projectHasSnippet && (
-          <p className="mt-1 text-2xs italic text-[var(--color-text-muted)]">no context snippet set</p>
+          <p className="mt-1 text-2xs italic text-[var(--color-text-muted)]">Nothing written about the project yet</p>
         )}
       </div>
 
