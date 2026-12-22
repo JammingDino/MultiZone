@@ -2796,7 +2796,7 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   .mz-ev-meta time { min-width: 0; }
   .mz-ev-bar { gap: 0; }
   .mz-ev-tabs > button { padding-inline: 0.5rem; }
-  .mz-ev-filter > span { display: none; }
+  .mz-ev-filter > span, .mz-ev-n { display: none; }
 }
 @media (pointer: coarse) {
   .mz-ev-go, .mz-ev-clear, .mz-ev-tabs > button, .mz-ev-filter, .mz-ev-chips > button, .mz-ev-kinds > button, .mz-ev-more, .mz-ev-foot > button, .mz-ev-answer li > button { min-height: 2.75rem; }
