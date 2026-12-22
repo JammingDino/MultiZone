@@ -112,6 +112,7 @@ function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[
 export function AutomationsTab() {
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [waiting, setWaiting] = useState<TriggerRun[]>([]);
+  const [running, setRunning] = useState<Set<string>>(new Set());
   const { draft, changed, open: setDraft, edit, meet } = useEditForm<TriggerInput>("automation");
   const stored = (l: Trigger[]) => { const t = l.find((x) => x.id === draft?.id); return t && asInput(t); };
   useEffect(() => { meet(stored(triggers)); }, [triggers]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -126,6 +127,7 @@ export function AutomationsTab() {
     const load = () => {
       api.listTriggers().then(setTriggers).catch(reportError("Couldn't load automations"));
       api.listTriggerRuns({ status: "waiting" }).then(setWaiting).catch(() => {});
+      api.listTriggerRuns({ status: "running" }).then((l) => setRunning(new Set(l.map((r) => r.triggerId)))).catch(() => {});
       setHistory((h) => {
         if (h) api.listTriggerRuns({ triggerId: h.id, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === h.id ? { id: h.id, runs } : cur))).catch(() => {});
         return h;
@@ -477,10 +479,10 @@ export function AutomationsTab() {
         <section>
           <ul className="flex flex-col gap-2">
             {triggers.map((t) => (
-              <li key={t.id} className="rounded border border-[var(--color-border)] p-2.5">
-                <div className="flex items-start gap-2">
+              <li key={t.id} className="mz-fold rounded border border-[var(--color-border)] p-2.5">
+                <div className="mz-fold-line">
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">{t.name}{!t.enabled && <span className="ml-2 text-2xs text-[var(--color-text-muted)]">paused</span>}</div>
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium"><span className="min-w-0 [overflow-wrap:anywhere]">{t.name || "Untitled"}</span> <AutoState t={t} waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} /></div>
                     <div className="text-2xs text-[var(--color-text-muted)]">
                       {describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last fired ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
                     </div>
@@ -492,6 +494,7 @@ export function AutomationsTab() {
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt}</div>
                     {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger)]">{t.lastError}</div>}
                   </div>
+                  <div className="mz-fold-acts mz-fold-words">
                   <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
                   <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
                     {t.enabled ? <Pause size={14} /> : <Check size={14} />}
@@ -500,6 +503,7 @@ export function AutomationsTab() {
                   <button title="Run history" onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
                   <button title="Edit" onClick={() => setDraft(asInput(t))} className={ICON}><Pencil size={14} /></button>
                   <button title="Delete" onClick={() => setAskDelete(t)} className={ICON}><Trash2 size={14} /></button>
+                  </div>
                 </div>
                 {history?.id === t.id && (
                   <ul className="mt-2 flex flex-col gap-1 border-t border-[var(--color-border)] pt-2">
@@ -694,6 +698,12 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
       )}
     </section>
   );
+}
+
+/** What an automation is doing, in a word beside its name. */
+function AutoState({ t, waiting, running }: { t: Trigger; waiting: boolean; running: boolean }) {
+  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : t.enabled ? ["bg-green-500", "On"] : ["bg-[var(--color-text-muted)] opacity-60", "Paused"];
+  return <span className="flex shrink-0 items-center gap-1.5 text-2xs font-normal text-[var(--color-text-muted)]"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 
 /** "Show on a board": the automation as a frame of its nodes on a board (The Grid, step 8), then that board opened. The

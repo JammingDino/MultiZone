@@ -266,9 +266,9 @@ export function SchedulesTab() {
               <li
                 key={r.id}
                 ref={r.id === nudgeRunId ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
-                className={`rounded border p-2.5 ${r.id === nudgeRunId ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
+                className={`mz-fold rounded border p-2.5 ${r.id === nudgeRunId ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
               >
-                <div className="flex items-start gap-2">
+                <div className="mz-fold-line">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">
                       {r.name}
@@ -289,6 +289,7 @@ export function SchedulesTab() {
                     )}
                     {r.notice && <div className="mt-1 text-2xs text-amber-500">{r.notice}</div>}
                   </div>
+                  <div className="mz-fold-acts mz-fold-words">
                   <button title="Run now" onClick={() => api.runScheduledNow(r.id).catch(reportError("Couldn't start the run"))} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Play size={14} />
                   </button>
@@ -298,6 +299,7 @@ export function SchedulesTab() {
                   <button title="Delete" onClick={() => setAskDelete(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Trash2 size={14} />
                   </button>
+                  </div>
                 </div>
               </li>
             ))}

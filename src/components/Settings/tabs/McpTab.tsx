@@ -194,15 +194,15 @@ export function McpTab() {
       ) : (
         <div className="flex flex-col gap-4 coarse:gap-5">
           {mcpServers.map((s) => (
-            <div key={s.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5">
+            <div key={s.id} className="mz-fold rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5 narrow:p-3">
               {/* Five actions and four badges fit a 980px panel and not a phone
                   (0.17.3). Unwrapped, the name column collapsed to nothing and
                   the buttons still ran off the right edge — the screenshot that
                   prompted this had a card showing half a Disconnect button and
                   no server name at all. */}
-              <div className="flex items-start justify-between gap-3 narrow:flex-col narrow:items-stretch">
+              <div className="mz-fold-line">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 narrow:flex-wrap">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
                       {whereItRuns(s.transport)}
@@ -222,7 +222,7 @@ export function McpTab() {
                     <div className="mt-1 text-2xs text-[var(--color-danger)]">{s.status.error}</div>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5 coarse:gap-2.5 narrow:flex-wrap">
+                <div className="mz-fold-acts">
                   {s.trust.state !== "needsComputer" && <>
                   <button
                     onClick={() => connect(s)}
@@ -628,10 +628,10 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
           <section key={category} className="flex flex-col gap-2 coarse:gap-3">
             <div className="text-2xs font-medium text-[var(--color-text-muted)]">{category}</div>
             {entries.map((e) => (
-              <div key={e.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+              <div key={e.id} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
+                <div className="mz-fold-line">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="truncate text-sm font-medium">{e.name}</span>
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">{whereItRuns(e.transport)}</span>
                       {catalog.installed[e.id] && (
@@ -643,7 +643,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{e.description}</div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1 coarse:gap-2">
+                  <div className="mz-fold-acts">
                     <button
                       onClick={() => setChosen(e)}
                       className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
