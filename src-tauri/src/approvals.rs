@@ -940,25 +940,56 @@ fn parse(line: &str, depth: usize, out: &mut Line) {
         out.opaque = true;
         return;
     }
-    let (cmds, subs) = read_words(line);
-    for s in subs {
-        parse(&s, depth + 1, out);
-    }
-    for words in cmds {
-        unwrap(&words, depth, out);
+    // Not every shell takes `#` for a comment (cmd, zsh at a prompt), so a line that may have one is judged both ways.
+    for comments in [true, false] {
+        let read = read_words(line, comments);
+        for s in read.subs {
+            parse(&s, depth + 1, out);
+        }
+        for words in read.cmds {
+            unwrap(&words, depth, out);
+        }
+        // What follows may be text or commands, and a quote in it hides the next line: each line is looked at by itself too, for a denied one.
+        if read.lost {
+            out.opaque = true;
+            line.lines().filter(|l| *l != line).for_each(|l| parse(l, depth + 1, out));
+        }
+        if !read.commented {
+            break;
+        }
     }
 }
 
-/// A small shell word reader: the simple commands of a line (each its words
-/// with quotes and backslashes taken out) and the text of each `$(…)` or
-/// backtick substitution, which stands in its word as `$`. shortcut: no
-/// here-doc bodies, `case` or `[[ ]]`; their lines are read as commands, which
-/// is only stricter.
-fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
+/// What [`read_words`] makes of a line.
+#[derive(Default)]
+struct Words {
+    /// The simple commands, each its words with quotes and backslashes taken out.
+    cmds: Vec<Vec<String>>,
+    /// The text of each `$(…)` or backtick substitution, which stands in its word as `$`.
+    subs: Vec<String>,
+    /// A comment was left out.
+    commented: bool,
+    /// It has a here-doc or `$'…'`, whose text this doesn't read as the shell does.
+    lost: bool,
+}
+
+/// Does a `#` here start a comment? Only where a word would.
+fn starts_word(c: &[char], i: usize) -> bool {
+    i == 0 || matches!(c[i - 1], ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')')
+}
+
+/// The end of the line `i` is on.
+fn line_end(c: &[char], i: usize) -> usize {
+    c[i..].iter().position(|x| *x == '\n').map_or(c.len(), |n| i + n)
+}
+
+/// A small shell word reader; `comments`: an unquoted `#` where a word would start leaves out the rest of its line.
+/// shortcut: here-docs and `$'…'` are not read, only said to be there (`lost`), and `case` and `[[ ]]` are read as commands.
+fn read_words(line: &str, comments: bool) -> Words {
     // On Windows a backslash is a path separator, not an escape.
     let escapes = !cfg!(windows);
     let c: Vec<char> = line.chars().collect();
-    let (mut cmds, mut subs, mut words) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut out, mut words) = (Words::default(), Vec::new());
     let (mut word, mut in_word, mut quote) = (String::new(), false, None::<char>);
     let end_word = |word: &mut String, in_word: &mut bool, words: &mut Vec<String>| {
         if *in_word {
@@ -979,15 +1010,15 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                 }
             }
             (_, '$') if c.get(i + 1) == Some(&'(') => {
-                let end = sub_end(&c, i + 2, ')');
-                subs.push(c[i + 2..end].iter().collect());
+                let end = sub_end(&c, i + 2, ')', comments);
+                out.subs.push(c[i + 2..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
             }
             (_, '`') => {
-                let end = sub_end(&c, i + 1, '`');
-                subs.push(c[i + 1..end].iter().collect());
+                let end = sub_end(&c, i + 1, '`', comments);
+                out.subs.push(c[i + 1..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
@@ -1004,14 +1035,20 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                     in_word = true;
                 }
             }
+            (None, '#') if comments && starts_word(&c, i) => {
+                out.commented = true;
+                i = line_end(&c, i);
+                continue;
+            }
             (None, ' ' | '\t' | '\r') => end_word(&mut word, &mut in_word, &mut words),
             (None, ';' | '&' | '|' | '\n' | '(' | ')') => {
                 end_word(&mut word, &mut in_word, &mut words);
                 if !words.is_empty() {
-                    cmds.push(std::mem::take(&mut words));
+                    out.cmds.push(std::mem::take(&mut words));
                 }
             }
             (None, _) => {
+                out.lost |= matches!((ch, c.get(i + 1)), ('<', Some('<')) | ('$', Some('\'')));
                 word.push(ch);
                 in_word = true;
             }
@@ -1020,19 +1057,23 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
     }
     end_word(&mut word, &mut in_word, &mut words);
     if !words.is_empty() {
-        cmds.push(words);
+        out.cmds.push(words);
     }
-    (cmds, subs)
+    out
 }
 
 /// Where a substitution that starts at `start` closes (`)` with nesting and
 /// quotes, or the next backtick); the line's end if it never does.
-fn sub_end(c: &[char], start: usize, close: char) -> usize {
+fn sub_end(c: &[char], start: usize, close: char, comments: bool) -> usize {
     let (mut depth, mut quote, mut i) = (1, None::<char>, start);
     while i < c.len() {
         match (quote, c[i]) {
             (_, '\\') if quote != Some('\'') => i += 1,
             (None, '`') if close == '`' => return i,
+            (None, '#') if comments && close == ')' && (i == start || starts_word(c, i)) => {
+                i = line_end(c, i);
+                continue;
+            }
             (None, '\'' | '"') if close == ')' => quote = Some(c[i]),
             (Some(q), x) if q == x => quote = None,
             (None, '(') if close == ')' => depth += 1,
@@ -2176,6 +2217,24 @@ mod tests {
         assert_eq!(run_in(&p, "CI=1; git status"), Decision::Auto);
     }
 
+    /// A quote in a comment or a here-doc hid the lines after it from both lists.
+    #[test]
+    fn nothing_hides_behind_a_comment_a_here_doc_or_a_quoted_escape() {
+        let ask = policy(&[("shell", false)], &["git status", "echo", "cat", "npm test"], &["rm"]);
+        for hide in ["git status # it's", "git status;# it's", "git status # \"", "git status # `", "git status # $(", "echo $(git status # it's\n)", "echo \"$(git status # \")\"",
+                     "cat <<EOF\nit's\nEOF", "cat <<-'EOF'\n\"\nEOF", "echo $'\\''"] {
+            assert_eq!(run_in(&ask, &format!("{hide}\ncurl x")), Decision::Ask, "{hide}");
+            assert!(matches!(run_in(&ask, &format!("{hide}\nrm x")), Decision::Deny { .. }), "{hide}");
+        }
+        // Where `#` is no comment, what follows it runs.
+        assert!(matches!(run_in(&ask, "git status # & rm x"), Decision::Deny { .. }));
+        assert_eq!(run_in(&ask, "git status # & curl x"), Decision::Ask);
+        for c in ["npm test # it's quick", "npm test # all of them\ngit status", "echo a#b 'c # d' \"$#\"", "echo '<<' \"$'\""] {
+            assert_eq!(run_in(&ask, c), Decision::Auto, "{c}");
+        }
+        assert_eq!(run_in(&ask, "cat <<EOF\nhi\nEOF"), Decision::Ask, "a here-doc is not read");
+    }
+
     /// "Can't tell what this runs" is never "allowed": the allow list stands
     /// aside, deny still applies, and the zone's own setting decides.
     #[test]
@@ -2208,8 +2267,8 @@ mod tests {
     /// The reader itself: quotes, escapes and substitutions.
     #[test]
     fn the_word_reader_respects_quotes() {
-        assert_eq!(read_words(r#"a "b; c" 'd|e' f"g"h"#).0, vec![vec!["a", "b; c", "d|e", "fgh"]]);
-        let (cmds, subs) = read_words("echo \"x $(rm 'a)' b)\" `ls`");
+        assert_eq!(read_words(r#"a "b; c" 'd|e' f"g"h"#, true).cmds, vec![vec!["a", "b; c", "d|e", "fgh"]]);
+        let Words { cmds, subs, .. } = read_words("echo \"x $(rm 'a)' b)\" `ls`", true);
         assert_eq!(cmds, vec![vec!["echo", "x $", "$"]]);
         assert_eq!(subs, vec!["rm 'a)' b", "ls"]);
         assert_eq!(command_name("/usr/bin/RM"), "rm");
