@@ -996,8 +996,8 @@ function ToolApprovalBanner({
   function addServerRule(rule: "allow" | "deny") {
     if (!mcpServer) return;
     setAppSettings({ approvals: withMcpToolRule(appSettings.approvals, mcpServer, rule) });
-    // Allowing them all is agreeing to what they say now, as shown here.
-    if (rule === "allow" && toolChanged) void api.keepMcpTools(mcpServer.id, mcpServer.toolsFingerprint).then(refreshMcpServers).catch(reportError("Couldn't save that; the tool will ask again"));
+    // It agrees to what this tool says now, as shown here; another that changed still asks.
+    if (rule === "allow" && toolChanged) void api.keepMcpTools(mcpServer.id, mcpServer.toolsFingerprint, mcpToolName).then(refreshMcpServers).catch(reportError("Couldn't save that; the tool will ask again"));
     if (rule === "allow") onApprove();
     else onDeny();
   }

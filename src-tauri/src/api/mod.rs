@@ -1517,14 +1517,17 @@ async fn send_message(
 async fn start_research(
     State(st): State<ApiState>,
     Path(chat_id): Path<String>,
+    agent: Option<axum::Extension<FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let question = body.get("question").and_then(Value::as_str).unwrap_or("").to_string();
     let n = |k: &str| body.get(k).and_then(Value::as_i64);
+    let send = body.get("send").and_then(Value::as_bool).unwrap_or(true);
+    agent_sends_no_turn(agent.is_some() && send)?;
     let live = st.active_streams.read().await.contains_key(&chat_id);
     let run = crate::research::start(&st.db, &chat_id, &question, n("searches"), n("fetches"), body.get("team").and_then(Value::as_bool), live).await?;
     crate::commands::research::announce(&st.app, &run);
-    if body.get("send").and_then(Value::as_bool).unwrap_or(true) {
+    if send {
         let ctx = st.engine();
         let sink = StreamSink::tauri(st.app.clone());
         let parts = vec![InputPart::Text { text: question }];
@@ -1970,6 +1973,6 @@ mod open_route_tests {
     #[test]
     fn an_agent_starts_no_turn_by_a_route_whose_send_is_in_the_body() {
         assert!(agent_sends_no_turn(true).is_err() && agent_sends_no_turn(false).is_ok());
-        assert_eq!(include_str!("mod.rs").matches("agent_sends_no_turn(agent.is_some() && send)?;").count(), 3, "compete, study tools, and this line");
+        assert_eq!(include_str!("mod.rs").matches("agent_sends_no_turn(agent.is_some() && send)?;").count(), 4, "research, compete, study tools, and this line");
     }
 }

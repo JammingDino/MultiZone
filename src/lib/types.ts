@@ -932,7 +932,7 @@ export interface McpServerView extends McpServer {
   /** Its `approvals.mcpAllow` entry, `<id>@<pin>`: any edit to the server changes it. */
   toolRule: string;
   /** Tools that say something else than when you last agreed to them → what they said then. They ask until `keepMcpTools`. */
-  changedTools?: Record<string, string | null>;
+  changedTools?: Record<string, Pick<McpTool, "description" | "inputSchema">>;
   /** What the tools say now, for `keepMcpTools`. */
   toolsFingerprint?: string;
 }

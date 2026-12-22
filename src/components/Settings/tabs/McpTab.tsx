@@ -13,7 +13,8 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
 import { OptionCards, SettingSelect } from "../controls";
-import { mcpToolRule, withMcpToolRule, type McpToolRule } from "@/lib/mcpToolRule";
+import { mcpToolRule, toolChange, withMcpToolRule, type McpToolRule } from "@/lib/mcpToolRule";
+import { WhatChanged } from "@/components/Chat/ToolChanged";
 import { phoneStandalone } from "@/lib/remote/phone";
 import type { McpDraft } from "@/lib/connect";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
@@ -417,14 +418,11 @@ function ChangedTools({ server: s, onKeep }: { server: McpServerView; onKeep: ()
       <div className="font-semibold">{names.length === 1 ? "A tool now says" : `${names.length} tools now say`} something different, so {names.length === 1 ? "it asks" : "they ask"} before running.</div>
       <div className="mt-2 flex max-h-60 flex-col gap-2 overflow-y-auto">
         {names.map((n) => {
-          const was = s.changedTools?.[n] ?? "";
-          const now = s.tools.find((t) => t.name === n)?.description ?? "";
-          return (
+          const now = s.tools.find((t) => t.name === n);
+          return now && (
             <div key={n} className="break-words">
               <span className="font-mono text-2xs">{n}</span>
-              {was === now
-                ? <div className="text-[var(--color-text-muted)]">What you can send it changed. See its input under Tools.</div>
-                : <><div className="text-[var(--color-text-muted)]">Said: {was || "nothing"}</div><div>Says: {now || "nothing"}</div></>}
+              <WhatChanged change={toolChange(s.changedTools![n], now)} />
             </div>
           );
         })}

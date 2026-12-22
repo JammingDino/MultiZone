@@ -767,7 +767,8 @@ export const upsertMcpServer = (server: {
 }) => invoke<McpServer>("upsert_mcp_server", { server });
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
 /** Agree to what a server's tools say now; `fingerprint` pins it to what was on screen. */
-export const keepMcpTools = (id: string, fingerprint?: string) => invoke<McpServerView>("keep_mcp_tools", { id, fingerprint });
+/** With `tool` (its own name), only that one is agreed to. */
+export const keepMcpTools = (id: string, fingerprint?: string, tool?: string) => invoke<McpServerView>("keep_mcp_tools", { id, fingerprint, tool });
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
 export const approveMcpServer = (id: string, fingerprint?: string | null) =>

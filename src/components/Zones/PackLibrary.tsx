@@ -128,7 +128,8 @@ export function PackLibrary() {
           <ul className="flex flex-col gap-1">
             {install.preview.items.map((it, i) => (
               <li key={i}><Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.installAs}</span>
-                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}</li>
+                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}
+                {!!it.needs?.length && <div className="text-amber-600">Fill in afterwards in Settings → MCP: {it.needs.join(", ")}</div>}</li>
             ))}
           </ul>
           <div className="flex gap-2">

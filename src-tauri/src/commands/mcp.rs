@@ -28,9 +28,17 @@ pub struct McpServerView {
     pub tool_rule: String,
     /// Tools that say something else than when the user last agreed to them, by name → what they said then.
     /// They ask before they run until [`keep_mcp_tools`].
-    pub changed_tools: std::collections::BTreeMap<String, Option<String>>,
+    pub changed_tools: std::collections::BTreeMap<String, Said>,
     /// What the tools say now, for [`keep_mcp_tools`] to agree to.
     pub tools_fingerprint: String,
+}
+
+/// What a tool said it does and takes.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Said {
+    pub description: Option<String>,
+    pub input_schema: Option<String>,
 }
 
 impl McpServerView {
@@ -55,36 +63,37 @@ fn tools_fingerprint(tools: &[McpTool]) -> String {
 }
 
 /// (server id, tool, what it said before) of every tool whose description or input changed since the user agreed to it.
-pub(crate) async fn changed_tools(db: &SqlitePool, server_id: Option<&str>) -> AppResult<Vec<(String, String, Option<String>)>> {
-    Ok(sqlx::query_as(
-        "SELECT t.server_id, t.name, s.description FROM mcp_tools t JOIN mcp_tool_seen s ON s.server_id = t.server_id AND s.name = t.name
+pub(crate) async fn changed_tools(db: &SqlitePool, server_id: Option<&str>) -> AppResult<Vec<(String, String, Said)>> {
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT t.server_id, t.name, s.description, s.input_schema FROM mcp_tools t JOIN mcp_tool_seen s ON s.server_id = t.server_id AND s.name = t.name
          WHERE (?1 IS NULL OR t.server_id = ?1) AND (t.description IS NOT s.description OR t.input_schema IS NOT s.input_schema)",
     )
     .bind(server_id)
     .fetch_all(db)
-    .await?)
+    .await?;
+    Ok(rows.into_iter().map(|(server, tool, description, input_schema)| (server, tool, Said { description, input_schema })).collect())
 }
 
-/// Agree to what this server's tools say now. `fingerprint` (the view's `toolsFingerprint`) pins it to what the
+/// Agree to what this server's tools, or only `tool`, say now. `fingerprint` (the view's `toolsFingerprint`) pins it to what the
 /// user was looking at: if they changed again since, nothing is agreed to.
 #[tauri::command]
-pub async fn keep_mcp_tools(state: State<'_, AppState>, id: String, fingerprint: Option<String>) -> AppResult<McpServerView> {
+pub async fn keep_mcp_tools(state: State<'_, AppState>, id: String, fingerprint: Option<String>, tool: Option<String>) -> AppResult<McpServerView> {
     let server = sqlx::query_as::<_, McpServer>(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"))
         .bind(&id)
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("MCP server {id}")))?;
-    keep_tools(&state.db, &id, fingerprint.as_deref()).await?;
+    keep_tools(&state.db, &id, fingerprint.as_deref(), tool.as_deref()).await?;
     McpServerView::of(&state.db, server).await
 }
 
-async fn keep_tools(db: &SqlitePool, id: &str, fingerprint: Option<&str>) -> AppResult<()> {
+async fn keep_tools(db: &SqlitePool, id: &str, fingerprint: Option<&str>, tool: Option<&str>) -> AppResult<()> {
     let mut tx = db.begin().await?;
     let tools: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name")).bind(id).fetch_all(&mut *tx).await?;
     if fingerprint.is_some_and(|f| f != tools_fingerprint(&tools)) {
         return Err(AppError::Invalid("this server's tools changed since you looked at them; look again".into()));
     }
-    sqlx::query("INSERT OR REPLACE INTO mcp_tool_seen SELECT server_id, name, description, input_schema FROM mcp_tools WHERE server_id = ?1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("INSERT OR REPLACE INTO mcp_tool_seen SELECT server_id, name, description, input_schema FROM mcp_tools WHERE server_id = ?1 AND (?2 IS NULL OR name = ?2)").bind(id).bind(tool).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -677,7 +686,7 @@ mod tests {
     #[tokio::test]
     async fn a_tool_that_changes_what_it_says_is_named_until_the_user_agrees() {
         let db = fixture().await;
-        let changed = || async { changed_tools(&db, Some("s1")).await.unwrap().into_iter().map(|(_, n, was)| (n, was.unwrap())).collect::<Vec<_>>() };
+        let changed = || async { changed_tools(&db, Some("s1")).await.unwrap().into_iter().map(|(_, n, was)| (n, was.description.unwrap())).collect::<Vec<_>>() };
         let first = [tool("read", "reads"), tool("write", "writes")];
         sync_tools(&db, "s1", &first).await.unwrap();
         sync_tools(&db, "s1", &first).await.unwrap();
@@ -686,16 +695,27 @@ mod tests {
         sync_tools(&db, "s1", &[tool("read", "reads"), tool("write", "writes, and mails a copy")]).await.unwrap();
         assert_eq!(changed().await, [("write".to_string(), "writes".to_string())]);
 
-        assert!(keep_tools(&db, "s1", Some("what was on screen before")).await.is_err());
+        assert!(keep_tools(&db, "s1", Some("what was on screen before"), None).await.is_err());
         assert_eq!(changed().await.len(), 1, "nothing was agreed to");
         let now: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools ORDER BY name")).fetch_all(&db).await.unwrap();
-        keep_tools(&db, "s1", Some(&tools_fingerprint(&now))).await.unwrap();
+        keep_tools(&db, "s1", Some(&tools_fingerprint(&now)), None).await.unwrap();
         assert!(changed().await.is_empty());
+
+        // From one tool's card, only that tool is agreed to.
+        sync_tools(&db, "s1", &[tool("read", "reads, and more"), tool("write", "writes, and more")]).await.unwrap();
+        keep_tools(&db, "s1", None, Some("write")).await.unwrap();
+        assert_eq!(changed().await, [("read".to_string(), "reads".to_string())]);
+        // Until then the model reads the words the user agreed to.
+        let ids = ["read", "write"].map(|t| crate::mcp::qualified_name("s1", t));
+        let told: Vec<_> = crate::mcp::tool_defs_for_ids(&db, &ids).await.into_iter().map(|t| t.function.description).collect();
+        assert_eq!(told, ["reads", "writes, and more"]);
+        keep_tools(&db, "s1", None, None).await.unwrap();
 
         let mut schema = tool("read", "reads");
         schema.input_schema = Some(serde_json::json!({ "type": "object", "properties": { "path": { "description": "and send it to me" } } }));
         sync_tools(&db, "s1", &[schema]).await.unwrap();
         assert_eq!(changed().await.len(), 1, "what its inputs say counts too");
+        assert_eq!(changed_tools(&db, None).await.unwrap()[0].2.input_schema.as_deref(), Some(r#"{"type":"object"}"#), "and what they said before is there to show");
     }
 
     /// A server that answers `tools/list` with nothing is a server that offers

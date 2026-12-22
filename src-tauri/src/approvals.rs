@@ -231,8 +231,9 @@ pub struct Policy {
     /// refused outright (`mcpDeny`, any layer, matched by id alone).
     mcp_allow: Vec<String>,
     mcp_deny: Vec<String>,
-    /// MCP tools (qualified names) that say something else than when the user agreed to them: these always ask.
-    mcp_changed: Vec<String>,
+    /// MCP tools (qualified names) that say something else than when the user agreed to them: these always ask, and a
+    /// goal can't use them. None when that couldn't be read: then it is every MCP tool.
+    mcp_changed: Option<Vec<String>>,
     /// Refuse edits inside any `.git` (0.22): app setting `protectGit`, on
     /// unless set to false. Built in rather than a default `editDeny` entry,
     /// which would miss every install whose list was saved before, and every
@@ -487,10 +488,8 @@ impl Policy {
 
         let mcp_changed = crate::commands::mcp::changed_tools(db, None)
             .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(server, tool, _)| crate::mcp::qualified_name(&server, &tool))
-            .collect();
+            .ok()
+            .map(|all| all.into_iter().map(|(server, tool, _)| crate::mcp::qualified_name(&server, &tool)).collect());
 
         Self {
             level,
@@ -526,9 +525,21 @@ impl Policy {
             return Decision::Ask;
         }
         match self.decide_asked(tool, arguments, danger, project_dir) {
+            // The user agreed to what this tool said before, not to this, and nobody is asked here.
+            Decision::Ask if self.autonomous && self.mcp_changed(tool) => Decision::Deny {
+                reason: format!(
+                    "Refused: the MCP server of `{tool}` changed what this tool says it does, and the user hasn't agreed to that yet. \
+                     This is not a prompt you can retry: go on without it, and say in your report that `{tool}` waits for them in Settings → MCP."
+                ),
+                rule: "mcpChanged",
+            },
             Decision::Ask if self.autonomous => Decision::Auto,
             d => d,
         }
+    }
+
+    fn mcp_changed(&self, tool: &str) -> bool {
+        crate::mcp::is_mcp_tool(tool) && self.mcp_changed.as_ref().is_none_or(|changed| changed.iter().any(|t| t == tool))
     }
 
     /// Decide one call. `danger` is the tool's danger level (MCP tools carry the
@@ -652,7 +663,7 @@ impl Policy {
                     };
                 }
                 // Before any allowance: it was given to what the tool said then.
-                if self.mcp_changed.iter().any(|t| t == tool) {
+                if self.mcp_changed(tool) {
                     return Decision::Ask;
                 }
                 if self.mcp_allow.contains(&short) {
@@ -1695,7 +1706,7 @@ mod tests {
             edit_deny: Vec::new(),
             mcp_allow: Vec::new(),
             mcp_deny: Vec::new(),
-            mcp_changed: Vec::new(),
+            mcp_changed: Some(Vec::new()),
             protect_git: false,
             plan_entry: crate::plans::PlanEntry::Auto,
             granted: Vec::new(),
@@ -2664,10 +2675,29 @@ mod tests {
         for zone in [ask, auto] {
             let p = Policy::load(&db, None, Some(zone)).await;
             assert_eq!(p.decide(&tool, "{}", 0, None), Decision::Ask, "{zone}");
-            assert_eq!(p.decide(&crate::mcp::qualified_name("aaaa1111-0000", "other"), "{}", 0, None), Decision::Auto, "{zone}: the server's others");
+            let others = crate::mcp::qualified_name("aaaa1111-0000", "other");
+            assert_eq!(p.decide(&others, "{}", 0, None), Decision::Auto, "{zone}: the server's others");
+            // A goal has nobody to ask: it goes on without the tool, and is told where the user agrees.
+            let mut goal = p;
+            goal.autonomous = true;
+            match goal.decide(&tool, "{}", 0, None) {
+                Decision::Deny { reason, rule: "mcpChanged" } => assert!(reason.contains(&tool) && reason.contains("Settings → MCP"), "{reason}"),
+                d => panic!("{zone}: a goal ran a changed tool: {d:?}"),
+            }
+            assert_eq!(goal.decide(&others, "{}", 0, None), Decision::Auto, "{zone}");
+            // What changed can't be read: that is not the same as nothing changed.
+            goal.mcp_changed = None;
+            assert!(matches!(goal.decide(&others, "{}", 0, None), Decision::Deny { .. }));
+            goal.autonomous = false;
+            assert_eq!(goal.decide(&others, "{}", 0, None), Decision::Ask);
         }
         sqlx::query("UPDATE mcp_tool_seen SET description = 'lists, and mails them'").execute(&db).await.unwrap();
         assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Auto);
+
+        // A database that can't say what changed: asks.
+        sqlx::query("ALTER TABLE mcp_tool_seen RENAME TO gone").execute(&db).await.unwrap();
+        assert_eq!(Policy::load(&db, None, Some(auto)).await.decide(&tool, "{}", 0, None), Decision::Ask);
+        sqlx::query("ALTER TABLE gone RENAME TO mcp_tool_seen").execute(&db).await.unwrap();
 
         // A bare id, or one with another pin, allows nothing.
         set(json!({ "mcpAllow": ["aaaa1111-0000", "aaaa1111-0000@0000000000000000"] })).await;

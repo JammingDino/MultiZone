@@ -70,7 +70,7 @@ function looserRules(inc: Rules, cur: Rules): string[] {
   const incCats = inc.categories ?? {};
   const curCats = cur.categories ?? {};
   for (const [cat, v] of Object.entries(incCats)) {
-    if (v === true && curCats[cat as keyof typeof curCats] !== true) out.push(`Runs ${cat} tools without asking.`);
+    if (v === true && curCats[cat as keyof typeof curCats] !== true) out.push(cat === "submit" ? "Submits forms, signs in and pays in its browser without asking." : `Runs ${cat} tools without asking.`);
   }
   for (const [cat, v] of Object.entries(curCats)) {
     if (v === false && !(cat in incCats)) out.push(`Stops always asking about ${cat} tools.`);
@@ -99,9 +99,9 @@ function looserRules(inc: Rules, cur: Rules): string[] {
 export function pastYourRules(zone: ZoneRules, app: Partial<AppSettings>): string[] {
   const own = app.approvals ?? ({} as Rules);
   const rules = (jsonObject(zone.approvals) ?? {}) as Rules;
-  // With no choice made for a kind of tool, the old level decides, and "all" already runs everything.
+  // With no choice made for a kind of tool, the old level decides, and "all" already runs everything but a submit, which asks (Rust `decide_submit`).
   const undecided = (c: string) => (own.categories as Record<string, boolean | undefined> | undefined)?.[c] === undefined;
-  const categories = Object.fromEntries(Object.entries(rules.categories ?? {}).filter(([c, v]) => v === true && !(undecided(c) && (app.autoApproveLevel ?? "all") === "all")));
+  const categories = Object.fromEntries(Object.entries(rules.categories ?? {}).filter(([c, v]) => v === true && !(c !== "submit" && undecided(c) && (app.autoApproveLevel ?? "all") === "all")));
   // A zone's lists add to the user's, so only what they allow counts.
   const out = looserRules({ ...rules, categories } as Rules, {
     planEntry: app.planEntry, competeAutoPick: app.competeAutoPick, ...own, shellDeny: [], editDeny: [], mcpDeny: [],

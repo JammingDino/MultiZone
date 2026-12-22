@@ -86,6 +86,9 @@ test("a zone's page says what it lets run past the user's own rules, and only th
   assert.deepEqual(pastYourRules(zone(null), asks), []);
   assert.deepEqual(pastYourRules(zone({ categories: { shell: true }, planEntry: "auto" }), { approvals: { categories: {} }, planEntry: "auto" }), [], "what the user's own settings already let run");
   assert.deepEqual(pastYourRules(zone({ categories: { shell: true } }), { approvals: { categories: { shell: false } } }), ["Runs shell tools without asking."], "a choice of the user's");
+  for (const app of [{}, { autoApproveLevel: "all", approvals: { categories: {} } }]) {
+    assert.deepEqual(pastYourRules(zone({ categories: { submit: true, web: true } }), app), ["Submits forms, signs in and pays in its browser without asking."], "a submit asks unless you said otherwise");
+  }
 });
 
 import { blankValues, keepLocalValues } from "../src/lib/settingsBundleFile.ts";
