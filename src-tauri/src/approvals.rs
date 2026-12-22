@@ -1092,10 +1092,11 @@ const SEE_THROUGH: &[(&str, &[&str], usize)] = &[
 /// One simple command: judge it and whatever it wraps.
 fn unwrap(words: &[String], depth: usize, out: &mut Line) {
     let (set, words) = words.split_at(words.iter().take_while(|w| is_assignment(w)).count());
-    let Some(first) = words.first() else { return };
+    // Before the way out: one set on its own (`PATH=./x; git status`) is there for the commands after it.
     if !set.iter().all(|w| harmless_variable(w)) {
         out.opaque = true;
     }
+    let Some(first) = words.first() else { return };
     if depth > MAX_DEPTH {
         out.opaque = true;
         return;
@@ -2168,9 +2169,11 @@ mod tests {
         for v in [json!({ "command": "git fetch" }), json!({ "command": "git fetch", "env": {} }), json!({ "command": "git fetch", "env": null }), json!({ "command": "LC_ALL=C git fetch" })] {
             assert_eq!(call(v.clone()), Decision::Auto, "{v}");
         }
-        for c in ["GIT_SSH_COMMAND='sh -c x' git fetch", "env GIT_SSH_COMMAND=x git fetch", "CI=1 PATH=/x git fetch"] {
+        for c in ["GIT_SSH_COMMAND='sh -c x' git fetch", "env GIT_SSH_COMMAND=x git fetch", "CI=1 PATH=/x git fetch",
+                  "PATH=./x; git status", "PATH=./x && git status", "PATH=./x\ngit status", "PATH=./x"] {
             assert_eq!(run_in(&p, c), Decision::Ask, "{c}");
         }
+        assert_eq!(run_in(&p, "CI=1; git status"), Decision::Auto);
     }
 
     /// "Can't tell what this runs" is never "allowed": the allow list stands
