@@ -946,22 +946,24 @@ fn parse(line: &str, depth: usize, out: &mut Line) {
         return;
     }
     // Not every shell takes `#` for a comment (cmd, zsh at a prompt), so a line that may have one is judged both ways.
+    let mut lost = false;
     for comments in [true, false] {
         let read = read_words(line, comments);
+        lost |= read.lost;
         for s in read.subs {
             parse(&s, depth + 1, out);
         }
         for words in read.cmds {
             unwrap(&words, depth, out);
         }
-        // What follows may be text or commands, and a quote in it hides the next line: each line is looked at by itself too, for a denied one.
-        if read.lost {
-            out.opaque = true;
-            line.lines().filter(|l| *l != line).for_each(|l| parse(l, depth + 1, out));
-        }
         if !read.commented {
             break;
         }
+    }
+    // What is quoted there may not be what this took for it, so a denied command is looked for as if nothing were.
+    if lost {
+        out.opaque = true;
+        line.split([';', '&', '|', '\n', '(', ')', '`']).filter(|p| *p != line).for_each(|p| parse(p, depth + 1, out));
     }
 }
 
@@ -974,22 +976,36 @@ struct Words {
     subs: Vec<String>,
     /// A comment was left out.
     commented: bool,
-    /// It has a here-doc or `$'…'`, whose text this doesn't read as the shell does.
+    /// It has something a shell may read otherwise than this does: a here-doc, `$'…'`, PowerShell's `<#` and `@'`, or a comment that
+    /// would change how the next line reads if it were none.
     lost: bool,
 }
 
-/// Does a `#` here start a comment? Only where a word would.
-fn starts_word(c: &[char], i: usize) -> bool {
-    i == 0 || matches!(c[i - 1], ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')')
+/// The end of the comment at `i`, and whether the lines after it read otherwise if it is none.
+fn comment(c: &[char], i: usize) -> (usize, bool) {
+    let end = c[i..].iter().position(|x| *x == '\n').map_or(c.len(), |n| i + n);
+    let text = &c[i..end];
+    (end, end < c.len() && (text.iter().any(|x| matches!(x, '\'' | '"' | '`' | '\\')) || text.windows(2).any(|w| w == ['$', '('])))
 }
 
-/// The end of the line `i` is on.
-fn line_end(c: &[char], i: usize) -> usize {
-    c[i..].iter().position(|x| *x == '\n').map_or(c.len(), |n| i + n)
+/// `$'…'` from after its first quote: its text, and where it ends. An escape that spells a letter by number stands as `$`, like a variable.
+fn dollar_quote(c: &[char], start: usize) -> (String, usize) {
+    let (mut text, mut i) = (String::new(), start);
+    while i < c.len() && c[i] != '\'' {
+        let escaped = c[i] == '\\';
+        i += usize::from(escaped);
+        match c.get(i) {
+            Some('x' | 'u' | 'U' | 'c' | '0'..='7') if escaped => text.push('$'),
+            Some(x) => text.push(*x),
+            None => {}
+        }
+        i += 1;
+    }
+    (text, i.min(c.len()))
 }
 
 /// A small shell word reader; `comments`: an unquoted `#` where a word would start leaves out the rest of its line.
-/// shortcut: here-docs and `$'…'` are not read, only said to be there (`lost`), and `case` and `[[ ]]` are read as commands.
+/// shortcut: here-docs are not read, only said to be there (`lost`), and `case` and `[[ ]]` are read as commands.
 fn read_words(line: &str, comments: bool) -> Words {
     // On Windows a backslash is a path separator, not an escape.
     let escapes = !cfg!(windows);
@@ -1002,9 +1018,12 @@ fn read_words(line: &str, comments: bool) -> Words {
             *in_word = false;
         }
     };
+    // The last thing read is a `$` of its own, not one that stands for a substitution, nor the second of `$$`.
+    let mut dollar = false;
     let mut i = 0;
     while i < c.len() {
         let ch = c[i];
+        let after_dollar = std::mem::take(&mut dollar);
         match (quote, ch) {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
             (Some('\''), _) => word.push(ch),
@@ -1015,21 +1034,30 @@ fn read_words(line: &str, comments: bool) -> Words {
                 }
             }
             (_, '$') if c.get(i + 1) == Some(&'(') => {
-                let end = sub_end(&c, i + 2, ')', comments);
+                let end = sub_end(&c, i + 2, ')', comments, &mut out.lost);
                 out.subs.push(c[i + 2..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
             }
             (_, '`') => {
-                let end = sub_end(&c, i + 1, '`', comments);
+                let end = sub_end(&c, i + 1, '`', comments, &mut out.lost);
                 out.subs.push(c[i + 1..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
             }
             (Some(_), _) => word.push(ch),
+            (None, '\'') if after_dollar => {
+                // Not every shell knows it (dash, cmd).
+                out.lost = true;
+                let (text, end) = dollar_quote(&c, i + 1);
+                word.pop();
+                word.push_str(&text);
+                i = end;
+            }
             (None, '\'' | '"') => {
+                out.lost |= word.ends_with('@');
                 quote = Some(ch);
                 in_word = true;
             }
@@ -1038,11 +1066,15 @@ fn read_words(line: &str, comments: bool) -> Words {
                 if let Some(&n) = c.get(i).filter(|n| **n != '\n') {
                     word.push(n);
                     in_word = true;
+                } else {
+                    dollar = after_dollar;
                 }
             }
-            (None, '#') if comments && starts_word(&c, i) => {
+            (None, '#') if comments && !in_word => {
                 out.commented = true;
-                i = line_end(&c, i);
+                let (end, matters) = comment(&c, i);
+                out.lost |= matters;
+                i = end;
                 continue;
             }
             (None, ' ' | '\t' | '\r') => end_word(&mut word, &mut in_word, &mut words),
@@ -1053,7 +1085,8 @@ fn read_words(line: &str, comments: bool) -> Words {
                 }
             }
             (None, _) => {
-                out.lost |= matches!((ch, c.get(i + 1)), ('<', Some('<')) | ('$', Some('\'')));
+                out.lost |= matches!(ch, '<' | '#') && word.ends_with('<');
+                dollar = ch == '$' && !after_dollar;
                 word.push(ch);
                 in_word = true;
             }
@@ -1068,18 +1101,31 @@ fn read_words(line: &str, comments: bool) -> Words {
 }
 
 /// Where a substitution that starts at `start` closes (`)` with nesting and
-/// quotes, or the next backtick); the line's end if it never does.
-fn sub_end(c: &[char], start: usize, close: char, comments: bool) -> usize {
+/// quotes, or the next backtick); the line's end if it never does. What it isn't sure of sets `lost`.
+fn sub_end(c: &[char], start: usize, close: char, comments: bool, lost: &mut bool) -> usize {
     let (mut depth, mut quote, mut i) = (1, None::<char>, start);
+    // The character before this one, a line break after a backslash left out; an escaped one counts as a letter.
+    let mut last = ' ';
     while i < c.len() {
+        let before = std::mem::replace(&mut last, c[i]);
         match (quote, c[i]) {
-            (_, '\\') if quote != Some('\'') => i += 1,
+            (_, '\\') if quote != Some('\'') => {
+                i += 1;
+                last = if c.get(i) == Some(&'\n') { before } else { 'x' };
+            }
             (None, '`') if close == '`' => return i,
-            (None, '#') if comments && close == ')' && (i == start || starts_word(c, i)) => {
-                i = line_end(c, i);
+            // After a `)` it is one only if that closed a subshell.
+            (None, '#') if comments && close == ')' && matches!(before, ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')') => {
+                let (end, matters) = comment(c, i);
+                *lost |= matters || before == ')';
+                i = end;
                 continue;
             }
-            (None, '\'' | '"') if close == ')' => quote = Some(c[i]),
+            (None, '\'' | '"') if close == ')' => {
+                *lost |= matches!(before, '$' | '@');
+                quote = Some(c[i]);
+            }
+            (None, '<' | '#') if before == '<' => *lost = true,
             (Some(q), x) if q == x => quote = None,
             (None, '(') if close == ')' => depth += 1,
             (None, ')') if close == ')' => {
@@ -1104,12 +1150,18 @@ fn command_name(word: &str) -> String {
 
 /// Is this command named by a path outside the folders the system keeps its programs in? Those can't be written without the user.
 fn own_path(word: &str) -> bool {
+    own_path_on(word, cfg!(windows))
+}
+
+fn own_path_on(word: &str, windows: bool) -> bool {
     const SYSTEM: &[&str] = &["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"];
-    let path = if cfg!(windows) { word.replace('\\', "/").to_lowercase() } else { word.to_string() };
+    // Named one by one: anyone may write in `C:\Windows\Temp`, and in some folders of `System32`.
+    const WINDOWS: &[&str] = &["c:/windows", "c:/windows/system32", "c:/windows/system32/openssh", "c:/windows/system32/windowspowershell/v1.0"];
+    let path = if windows { word.replace('\\', "/").to_lowercase() } else { word.to_string() };
     let Some(cut) = path.rfind(['/', '\\']) else { return false };
     let dir = &path[..cut];
-    let windows = || !dir.split('/').any(|p| p == "..") && ["c:/windows/", "c:/program files/", "c:/program files (x86)/"].iter().any(|d| path.starts_with(d));
-    !(SYSTEM.contains(&dir) || cfg!(windows) && windows())
+    let installed = || !dir.split('/').any(|p| p == "..") && ["c:/program files/", "c:/program files (x86)/"].iter().any(|d| path.starts_with(d));
+    !(SYSTEM.contains(&dir) || windows && (WINDOWS.contains(&dir) || installed()))
 }
 
 /// The words after a wrapper's own options: `-x` flags skipped, and the next
@@ -2244,14 +2296,29 @@ mod tests {
     fn nothing_hides_behind_a_comment_a_here_doc_or_a_quoted_escape() {
         let ask = policy(&[("shell", false)], &["git status", "echo", "cat", "npm test"], &["rm"]);
         for hide in ["git status # it's", "git status;# it's", "git status # \"", "git status # `", "git status # $(", "echo $(git status # it's\n)", "echo \"$(git status # \")\"",
-                     "cat <<EOF\nit's\nEOF", "cat <<-'EOF'\n\"\nEOF", "echo $'\\''"] {
+                     "cat <<EOF\nit's\nEOF", "cat <<-'EOF'\n\"\nEOF", "echo $'\\''", "cat <\\\n<EOF\nit's\nEOF", "echo $\\\n'\\''", "echo \"$(echo $'\\'')\"", "echo $(cat <\\\n<E\nit's )\nE\n)",
+                     "echo <# it's #>", "echo @'\nit's\n'@", "echo @\"\n\" it\n\"@"] {
             assert_eq!(run_in(&ask, &format!("{hide}\ncurl x")), Decision::Ask, "{hide}");
             assert!(matches!(run_in(&ask, &format!("{hide}\nrm x")), Decision::Deny { .. }), "{hide}");
+        }
+        // A quote from one line's comment to a later line, over a `#` that is no comment there.
+        for word in ["a\\ #", "$(git status)#", "${x:- #}", "$(echo a\\ # )", "$(echo $(git status)# )"] {
+            for (cmd, denied) in [("curl x", false), ("rm x", true)] {
+                for line in [format!("git status # it's\ngit status {word} ; {cmd} #'"), format!("git status {word} ; {cmd}")] {
+                    let d = run_in(&ask, &line);
+                    assert!(if denied { matches!(d, Decision::Deny { .. }) } else { d == Decision::Ask }, "{line}: {d:?}");
+                }
+            }
+        }
+        // On one line, `$'…'` in a shell that knows it and in one that doesn't.
+        for c in ["echo $'\\''; rm x", "echo $'\\'; rm x #'", "$'rm' x", "echo $$'\\'; rm x"] {
+            assert!(matches!(run_in(&ask, c), Decision::Deny { .. }), "{c}");
+            assert_eq!(run_in(&ask, &c.replace("rm", "curl")), Decision::Ask, "{c}");
         }
         // Where `#` is no comment, what follows it runs.
         assert!(matches!(run_in(&ask, "git status # & rm x"), Decision::Deny { .. }));
         assert_eq!(run_in(&ask, "git status # & curl x"), Decision::Ask);
-        for c in ["npm test # it's quick", "npm test # all of them\ngit status", "echo a#b 'c # d' \"$#\"", "echo '<<' \"$'\""] {
+        for c in ["npm test # it's quick", "npm test # run the tests\ngit status # and look", "echo a < <(cat b)", "echo $$", "echo a#b 'c # d' \"$#\"", "echo '<<' \"$'\""] {
             assert_eq!(run_in(&ask, c), Decision::Auto, "{c}");
         }
         assert_eq!(run_in(&ask, "cat <<EOF\nhi\nEOF"), Decision::Ask, "a here-doc is not read");
@@ -2267,6 +2334,9 @@ mod tests {
         }
         for c in ["git status", "/usr/bin/git status", "/opt/homebrew/bin/git -C sub status", "./scripts/check.sh --all", "env -i git status"] {
             assert_eq!(run_in(&p, c), Decision::Auto, "{c}");
+        }
+        for (c, own) in [(r"C:\Windows\System32\where.exe", false), (r"C:\Program Files\Git\cmd\git.exe", false), (r"C:\Windows\Temp\git.exe", true), (r"C:\Program Files\..\x\git.exe", true), (r".\git.exe", true), ("git.exe", false)] {
+            assert_eq!(own_path_on(c, true), own, "{c}");
         }
         for c in ["./x/rm a", "/tmp/rm a", "./time rm a", "env -P ./x rm a"] {
             assert!(matches!(run_in(&p, c), Decision::Deny { .. }), "{c}");
