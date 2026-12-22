@@ -63,6 +63,8 @@ pub struct RequestMeasure {
     pub tools_tokens: i64,
     pub tool_count: i64,
     pub message_count: i64,
+    /// What came back, estimated by the caller once it has: used when the provider reports no usage.
+    pub output_tokens: i64,
     /// Characters measured, before the chars-per-token division. Kept so a
     /// request whose provider reports real usage can calibrate the ratio.
     pub payload_chars: i64,
@@ -156,6 +158,7 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
     let tools_tokens = to_tokens(tools_chars);
 
     RequestMeasure {
+        output_tokens: 0,
         input_tokens: system_tokens + history_tokens + tools_tokens + envelope,
         system_tokens,
         history_tokens,
@@ -317,7 +320,9 @@ pub async fn record_request_on(
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
     let cost = reported.and_then(|u| u.cost);
-    crate::remote::share::charge(db, chat_id, provider_id, model, input, cached, writes, output, cost).await;
+    // The usage tables keep to what was reported; a guest's limit counts the reply that came all the same.
+    let came = if reported.is_some() { output } else { measure.output_tokens };
+    crate::remote::share::charge(db, chat_id, provider_id, model, input, cached, writes, came, cost).await;
     crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, writes, output, cost).await;
 }
 

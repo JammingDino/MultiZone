@@ -553,7 +553,10 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
         Some(c) => Some(c),
         None => {
             let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
-            crate::tools::lead::priced(&prices, model, input, cached, writes, output)
+            match crate::tools::lead::priced(&prices, model, input, cached, writes, output) {
+                Some(c) => Some(c),
+                None => usual_cost(db, provider_id, model, input + output).await,
+            }
         }
     };
     if cost.is_none() {
@@ -563,6 +566,21 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
     }
     let micros = (cost.unwrap_or(0.0).max(0.0) * 1e6).round() as i64;
     let _ = book(db, chat_id, &guest_id, &name, micros, &today()).await;
+}
+
+/// What so many tokens usually cost on a model whose provider reports its costs: a reply cut off part-way ends before the
+/// provider has said. `None` when it never has. shortcut: input and output at one average rate, price the model for better.
+async fn usual_cost(db: &SqlitePool, provider_id: &str, model: &str, tokens: i64) -> Option<f64> {
+    let (micros, of): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT SUM(reported_cost_micros), SUM(input_tokens + output_tokens) FROM usage_daily WHERE provider_id = ?1 AND model = ?2 AND reported_cost_micros IS NOT NULL",
+    )
+    .bind(provider_id)
+    .bind(model)
+    .fetch_one(db)
+    .await
+    .ok()?;
+    let of = of.filter(|n| *n > 0)?;
+    Some(micros? as f64 / of as f64 * tokens as f64 / 1e6)
 }
 
 /// Book it to the share in force now. Someone who asked under an earlier share, or before ids were kept, isn't among its
@@ -2013,6 +2031,28 @@ mod tests {
         assert!(asked_again(&db, "c-old").await.is_err(), "and so the limit holds");
         assert!(guests(&db, &now.id).await.unwrap().is_empty(), "nobody has joined this share");
         assert_eq!(share_spent(&db, &first.id, &today()).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_guests_reply_cut_off_before_its_usage_came_still_counts() {
+        use crate::llm::{tokens::{record_request, RequestMeasure}, types::Usage};
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-cut', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-cut", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let spent = || async { share_spent(&db, &share.id, &today()).await.unwrap() };
+        let _turn = GuestTurn::enter("c-cut", Some(&GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None, own_key: None }));
+        let cut = RequestMeasure { input_tokens: 1000, output_tokens: 1000, ..Default::default() };
+        // The provider says what it charges: here 0.10 for 1000 tokens, once.
+        let whole = Usage { prompt_tokens: 900, completion_tokens: 100, cost: Some(0.1), ..Default::default() };
+        record_request(&db, "c-cut", "p", "says", &cut, Some(&whole)).await;
+        assert_eq!(spent().await, 100_000);
+        record_request(&db, "c-cut", "p", "says", &cut, None).await;
+        assert_eq!(spent().await, 300_000, "2000 tokens at what the model usually costs");
+        // The host has set the price: what was written before the cut is priced as output.
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"modelPrices\":{\"set\":{\"input\":10,\"output\":100}}}')").execute(&db).await.unwrap();
+        record_request(&db, "c-cut", "p", "set", &cut, None).await;
+        assert_eq!(spent().await, 300_000 + 10_000 + 100_000);
     }
 
     #[tokio::test]

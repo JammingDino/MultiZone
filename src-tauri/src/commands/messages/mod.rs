@@ -3558,10 +3558,8 @@ async fn run_participant_turn_inner(
         // skills catalog, the memories, the tool schemas, this step's nudge and
         // any steer delivered above — without a second code path being asked to
         // predict what the builder produced.
-        let measure = {
-            let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
-            crate::llm::tokens::measure_request(&req, cpt)
-        };
+        let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
+        let mut measure = crate::llm::tokens::measure_request(&req, cpt);
 
         let mut agg = if let Some((_, calls)) = &replaying {
             crate::llm::streaming::StreamAggregate { tool_calls: calls.clone(), ..Default::default() }
@@ -3923,6 +3921,8 @@ async fn run_participant_turn_inner(
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
         if replaying.is_none() {
+            let came = agg.content.len() + agg.reasoning.len() + agg.tool_calls.iter().map(|c| c.function.arguments.len()).sum::<usize>();
+            measure.output_tokens = (came as f64 / cpt).ceil() as i64;
             crate::llm::tokens::record_request_on(
                 &ctx.db,
                 chat_id,
