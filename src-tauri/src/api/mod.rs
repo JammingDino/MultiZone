@@ -796,7 +796,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/hooks/:id", post(h::webhook))
         .route("/guest", get(crate::remote::share::page))
         .route("/guest/board", get(crate::remote::share::board_page))
-        .route("/api/guest/join", post(crate::remote::share::join_route))
+        .route("/api/guest/join", post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit)))
         .merge(guest)
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))

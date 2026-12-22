@@ -372,7 +372,7 @@ async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
     restart::begin_turn(&db, "before", &lead, true).await.unwrap();
     assert!(asks("made").await && asks("before").await);
     // Going on after a usage limit, a plan's next step and a guest's message are not your message.
-    let guest = Some(crate::remote::share::GuestRef { id: "g".into(), name: "G".into(), icon: None });
+    let guest = Some(crate::remote::share::GuestRef { id: "g".into(), name: "G".into(), icon: None, own_key: None });
     for (ov, shown) in [(TurnOverride { continues: true, ..Default::default() }, true), (yours.clone(), false), (TurnOverride { guest, ..Default::default() }, true)] {
         assert!(restart::turn_asks(&db, "mine", &ov, shown).await, "also while it waits");
         restart::begin_turn(&db, "mine", &ov, shown).await.unwrap();

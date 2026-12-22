@@ -294,8 +294,8 @@ pub async fn auto_compact(
 ) -> AppResult<Option<i64>> {
     use crate::llm::types::{ChatMessage, ChatRequest, MessageContent};
 
-    let mut messages =
-        crate::commands::messages::build_message_history(db, chat_id, zone, None).await?;
+    // From the whole history even on a guest's turn: it stands in for it on the host's (and is never given to a guest's).
+    let mut messages = crate::commands::messages::history_for(db, chat_id, zone, None, None).await?;
     messages.push(ChatMessage {
         role: "user".into(),
         content: Some(MessageContent::Text(SUMMARY_INSTRUCTION.into())),

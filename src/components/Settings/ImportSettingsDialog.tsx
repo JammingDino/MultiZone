@@ -66,11 +66,17 @@ export function ImportSettingsDialog() {
   }, [pending]);
 
   const summary = useMemo(() => (plan ? summarizePlan(plan) : null), [plan]);
-  const risky = useMemo(
-    // What the import would write: the plan has already dropped machine-local keys and an old file's defaults.
-    () => (plan ? riskyImportChanges(plan.appSettings, appSettings) : { approvals: [] }),
-    [plan, appSettings],
-  );
+  const zones = useApp((s) => s.zones);
+  const risky = useMemo(() => {
+    if (!plan) return { approvals: [] };
+    const written = plan.zones.filter((r) => r.disposition !== "skip");
+    return riskyImportChanges(
+      // What the import would write: the plan has already dropped machine-local keys and an old file's defaults.
+      plan.includePreferences ? plan.appSettings : {},
+      appSettings,
+      written.map((r) => ({ ...r.item, here: zones.find((z) => z.id === r.targetId) })),
+    );
+  }, [plan, appSettings, zones]);
 
   if (!pending) return null;
 
@@ -168,11 +174,11 @@ export function ImportSettingsDialog() {
               </div>
             )}
 
-            {plan.includePreferences && risky.approvals.length > 0 && (
+            {risky.approvals.length > 0 && (
               <RiskBox
-                title="This file lets more run without asking"
+                title="This file lets agents do more"
                 lines={risky.approvals}
-                after="Change these later in Settings → Approvals."
+                after="Change these later in Settings, or in the zone."
               />
             )}
 

@@ -292,8 +292,14 @@ pub fn goal_cap(creating: bool, cap: Option<f64>) -> AppResult<()> {
     }
 }
 
-/// An agent's trigger write: an automation's daily cap is never raised or removed, and a stored mail password stays with its mail server.
+/// An agent's trigger write: an automation's daily cap is never raised or removed, a webhook is never opened to the internet, and a stored mail password stays with its mail server.
 pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
+    if t.config.as_ref().is_some_and(|c| c["public"] == true) {
+        let old = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await?;
+        if !old.is_some_and(|o| o.config()["public"] == true) {
+            return bad("nothing was saved: opening a webhook to the internet is the user's to do, in Settings → Automations. Leave \"public\" out".into());
+        }
+    }
     if let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? {
         let new = t.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64);
         if let Some(cap) = old.daily_cap_micros.filter(|cap| new.is_none_or(|n| n > *cap)) {
@@ -535,6 +541,13 @@ mod tests {
             let e = trigger_input(&db, &mk(id.clone(), cap)).await.unwrap_err().to_string();
             assert!(e.contains("daily spend cap of $2") && e.contains("dailyCapUsd of 2 or less"), "{cap:?}: {e}");
         }
+        // Nor is a webhook opened to the internet; one the user opened may be edited, and closed.
+        let hook = |id: Option<String>, public: bool| TriggerInput { config: Some(json!({ "public": public })), ..mk(id, None) };
+        for (id, public, ok) in [(None, true, false), (None, false, true)] {
+            assert_eq!(trigger_input(&db, &hook(id, public)).await.is_ok(), ok);
+        }
+        let open = crate::triggers::upsert(&db, hook(None, true)).await.unwrap().id;
+        assert!(trigger_input(&db, &hook(Some(open.clone()), true)).await.is_ok() && trigger_input(&db, &hook(Some(open), false)).await.is_ok());
         // One with no cap stays open to an agent's edit.
         let free = crate::triggers::upsert(&db, mk(None, None)).await.unwrap();
         assert!(trigger_input(&db, &mk(Some(free.id), Some(9.0))).await.is_ok());
